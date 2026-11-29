@@ -8,17 +8,18 @@ data source (see the private execution behind ``run_harris_import``).
 
 from __future__ import annotations
 
-import io
 import logging
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from django.db import connection, transaction
 
 from counties.harris.models import PropertyRecord
+
+from .persistence import CopyPersistenceAdapter, _GeneratorIO
 
 logger = logging.getLogger(__name__)
 
@@ -29,13 +30,6 @@ try:
 except ImportError:  # pragma: no cover - optional dependency
     gpd = None  # type: ignore
     GEOPANDAS_AVAILABLE = False
-
-
-def _is_nan(value: object) -> bool:
-    try:
-        return math.isnan(value)  # type: ignore[arg-type]
-    except TypeError:
-        return False
 
 
 def select_preferred_gis_shapefile(root: Path) -> Path | None:
@@ -143,7 +137,10 @@ def inspect_gis_parcels(
                 "none",
                 "<na>",
             ):
-                year = Decimal(str(raw_year))
+                try:
+                    year = Decimal(str(raw_year))
+                except InvalidOperation as exc:
+                    raise ValueError("Invalid GIS source year") from exc
                 if not year.is_finite() or year != year.to_integral_value():
                     raise ValueError("Invalid GIS source year")
                 source_years.add(int(year))
@@ -263,14 +260,14 @@ def load_gis_parcels(
 
             def _copy_rows() -> Iterable[str]:
                 for account_num, (lat, lon, parcel_id) in updates_by_account.items():
-                    # Tab-delimited COPY; account numbers/parcel ids never contain tabs.
-                    yield f"{account_num}\t{lat}\t{lon}\t{parcel_id}\n"
+                    safe_account = CopyPersistenceAdapter._copy_value(account_num)
+                    safe_parcel_id = CopyPersistenceAdapter._copy_value(parcel_id[:50])
+                    yield f"{safe_account}\t{lat}\t{lon}\t{safe_parcel_id}\n"
 
-            copy_buffer = io.StringIO("".join(_copy_rows()))
             cursor.copy_expert(
                 "COPY _gis_staging (account_number, latitude, longitude, parcel_id) "
                 "FROM STDIN WITH (FORMAT text)",
-                copy_buffer,
+                _GeneratorIO(iter(_copy_rows())),
             )
 
             # Only overwrite parcel_id when the staged value is non-empty, preserving the
