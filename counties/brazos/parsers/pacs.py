@@ -272,21 +272,6 @@ def parse_improvement_detail_attr_line(line: str) -> dict[str, Any]:
     return parse_fixed_width(line, IMPROVEMENT_DETAIL_ATTR_LAYOUT)
 
 
-# ------------------------------------------------------------------------ APPRAISAL_ENTITY.TXT
-# 17 chars/line. This file is a bare entity_id -> entity_code lookup table,
-# NOT an entity master — entity_name/entity_type/adopted_rate/effective_date
-# (what brazos_cad.models.PropertyEntity actually wants) are not present here
-# at all. Kept for completeness/testing but NOT wired into PACS_FILE_DESCRIPTIONS.
-ENTITY_LAYOUT: tuple[FieldSpec, ...] = (
-    FieldSpec("entity_id", 0, 12, _text),
-    FieldSpec("entity_code", 12, 17, _text),
-)
-
-
-def parse_entity_line(line: str) -> dict[str, Any]:
-    return parse_fixed_width(line, ENTITY_LAYOUT)
-
-
 # ------------------------------------------------------------------- APPRAISAL_ENTITY_INFO.TXT
 # 2750 chars/line. One row per (property, taxing entity, year) -- the real
 # analog of counties.common.tax_models.PropertyJurisdictionExemption (wide: one column per

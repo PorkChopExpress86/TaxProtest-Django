@@ -60,7 +60,6 @@ Usage:
 """
 
 import logging
-import re
 import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -85,6 +84,8 @@ from counties.brazos.parsers.pacs import (
 )
 from counties.brazos.portal import (
     USER_AGENT,
+    YEAR_RE,
+    ZIP_RE,
     download_archive,
     extract_zip,
     resolve_timestamped_file,
@@ -96,9 +97,6 @@ from counties.common.tax_models import AssessmentHistory
 logger = logging.getLogger("brazos_cad")
 
 PORTAL_URL = "https://brazoscad.org/certified-data-downloads/"
-
-YEAR_RE = re.compile(r"(19|20)\d{2}")
-ZIP_RE = re.compile(r"\.zip$", re.IGNORECASE)
 
 ENTITY_INFO_FILENAME = "APPRAISAL_ENTITY_INFO.TXT"
 

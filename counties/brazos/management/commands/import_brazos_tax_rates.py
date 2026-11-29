@@ -29,15 +29,14 @@ from bs4 import BeautifulSoup
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
+from counties.brazos.portal import USER_AGENT, YEAR_RE
 from counties.common.import_audit import audited_operation, record_sources
 from counties.common.import_writers import fenced_write, working_source_root
 from counties.common.tax_models import TaxUnitRate
 
 BCAD_RATES_URL = "https://brazoscad.org/tax-information/adopted-tax-rates/"
-USER_AGENT = "TaxProtest-Django/1.0 (+brazos_cad loader)"
 SOURCE = "brazoscad_adopted_rates_scrape"
 
-YEAR_RE = re.compile(r"(19|20)\d{2}")
 # "G1 – Brazos County" -> code="G1", name="Brazos County"
 JURISDICTION_RE = re.compile(r"^(?P<code>\S+)\s*–\s*(?P<name>.+)$")
 

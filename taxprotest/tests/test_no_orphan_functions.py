@@ -249,9 +249,6 @@ def production_sources() -> dict[str, str]:
 # Dead definitions that predate this guard, each with the reason it stays for now. The
 # scan must match this list exactly; delete an entry with its definition.
 BASELINE: dict[str, str] = {
-    "counties/brazos/parsers/pacs.py::parse_entity_line": (
-        "No production caller; only test_parsers.py calls it. Delete it with its test."
-    ),
     "counties/common/county_registry.py::isolated_registrations": (
         "A test seam kept in a production module; only tests (fake_county.py) call it. "
         "Move it beside the fake county or delete it."

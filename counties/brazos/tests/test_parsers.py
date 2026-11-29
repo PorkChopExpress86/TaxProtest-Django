@@ -13,7 +13,6 @@ from django.test import SimpleTestCase
 
 from counties.brazos.parsers.pacs import (
     parse_entity_info_line,
-    parse_entity_line,
     parse_improvement_detail_attr_line,
     parse_improvement_detail_line,
     parse_improvement_info_line,
@@ -182,14 +181,6 @@ class ParseInfoLineTests(SimpleTestCase):
         line = _line(9247, {(978, 983): "77845"})
         parsed = parse_info_line(line)
         self.assertEqual(parsed["mailing_zip"], "77845")
-
-
-class ParseEntityLineTests(SimpleTestCase):
-    def test_parses_id_and_code(self):
-        line = _line(17, {(0, 12): "000000237982", (12, 17): "C1"})
-        parsed = parse_entity_line(line)
-        self.assertEqual(parsed["entity_id"], "000000237982")
-        self.assertEqual(parsed["entity_code"], "C1")
 
 
 class ParseEntityInfoLineTests(SimpleTestCase):

@@ -26,6 +26,7 @@ several timestamped copies" question to answer -- and stays where it is.
 from __future__ import annotations
 
 import logging
+import re
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -38,6 +39,37 @@ logger = logging.getLogger("brazos_cad")
 
 USER_AGENT = "TaxProtest-Django/1.0 (+brazos_cad loader)"
 DOWNLOAD_TIMEOUT = 300  # seconds
+YEAR_RE = re.compile(r"(19|20)\d{2}")
+ZIP_RE = re.compile(r"\.zip$", re.IGNORECASE)
+
+
+def select_offline_source_year(
+    requested_year: int | None,
+    download_dir: Path,
+    extract_root: Path,
+    *,
+    archive_prefix: str,
+) -> int | None:
+    """Prefer a retained requested source; otherwise expose the newest on disk."""
+    if requested_year is not None:
+        archive = download_dir / f"{archive_prefix}{requested_year}.zip"
+        extracted = extract_root / str(requested_year)
+        if archive.exists() or extracted.is_dir():
+            return requested_year
+
+    years: set[int] = set()
+    if extract_root.is_dir():
+        years.update(
+            int(child.name)
+            for child in extract_root.iterdir()
+            if child.is_dir() and child.name.isdigit()
+        )
+    if download_dir.is_dir():
+        for archive in download_dir.glob(f"{archive_prefix}*.zip"):
+            label = archive.stem.removeprefix(archive_prefix)
+            if label.isdigit():
+                years.add(int(label))
+    return max(years) if years else None
 
 
 def download_archive(

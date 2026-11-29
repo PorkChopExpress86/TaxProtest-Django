@@ -66,7 +66,14 @@ from django.core.management.base import CommandError
 
 from counties.brazos.gis_coordinates import interpret_gis_coordinates, normalize_prop_id
 from counties.brazos.models import PropertyAccount
-from counties.brazos.portal import USER_AGENT, download_archive, extract_zip
+from counties.brazos.portal import (
+    USER_AGENT,
+    YEAR_RE,
+    ZIP_RE,
+    download_archive,
+    extract_zip,
+    select_offline_source_year,
+)
 from counties.brazos.source_validation import retain_sources
 from counties.brazos.stage_contract import (
     GisSourcePayload,
@@ -82,8 +89,6 @@ logger = logging.getLogger("brazos_cad")
 
 GIS_PORTAL_URL = "https://brazoscad.org/tax-information/gis/"
 
-YEAR_RE = re.compile(r"(19|20)\d{2}")
-ZIP_RE = re.compile(r"\.zip$", re.IGNORECASE)
 # Matches "2025 Certified Shapefiles Download" but not "Brazos County Monthly
 # Shapefiles Download" or "Brazos County Map Book Download" -- both real
 # links on the same page that aren't parcel-boundary data for a specific year.
@@ -331,43 +336,18 @@ class GisRefreshStage:
     # ------------------------------------------------------------------ main
 
     @staticmethod
-    def _offline_archive_label(download_dir: Path, extract_root: Path) -> int | None:
-        """Newest year already on disk, for when --skip-download blocks the scrape.
-
-        The scrape is normally what supplies the year the archive is named
-        after (``bcad_gis_<year>.zip``), so with ``--skip-download`` and no
-        explicit ``--year`` the year has to be recovered from what a previous
-        run left behind: an extracted ``gis/<year>/`` directory, or the
-        downloaded archive itself. Returns ``None`` when neither exists.
-        """
-        years: set[int] = set()
-        if extract_root.is_dir():
-            years.update(
-                int(child.name)
-                for child in extract_root.iterdir()
-                if child.is_dir() and child.name.isdigit()
-            )
-        if download_dir.is_dir():
-            for archive in download_dir.glob("bcad_gis_*.zip"):
-                label = archive.stem.removeprefix("bcad_gis_")
-                if label.isdigit():
-                    years.add(int(label))
-        return max(years) if years else None
-
-    @classmethod
     def _selected_offline_source_year(
-        cls,
         requested_year: int | None,
         download_dir: Path,
         extract_root: Path,
     ) -> int | None:
         """Prefer a retained requested source; otherwise expose the actual newest one."""
-        if requested_year is not None:
-            archive = download_dir / f"bcad_gis_{requested_year}.zip"
-            extracted = extract_root / str(requested_year)
-            if archive.exists() or extracted.is_dir():
-                return requested_year
-        return cls._offline_archive_label(download_dir, extract_root)
+        return select_offline_source_year(
+            requested_year,
+            download_dir,
+            extract_root,
+            archive_prefix="bcad_gis_",
+        )
 
     def prepare(self, options: RefreshOptions) -> StagePreparation:
         """Stage a parcel shapefile without changing database rows.
