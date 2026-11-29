@@ -76,15 +76,18 @@ class Command(BaseCommand):
             raise CommandError(f"Failed to fetch BCAD adopted-rates page: {exc}") from exc
 
         soup = BeautifulSoup(response.text, "lxml")
-        retained = working_source_root(Path(settings.BCAD_DOWNLOAD_DIR)) / "adopted-tax-rates.html"
-        retained.write_bytes(response.content)
-        record_sources(
-            operation,
-            [retained],
-            source_url=BCAD_RATES_URL,
-            source_id="adopted_tax_rates",
-            source_year=None,
-        )
+        if not dry_run:
+            retained = (
+                working_source_root(Path(settings.BCAD_DOWNLOAD_DIR)) / "adopted-tax-rates.html"
+            )
+            retained.write_bytes(response.content)
+            record_sources(
+                operation,
+                [retained],
+                source_url=BCAD_RATES_URL,
+                source_id="adopted_tax_rates",
+                source_year=None,
+            )
         tables = soup.find_all("table")
         if not tables:
             raise CommandError(
@@ -100,14 +103,20 @@ class Command(BaseCommand):
 
         heading_text = rows[0].get_text(strip=True)
         year_match = YEAR_RE.search(heading_text)
-        target_year = requested_year or (int(year_match.group(0)) if year_match else 0)
-        operation.evidence["sources"][-1]["source_year"] = (
-            int(year_match.group(0)) if year_match else None
-        )
+        source_year = int(year_match.group(0)) if year_match else None
+        target_year = requested_year or (source_year or 0)
+        if not dry_run and operation.evidence.get("sources"):
+            operation.evidence["sources"][-1]["source_year"] = source_year
+        if requested_year and source_year and requested_year != source_year:
+            warning = (
+                f"Requested --year {requested_year} differs from page heading year {source_year}"
+            )
+            operation.warnings.append(warning)
+            self.stdout.write(self.style.WARNING(warning))
         operation.evidence.update(
             source_url=BCAD_RATES_URL,
             source_sha256=hashlib.sha256(response.content).hexdigest(),
-            source_year=int(year_match.group(0)) if year_match else None,
+            source_year=source_year,
             target_year=target_year,
             dry_run=dry_run,
         )
@@ -137,11 +146,15 @@ class Command(BaseCommand):
             # tax estimate by exactly 100x).
             raw_rate = cells[3].lstrip("$").strip()
             try:
-                rate = str(Decimal(raw_rate) / 100)
+                fraction = Decimal(raw_rate) / 100
             except InvalidOperation:
                 skipped += 1
                 continue
-            parsed.append((match.group("code").strip(), match.group("name").strip(), rate))
+            if not fraction.is_finite() or fraction < Decimal("0") or fraction >= Decimal("1"):
+                raise CommandError(
+                    f"Out-of-range tax rate {cells[3]!r} for {match.group('code').strip()}"
+                )
+            parsed.append((match.group("code").strip(), match.group("name").strip(), str(fraction)))
 
         if skipped:
             operation.warnings.append(f"Skipped {skipped} source rows")

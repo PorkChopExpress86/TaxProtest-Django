@@ -799,3 +799,62 @@ class MalformedHistoryValueTests(TestCase):
         self.assertEqual(operation.evidence["malformed_values_by_year"], {"2025": 19})
         coverage = BrazosHistoricalCoverage.objects.get(tax_year=2025)
         self.assertEqual(coverage.failure_category, "entity_info_preflight_failed")
+
+    def test_years_zero_raises_clear_command_error(self):
+        with self.settings(
+            BCAD_DOWNLOAD_DIR=str(self.root / "downloads"),
+            BCAD_EXTRACT_DIR=str(self.root / "extracted"),
+        ):
+            with self.assertRaisesMessage(CommandError, "--years must be at least 1"):
+                call_command(
+                    "import_brazos_assessment_history",
+                    "--end-year",
+                    "2025",
+                    "--years",
+                    "0",
+                    "--skip-download",
+                    "--skip-extract",
+                    stdout=StringIO(),
+                )
+
+    def test_post_commit_cleanup_oserror_records_warning_and_keeps_succeeded_status(self):
+        import zipfile
+
+        downloads = self.root / "downloads"
+        downloads.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(downloads / "bcad_certified_2025.zip", "w") as zf:
+            zf.writestr(ENTITY_INFO_FILENAME, REAL_2025_ROW + "\r\n")
+
+        with (
+            self.settings(
+                BCAD_DOWNLOAD_DIR=str(downloads),
+                BCAD_EXTRACT_DIR=str(self.root / "extracted"),
+            ),
+            patch(
+                "counties.brazos.management.commands.import_brazos_assessment_history.shutil.rmtree",
+                side_effect=OSError("disk busy"),
+            ),
+        ):
+            call_command(
+                "import_brazos_assessment_history",
+                "--start-year",
+                "2025",
+                "--end-year",
+                "2025",
+                "--skip-download",
+                "--all-accounts",
+                stdout=StringIO(),
+            )
+
+        operation = ImportOperation.objects.get(county="brazos", intent="assessment_history")
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertTrue(operation.evidence["committed"])
+        self.assertTrue(
+            any("Post-commit cleanup failed" in w for w in operation.warnings),
+            operation.warnings,
+        )
+
+    def test_truncated_lines_are_skipped_without_crashing_rollup(self):
+        operation = self._run([REAL_2025_ROW, "000000099999SHORT"])
+        self.assertEqual(operation.status, "completed")
+        self.assertEqual(operation.evidence["rows_by_year"], {"2025": 1})
