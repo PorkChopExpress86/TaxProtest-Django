@@ -5,7 +5,9 @@ This module processes the HCAD fixtures.txt file to extract bedroom and bathroom
 counts that are stored as separate fixture records.
 """
 
+import csv
 import logging
+import math
 from collections import defaultdict
 from pathlib import Path
 
@@ -64,14 +66,15 @@ class FixturesAggregator:
         processed_count = 0
 
         try:
-            with open(file_path, encoding="utf-8", errors="ignore") as f:
-                header = next(f, "").rstrip("\r\n").split("\t")
+            with open(file_path, encoding="latin-1", newline="") as f:
+                reader = csv.reader(f, delimiter="\t", quoting=csv.QUOTE_NONE)
+                header = next(reader, [])
                 field_positions = {name.strip().lower(): index for index, name in enumerate(header)}
                 required_fields = ("acct", "bld_num", "type", "units")
                 if any(field not in field_positions for field in required_fields):
                     logger.warning("Fixtures file has no usable room-count columns: %s", file_path)
                     return
-                for line in f:
+                for parts in reader:
                     line_count += 1
 
                     # Progress logging every 100k lines
@@ -79,7 +82,6 @@ class FixturesAggregator:
                         logger.info(f"Processed {line_count:,} fixture lines...")
 
                     try:
-                        parts = line.rstrip("\r\n").split("\t")
                         # Source validation counts a row that does not match the header
                         # invalid; it cannot be read by position, so it sets no count.
                         if len(parts) != len(header):
@@ -89,6 +91,8 @@ class FixturesAggregator:
                         building_num = int(parts[field_positions["bld_num"]].strip())
                         fixture_type = parts[field_positions["type"]].strip()
                         units = float(parts[field_positions["units"]].strip())
+                        if not math.isfinite(units):
+                            raise ValueError(f"Non-finite fixture units: {units}")
 
                         # Only process bedroom/bathroom fixture types
                         room_field = self.ROOM_CODES.get(fixture_type)
@@ -111,9 +115,6 @@ class FixturesAggregator:
 
         except FileNotFoundError:
             logger.warning(f"Fixtures file not found: {file_path}")
-            return
-        except Exception as e:
-            logger.error(f"Error reading fixtures file: {e}")
             return
 
         for key, fields in conflicting_fields.items():

@@ -9,6 +9,7 @@ Usage:
     python manage.py etl_pipeline status
 """
 
+import argparse
 import json
 import os
 from datetime import datetime
@@ -65,7 +66,7 @@ class Command(BaseCommand):
         )
         extract_parser.add_argument(
             "--validate",
-            action="store_true",
+            action=argparse.BooleanOptionalAction,
             default=True,
             help="Validate archives before extraction (default: True)",
         )
@@ -145,7 +146,7 @@ class Command(BaseCommand):
         )
         cleanup_parser.add_argument(
             "--extracts",
-            action="store_true",
+            action=argparse.BooleanOptionalAction,
             default=True,
             help="Remove extracted files (default: True)",
         )
@@ -231,6 +232,7 @@ class Command(BaseCommand):
         """Handle extract command."""
         self.stdout.write(self.style.WARNING("Starting extraction..."))
 
+        config.extract.validate_archive = bool(options.get("validate", True))
         manager = ExtractManager(config)
 
         # Determine which sources to extract
@@ -274,6 +276,10 @@ class Command(BaseCommand):
                 f"{total_files} files extracted"
             )
         )
+
+        failed = len(results) - success
+        if failed > 0:
+            raise CommandError(f"{failed} extraction(s) failed")
 
     def handle_run(self, config: ETLConfig, options: dict):
         """Handle run command (full pipeline)."""
@@ -419,8 +425,14 @@ class Command(BaseCommand):
 
     @staticmethod
     def _data_year(options: dict) -> int:
-        configured = os.getenv("ETL_DATA_YEAR")
-        return int(options.get("year") or configured or datetime.now().year)
+        raw_year = options.get("year") or os.getenv("ETL_DATA_YEAR") or datetime.now().year
+        try:
+            year = int(raw_year)
+        except (TypeError, ValueError) as exc:
+            raise CommandError(f"Invalid data year: {raw_year}") from exc
+        if year < 2000:
+            raise CommandError(f"Data year must be >= 2000, got {year}")
+        return year
 
     @staticmethod
     def _source_by_name(name: str):

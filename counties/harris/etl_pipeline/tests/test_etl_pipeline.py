@@ -497,3 +497,42 @@ class TestAtomicDownload(unittest.TestCase):
         self.assert_failed_download_leaves_nothing_and_next_run_completes(
             FakeStream([FULL_ARCHIVE[:9]], broken=True)
         )
+
+
+class EtlPipelineCliAndEnvTests(unittest.TestCase):
+    def test_from_env_rejects_invalid_or_non_positive_batch_size(self):
+        for bad_value in ("0", "-5", "abc"):
+            with unittest.mock.patch.dict(os.environ, {"ETL_BATCH_SIZE": bad_value}):
+                with self.assertRaises(ValueError):
+                    ETLConfig.from_env()
+
+    def test_cli_flags_and_extract_failure_raise_command_error(self):
+        from django.core.management import CommandError, call_command
+        from django.test import override_settings
+
+        from counties.harris.management.commands.etl_pipeline import Command
+
+        parser = Command().create_parser("manage.py", "etl_pipeline")
+        parsed_extract = parser.parse_args(["extract", "--no-validate"])
+        self.assertFalse(parsed_extract.validate)
+        parsed_cleanup = parser.parse_args(["cleanup", "--no-extracts"])
+        self.assertFalse(parsed_cleanup.extracts)
+
+        with unittest.mock.patch.dict(os.environ, {"ETL_DATA_YEAR": "1999"}):
+            with self.assertRaises(CommandError):
+                Command._data_year({})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            downloads = root / "downloads"
+            extracts = root / "extracted"
+            downloads.mkdir()
+            extracts.mkdir()
+            # Corrupt archive causes extract to fail and raise CommandError.
+            (downloads / "Real_acct_owner.zip").write_bytes(b"not-a-zip")
+            with override_settings(
+                HCAD_DOWNLOAD_DIR=str(downloads),
+                HCAD_EXTRACT_DIR=str(extracts),
+            ):
+                with self.assertRaises(CommandError):
+                    call_command("etl_pipeline", "extract", "--source", "Real Account Owner")

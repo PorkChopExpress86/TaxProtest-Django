@@ -123,7 +123,15 @@ class ETLConfig:
 
         batch_size = os.getenv("ETL_BATCH_SIZE")
         if batch_size:
-            config.load.batch_size = int(batch_size)
+            try:
+                parsed_batch_size = int(batch_size)
+            except ValueError as exc:
+                raise ValueError(
+                    f"ETL_BATCH_SIZE must be a positive integer: {batch_size}"
+                ) from exc
+            if parsed_batch_size <= 0:
+                raise ValueError(f"ETL_BATCH_SIZE must be a positive integer: {parsed_batch_size}")
+            config.load.batch_size = parsed_batch_size
 
         if os.getenv("ETL_LOW_MEMORY", "").lower() in ("true", "1", "yes"):
             config.load.low_memory_mode = True
