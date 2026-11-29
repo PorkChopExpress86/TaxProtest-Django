@@ -17,16 +17,18 @@ Coordinate = tuple[Decimal, Decimal]
 
 def normalize_prop_id(value: Any) -> str | None:
     """Return BCAD's canonical 12-digit property identifier, if usable."""
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
-    try:
-        if math.isnan(value):
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
             return None
-    except (TypeError, ValueError):
-        pass
-    try:
         normalized = int(value)
-    except (TypeError, ValueError, OverflowError):
+    else:
+        try:
+            normalized = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+    if normalized <= 0 or normalized >= 10**12:
         return None
     return str(normalized).zfill(12)
 
@@ -49,6 +51,15 @@ def interpret_gis_coordinates(frame: Any) -> GisCoordinateEvidence:
         raise CommandError("BCAD GIS source has no PROP_ID column.")
     if frame.crs is None:
         raise CommandError("BCAD GIS source has no coordinate reference system.")
+    if len(frame) == 0:
+        return GisCoordinateEvidence(
+            coordinates=MappingProxyType({}),
+            source_records=0,
+            usable_coordinate_records=0,
+            distinct_source_ids=0,
+            duplicate_source_ids=0,
+            invalid_coordinate_records=0,
+        )
 
     centroids = frame.geometry.centroid
     if frame.crs.to_epsg() != 4326:
@@ -71,7 +82,11 @@ def interpret_gis_coordinates(frame: Any) -> GisCoordinateEvidence:
         except (ArithmeticError, ValueError):
             invalid_coordinate_records += 1
             continue
-        if not latitude.is_finite() or not longitude.is_finite():
+        if (
+            not latitude.is_finite()
+            or not longitude.is_finite()
+            or not (-90 <= latitude <= 90 and -180 <= longitude <= 180)
+        ):
             invalid_coordinate_records += 1
             continue
         coordinates[prop_id] = (latitude, longitude)

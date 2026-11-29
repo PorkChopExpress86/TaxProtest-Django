@@ -151,6 +151,43 @@ class LoadGisDataTests(TestCase):
         self.assertEqual(row2.situs_address, "")
         self.assertEqual(row2.year_built, 1998, "should fall back to yr_blt when yr_built is blank")
 
+    def test_null_coordinates_do_not_receive_coordinate_provenance(self):
+        import tempfile
+
+        import geopandas as gpd
+        from shapely.geometry import Point
+
+        PropertyAccount.objects.create(prop_id="000000010013", tax_year=2025)
+        with tempfile.TemporaryDirectory() as tmp:
+            shp_path = Path(tmp) / "parcels.shp"
+            gdf = gpd.GeoDataFrame(
+                {
+                    "PROP_ID": [10013],
+                    "situs_num": ["100"],
+                    "situs_stre": ["MAIN"],
+                    "situs_st_1": ["ST"],
+                    "situs_st_2": [""],
+                    "situs_unit": [""],
+                    "state_cd": ["A1"],
+                    "living_are": [1500.0],
+                    "class_cd": ["RF4"],
+                    "yr_built": [2000],
+                    "yr_blt": [2000],
+                },
+                geometry=[Point()],
+                crs="EPSG:2277",
+            )
+            gdf.to_file(shp_path)
+
+            results = GisRefreshStage()._load(shp_path, 2025, dry_run=False, source_year=2025)
+
+        self.assertEqual(results["matched"], 1)
+        row = PropertyAccount.objects.get(prop_id="000000010013", tax_year=2025)
+        self.assertIsNone(row.latitude)
+        self.assertIsNone(row.longitude)
+        self.assertEqual(row.coordinate_source, "")
+        self.assertIsNone(row.coordinate_source_year)
+
     def test_does_not_write_unreliable_year_value_fields(self):
         """Regression guard: the shapefile's market/Land_Val/Imprv_Val fields
         are current/preliminary, not certified-year (confirmed against a real

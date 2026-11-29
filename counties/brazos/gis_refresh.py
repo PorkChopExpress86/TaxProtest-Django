@@ -50,6 +50,7 @@ Pipeline:
 
 from __future__ import annotations
 
+import glob
 import logging
 import math
 import re
@@ -278,7 +279,7 @@ class GisRefreshStage:
                 "year_built": yr_built,
                 "class_code": _clean_str(getattr(row, "class_cd", None)),
             }
-            if source_year is not None:
+            if source_year is not None and latitude is not None and longitude is not None:
                 fields["coordinate_source"] = "bcad-certified-gis"
                 fields["coordinate_source_year"] = source_year
             updates[prop_id] = fields
@@ -493,7 +494,9 @@ def inspect_gis(operation: ImportOperation, preparation: StagePreparation) -> St
     payload = preparation.payload
     if not isinstance(payload, GisSourcePayload) or payload.shapefile_path is None:
         raise CommandError("A validated GIS preview requires a prepared parcel shapefile.")
-    paths = sorted(payload.shapefile_path.parent.glob(payload.shapefile_path.stem + ".*"))
+    paths = sorted(
+        payload.shapefile_path.parent.glob(glob.escape(payload.shapefile_path.stem) + ".*")
+    )
     retain_sources(operation, preparation, paths)
     try:
         frame = gpd.read_file(payload.shapefile_path)
