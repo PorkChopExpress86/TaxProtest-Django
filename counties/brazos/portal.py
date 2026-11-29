@@ -29,6 +29,7 @@ import logging
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import urlparse
 
 import requests
 from django.core.management.base import CommandError
@@ -48,8 +49,12 @@ def download_archive(
     log: Callable[[str], None],
 ) -> Path:
     """Stream-download ``url`` to ``destination``, skipping if already on disk."""
+    parsed = urlparse(url)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        raise CommandError(f"Unsupported download URL: {url}")
+
     destination.parent.mkdir(parents=True, exist_ok=True)
-    if destination.exists() and not force:
+    if destination.exists() and destination.stat().st_size > 0 and not force:
         log(f"Archive already on disk: {destination}")
         return destination
 
@@ -98,10 +103,18 @@ def extract_zip(
     extract_dir.mkdir(parents=True, exist_ok=True)
 
     try:
+        extract_root = extract_dir.resolve()
         with zipfile.ZipFile(archive) as zf:
-            names = zf.namelist()
+            infos = zf.infolist()
+            for info in infos:
+                normalized = info.filename.replace("\\", "/")
+                if normalized.startswith("/") or (len(normalized) >= 2 and normalized[1] == ":"):
+                    raise CommandError(f"Unsafe zip member path in {archive}: {info.filename}")
+                target = (extract_root / normalized).resolve()
+                if target != extract_root and extract_root not in target.parents:
+                    raise CommandError(f"Unsafe zip member path in {archive}: {info.filename}")
             if dry_run:
-                log(f"[dry-run] would extract {len(names)} files into {extract_dir}")
+                log(f"[dry-run] would extract {len(infos)} files into {extract_dir}")
                 return
             zf.extractall(extract_dir)
     except zipfile.BadZipFile as exc:

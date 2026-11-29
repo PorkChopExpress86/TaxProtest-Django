@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tempfile
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,7 +11,7 @@ import requests
 from django.core.management import CommandError
 from django.test import SimpleTestCase
 
-from counties.brazos.portal import download_archive
+from counties.brazos.portal import download_archive, extract_zip
 
 FULL_ARCHIVE = b"complete archive bytes"
 
@@ -68,3 +69,116 @@ class DownloadArchiveTests(SimpleTestCase):
         self.assert_failed_download_leaves_nothing_and_next_run_completes(
             FakeStream([FULL_ARCHIVE[:9]], broken=True)
         )
+
+    def test_rejects_non_http_url_scheme(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            destination = Path(tmp) / "certified.zip"
+            with self.assertRaises(CommandError):
+                download_archive(
+                    "file:///etc/passwd",
+                    destination,
+                    force=False,
+                    dry_run=False,
+                    log=lambda _: None,
+                )
+
+    def test_zero_byte_cached_file_is_redownloaded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            destination = Path(tmp) / "certified.zip"
+            destination.write_bytes(b"")
+            with patch(
+                "counties.brazos.portal.requests.get",
+                return_value=FakeStream([FULL_ARCHIVE]),
+            ) as mock_get:
+                result = download_archive(
+                    "https://example.test/a.zip",
+                    destination,
+                    force=False,
+                    dry_run=False,
+                    log=lambda _: None,
+                )
+
+            self.assertEqual(result, destination)
+            self.assertEqual(destination.read_bytes(), FULL_ARCHIVE)
+            mock_get.assert_called_once()
+
+    def test_non_empty_cache_hit_skips_download_unless_forced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            destination = Path(tmp) / "certified.zip"
+            destination.write_bytes(b"cached")
+            with patch("counties.brazos.portal.requests.get") as mock_get:
+                download_archive(
+                    "https://example.test/a.zip",
+                    destination,
+                    force=False,
+                    dry_run=False,
+                    log=lambda _: None,
+                )
+            mock_get.assert_not_called()
+
+            with patch(
+                "counties.brazos.portal.requests.get",
+                return_value=FakeStream([FULL_ARCHIVE]),
+            ) as mock_get:
+                download_archive(
+                    "https://example.test/a.zip",
+                    destination,
+                    force=True,
+                    dry_run=False,
+                    log=lambda _: None,
+                )
+            mock_get.assert_called_once()
+            self.assertEqual(destination.read_bytes(), FULL_ARCHIVE)
+
+    def test_dry_run_skips_network_request_and_file_write(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            destination = Path(tmp) / "certified.zip"
+            with patch("counties.brazos.portal.requests.get") as mock_get:
+                download_archive(
+                    "https://example.test/a.zip",
+                    destination,
+                    force=False,
+                    dry_run=True,
+                    log=lambda _: None,
+                )
+            mock_get.assert_not_called()
+            self.assertFalse(destination.exists())
+
+
+class ExtractZipTests(SimpleTestCase):
+    def test_extracts_valid_zip_and_supports_dry_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            archive = root / "ok.zip"
+            with zipfile.ZipFile(archive, "w") as zf:
+                zf.writestr("nested/data.txt", "hello")
+
+            extract_dir = root / "out"
+            extract_zip(archive, extract_dir, dry_run=True, log=lambda _: None)
+            self.assertFalse((extract_dir / "nested" / "data.txt").exists())
+
+            extract_zip(archive, extract_dir, dry_run=False, log=lambda _: None)
+            self.assertEqual((extract_dir / "nested" / "data.txt").read_text(), "hello")
+
+    def test_missing_or_corrupt_zip_raises_command_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(CommandError):
+                extract_zip(root / "missing.zip", root / "out", dry_run=False, log=lambda _: None)
+
+            corrupt = root / "corrupt.zip"
+            corrupt.write_bytes(b"not-a-zip")
+            with self.assertRaises(CommandError):
+                extract_zip(corrupt, root / "out", dry_run=False, log=lambda _: None)
+
+    def test_zip_slip_traversal_raises_command_error_without_writing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            archive = root / "evil.zip"
+            with zipfile.ZipFile(archive, "w") as zf:
+                zf.writestr("../evil.txt", "pwned")
+
+            extract_dir = root / "out"
+            with self.assertRaises(CommandError):
+                extract_zip(archive, extract_dir, dry_run=False, log=lambda _: None)
+            self.assertFalse((root / "evil.txt").exists())
