@@ -17,7 +17,6 @@ from pathlib import Path
 
 import requests
 from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
 
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG
 
@@ -85,20 +84,11 @@ class DownloadManager:
         self.session = self._create_session()
 
     def _create_session(self) -> requests.Session:
-        """Create a requests session with retry configuration."""
+        """Create a requests session; download_file owns retry and backoff policy."""
         session = requests.Session()
-
-        retry_strategy = Retry(
-            total=self.download_config.retry.max_retries,
-            backoff_factor=self.download_config.retry.initial_delay,
-            status_forcelist=[429, 500, 502, 503, 504],
-            allowed_methods=["HEAD", "GET"],
-        )
-
-        adapter = HTTPAdapter(max_retries=retry_strategy)
+        adapter = HTTPAdapter(max_retries=0)
         session.mount("http://", adapter)
         session.mount("https://", adapter)
-
         return session
 
     def _calculate_delay(self, attempt: int) -> float:
@@ -141,6 +131,17 @@ class DownloadManager:
             return None
         return dt.timestamp() if dt is not None else None
 
+    @staticmethod
+    def _parse_content_length(value: str | None) -> int:
+        """Parse an HTTP Content-Length header, returning 0 when missing or invalid."""
+        if not value:
+            return 0
+        try:
+            parsed = int(value)
+        except (TypeError, ValueError):
+            return 0
+        return parsed if parsed > 0 else 0
+
     def _cached_result_if_unchanged(
         self,
         url: str,
@@ -156,7 +157,12 @@ class DownloadManager:
         whenever anything is missing or does not match, so this is always safe.
         """
         try:
-            head = self.session.head(url, timeout=15, allow_redirects=True)
+            head = self.session.head(
+                url,
+                timeout=15,
+                allow_redirects=True,
+                verify=self.download_config.verify_ssl,
+            )
         except requests.RequestException as exc:
             self.logger.debug(f"HEAD check failed for {source.name}, will download: {exc}")
             return None
@@ -164,7 +170,7 @@ class DownloadManager:
         if head.status_code != 200:
             return None
 
-        remote_len = int(head.headers.get("content-length", 0) or 0)
+        remote_len = self._parse_content_length(head.headers.get("content-length"))
         remote_mtime = self._parse_last_modified(head.headers.get("last-modified"))
         if not remote_len or remote_mtime is None:
             return None
@@ -261,6 +267,7 @@ class DownloadManager:
             error=last_error,
             duration=time.time() - start_time,
             attempts=attempts,
+            source_url=url,
         )
 
     def _resolve_download_url(self, source: DataSource) -> str:
@@ -270,7 +277,12 @@ class DownloadManager:
 
         for index, candidate_url in enumerate(candidate_urls):
             try:
-                head_response = self.session.head(candidate_url, timeout=10)
+                head_response = self.session.head(
+                    candidate_url,
+                    timeout=10,
+                    allow_redirects=True,
+                    verify=self.download_config.verify_ssl,
+                )
             # This is only an optimization for selecting the current versus
             # prior-year archive.  If the probe itself is unavailable for any
             # reason, preserve the existing behavior and let the real download
@@ -313,7 +325,7 @@ class DownloadManager:
             ) as response:
                 response.raise_for_status()
 
-                total_size = int(response.headers.get("content-length", 0))
+                total_size = self._parse_content_length(response.headers.get("content-length"))
                 last_modified = response.headers.get("last-modified")
                 bytes_downloaded = 0
 
@@ -401,19 +413,23 @@ class DownloadManager:
                 result = self.download_file(source)
                 results.append(result)
         else:
-            # Parallel download
+            # Parallel download, returned in deterministic input source order
             with ThreadPoolExecutor(max_workers=max_parallel) as executor:
-                future_to_source = {
-                    executor.submit(self.download_file, source): source for source in sources
+                future_to_index = {
+                    executor.submit(self.download_file, source): idx
+                    for idx, source in enumerate(sources)
                 }
+                ordered_results: list[DownloadResult | None] = [None] * len(sources)
 
-                for idx, future in enumerate(as_completed(future_to_source), 1):
-                    source = future_to_source[future]
+                for completed_count, future in enumerate(as_completed(future_to_index), 1):
+                    idx = future_to_index[future]
+                    source = sources[idx]
                     if progress_callback:
-                        progress_callback(source.name, idx, len(sources))
+                        progress_callback(source.name, completed_count, len(sources))
 
-                    result = future.result()
-                    results.append(result)
+                    ordered_results[idx] = future.result()
+
+                results = [r for r in ordered_results if r is not None]
 
         # Log summary
         success_count = sum(1 for r in results if r.success)

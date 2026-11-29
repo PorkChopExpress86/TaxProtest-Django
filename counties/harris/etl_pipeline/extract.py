@@ -135,7 +135,18 @@ class ExtractManager:
             return self._validate_tar(archive_path)
         else:
             self.logger.warning(f"Unknown archive format: {suffix}")
-            return True  # Assume valid if we can't check
+            return False
+
+    @staticmethod
+    def _validate_member_path(dest_dir: Path, member_name: str) -> None:
+        """Reject archive member names that escape ``dest_dir``."""
+        normalized = member_name.replace("\\", "/")
+        if normalized.startswith("/") or (len(normalized) >= 2 and normalized[1] == ":"):
+            raise ValueError(f"Unsafe absolute archive member path: {member_name}")
+        dest_root = dest_dir.resolve()
+        target = (dest_root / normalized).resolve()
+        if target != dest_root and dest_root not in target.parents:
+            raise ValueError(f"Archive member escapes destination directory: {member_name}")
 
     def _should_extract_file(
         self,
@@ -193,6 +204,8 @@ class ExtractManager:
                         )
                         continue
 
+                self._validate_member_path(dest_dir, member.filename)
+
                 # Extract file
                 zf.extract(member, dest_dir)
                 extracted_files.append(member.filename)
@@ -233,8 +246,10 @@ class ExtractManager:
                         )
                         continue
 
+                self._validate_member_path(dest_dir, member.name)
+
                 # Extract file
-                tf.extract(member, dest_dir)
+                tf.extract(member, dest_dir, filter="data")
                 extracted_files.append(member.name)
                 total_bytes += member.size
 
@@ -286,8 +301,6 @@ class ExtractManager:
                     files_extracted=unchanged,
                     bytes_extracted=0,
                 )
-            # An extraction stopped part way must never pass for the earlier one.
-            (dest_dir / PROVENANCE_FILENAME).unlink(missing_ok=True)
 
             # Validate if requested
             if validate:
@@ -297,6 +310,15 @@ class ExtractManager:
                         success=False,
                         error="Archive validation failed",
                     )
+            elif not archive_path.is_file():
+                return ExtractResult(
+                    source=source,
+                    success=False,
+                    error=f"Archive not found: {archive_path}",
+                )
+
+            # An extraction stopped part way must never pass for the earlier one.
+            (dest_dir / PROVENANCE_FILENAME).unlink(missing_ok=True)
 
             # Prepare destination directory
             if self.extract_config.overwrite_existing and dest_dir.exists():
