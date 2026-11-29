@@ -260,27 +260,6 @@ BASELINE: dict[str, str] = {
         "No production caller; only its own __all__ entry and test_tax_evaluation.py name it. "
         "Delete it, its __all__ entry and its tests."
     ),
-    "counties/harris/etl_pipeline/extract.py::ArchiveValidationError": (
-        "Never raised or caught anywhere, tests included. Delete it."
-    ),
-    "counties/harris/etl_pipeline/fixtures_aggregator.py::update_building_room_counts": (
-        "No production caller; only tests call it. Wire it into the import or delete it "
-        "with its tests."
-    ),
-    "counties/harris/etl_pipeline/transform.py::get_schema": (
-        "Never called anywhere, tests included. Delete it."
-    ),
-    "counties/harris/etl_pipeline/translated_loader.py::load_property_file": (
-        "The loader module is itself an orphan (only test_property_persistence.py imports "
-        "it). Delete the module and this entry."
-    ),
-    "counties/harris/management/commands/load_gis_data.py::find_preferred_shapefile": (
-        "The command does not call it; only test_load_gis_data.py does. Use it in the "
-        "command or delete it with its tests."
-    ),
-    "counties/harris/tasks_new.py::candidate_cama_years": (
-        "Never called anywhere, tests included. Delete it."
-    ),
     "taxprotest/runtime_paths.py::resolve_from_base": (
         "Never called anywhere, tests included. Delete it."
     ),

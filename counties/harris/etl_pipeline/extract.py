@@ -43,18 +43,6 @@ class ExtractResult:
         return f"ExtractResult({self.source.name}: {status}, {count} files)"
 
 
-class ExtractionError(Exception):
-    """Exception raised for extraction failures."""
-
-    pass
-
-
-class ArchiveValidationError(ExtractionError):
-    """Exception raised when archive validation fails."""
-
-    pass
-
-
 class ExtractManager:
     """Manages archive extraction with validation and streaming support.
 

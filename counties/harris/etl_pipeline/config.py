@@ -57,17 +57,6 @@ class ExtractConfig:
 
 
 @dataclass
-class TransformConfig:
-    """Configuration for transform operations."""
-
-    encoding_fallbacks: list[str] = field(default_factory=lambda: ["utf-8", "latin-1", "cp1252"])
-    skip_invalid_records: bool = True
-    max_errors_before_abort: int = 1000
-    normalize_whitespace: bool = True
-    strip_fields: bool = True
-
-
-@dataclass
 class LoadConfig:
     """Configuration for load operations."""
 
@@ -105,7 +94,6 @@ class ETLConfig:
     # Component configs
     download: DownloadConfig = field(default_factory=DownloadConfig)
     extract: ExtractConfig = field(default_factory=ExtractConfig)
-    transform: TransformConfig = field(default_factory=TransformConfig)
     load: LoadConfig = field(default_factory=LoadConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
 

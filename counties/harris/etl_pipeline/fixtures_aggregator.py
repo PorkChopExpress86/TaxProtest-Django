@@ -7,7 +7,6 @@ counts that are stored as separate fixture records.
 
 import logging
 from collections import defaultdict
-from decimal import Decimal
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -200,101 +199,3 @@ class FixturesAggregator:
             "with_bathrooms": with_bathrooms,
             "with_both": with_both,
         }
-
-
-def update_building_room_counts(
-    file_path: Path,
-    *,
-    chunk_size: int = 5000,
-    refresh_readiness: bool = True,
-) -> dict[str, int]:
-    """Apply fixture-derived room counts to already-loaded building rows.
-
-    The normal translated-row path supplies fixture counts while it creates
-    BuildingDetail rows. This entry point preserves the recovery workflow for
-    a fixtures-only refresh without reintroducing parsing into a command.
-    """
-    from django.db import transaction
-
-    from counties.harris.models import BuildingDetail
-
-    aggregator = FixturesAggregator()
-    aggregator.load_fixtures_file(file_path)
-    results = {
-        "total_fixture_records": aggregator.total_fixture_records,
-        "room_records_found": aggregator.room_records_found,
-        "buildings_updated": 0,
-        "buildings_not_found": 0,
-    }
-    if not aggregator.fixtures_cache:
-        if refresh_readiness:
-            from .readiness import refresh_property_readiness
-
-            refresh_property_readiness()
-        return results
-
-    accounts = {account_number for account_number, _ in aggregator.fixtures_cache}
-    buildings_by_key: dict[tuple[str, int], list[BuildingDetail]] = defaultdict(list)
-    queryset = BuildingDetail.objects.filter(
-        is_active=True,
-        account_number__in=accounts,
-    ).only("id", "account_number", "building_number", "bedrooms", "bathrooms", "half_baths")
-    for building in queryset.iterator(chunk_size=chunk_size):
-        buildings_by_key[(building.account_number, int(building.building_number or 0))].append(
-            building
-        )
-
-    pending: list[BuildingDetail] = []
-
-    def flush() -> None:
-        if not pending:
-            return
-        with transaction.atomic():
-            BuildingDetail.objects.bulk_update(
-                pending,
-                ["bedrooms", "bathrooms", "half_baths"],
-                batch_size=chunk_size,
-            )
-        results["buildings_updated"] += len(pending)
-        pending.clear()
-
-    for key, fixture_counts in aggregator.fixtures_cache.items():
-        buildings = buildings_by_key.get(key)
-        if not buildings:
-            results["buildings_not_found"] += 1
-            continue
-
-        fixture_fields = aggregator.fixture_fields[key]
-        bedrooms = int(fixture_counts["bedrooms"])
-        half_baths = int(fixture_counts["half_baths"])
-        bathrooms = Decimal(str(fixture_counts["full_baths"])) + (Decimal("0.5") * half_baths)
-        for building in buildings:
-            changed = False
-            if "bedrooms" in fixture_fields and building.bedrooms != bedrooms:
-                building.bedrooms = bedrooms
-                changed = True
-            if (
-                {"full_baths", "half_baths"}.intersection(fixture_fields)
-                and not {"full_baths", "half_baths"}.intersection(
-                    aggregator.conflicting_fields.get(key, frozenset())
-                )
-                and building.bathrooms != bathrooms
-            ):
-                building.bathrooms = bathrooms
-                changed = True
-            if "half_baths" in fixture_fields and building.half_baths != half_baths:
-                building.half_baths = half_baths
-                changed = True
-            if not changed:
-                continue
-            pending.append(building)
-            if len(pending) >= chunk_size:
-                flush()
-
-    flush()
-
-    if refresh_readiness:
-        from .readiness import refresh_property_readiness
-
-        refresh_property_readiness()
-    return results

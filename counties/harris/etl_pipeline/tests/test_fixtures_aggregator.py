@@ -2,17 +2,12 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase
 
-from counties.harris.etl_pipeline.fixtures_aggregator import (
-    FixturesAggregator,
-    update_building_room_counts,
-)
-from counties.harris.models import BuildingDetail, PropertyRecord
+from counties.harris.etl_pipeline.fixtures_aggregator import FixturesAggregator
 
 _HEADER = "acct\tbld_num\ttype\ttype_dscr\tunits\n"
 
@@ -79,40 +74,3 @@ class ConflictingRoomCountTests(SimpleTestCase):
         self.assertEqual(aggregator.get_bedroom_count("P1", 1), 3)
         self.assertEqual(aggregator.conflicting_fields, {})
         self.assertNotIn(("P2", 1), aggregator.fixture_fields)
-
-
-class ConflictingRoomCountRefreshTests(TestCase):
-    def test_refresh_leaves_counts_it_cannot_know_unchanged(self) -> None:
-        prop = PropertyRecord.objects.create(
-            account_number="P1",
-            address="1 MAIN ST",
-            city="Houston",
-            zipcode="77001",
-            state_class="A1",
-            is_residential=True,
-        )
-        building = BuildingDetail.objects.create(
-            property=prop,
-            account_number="P1",
-            building_number=1,
-            bedrooms=5,
-            bathrooms=Decimal("3.5"),
-            half_baths=1,
-        )
-        with TemporaryDirectory() as directory:
-            update_building_room_counts(
-                _write_fixtures(
-                    directory,
-                    "P1\t1\tRMB\tRoom:  Bedroom\t3.00\n"
-                    "P1\t1\tRMB\tRoom:  Bedroom\t1.00\n"
-                    "P1\t1\tRMF\tRoom:  Full Bath\t2.00\n"
-                    "P1\t1\tRMF\tRoom:  Full Bath\t1.00\n"
-                    "P1\t1\tRMH\tRoom:  Half Bath\t2.00\n",
-                ),
-                refresh_readiness=False,
-            )
-
-        building.refresh_from_db()
-        self.assertEqual(
-            (building.bedrooms, building.bathrooms, building.half_baths), (5, Decimal("3.5"), 2)
-        )
