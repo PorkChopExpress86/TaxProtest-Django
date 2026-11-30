@@ -253,13 +253,6 @@ BASELINE: dict[str, str] = {
         "A test seam kept in a production module; only tests (fake_county.py) call it. "
         "Move it beside the fake county or delete it."
     ),
-    "counties/common/tax_evaluation.py::evaluate_tax_impact": (
-        "No production caller; only its own __all__ entry and test_tax_evaluation.py name it. "
-        "Delete it, its __all__ entry and its tests."
-    ),
-    "taxprotest/runtime_paths.py::resolve_from_base": (
-        "Never called anywhere, tests included. Delete it."
-    ),
 }
 
 
