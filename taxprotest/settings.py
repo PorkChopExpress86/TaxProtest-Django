@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
 import os
+import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -20,6 +21,18 @@ from taxprotest.runtime_paths import resolve_runtime_paths
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Load .env from project root when present (development convenience) before
+# resolving runtime paths so HCAD_*_DIR / BCAD_*_DIR overrides take effect.
+env_path = os.path.join(BASE_DIR, ".env")
+try:
+    load_dotenv(env_path)
+except PermissionError:
+    # In containerized dev/test environments the bind-mounted .env may be
+    # unreadable to the non-root runtime user. Environment variables are
+    # still provided via docker-compose, so continue without raising.
+    pass
+
 # Runtime data (downloads, extracted source files, ETL logs, reports) lives
 # inside the county app that owns it -- counties/<slug>/var/ -- so no county's
 # staging area clutters the project root or collides with another's.
@@ -41,16 +54,6 @@ BCAD_DOWNLOAD_DIR = BRAZOS_PATHS.download_dir
 BCAD_EXTRACT_DIR = BRAZOS_PATHS.extract_dir
 BCAD_LOG_DIR = BRAZOS_PATHS.log_dir
 BCAD_REPORT_DIR = BRAZOS_PATHS.report_dir
-
-# Load .env from project root when present (development convenience)
-env_path = os.path.join(BASE_DIR, ".env")
-try:
-    load_dotenv(env_path)
-except PermissionError:
-    # In containerized dev/test environments the bind-mounted .env may be
-    # unreadable to the non-root runtime user. Environment variables are
-    # still provided via docker-compose, so continue without raising.
-    pass
 
 
 def _env_bool(name: str, default: bool = False) -> bool:
@@ -217,8 +220,6 @@ if _env_bool("ENABLE_SECURE_SETTINGS", default=False):
     SECURE_HSTS_PRELOAD = _env_bool("SECURE_HSTS_PRELOAD", default=False)
 
 # Additional recommended security settings (can be overridden via environment)
-# Enable XSS filter in browsers
-SECURE_BROWSER_XSS_FILTER = _env_bool("SECURE_BROWSER_XSS_FILTER", default=True)
 # Prevent the browser from guessing content types
 SECURE_CONTENT_TYPE_NOSNIFF = _env_bool("SECURE_CONTENT_TYPE_NOSNIFF", default=True)
 # Clickjacking protection; default to DENY
@@ -230,8 +231,20 @@ CSRF_COOKIE_HTTPONLY = _env_bool("CSRF_COOKIE_HTTPONLY", default=False)
 # Referrer policy
 SECURE_REFERRER_POLICY = os.environ.get("SECURE_REFERRER_POLICY", "same-origin")
 
-# Whitenoise
-STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
+# Whitenoise (Django 5.2 STORAGES configuration)
+_STATICFILES_BACKEND = (
+    "django.contrib.staticfiles.storage.StaticFilesStorage"
+    if (DEBUG or "pytest" in sys.modules or "test" in sys.argv)
+    else "whitenoise.storage.CompressedManifestStaticFilesStorage"
+)
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": _STATICFILES_BACKEND,
+    },
+}
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
