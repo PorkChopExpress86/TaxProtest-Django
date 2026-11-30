@@ -277,3 +277,42 @@ class HarrisReadinessQueryBoundTests(TestCase):
         PropertyJurisdictionExemption.objects.all().delete()
         large = self.queries_for_one_property(60)
         self.assertEqual(small, large)
+
+    def test_sparse_zero_heat_area_first_building_does_not_scale_queries(self):
+        from counties.harris.models import BuildingDetail
+
+        def queries(unqualified):
+            BuildingDetail.objects.all().delete()
+            PropertyRecord.objects.all().delete()
+            harris_property("SUBJECT")
+            for number in range(unqualified):
+                acct = f"ZERO1ST{number:03d}"
+                prop = PropertyRecord.objects.create(
+                    account_number=acct,
+                    is_residential=True,
+                    is_data_ready=True,
+                    assessed_value=Decimal("200000"),
+                    building_area=0,
+                    latitude=Decimal("29.7604"),
+                    longitude=Decimal("-95.3698"),
+                )
+                BuildingDetail.objects.create(
+                    property=prop,
+                    account_number=acct,
+                    building_number=1,
+                    is_active=True,
+                    heat_area=0,
+                )
+                BuildingDetail.objects.create(
+                    property=prop,
+                    account_number=acct,
+                    building_number=2,
+                    is_active=True,
+                    heat_area=2000,
+                )
+            with CaptureQueriesContext(connection) as captured:
+                capabilities = adapter.capabilities("SUBJECT")
+            self.assertFalse(capabilities.report_ready)
+            return len(captured)
+
+        self.assertEqual(queries(5), queries(30))
