@@ -84,7 +84,6 @@ class DownloadManager:
         self.session = self._create_session()
 
     def _create_session(self) -> requests.Session:
-        """Create a requests session; download_file owns retry and backoff policy."""
         session = requests.Session()
         adapter = HTTPAdapter(max_retries=0)
         session.mount("http://", adapter)
@@ -133,7 +132,6 @@ class DownloadManager:
 
     @staticmethod
     def _parse_content_length(value: str | None) -> int:
-        """Parse an HTTP Content-Length header, returning 0 when missing or invalid."""
         if not value:
             return 0
         try:
@@ -413,7 +411,6 @@ class DownloadManager:
                 result = self.download_file(source)
                 results.append(result)
         else:
-            # Parallel download, returned in deterministic input source order
             with ThreadPoolExecutor(max_workers=max_parallel) as executor:
                 future_to_index = {
                     executor.submit(self.download_file, source): idx

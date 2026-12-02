@@ -313,7 +313,6 @@ def find_similar_properties(
 
     candidate_accts = [c.account_number for c in candidate_list]
 
-    # Bulk fetch buildings deterministically (first active building by id)
     buildings_map: dict[str, BuildingDetail] = {}
     for b in BuildingDetail.objects.filter(
         account_number__in=candidate_accts, is_active=True

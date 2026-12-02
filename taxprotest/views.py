@@ -25,7 +25,7 @@ def healthz(request):
     try:
         with connection.cursor() as cursor:
             cursor.execute("SELECT 1")
-    except Exception:  # pragma: no cover - defensive
+    except Exception:
         logger.exception("Health check failed")
         return JsonResponse({"status": "error", "detail": "unavailable"}, status=503)
 
@@ -50,7 +50,7 @@ def readiness(request):
     try:
         client = redis.from_url(settings.CELERY_BROKER_URL, socket_timeout=1)
         client.ping()
-    except Exception:  # pragma: no cover - depends on runtime redis
+    except Exception:
         logger.exception("Redis readiness check failed")
         payload["redis"] = "error"
         payload["detail_redis"] = "unavailable"

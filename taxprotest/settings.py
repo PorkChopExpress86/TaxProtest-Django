@@ -22,8 +22,6 @@ from taxprotest.runtime_paths import resolve_runtime_paths
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# Load .env from project root when present (development convenience) before
-# resolving runtime paths so HCAD_*_DIR / BCAD_*_DIR overrides take effect.
 env_path = os.path.join(BASE_DIR, ".env")
 try:
     load_dotenv(env_path)
@@ -231,7 +229,6 @@ CSRF_COOKIE_HTTPONLY = _env_bool("CSRF_COOKIE_HTTPONLY", default=False)
 # Referrer policy
 SECURE_REFERRER_POLICY = os.environ.get("SECURE_REFERRER_POLICY", "same-origin")
 
-# Whitenoise (Django 5.2 STORAGES configuration)
 _STATICFILES_BACKEND = (
     "django.contrib.staticfiles.storage.StaticFilesStorage"
     if (DEBUG or "pytest" in sys.modules or "test" in sys.argv)

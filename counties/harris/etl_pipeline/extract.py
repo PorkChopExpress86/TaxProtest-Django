@@ -127,7 +127,6 @@ class ExtractManager:
 
     @staticmethod
     def _validate_member_path(dest_dir: Path, member_name: str) -> None:
-        """Reject archive member names that escape ``dest_dir``."""
         normalized = member_name.replace("\\", "/")
         if normalized.startswith("/") or (len(normalized) >= 2 and normalized[1] == ":"):
             raise ValueError(f"Unsafe absolute archive member path: {member_name}")

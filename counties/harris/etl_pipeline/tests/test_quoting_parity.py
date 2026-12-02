@@ -41,8 +41,6 @@ class QuotingContractTests(SimpleTestCase):
         shared_rows = list(shared_reader)
         shared_fh.close()
 
-        # The shared reader uses csv.reader (positional, header is row 0)
-        # It must see header + 3 data rows with the embedded quote intact
         self.assertEqual(len(shared_rows), 4)
         self.assertEqual(shared_rows[2][0], "R2")
         self.assertEqual(shared_rows[2][2], 'OAK "AVE"')

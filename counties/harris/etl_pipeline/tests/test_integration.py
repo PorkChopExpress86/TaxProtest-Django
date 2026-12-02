@@ -323,7 +323,6 @@ class TestEndToEndPipeline(TestCase):
         assert extract_result.success
         assert len(extract_result.files_extracted) == 2
 
-        # Transform via authoritative row_reader
         real_acct_file = extract_result.extract_dir / "real_acct.txt"
         records = [r for r in iter_property_rows(real_acct_file) if r.values]
 

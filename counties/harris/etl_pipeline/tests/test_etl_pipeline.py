@@ -528,7 +528,6 @@ class EtlPipelineCliAndEnvTests(unittest.TestCase):
             extracts = root / "extracted"
             downloads.mkdir()
             extracts.mkdir()
-            # Corrupt archive causes extract to fail and raise CommandError.
             (downloads / "Real_acct_owner.zip").write_bytes(b"not-a-zip")
             with override_settings(
                 HCAD_DOWNLOAD_DIR=str(downloads),
