@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-import os
-import tempfile
 from decimal import Decimal
-from pathlib import Path
 from typing import Any
 
 from django.test import Client, TestCase
 
-from counties.harris.etl_pipeline.fixtures_aggregator import update_building_room_counts
 from counties.harris.models import BuildingDetail, PropertyRecord
 
 TEST_ACCOUNT = "1074380000028"
@@ -60,68 +56,6 @@ def create_property_with_building(
     building = BuildingDetail.objects.create(**building_defaults)
 
     return property_record, building
-
-
-class ETLLogicTest(TestCase):
-    """Ensure fixture ETL updates BuildingDetail rows with room counts."""
-
-    @classmethod
-    def setUpTestData(cls) -> None:
-        cls.property, cls.building = create_property_with_building(
-            building_overrides={
-                "bedrooms": None,
-                "bathrooms": None,
-                "half_baths": None,
-            }
-        )
-
-    def test_load_fixtures_room_counts_updates_building(self) -> None:
-        fixtures_content = "\n".join(
-            [
-                "acct\tbld_num\ttype\tunits",
-                f"{TEST_ACCOUNT}\t1\tRMB\t4",
-                f"{TEST_ACCOUNT}\t1\tRMF\t2",
-                f"{TEST_ACCOUNT}\t1\tRMH\t1",
-                "9999999999999\t1\tRMB\t2",
-            ]
-        )
-
-        with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as tmp_file:
-            tmp_file.write(fixtures_content)
-            temp_path = tmp_file.name
-
-        try:
-            stats = update_building_room_counts(Path(temp_path), chunk_size=10)
-        finally:
-            os.unlink(temp_path)
-
-        building = BuildingDetail.objects.get(pk=self.building.pk)
-        self.assertEqual(building.bedrooms, 4)
-        self.assertEqual(building.half_baths, 1)
-        self.assertEqual(building.bathrooms, Decimal("2.5"))
-        self.assertEqual(stats["buildings_updated"], 1)
-        self.assertEqual(stats["buildings_not_found"], 1)
-
-    def test_fixture_recovery_preserves_room_values_not_present_in_the_source(self) -> None:
-        self.building.bedrooms = 2
-        self.building.bathrooms = Decimal("2.5")
-        self.building.half_baths = 1
-        self.building.save(update_fields=["bedrooms", "bathrooms", "half_baths"])
-
-        with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as tmp_file:
-            tmp_file.write("acct\tbld_num\ttype\tunits\n")
-            tmp_file.write(f"{TEST_ACCOUNT}\t1\tRMB\t4\n")
-            temp_path = tmp_file.name
-
-        try:
-            update_building_room_counts(Path(temp_path), refresh_readiness=False)
-        finally:
-            os.unlink(temp_path)
-
-        self.building.refresh_from_db()
-        self.assertEqual(self.building.bedrooms, 4)
-        self.assertEqual(self.building.bathrooms, Decimal("2.5"))
-        self.assertEqual(self.building.half_baths, 1)
 
 
 class ViewDisplayTest(TestCase):

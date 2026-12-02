@@ -255,7 +255,7 @@ class BrazosCoordinateEnrichment:
         payload = source.preparation.payload
         record_sources(
             operation,
-            sorted(payload.shapefile_path.parent.glob("*")),
+            [p for p in sorted(payload.shapefile_path.parent.glob("*")) if p.is_file()],
             source_year=source.preparation.source_year,
             target_year=source.preparation.target_year,
         )

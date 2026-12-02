@@ -62,25 +62,6 @@ def consistent_published_read(view):
 
 RESULTS_PER_PAGE = 200
 
-# Bounds for the comparables page's tuning controls.
-SIMILAR_DEFAULT_MAX_DISTANCE = 10.0
-SIMILAR_MIN_MAX_DISTANCE = 0.1
-SIMILAR_MAX_MAX_DISTANCE = 50.0
-SIMILAR_DEFAULT_MAX_RESULTS = 20
-SIMILAR_MIN_MAX_RESULTS = 1
-SIMILAR_MAX_MAX_RESULTS = 100
-SIMILAR_DEFAULT_MIN_SCORE = 30.0
-SIMILAR_MIN_MIN_SCORE = 0.0
-SIMILAR_MAX_MIN_SCORE = 100.0
-
-
-def clamped_int(value: Any, default: int, lower: int, upper: int) -> int:
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        return default
-    return max(lower, min(upper, parsed))
-
 
 def _form_params(adapter: CountyAdapter, source: Mapping[str, str]) -> dict[str, str]:
     params = {
@@ -299,7 +280,6 @@ __all__ = [
     "Comp",
     "Subject",
     "clamped_float",
-    "clamped_int",
     "consistent_published_read",
     "export_csv",
     "index",

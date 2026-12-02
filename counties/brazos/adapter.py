@@ -139,7 +139,7 @@ class BrazosAdapter(CountyAdapter):
     def search_context(self, params: Mapping[str, str]) -> dict[str, Any]:
         snapshot = self._readiness.active_snapshot()
         return {
-            "active_year": self.active_year(),
+            "active_year": snapshot.tax_year if snapshot else None,
             "dataset_notice": (
                 f"Brazos property source year: {snapshot.tax_year}; {snapshot.outcome}. CAD source: {snapshot.cad_source_year}; GIS source: {snapshot.gis_source_year or 'Unavailable'}."
                 if snapshot

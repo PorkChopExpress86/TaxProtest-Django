@@ -39,7 +39,7 @@ class ExportDocument:
 
     def to_response(self) -> HttpResponse:
         response = HttpResponse(self.payload, content_type=self.content_type)
-        safe = self.filename.replace('"', "").replace("\\", "")
+        safe = self.filename.replace('"', "").replace("\\", "").replace("\r", "").replace("\n", "")
         response["Content-Disposition"] = f'attachment; filename="{safe}"'
         return response
 

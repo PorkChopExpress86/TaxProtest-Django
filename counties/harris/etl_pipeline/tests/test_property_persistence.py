@@ -1,13 +1,10 @@
 from __future__ import annotations
 
-import tempfile
-from pathlib import Path
 from unittest import skipUnless
 
 from django.db import connection, connections
 from django.test import SimpleTestCase, TestCase
 
-from counties.harris.etl_pipeline.config import ETLConfig
 from counties.harris.etl_pipeline.persistence import (
     CopyPersistenceAdapter,
     HarrisPersistence,
@@ -21,7 +18,6 @@ from counties.harris.etl_pipeline.persistence import (
     persistence_for_connection,
 )
 from counties.harris.etl_pipeline.row_reader import PROPERTY_FIELD_ORDER, RowResult
-from counties.harris.etl_pipeline.translated_loader import load_property_file
 from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 
 
@@ -120,33 +116,6 @@ class PropertyPersistenceContractTests(TestCase):
 
         self.assertEqual(result.loaded, 1)
         self.assertTrue(PropertyRecord.objects.filter(account_number="FACTORY001").exists())
-
-    def test_direct_property_loader_uses_the_persistence_seam(self) -> None:
-        with tempfile.TemporaryDirectory() as root:
-            root_path = Path(root)
-            source = root_path / "real_acct.txt"
-            source.write_text(
-                "acct\tsite_addr_1\tsite_addr_3\tstate_class\ttot_appr_val\n"
-                "LOADER001\t100 MAIN ST\t77001\tA1\t250000\n",
-                encoding="latin-1",
-            )
-            config = ETLConfig(
-                download_dir=root_path / "downloads",
-                extract_dir=root_path / "extracted",
-                log_dir=root_path / "logs",
-            )
-
-            result = load_property_file(
-                config,
-                source,
-                batch_size=1,
-                truncate=True,
-            )
-
-        self.assertEqual(result.records_loaded, 1)
-        self.assertEqual(result.records_invalid, 0)
-        self.assertEqual(result.records_skipped, 0)
-        self.assertTrue(PropertyRecord.objects.filter(account_number="LOADER001").exists())
 
     def test_add_missing_keeps_existing_properties_and_counts_duplicates_as_skipped(self) -> None:
         PropertyRecord.objects.create(

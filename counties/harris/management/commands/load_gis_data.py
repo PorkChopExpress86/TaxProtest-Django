@@ -2,22 +2,18 @@
 
 from dataclasses import replace
 from datetime import datetime
-from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 
 from counties.common.import_audit import audited_operation, record_sources
 from counties.common.import_writers import fenced_write, working_source_root
 from counties.harris.etl_pipeline import DownloadManager, ETLConfig, ExtractManager
-from counties.harris.etl_pipeline.gis_loader import load_gis_parcels, select_preferred_gis_shapefile
+from counties.harris.etl_pipeline.gis_loader import (
+    load_gis_parcels,
+    select_preferred_gis_shapefile,
+)
 from counties.harris.etl_pipeline.logging import ETLLogger
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
-
-
-def find_preferred_shapefile(extract_dir: str) -> str | None:
-    """Compatibility adapter for the shared GIS-layer selection rule."""
-    selected = select_preferred_gis_shapefile(Path(extract_dir))
-    return str(selected) if selected is not None else None
 
 
 class Command(BaseCommand):

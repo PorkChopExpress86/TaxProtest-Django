@@ -32,12 +32,32 @@ class HealthEndpointsTests(TestCase):
         client.close.assert_called_once()
 
     @patch("taxprotest.views.redis")
-    def test_readiness_handles_redis_error(self, mock_redis):
-        mock_redis.from_url.side_effect = ConnectionError("boom")
+    def test_readiness_handles_redis_error_without_leaking_exception(self, mock_redis):
+        mock_redis.from_url.side_effect = ConnectionError("secret-redis-host")
 
         response = self.client.get(reverse("readiness"))
 
         self.assertEqual(response.status_code, 503)
         data = response.json()
         self.assertEqual(data["redis"], "error")
-        self.assertIn("boom", data["detail_redis"])
+        self.assertEqual(data["detail_redis"], "unavailable")
+        self.assertNotIn("secret-redis-host", response.content.decode())
+
+    @patch("taxprotest.views.redis")
+    def test_readiness_closes_redis_client_when_ping_raises(self, mock_redis):
+        client = MagicMock()
+        client.ping.side_effect = ConnectionError("ping-boom")
+        mock_redis.from_url.return_value = client
+
+        response = self.client.get(reverse("readiness"))
+
+        self.assertEqual(response.status_code, 503)
+        client.close.assert_called_once()
+        self.assertNotIn("ping-boom", response.content.decode())
+
+    @patch("taxprotest.views.connection.cursor", side_effect=RuntimeError("db-secret-dsn"))
+    def test_healthz_does_not_leak_database_exception(self, _mock_cursor):
+        response = self.client.get(reverse("healthz"))
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"status": "error", "detail": "unavailable"})

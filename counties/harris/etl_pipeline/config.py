@@ -57,17 +57,6 @@ class ExtractConfig:
 
 
 @dataclass
-class TransformConfig:
-    """Configuration for transform operations."""
-
-    encoding_fallbacks: list[str] = field(default_factory=lambda: ["utf-8", "latin-1", "cp1252"])
-    skip_invalid_records: bool = True
-    max_errors_before_abort: int = 1000
-    normalize_whitespace: bool = True
-    strip_fields: bool = True
-
-
-@dataclass
 class LoadConfig:
     """Configuration for load operations."""
 
@@ -105,7 +94,6 @@ class ETLConfig:
     # Component configs
     download: DownloadConfig = field(default_factory=DownloadConfig)
     extract: ExtractConfig = field(default_factory=ExtractConfig)
-    transform: TransformConfig = field(default_factory=TransformConfig)
     load: LoadConfig = field(default_factory=LoadConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
 
@@ -135,7 +123,15 @@ class ETLConfig:
 
         batch_size = os.getenv("ETL_BATCH_SIZE")
         if batch_size:
-            config.load.batch_size = int(batch_size)
+            try:
+                parsed_batch_size = int(batch_size)
+            except ValueError as exc:
+                raise ValueError(
+                    f"ETL_BATCH_SIZE must be a positive integer: {batch_size}"
+                ) from exc
+            if parsed_batch_size <= 0:
+                raise ValueError(f"ETL_BATCH_SIZE must be a positive integer: {parsed_batch_size}")
+            config.load.batch_size = parsed_batch_size
 
         if os.getenv("ETL_LOW_MEMORY", "").lower() in ("true", "1", "yes"):
             config.load.low_memory_mode = True

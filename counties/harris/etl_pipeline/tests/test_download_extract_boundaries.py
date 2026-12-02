@@ -1,0 +1,250 @@
+"""Behavior tests for Harris DownloadManager and ExtractManager boundaries."""
+
+from __future__ import annotations
+
+import io
+import tarfile
+import tempfile
+import time
+import zipfile
+from dataclasses import replace
+from pathlib import Path
+
+import requests
+from django.test import SimpleTestCase
+from requests.adapters import BaseAdapter
+
+from counties.common.import_source_digests import PROVENANCE_FILENAME
+from counties.harris.etl_pipeline.config import DataSource, DownloadConfig, ETLConfig, RetryConfig
+from counties.harris.etl_pipeline.download import DownloadManager
+from counties.harris.etl_pipeline.extract import ExtractManager
+from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
+
+
+class _FakeAdapter(BaseAdapter):
+    """Minimal requests transport adapter for exercising DownloadManager."""
+
+    def __init__(self, handler):
+        super().__init__()
+        self.handler = handler
+
+    def send(self, request, stream=False, timeout=None, verify=True, cert=None, proxies=None):
+        status, headers, body = self.handler(request, verify=verify)
+        response = requests.Response()
+        response.status_code = status
+        response.url = request.url
+        response.headers.update(headers)
+        response.raw = io.BytesIO(body)
+        response.request = request
+        return response
+
+    def close(self) -> None:
+        pass
+
+
+def _make_config(root: Path, *, max_retries: int = 1, skip_if_unchanged: bool = False) -> ETLConfig:
+    return ETLConfig(
+        download_dir=root / "downloads",
+        extract_dir=root / "extracted",
+        download=DownloadConfig(
+            skip_if_unchanged=skip_if_unchanged,
+            verify_ssl=True,
+            retry=RetryConfig(
+                max_retries=max_retries, initial_delay=0.0, max_delay=0.0, jitter=False
+            ),
+        ),
+    )
+
+
+def _source(
+    source_id: HcadSourceId,
+    *,
+    name: str | None = None,
+    filename: str | None = None,
+    url: str | None = None,
+) -> DataSource:
+    base = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(source_id)
+    return replace(
+        base,
+        name=name or base.name,
+        filename=filename or base.filename,
+        url_template=url or base.url_template,
+        extract_dirname=name or base.extract_dirname,
+    )
+
+
+class DownloadManagerBoundaryTests(SimpleTestCase):
+    def test_malformed_content_length_does_not_crash_head_or_get(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = _make_config(root, skip_if_unchanged=True)
+            src = _source(
+                HcadSourceId.REAL_ACCOUNT_OWNER,
+                name="real_acct",
+                filename="Real_acct.zip",
+                url="https://example.invalid/Real_acct.zip",
+            )
+            local_file = config.download_dir / src.filename
+            local_file.parent.mkdir(parents=True, exist_ok=True)
+            local_file.write_bytes(b"old-data")
+
+            def handler(request, *, verify):
+                self.assertTrue(verify)
+                if request.method == "HEAD":
+                    return (
+                        200,
+                        {
+                            "Content-Length": "not-a-number",
+                            "Last-Modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+                        },
+                        b"",
+                    )
+                return 200, {"Content-Length": "bad"}, b"fresh-payload"
+
+            manager = DownloadManager(config)
+            adapter = _FakeAdapter(handler)
+            manager.session.mount("https://", adapter)
+
+            result = manager.download_file(src)
+
+            self.assertTrue(result.success)
+            self.assertEqual(result.bytes_downloaded, len(b"fresh-payload"))
+            self.assertEqual(local_file.read_bytes(), b"fresh-payload")
+
+    def test_retry_exhaustion_sets_source_url_and_exact_attempt_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = _make_config(root, max_retries=2)
+            src = _source(
+                HcadSourceId.REAL_BUILDING_LAND,
+                name="building",
+                filename="Building.zip",
+                url="https://example.invalid/Building.zip",
+            )
+            seen_gets = 0
+
+            def handler(request, *, verify):
+                nonlocal seen_gets
+                if request.method == "HEAD":
+                    return 200, {}, b""
+                seen_gets += 1
+                raise requests.ConnectionError("boom")
+
+            manager = DownloadManager(config)
+            manager.session.mount("https://", _FakeAdapter(handler))
+
+            result = manager.download_file(src)
+
+            self.assertFalse(result.success)
+            self.assertEqual(result.attempts, 3)
+            self.assertEqual(seen_gets, 3)
+            self.assertEqual(result.source_url, src.url_template)
+
+    def test_download_batch_returns_results_in_input_source_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = _make_config(root, max_retries=0)
+            slow = _source(
+                HcadSourceId.REAL_ACCOUNT_OWNER,
+                name="slow",
+                filename="slow.zip",
+                url="https://example.invalid/slow.zip",
+            )
+            fast = _source(
+                HcadSourceId.REAL_BUILDING_LAND,
+                name="fast",
+                filename="fast.zip",
+                url="https://example.invalid/fast.zip",
+            )
+
+            def handler(request, *, verify):
+                if request.method == "HEAD":
+                    return 200, {}, b""
+                if request.url.endswith("slow.zip"):
+                    time.sleep(0.05)
+                    return 200, {}, b"slow-bytes"
+                return 200, {}, b"fast-bytes"
+
+            manager = DownloadManager(config)
+            manager.session.mount("https://", _FakeAdapter(handler))
+
+            results = manager.download_batch([slow, fast], max_parallel=2)
+
+            self.assertEqual([r.source.name for r in results], ["slow", "fast"])
+            self.assertTrue(all(r.success for r in results))
+
+
+class ExtractManagerBoundaryTests(SimpleTestCase):
+    def test_verify_archive_rejects_unknown_extension(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            unknown = Path(tmp) / "payload.bin"
+            unknown.write_bytes(b"binary")
+            manager = ExtractManager(_make_config(Path(tmp)))
+
+            self.assertFalse(manager.verify_archive(unknown))
+
+    def test_extract_archive_rejects_tar_path_traversal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = _make_config(root)
+            config.download_dir.mkdir(parents=True, exist_ok=True)
+            tar_path = config.download_dir / "evil.tar.gz"
+            with tarfile.open(tar_path, "w:gz") as tf:
+                info = tarfile.TarInfo("../real_acct.txt")
+                payload = b"pwned"
+                info.size = len(payload)
+                tf.addfile(info, io.BytesIO(payload))
+
+            src = _source(
+                HcadSourceId.REAL_ACCOUNT_OWNER,
+                name="evil",
+                filename="evil.tar.gz",
+                url="https://example.invalid/evil.tar.gz",
+            )
+            manager = ExtractManager(config)
+            result = manager.extract_archive(src, archive_path=tar_path, validate=False)
+
+            self.assertFalse(result.success)
+            self.assertFalse((root / "extracted" / "real_acct.txt").exists())
+
+    def test_extract_archive_rejects_zip_path_traversal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = _make_config(root)
+            config.download_dir.mkdir(parents=True, exist_ok=True)
+            zip_path = config.download_dir / "evil.zip"
+            with zipfile.ZipFile(zip_path, "w") as zf:
+                zf.writestr("../real_acct.txt", "pwned")
+
+            src = _source(
+                HcadSourceId.REAL_ACCOUNT_OWNER,
+                name="evilzip",
+                filename="evil.zip",
+                url="https://example.invalid/evil.zip",
+            )
+            manager = ExtractManager(config)
+            result = manager.extract_archive(src, archive_path=zip_path, validate=False)
+
+            self.assertFalse(result.success)
+            self.assertFalse((root / "extracted" / "real_acct.txt").exists())
+
+    def test_missing_archive_preserves_existing_provenance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = _make_config(root)
+            src = _source(
+                HcadSourceId.REAL_ACCOUNT_OWNER,
+                name="real_acct",
+                filename="Real_acct.zip",
+                url="https://example.invalid/Real_acct.zip",
+            )
+            dest_dir = config.extract_dir / src.extract_dirname
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            provenance_path = dest_dir / PROVENANCE_FILENAME
+            provenance_path.write_text('{"archive": "ok"}', encoding="utf-8")
+
+            manager = ExtractManager(config)
+            result = manager.extract_archive(src, archive_path=config.download_dir / src.filename)
+
+            self.assertFalse(result.success)
+            self.assertTrue(provenance_path.exists())
