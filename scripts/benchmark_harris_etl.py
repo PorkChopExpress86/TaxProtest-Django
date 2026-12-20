@@ -40,6 +40,7 @@ django.setup()
 
 from django.db import connection, transaction  # noqa: E402
 
+from counties.common.candidate_staging import _SECONDARY_INDEXES  # noqa: E402
 from counties.harris.etl_pipeline.fixtures_aggregator import FixturesAggregator  # noqa: E402
 from counties.harris.etl_pipeline.gis_loader import _merged_coordinates  # noqa: E402
 from counties.harris.etl_pipeline.persistence import (  # noqa: E402
@@ -309,13 +310,7 @@ def _create_unique_only_schema(schema: str) -> list[tuple[str, str, str]]:
     deferred: list[tuple[str, str, str]] = []
     with transaction.atomic(), connection.cursor() as cursor:
         for table in HARRIS_TABLES:
-            cursor.execute(
-                "SELECT c.relname, pg_get_indexdef(i.indexrelid) FROM pg_index i "
-                "JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = %s::regclass "
-                "AND NOT i.indisunique AND NOT EXISTS "
-                "(SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid) ORDER BY 1",
-                [f'"{schema}"."{table}"'],
-            )
+            cursor.execute(_SECONDARY_INDEXES, [f'"{schema}"."{table}"'])
             for name, indexdef in cursor.fetchall():
                 deferred.append((table, str(name), str(indexdef)))
                 cursor.execute(f'DROP INDEX "{schema}"."{name}"')

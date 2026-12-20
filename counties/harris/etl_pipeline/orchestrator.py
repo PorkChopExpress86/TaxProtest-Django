@@ -428,8 +428,8 @@ class _HarrisImportExecution:
         if not self._record_stage(load_result, strict=strict):
             return self._finish(started_at, HarrisImportStatus.FAILED, wrote_data=wrote_data)
 
+        apply = self.request.load
         if wrote_data:
-            apply = self.request.load
             assert isinstance(apply, HarrisApply)
             if apply.refresh_readiness:
                 try:
@@ -443,12 +443,9 @@ class _HarrisImportExecution:
         if deferred_indexes is not None:
             deferred_indexes.build()
 
-        if wrote_data:
-            apply = self.request.load
-            assert isinstance(apply, HarrisApply)
-            if apply.validate_completeness:
-                if not self._validate_completeness_contract(plan=plan, strict=strict):
-                    return self._finish(started_at, HarrisImportStatus.FAILED, wrote_data=True)
+        if wrote_data and isinstance(apply, HarrisApply) and apply.validate_completeness:
+            if not self._validate_completeness_contract(plan=plan, strict=strict):
+                return self._finish(started_at, HarrisImportStatus.FAILED, wrote_data=True)
 
         all_success = all(result.success for result in self.stages.values()) and not self.errors
         if all_success:
