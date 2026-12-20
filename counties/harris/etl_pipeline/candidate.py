@@ -49,21 +49,21 @@ class HarrisCandidatePort:
     )
 
     def published(self) -> dict:
-        current = ImportCandidate.objects.filter(
-            county="harris", state=CandidateState.PUBLISHED
-        ).first()
+        current = (
+            ImportCandidate.objects.filter(county="harris", state=CandidateState.PUBLISHED)
+            .values("pk", "property_source_year")
+            .first()
+        )
         return {
-            "candidate_id": str(current.pk) if current else None,
-            "property_source_year": (
-                current.evidence.get("property_source_year") if current else None
-            ),
+            "candidate_id": str(current["pk"]) if current else None,
+            "property_source_year": current["property_source_year"] if current else None,
         }
 
     def outcomes(self, candidate: ImportCandidate | None) -> dict[str, OutcomePopulation]:
         if candidate is None:
             return outcome_populations(published_year())
         return outcome_populations(
-            candidate.evidence.get("property_source_year"),
+            candidate.property_source_year,
             claimed_gis=HarrisImportStage.GIS
             in HarrisImportPlan.from_legacy_scope(candidate.request["plan"]).stages,
         )
@@ -82,7 +82,7 @@ class HarrisCandidatePort:
             ),
             operation,
             replay=HarrisReplay(
-                property_source_year=source.evidence.get("property_source_year"),
+                property_source_year=source.property_source_year,
                 seed=partial(seed_sources, source),
             ),
         )

@@ -38,7 +38,7 @@ from counties.common.exports import (
     render_protest_pdf,
     render_search_csv,
 )
-from counties.common.publication_lock import published_read
+from counties.common.publication_lock import published_read, snapshot_read_cache
 
 
 def consistent_published_read(view):
@@ -48,7 +48,11 @@ def consistent_published_read(view):
     def wrapped(*args, **kwargs):
         outer = not connection.in_atomic_block
         # Publication exchanges whole tables, which a snapshot alone does not isolate.
-        with published_read() if outer else nullcontext(), transaction.atomic():
+        with (
+            published_read() if outer else nullcontext(),
+            transaction.atomic(),
+            snapshot_read_cache(),
+        ):
             if outer and connection.vendor == "postgresql":
                 with connection.cursor() as cursor:
                     cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
