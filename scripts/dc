@@ -4,10 +4,12 @@
 #   scripts/dc pytest counties/common/tests -q
 #   scripts/dc fmt
 #   scripts/dc check
+#   scripts/dc rust-check
 #   scripts/dc ruff check .
 #
 # ``fmt`` runs ruff --fix and black in one container; ``check`` runs ruff, black --check,
-# mypy, and makemigrations --check --dry-run in one container.
+# mypy, and makemigrations --check --dry-run in one container; ``rust-check`` runs
+# rustfmt, clippy, and cargo test on the host when Cargo is installed.
 #
 # Every checkout (the main one or a git worktree) shares the main checkout's
 # Compose project, so one postgres container serves them all. This checkout's
@@ -31,10 +33,28 @@ if [ -f "$env_file" ]; then
 fi
 
 args=(-p "$project" -f "$root/docker-compose.yml" --project-directory "$root")
-[ -f "$env_file" ] && args+=(--env-file "$env_file")
+main_args=(-p "$project" -f "$main_root/docker-compose.yml" --project-directory "$main_root")
+if [ -f "$env_file" ]; then
+  args+=(--env-file "$env_file")
+  main_args+=(--env-file "$env_file")
+fi
 
+run_opts=(--rm)
 run_env=()
 case "${1:-}" in
+  rust-check)
+    if [ "$#" -eq 1 ]; then
+      if ! command -v cargo >/dev/null 2>&1; then
+        echo "ERROR: cargo is not installed on this host; run the rust-checks CI job or install Rust." >&2
+        exit 1
+      fi
+      cd "$root"
+      cargo fmt --all -- --check
+      cargo clippy --workspace --all-targets --locked -- -D warnings
+      cargo test --workspace --locked
+      exit 0
+    fi
+    ;;
   check)
     if [ "$#" -eq 1 ]; then
       set -- sh -c 'status=0; ruff check . || status=1; black --check . || status=1; mypy taxprotest counties || status=1; python manage.py makemigrations --check --dry-run || status=1; exit "$status"'
@@ -53,4 +73,13 @@ if [ "${1:-}" = "pytest" ] || { [ "${1:-}" = "python" ] && [ "${2:-}" = "-m" ] &
   run_env+=(-e "DATABASE_URL=postgresql://${POSTGRES_USER:-taxprotest}:${POSTGRES_PASSWORD:-taxprotest}@postgres:5432/${database}")
 fi
 
-exec docker compose "${args[@]}" run --rm "${run_env[@]}" taxprotest-dev "$@"
+if [ "$root" != "$main_root" ]; then
+  # Keep the shared postgres container owned by the main checkout so a worktree's
+  # --project-directory label never triggers Compose to recreate it.
+  if [ -z "$(docker compose "${main_args[@]}" ps --status running -q postgres 2>/dev/null || true)" ]; then
+    docker compose "${main_args[@]}" up -d --wait postgres
+  fi
+  run_opts+=(--no-deps)
+fi
+
+exec docker compose "${args[@]}" run "${run_opts[@]}" "${run_env[@]}" taxprotest-dev "$@"

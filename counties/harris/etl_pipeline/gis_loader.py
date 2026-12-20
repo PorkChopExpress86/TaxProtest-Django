@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -64,7 +64,7 @@ def select_preferred_gis_shapefile(root: Path) -> Path | None:
 
 @dataclass(frozen=True)
 class GisParcelInspection:
-    coordinates: dict[str, tuple[float, float, str]]
+    coordinates: dict[str, tuple[float, float, str]] = field(repr=False)
     invalid: int
     skipped: int
     source_years: tuple[int, ...]
