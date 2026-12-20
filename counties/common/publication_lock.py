@@ -7,8 +7,10 @@ together with the table locks it needs.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import cast
 
 from django.db import DatabaseError, OperationalError, connection, transaction
 
@@ -19,6 +21,33 @@ EXCHANGE_LOCK_ATTEMPTS = 3
 # spells "TPRD", for TaxProtest published read.
 _PUBLISHED_READ_LOCK = (0x54505244, 0)
 _LOCK_NOT_AVAILABLE = "55P03"
+_SNAPSHOT_YEAR_CACHE: ContextVar[dict[str, int | None] | None] = ContextVar(
+    "published_snapshot_year_cache", default=None
+)
+_MISSING = object()
+
+
+@contextmanager
+def snapshot_read_cache() -> Iterator[None]:
+    """Memoize snapshot-scoped reads for one consistent_published_read block."""
+    token = _SNAPSHOT_YEAR_CACHE.set({})
+    try:
+        yield
+    finally:
+        _SNAPSHOT_YEAR_CACHE.reset(token)
+
+
+def cached_published_year(county: str, loader: Callable[[], int | None]) -> int | None:
+    """Return a county's published year, cached within the active snapshot if any."""
+    cache = _SNAPSHOT_YEAR_CACHE.get()
+    if cache is None:
+        return loader()
+    cached = cache.get(county, _MISSING)
+    if cached is not _MISSING:
+        return cast("int | None", cached)
+    value = loader()
+    cache[county] = value
+    return value
 
 
 @contextmanager

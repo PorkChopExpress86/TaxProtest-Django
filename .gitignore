@@ -73,6 +73,8 @@ docs/_build/
 # PyBuilder
 .pybuilder/
 target/
+crates/*/target/
+*.whl
 
 # Jupyter Notebook
 .ipynb_checkpoints

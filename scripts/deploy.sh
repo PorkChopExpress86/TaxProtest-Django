@@ -21,6 +21,9 @@ FULL_PATTERNS=(
     'Dockerfile\.[[:alnum:]]+$'
     '^requirements.*\.txt$'
     '^requirements/'
+    '^crates/'
+    '^Cargo\.toml$'
+    '^Cargo\.lock$'
     '^counties/[^/]+/migrations/'
     '^counties/[^/]+/models\.py$'
     # The shared web module and every county's adapter/urls are imported by

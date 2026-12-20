@@ -17,6 +17,7 @@ from counties.common.analysis import MIN_COMPS_FOR_RECOMMENDATION
 from counties.common.import_coverage import OutcomePopulation
 from counties.common.import_states import CandidateState
 from counties.common.models import ImportCandidate
+from counties.common.publication_lock import cached_published_year
 from counties.common.tax_impact import taxing_units
 from counties.common.tax_models import PropertyJurisdictionExemption, TaxUnitRate
 from counties.harris.models import BuildingDetail, PropertyRecord
@@ -49,13 +50,17 @@ YEAR_NOT_RECORDED = (
 NO_TAX_READY_PROPERTY = "No property has complete matching-year tax inputs"
 
 
-def published_year() -> int | None:
-    """The source year recorded by the published Harris candidate, if any."""
+def _load_published_year() -> int | None:
     return (
         ImportCandidate.objects.filter(county="harris", state=CandidateState.PUBLISHED)
-        .values_list("evidence__property_source_year", flat=True)
+        .values_list("property_source_year", flat=True)
         .first()
     )
+
+
+def published_year() -> int | None:
+    """The source year recorded by the published Harris candidate, if any."""
+    return cached_published_year("harris", _load_published_year)
 
 
 @dataclass(frozen=True, slots=True)

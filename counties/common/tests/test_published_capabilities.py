@@ -33,6 +33,7 @@ def publish_harris_candidate(year, *, state="published"):
         state=state,
         storage_schema=f"harris_candidate_{uuid4().hex}",
         evidence={"property_source_year": year},
+        property_source_year=year,
     )
 
 

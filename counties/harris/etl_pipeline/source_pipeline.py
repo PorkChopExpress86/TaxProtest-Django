@@ -2,18 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import islice
 from typing import Any
 
-from django.db import DatabaseError
+import hcad_fast
+from django.db import DatabaseError, connection
 
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
 
 from .config import DataSource
 from .logging import ETLLogger
 from .persistence import (
+    CopyStreamSource,
     PersistenceDataset,
     PersistenceRequest,
     PersistenceWriteMode,
@@ -21,7 +23,12 @@ from .persistence import (
     persistence_for_connection,
 )
 from .row_reader import RowResult
-from .source_reading import HcadDataset, HcadSourceReading, TranslatedFile
+from .source_reading import (
+    HcadDataset,
+    HcadSourceReading,
+    TranslatedFile,
+    open_extra_feature_copy_stream,
+)
 
 
 @dataclass(frozen=True)
@@ -62,10 +69,20 @@ class HarrisSourcePipeline:
         self.property_file = property_file
         self.logger = logger
         self._account_to_property: dict[str, int] | None = None
+        self._rust_account_map: hcad_fast.AccountMap | None = None
 
     def invalidate_account_map(self) -> None:
         """Clear cached residential account mappings."""
         self._account_to_property = None
+        self._rust_account_map = None
+
+    def get_rust_account_map(self) -> hcad_fast.AccountMap:
+        """Return the cached Rust residential account map for ``hcad_fast`` streams."""
+        if self._rust_account_map is None:
+            self._rust_account_map = hcad_fast.AccountMap.from_dict(
+                self.get_account_to_property_map()
+            )
+        return self._rust_account_map
 
     def get_account_to_property_map(self) -> dict[str, int]:
         """Return the per-import residential account map used by translation."""
@@ -116,6 +133,24 @@ class HarrisSourcePipeline:
                     f"{stats['with_bathrooms']:,} with bathrooms"
                 )
 
+    def _build_payload(
+        self,
+        open_copy_stream: Callable[
+            [hcad_fast.AccountMap | None, tuple[str, ...]], hcad_fast.DatasetCopyReader
+        ],
+        iter_rows: Callable[[dict[str, int] | None], Iterator[RowResult]],
+        *,
+        needs_account_map: bool,
+    ) -> Iterator[RowResult] | CopyStreamSource:
+        if connection.vendor == "postgresql":
+            rust_account_map = self.get_rust_account_map() if needs_account_map else None
+            return CopyStreamSource(
+                open_stream=lambda meta: open_copy_stream(rust_account_map, meta)
+            )
+        # The staged table holds no property row to map until the property persist.
+        account_map = self.get_account_to_property_map() if needs_account_map else None
+        return iter_rows(account_map)
+
     def process_data_file(
         self,
         translated: TranslatedFile,
@@ -128,19 +163,29 @@ class HarrisSourcePipeline:
         if self.logger:
             self.logger.info(f"Processing {file_path.name} with schema {dataset.value}")
 
-        # The staged table holds no property row to map until the property persist.
-        rows = translated.rows(
-            None if dataset is HcadDataset.PROPERTY else self.get_account_to_property_map()
-        )
         property_file = self.property_file if dataset is HcadDataset.PROPERTY else None
+        limit: int | None = None
         if property_file:
             if property_file.limit is not None:
                 if property_file.limit < 1:
                     raise ValueError("limit must be at least one")
-                rows = islice(rows, property_file.limit)
+                limit = property_file.limit
             truncate = not property_file.append
 
         if dataset in {HcadDataset.PROPERTY, HcadDataset.BUILDING}:
+            payload = self._build_payload(
+                lambda rust_map, meta: translated.copy_stream(
+                    account_map=rust_map,
+                    metadata=meta,
+                    limit=limit,
+                ),
+                lambda py_map: (
+                    islice(translated.rows(py_map), limit)
+                    if limit is not None
+                    else translated.rows(py_map)
+                ),
+                needs_account_map=dataset is not HcadDataset.PROPERTY,
+            )
             persisted = persistence_for_connection(
                 orm_batch_size=property_file.batch_size if property_file else 5000
             ).persist(
@@ -150,7 +195,7 @@ class HarrisSourcePipeline:
                         if dataset is HcadDataset.PROPERTY
                         else PersistenceDataset.BUILDING
                     ),
-                    rows=rows,
+                    rows=payload,
                     write_mode=(
                         PersistenceWriteMode.REPLACE
                         if truncate
@@ -172,14 +217,24 @@ class HarrisSourcePipeline:
     def process_extra_feature_files(self, files: Sequence[TranslatedFile]) -> SourceFileCounts:
         """Persist every selected Extra Feature source as one logical dataset."""
 
-        def translated_rows() -> Iterator[RowResult]:
+        def translated_rows(py_map: dict[str, int] | None) -> Iterator[RowResult]:
             for translated in files:
-                yield from translated.rows(self.get_account_to_property_map())
+                yield from translated.rows(py_map)
+
+        payload = self._build_payload(
+            lambda rust_map, meta: open_extra_feature_copy_stream(
+                files,
+                rust_map if rust_map is not None else {},
+                metadata=meta,
+            ),
+            translated_rows,
+            needs_account_map=True,
+        )
 
         persisted = persistence_for_connection().persist(
             PersistenceRequest(
                 dataset=PersistenceDataset.EXTRA_FEATURE,
-                rows=translated_rows(),
+                rows=payload,
                 write_mode=PersistenceWriteMode.REPLACE,
             )
         )

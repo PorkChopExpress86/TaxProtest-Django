@@ -87,6 +87,7 @@ class ImportCandidate(models.Model):
     sources = models.JSONField(default=list)
     request = models.JSONField(default=dict)
     evidence = models.JSONField(default=dict)
+    property_source_year = models.IntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     published_at = models.DateTimeField(null=True)
     superseded_at = models.DateTimeField(null=True)

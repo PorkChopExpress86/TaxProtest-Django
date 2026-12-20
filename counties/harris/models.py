@@ -54,6 +54,20 @@ class PropertyRecord(models.Model):
 
     objects = PropertyRecordQuerySet.as_manager()
 
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["latitude", "longitude"],
+                name="prop_lat_lon_queryable_idx",
+                condition=models.Q(
+                    is_residential=True,
+                    is_data_ready=True,
+                    latitude__isnull=False,
+                    longitude__isnull=False,
+                ),
+            ),
+        ]
+
     def __str__(self):
         return f"{self.address} ({self.zipcode})"
 

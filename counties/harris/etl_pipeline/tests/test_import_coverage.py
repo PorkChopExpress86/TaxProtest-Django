@@ -148,6 +148,7 @@ class HarrisCoverageTests(TransactionTestCase):
             state="published",
             storage_schema=f"harris_candidate_{uuid4().hex}",
             evidence={"property_source_year": 2025},
+            property_source_year=2025,
         )
         TaxUnitRate.objects.create(
             county="harris", tax_year=2025, tax_unit_code="C", adopted_rate="0.01"

@@ -31,6 +31,7 @@ def publish_year(year):
         state="published",
         storage_schema=f"harris_candidate_{uuid4().hex}",
         evidence={"property_source_year": year},
+        property_source_year=year,
     )
 
 
@@ -316,3 +317,35 @@ class HarrisReadinessQueryBoundTests(TestCase):
             return len(captured)
 
         self.assertEqual(queries(5), queries(30))
+
+    def test_published_year_reads_column_without_touching_evidence(self):
+        from counties.harris.etl_pipeline.candidate import HarrisCandidatePort
+        from counties.harris.readiness import published_year
+
+        publish_year(2026)
+        with CaptureQueriesContext(connection) as captured:
+            self.assertEqual(published_year(), 2026)
+        self.assertEqual(len(captured), 1)
+        sql = captured[0]["sql"]
+        self.assertIn("property_source_year", sql)
+        self.assertNotIn("evidence", sql)
+
+        with CaptureQueriesContext(connection) as port_queries:
+            published = HarrisCandidatePort().published()
+        self.assertEqual(published["property_source_year"], 2026)
+        self.assertEqual(len(port_queries), 1)
+        self.assertNotIn("evidence", port_queries[0]["sql"])
+
+    def test_protest_page_queries_importcandidate_once_for_property_source_year(self):
+        publish_year(2026)
+        TaxUnitRate.objects.create(
+            county="harris", tax_year=2026, tax_unit_code="A", adopted_rate=Decimal("0.01")
+        )
+        for number in range(4):
+            harris_property(f"PROTEST{number}", exemption_year=2026)
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(reverse("protest_analysis", args=["PROTEST0"]))
+        self.assertEqual(response.status_code, 200)
+        candidate_queries = [q["sql"] for q in captured if "data_importcandidate" in q["sql"]]
+        self.assertEqual(len(candidate_queries), 1)
+        self.assertNotIn("evidence", candidate_queries[0])

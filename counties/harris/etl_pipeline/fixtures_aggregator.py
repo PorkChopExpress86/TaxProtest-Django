@@ -1,23 +1,24 @@
 """
 Fixtures aggregator for bedroom and bathroom counts.
 
-This module processes the HCAD fixtures.txt file to extract bedroom and bathroom
-counts that are stored as separate fixture records.
+Delegates streaming ``fixtures.txt`` parsing and aggregation to the mandatory
+``hcad_fast`` Rust PyO3 extension (ADR-0026). There is no silent Python fallback;
+the pure-Python reference oracle lives under ``tests/fixtures_oracle.py``.
 """
 
-import csv
+from __future__ import annotations
+
 import logging
-import math
-from collections import defaultdict
 from pathlib import Path
+
+import hcad_fast
 
 logger = logging.getLogger(__name__)
 
 
 class FixturesAggregator:
-    """Aggregates fixture data for buildings."""
+    """Aggregates fixture data for buildings using ``hcad_fast.FixturesTable``."""
 
-    # Fixture type codes for bedrooms and bathrooms
     BEDROOM_CODE = "RMB"  # Room: Bedroom
     FULL_BATH_CODE = "RMF"  # Room: Full Bath
     HALF_BATH_CODE = "RMH"  # Room: Half Bath
@@ -27,176 +28,104 @@ class FixturesAggregator:
         HALF_BATH_CODE: "half_baths",
     }
 
-    def __init__(self):
-        """Initialize the fixtures aggregator."""
-        self.fixtures_cache: dict[tuple[str, int], dict[str, float]] = {}
-        # Fields the file gives one value for. HCAD sometimes repeats a building's
-        # room type with different units; that count is unknown, not last-wins.
-        self.fixture_fields: dict[tuple[str, int], frozenset[str]] = {}
-        self.conflicting_fields: dict[tuple[str, int], frozenset[str]] = {}
-        self.total_fixture_records = 0
-        self.room_records_found = 0
+    def __init__(self) -> None:
+        self._table: hcad_fast.FixturesTable = hcad_fast.FixturesTable.empty()
+        self._fixtures_cache: dict[tuple[str, int], dict[str, float]] | None = None
+        self._fixture_fields: dict[tuple[str, int], frozenset[str]] | None = None
+        self._conflicting_fields: dict[tuple[str, int], frozenset[str]] | None = None
+
+    def _reset_lazy_caches(self) -> None:
+        self._fixtures_cache = None
+        self._fixture_fields = None
+        self._conflicting_fields = None
+
+    @property
+    def table(self) -> hcad_fast.FixturesTable:
+        """Return the underlying Rust table for direct consumption by ``hcad_fast``."""
+        return self._table
+
+    @property
+    def total_fixture_records(self) -> int:
+        return self._table.total_fixture_records
+
+    @property
+    def room_records_found(self) -> int:
+        return self._table.room_records_found
+
+    @property
+    def building_count(self) -> int:
+        return self._table.building_count
+
+    @property
+    def conflict_building_count(self) -> int:
+        return self._table.conflict_building_count
+
+    @property
+    def conflict_field_count(self) -> int:
+        return self._table.conflict_field_count
+
+    @property
+    def fixtures_cache(self) -> dict[tuple[str, int], dict[str, float]]:
+        """Lazily materialized Python dict view (avoid calling on the hot ETL path)."""
+        if self._fixtures_cache is None:
+            self._fixtures_cache = self._table.to_fixtures_cache()
+        return self._fixtures_cache
+
+    @property
+    def fixture_fields(self) -> dict[tuple[str, int], frozenset[str]]:
+        """Lazily materialized present-fields view (excludes conflicting fields)."""
+        if self._fixture_fields is None:
+            self._fixture_fields = self._table.to_fixture_fields()
+        return self._fixture_fields
+
+    @property
+    def conflicting_fields(self) -> dict[tuple[str, int], frozenset[str]]:
+        """Lazily materialized conflicting-fields view."""
+        if self._conflicting_fields is None:
+            self._conflicting_fields = self._table.to_conflicting_fields()
+        return self._conflicting_fields
 
     def load_fixtures_file(self, file_path: Path) -> None:
-        """
-        Load and aggregate fixtures from fixtures.txt file.
-
-        Args:
-            file_path: Path to the fixtures.txt file
-
-        The fixtures file has format:
-        acct    bld_num    type    type_dscr    units
-        1234567890123    1    RMB    Room: Bedroom    4.00
-        1234567890123    1    RMF    Room: Full Bath    2.00
-        1234567890123    1    RMH    Room: Half Bath    1.00
-        """
+        """Load and aggregate fixtures from ``fixtures.txt`` via ``hcad_fast``."""
         logger.info(f"Loading fixtures from {file_path}")
-        self.fixtures_cache = {}
-        self.fixture_fields = {}
-        self.conflicting_fields = {}
-        self.total_fixture_records = 0
-        self.room_records_found = 0
-
-        # Use defaultdict to accumulate fixture counts
-        fixtures_data = defaultdict(lambda: {"bedrooms": 0.0, "full_baths": 0.0, "half_baths": 0.0})
-        fixture_fields: defaultdict[tuple[str, int], set[str]] = defaultdict(set)
-        conflicting_fields: defaultdict[tuple[str, int], set[str]] = defaultdict(set)
-
-        line_count = 0
-        processed_count = 0
+        self._table = hcad_fast.FixturesTable.empty()
+        self._reset_lazy_caches()
 
         try:
-            with open(file_path, encoding="latin-1", newline="") as f:
-                reader = csv.reader(f, delimiter="\t", quoting=csv.QUOTE_NONE)
-                header = next(reader, [])
-                field_positions = {name.strip().lower(): index for index, name in enumerate(header)}
-                required_fields = ("acct", "bld_num", "type", "units")
-                if any(field not in field_positions for field in required_fields):
-                    logger.warning("Fixtures file has no usable room-count columns: %s", file_path)
-                    return
-                for parts in reader:
-                    line_count += 1
-
-                    # Progress logging every 100k lines
-                    if line_count % 100000 == 0:
-                        logger.info(f"Processed {line_count:,} fixture lines...")
-
-                    try:
-                        # Source validation counts a row that does not match the header
-                        # invalid; it cannot be read by position, so it sets no count.
-                        if len(parts) != len(header):
-                            continue
-
-                        account_num = parts[field_positions["acct"]].strip()
-                        building_num = int(parts[field_positions["bld_num"]].strip())
-                        fixture_type = parts[field_positions["type"]].strip()
-                        units = float(parts[field_positions["units"]].strip())
-                        if not math.isfinite(units):
-                            raise ValueError(f"Non-finite fixture units: {units}")
-
-                        # Only process bedroom/bathroom fixture types
-                        room_field = self.ROOM_CODES.get(fixture_type)
-                        if room_field is None:
-                            continue
-
-                        key = (account_num, building_num)
-                        if room_field in fixture_fields[key] and (
-                            fixtures_data[key][room_field] != units
-                        ):
-                            conflicting_fields[key].add(room_field)
-                        fixtures_data[key][room_field] = units
-                        fixture_fields[key].add(room_field)
-
-                        processed_count += 1
-
-                    except (ValueError, IndexError) as e:
-                        logger.debug(f"Error parsing fixture line {line_count}: {e}")
-                        continue
-
+            table = hcad_fast.load_fixtures_file(str(file_path))
         except FileNotFoundError:
             logger.warning(f"Fixtures file not found: {file_path}")
             return
 
-        for key, fields in conflicting_fields.items():
-            for room_field in fields:
-                fixtures_data[key][room_field] = 0.0
-            fixture_fields[key] -= fields
+        if table.missing_required_columns:
+            logger.warning("Fixtures file has no usable room-count columns: %s", file_path)
+            return
 
-        # Convert defaultdict to regular dict and cache
-        self.fixtures_cache = dict(fixtures_data)
-        self.fixture_fields = {key: frozenset(fields) for key, fields in fixture_fields.items()}
-        self.conflicting_fields = {
-            key: frozenset(fields) for key, fields in conflicting_fields.items()
-        }
-        self.total_fixture_records = line_count
-        self.room_records_found = processed_count
-
+        self._table = table
         logger.info(
-            f"Loaded fixtures for {len(self.fixtures_cache):,} buildings "
-            f"from {line_count:,} lines ({processed_count:,} bedroom/bathroom records)"
+            f"Loaded fixtures for {table.building_count:,} buildings "
+            f"from {table.total_fixture_records:,} lines "
+            f"({table.room_records_found:,} bedroom/bathroom records)"
         )
 
     def get_fixtures(self, account_number: str, building_number: int) -> dict[str, float]:
-        """
-        Get aggregated fixtures for a specific building.
-
-        Args:
-            account_number: Property account number
-            building_number: Building number
-
-        Returns:
-            Dictionary with bedrooms, full_baths, half_baths (0.0 if not found)
-        """
-        key = (account_number, building_number)
-        return self.fixtures_cache.get(key, {"bedrooms": 0.0, "full_baths": 0.0, "half_baths": 0.0})
+        """Get aggregated fixtures for a specific building (0.0 if not found)."""
+        return self._table.get_fixtures(account_number, building_number)
 
     def get_bedroom_count(self, account_number: str, building_number: int) -> int:
         """Get bedroom count for a building."""
-        fixtures = self.get_fixtures(account_number, building_number)
-        return int(fixtures["bedrooms"])
+        return self._table.get_bedroom_count(account_number, building_number)
 
     def get_bathroom_count(self, account_number: str, building_number: int) -> float:
-        """
-        Get total bathroom count for a building.
-
-        Total bathrooms = full_baths + (half_baths * 0.5), or 0.0 (unknown) when
-        either count conflicts.
-        """
-        conflicting = self.conflicting_fields.get((account_number, building_number), frozenset())
-        if {"full_baths", "half_baths"} & conflicting:
-            return 0.0
-        fixtures = self.get_fixtures(account_number, building_number)
-        full = fixtures["full_baths"]
-        half = fixtures["half_baths"]
-        return full + (half * 0.5)
+        """Get total bathroom count, or 0.0 (unknown) when either count conflicts."""
+        return self._table.get_bathroom_count(account_number, building_number)
 
     def clear_cache(self) -> None:
-        """Clear the fixtures cache."""
-        self.fixtures_cache.clear()
+        """Clear the fixtures table and any lazily materialized views."""
+        self._table = hcad_fast.FixturesTable.empty()
+        self._reset_lazy_caches()
         logger.info("Fixtures cache cleared")
 
     def get_stats(self) -> dict[str, int]:
         """Get statistics about loaded fixtures."""
-        if not self.fixtures_cache:
-            return {"total_buildings": 0, "with_bedrooms": 0, "with_bathrooms": 0, "with_both": 0}
-
-        with_bedrooms = sum(1 for f in self.fixtures_cache.values() if f["bedrooms"] > 0)
-        with_full_baths = sum(1 for f in self.fixtures_cache.values() if f["full_baths"] > 0)
-        with_half_baths = sum(1 for f in self.fixtures_cache.values() if f["half_baths"] > 0)
-        with_bathrooms = sum(
-            1 for f in self.fixtures_cache.values() if f["full_baths"] > 0 or f["half_baths"] > 0
-        )
-        with_both = sum(
-            1
-            for f in self.fixtures_cache.values()
-            if f["bedrooms"] > 0 and (f["full_baths"] > 0 or f["half_baths"] > 0)
-        )
-
-        return {
-            "total_buildings": len(self.fixtures_cache),
-            "with_bedrooms": with_bedrooms,
-            "with_full_baths": with_full_baths,
-            "with_half_baths": with_half_baths,
-            "with_bathrooms": with_bathrooms,
-            "with_both": with_both,
-        }
+        return self._table.get_stats()

@@ -67,5 +67,11 @@ var/
 downloads/
 data/cad_downloads/
 
+# Rust build outputs (compiled inside the rust-builder stage)
+target/
+crates/*/target/
+*.whl
+*.so
+
 # Celery beat schedule (regenerated at run time)
 taxprotest/var/

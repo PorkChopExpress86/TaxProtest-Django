@@ -1,4 +1,5 @@
-from django.db.models import QuerySet
+from django.db.models import F, QuerySet
+from django.db.models.lookups import IContains, PatternLookup
 
 from .models import PropertyRecord
 
@@ -12,6 +13,26 @@ SORT_MAP = {
     "building_area": "building_area",
     "land_area": "land_area",
 }
+
+
+class _ILikeContains(PatternLookup):
+    """Case-insensitive substring lookup using PostgreSQL ILIKE.
+
+    Django's built-in ``__icontains`` emits ``UPPER(col) LIKE UPPER(...)``, which
+    bypasses the raw-column ``pg_trgm`` GIN indexes created in migration 0011.
+    """
+
+    lookup_name = "ilike_contains"
+    param_pattern = "%%%s%%"
+
+    def as_postgresql(self, compiler, connection):
+        lhs_sql, params = self.process_lhs(compiler, connection)
+        rhs_sql, rhs_params = self.process_rhs(compiler, connection)
+        params.extend(rhs_params)
+        return f"{lhs_sql} ILIKE {rhs_sql}", params
+
+    def as_sql(self, compiler, connection):
+        return IContains(self.lhs, self.rhs).as_sql(compiler, connection)
 
 
 def build_property_search_queryset(params: dict[str, str]) -> QuerySet:
@@ -30,15 +51,15 @@ def build_property_search_queryset(params: dict[str, str]) -> QuerySet:
     first_name = params.get("first_name", "").strip()
 
     if address:
-        qs = qs.filter(address__icontains=address)
+        qs = qs.filter(_ILikeContains(F("address"), address))
     if street_name:
-        qs = qs.filter(street_name__icontains=street_name)
+        qs = qs.filter(_ILikeContains(F("street_name"), street_name))
     if zip_code:
-        qs = qs.filter(zipcode__icontains=zip_code)
+        qs = qs.filter(_ILikeContains(F("zipcode"), zip_code))
     if last_name:
-        qs = qs.filter(owner_name__icontains=last_name)
+        qs = qs.filter(_ILikeContains(F("owner_name"), last_name))
     if first_name:
-        qs = qs.filter(owner_name__icontains=first_name)
+        qs = qs.filter(_ILikeContains(F("owner_name"), first_name))
 
     sort = params.get("sort", "zipcode")
     direction = params.get("dir", "asc")
