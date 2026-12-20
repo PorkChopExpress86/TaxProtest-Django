@@ -1,11 +1,17 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use pyo3::buffer::PyBuffer;
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyFrozenSet, PyString};
+use pyo3::types::{PyBytes, PyDict, PyFrozenSet, PyList, PyString, PyTuple};
 
 pub mod fixtures;
+pub mod rows;
 
 use fixtures::{BEDROOM_BIT, FULL_BATH_BIT, FixturesTable, HALF_BATH_BIT, RoomCounts};
+use rows::{
+    AccountMap, ConflictIdentity, CopyStream, DatasetKind, escape_copy_utf8, validate_files,
+};
 
 #[pyfunction]
 fn module_version() -> &'static str {
@@ -141,6 +147,129 @@ impl PyFixturesTable {
     }
 }
 
+#[pyclass(name = "AccountMap", frozen)]
+pub struct PyAccountMap {
+    inner: AccountMap,
+}
+
+impl PyAccountMap {
+    pub fn inner(&self) -> &AccountMap {
+        &self.inner
+    }
+}
+
+#[pymethods]
+impl PyAccountMap {
+    #[staticmethod]
+    fn from_dict(mapping: &Bound<'_, PyDict>) -> PyResult<Self> {
+        let mut map = AccountMap::with_capacity(mapping.len());
+        for (key, value) in mapping.iter() {
+            let acct: String = key.extract()?;
+            let property_id: i64 = value.extract()?;
+            map.insert(acct.into_boxed_str(), property_id);
+        }
+        Ok(Self { inner: map })
+    }
+
+    fn __len__(&self) -> usize {
+        self.inner.len()
+    }
+
+    fn get(&self, account: &str) -> Option<i64> {
+        self.inner.get(account)
+    }
+}
+
+#[pyclass(name = "DatasetCopyReader")]
+pub struct PyDatasetCopyReader {
+    stream: CopyStream,
+    account_map: Option<Py<PyAccountMap>>,
+    fixtures: Option<Py<PyFixturesTable>>,
+}
+
+#[pymethods]
+impl PyDatasetCopyReader {
+    #[getter]
+    fn candidates(&self) -> u64 {
+        self.stream.candidates()
+    }
+
+    #[getter]
+    fn invalid(&self) -> u64 {
+        self.stream.invalid()
+    }
+
+    #[getter]
+    fn skipped(&self) -> u64 {
+        self.stream.skipped()
+    }
+
+    #[getter]
+    fn eof(&self) -> bool {
+        self.stream.is_eof()
+    }
+
+    fn readable(&self) -> bool {
+        true
+    }
+
+    #[pyo3(signature = (size = -1))]
+    fn read(&mut self, py: Python<'_>, size: isize) -> PyResult<Py<PyBytes>> {
+        let map_ref = self.account_map.as_ref().map(|m| m.get().inner());
+        let fx_ref = self.fixtures.as_ref().map(|f| f.get().inner());
+        let data = py.detach(|| self.stream.read_chunk(size, map_ref, fx_ref))?;
+        Ok(PyBytes::new(py, &data).unbind())
+    }
+
+    fn readinto(&mut self, py: Python<'_>, buffer: &Bound<'_, PyAny>) -> PyResult<usize> {
+        let py_buf: PyBuffer<u8> = PyBuffer::get(buffer)?;
+        if py_buf.readonly() {
+            return Err(PyValueError::new_err("buffer must be writable"));
+        }
+        let len = py_buf.item_count();
+        let mut temp = vec![0u8; len];
+        let map_ref = self.account_map.as_ref().map(|m| m.get().inner());
+        let fx_ref = self.fixtures.as_ref().map(|f| f.get().inner());
+        let count = py.detach(|| self.stream.read_into(&mut temp, map_ref, fx_ref))?;
+        if count > 0 {
+            if !py_buf.is_c_contiguous() {
+                return Err(PyValueError::new_err("buffer must be C-contiguous"));
+            }
+            // SAFETY: GIL is held (`py`), buffer is verified writable and C-contiguous,
+            // `count <= len == py_buf.len_bytes()`, and `temp` is a disjoint local Vec.
+            unsafe {
+                std::ptr::copy_nonoverlapping(temp.as_ptr(), py_buf.buf_ptr().cast::<u8>(), count);
+            }
+        }
+        Ok(count)
+    }
+}
+
+#[pyclass(name = "ValidationSummary", frozen)]
+pub struct PyValidationSummary {
+    #[pyo3(get)]
+    loaded: u64,
+    #[pyo3(get)]
+    invalid: u64,
+    #[pyo3(get)]
+    skipped: u64,
+    conflicts: Py<PyList>,
+    account_map: Option<Py<PyAccountMap>>,
+}
+
+#[pymethods]
+impl PyValidationSummary {
+    #[getter]
+    fn conflicts(&self, py: Python<'_>) -> Py<PyList> {
+        self.conflicts.clone_ref(py)
+    }
+
+    #[getter]
+    fn account_map(&self, py: Python<'_>) -> Option<Py<PyAccountMap>> {
+        self.account_map.as_ref().map(|m| m.clone_ref(py))
+    }
+}
+
 fn room_counts_dict(py: Python<'_>, counts: RoomCounts) -> PyResult<Py<PyDict>> {
     let dict = PyDict::new(py);
     dict.set_item("bedrooms", counts.bedrooms)?;
@@ -170,20 +299,194 @@ fn build_mask_frozensets(py: Python<'_>) -> PyResult<[Py<PyFrozenSet>; 8]> {
     Ok(out.try_into().expect("8 frozensets"))
 }
 
+fn extract_account_map(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Py<PyAccountMap>> {
+    if let Ok(existing) = obj.extract::<Py<PyAccountMap>>() {
+        return Ok(existing);
+    }
+    let dict = obj.cast::<PyDict>()?;
+    let map = PyAccountMap::from_dict(dict)?;
+    Py::new(py, map)
+}
+
+fn escape_metadata(metadata: Option<Vec<String>>) -> Vec<String> {
+    metadata
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| escape_copy_utf8(&s))
+        .collect()
+}
+
 #[pyfunction]
 fn load_fixtures_file(py: Python<'_>, path: &str) -> PyResult<PyFixturesTable> {
     let inner = py.detach(|| FixturesTable::load_from_path(Path::new(path)))?;
     Ok(PyFixturesTable { inner })
 }
 
+#[pyfunction]
+#[pyo3(signature = (paths, metadata = None, limit = None))]
+fn open_property_copy_stream(
+    paths: Vec<String>,
+    metadata: Option<Vec<String>>,
+    limit: Option<u64>,
+) -> PyDatasetCopyReader {
+    let escaped = escape_metadata(metadata);
+    let path_bufs = paths.into_iter().map(PathBuf::from).collect();
+    PyDatasetCopyReader {
+        stream: CopyStream::new(DatasetKind::Property, path_bufs, &escaped, limit),
+        account_map: None,
+        fixtures: None,
+    }
+}
+
+#[pyfunction]
+#[pyo3(signature = (paths, account_map, fixtures, metadata = None))]
+fn open_building_copy_stream(
+    py: Python<'_>,
+    paths: Vec<String>,
+    account_map: &Bound<'_, PyAny>,
+    fixtures: Py<PyFixturesTable>,
+    metadata: Option<Vec<String>>,
+) -> PyResult<PyDatasetCopyReader> {
+    let map_py = extract_account_map(py, account_map)?;
+    let escaped = escape_metadata(metadata);
+    let path_bufs = paths.into_iter().map(PathBuf::from).collect();
+    Ok(PyDatasetCopyReader {
+        stream: CopyStream::new(DatasetKind::Building, path_bufs, &escaped, None),
+        account_map: Some(map_py),
+        fixtures: Some(fixtures),
+    })
+}
+
+#[pyfunction]
+#[pyo3(signature = (paths, account_map, metadata = None))]
+fn open_extra_feature_copy_stream(
+    py: Python<'_>,
+    paths: Vec<String>,
+    account_map: &Bound<'_, PyAny>,
+    metadata: Option<Vec<String>>,
+) -> PyResult<PyDatasetCopyReader> {
+    let map_py = extract_account_map(py, account_map)?;
+    let escaped = escape_metadata(metadata);
+    let path_bufs = paths.into_iter().map(PathBuf::from).collect();
+    Ok(PyDatasetCopyReader {
+        stream: CopyStream::new(DatasetKind::ExtraFeature, path_bufs, &escaped, None),
+        account_map: Some(map_py),
+        fixtures: None,
+    })
+}
+
+#[pyfunction]
+#[pyo3(signature = (dataset, paths, account_map = None, fixtures = None))]
+fn validate_dataset(
+    py: Python<'_>,
+    dataset: &str,
+    paths: Vec<String>,
+    account_map: Option<&Bound<'_, PyAny>>,
+    fixtures: Option<&Bound<'_, PyAny>>,
+) -> PyResult<PyValidationSummary> {
+    let kind = DatasetKind::from_schema_name(dataset)
+        .ok_or_else(|| PyValueError::new_err(format!("unknown HCAD dataset: {dataset}")))?;
+    let path_bufs: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+
+    let map_py: Option<Py<PyAccountMap>> = match account_map {
+        Some(obj) => Some(extract_account_map(py, obj)?),
+        None => None,
+    };
+
+    let fixtures_list: Vec<Py<PyFixturesTable>> = match fixtures {
+        None => Vec::new(),
+        Some(obj) => {
+            if let Ok(single) = obj.extract::<Py<PyFixturesTable>>() {
+                (0..path_bufs.len()).map(|_| single.clone_ref(py)).collect()
+            } else {
+                obj.extract::<Vec<Py<PyFixturesTable>>>()?
+            }
+        }
+    };
+
+    let map_ref = map_py.as_ref().map(|m| m.get().inner());
+    let fx_refs: Vec<&FixturesTable> = fixtures_list.iter().map(|f| f.get().inner()).collect();
+    let fx_slice = if kind == DatasetKind::Building {
+        Some(fx_refs.as_slice())
+    } else {
+        None
+    };
+
+    if kind == DatasetKind::Building && fx_refs.len() != path_bufs.len() {
+        return Err(PyValueError::new_err(
+            "building_res validation requires one FixturesTable per file",
+        ));
+    }
+    if matches!(kind, DatasetKind::Building | DatasetKind::ExtraFeature) && map_ref.is_none() {
+        return Err(PyValueError::new_err(format!(
+            "{dataset} validation requires account_map"
+        )));
+    }
+
+    let result = py.detach(|| validate_files(kind, &path_bufs, map_ref, fx_slice))?;
+
+    let conflicts = PyList::empty(py);
+    for conflict in result.conflicts {
+        let identity_tuple = match conflict.identity {
+            ConflictIdentity::Property(acct) => {
+                PyTuple::new(py, [acct.into_pyobject(py)?.into_any()])?
+            }
+            ConflictIdentity::Building(acct, bnum) => PyTuple::new(
+                py,
+                [
+                    acct.into_pyobject(py)?.into_any(),
+                    bnum.into_pyobject(py)?.into_any(),
+                ],
+            )?,
+            ConflictIdentity::ExtraFeature(acct, code, fnum, ord) => PyTuple::new(
+                py,
+                [
+                    acct.into_pyobject(py)?.into_any(),
+                    code.into_pyobject(py)?.into_any(),
+                    fnum.into_pyobject(py)?.into_any(),
+                    ord.into_pyobject(py)?.into_any(),
+                ],
+            )?,
+        };
+        conflicts.append((conflict.file_name, identity_tuple))?;
+    }
+
+    let out_map = match result.account_map {
+        Some(m) => Some(Py::new(py, PyAccountMap { inner: m })?),
+        None => None,
+    };
+
+    Ok(PyValidationSummary {
+        loaded: result.loaded,
+        invalid: result.invalid,
+        skipped: result.skipped,
+        conflicts: conflicts.unbind(),
+        account_map: out_map,
+    })
+}
+
 #[pymodule(name = "hcad_fast")]
 mod hcad_fast {
     #[pymodule_export]
+    use super::PyAccountMap;
+    #[pymodule_export]
+    use super::PyDatasetCopyReader;
+    #[pymodule_export]
     use super::PyFixturesTable;
+    #[pymodule_export]
+    use super::PyValidationSummary;
     #[pymodule_export]
     use super::load_fixtures_file;
     #[pymodule_export]
     use super::module_version;
+    #[pymodule_export]
+    use super::open_building_copy_stream;
+    #[pymodule_export]
+    use super::open_extra_feature_copy_stream;
+    #[pymodule_export]
+    use super::open_property_copy_stream;
+    #[pymodule_export]
+    use super::validate_dataset;
 }
 
 #[cfg(test)]

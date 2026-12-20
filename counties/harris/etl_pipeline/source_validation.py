@@ -9,6 +9,8 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+import hcad_fast
+
 from counties.common.import_audit import record_sources
 from counties.common.import_source_digests import is_source_file
 from counties.common.import_writers import reused_source
@@ -343,52 +345,33 @@ def validate_harris_sources(
         operation.evidence["validation"] = result.evidence()
         return result
     reading.read_room_counts()
+    rust_account_map: hcad_fast.AccountMap | None = None
     if not reading.files(HcadDataset.PROPERTY):
         result.account_map = dict(
             PropertyRecord.objects.filter(is_residential=True).values_list("account_number", "pk")
         )
-    seen: dict[str, dict[tuple, bytes]] = {}
+        rust_account_map = hcad_fast.AccountMap.from_dict(result.account_map)
     for dataset in (HcadDataset.PROPERTY, HcadDataset.BUILDING, HcadDataset.EXTRA_FEATURE):
         schema = dataset.value
-        seen[schema] = {}
-        counts = {"loaded": 0, "invalid": 0, "skipped": 0}
-        for translated in reading.translated_files(dataset):
-            path = translated.path
-            for row in translated.rows(result.account_map):
-                if row.skip:
-                    counts["skipped"] += 1
-                elif row.invalid:
-                    counts["invalid"] += 1
-                else:
-                    record = row.as_dict()
-                    fields = (
-                        ("account_number",)
-                        if schema == "real_acct"
-                        else (
-                            ("account_number", "building_number")
-                            if schema == "building_res"
-                            else (
-                                "account_number",
-                                "feature_code",
-                                "feature_number",
-                                "source_ordinal",
-                            )
-                        )
-                    )
-                    identity = tuple(record[field] for field in fields)
-                    content = hashlib.sha256(repr(row.values).encode()).digest()
-                    if identity in seen[schema]:
-                        if seen[schema][identity] != content:
-                            result.errors.append(
-                                f"{path.name}: conflicting canonical {schema} identity {identity}"
-                            )
-                        counts["skipped"] += 1
-                        continue
-                    seen[schema][identity] = content
-                    counts["loaded"] += 1
-                    if schema == "real_acct":
-                        result.account_map[str(record["account_number"])] = counts["loaded"]
-        result.translated[schema] = counts
+        paths = [str(path) for path in reading.files(dataset)]
+        fixtures_tables = (
+            reading.fixtures_tables(dataset) if dataset is HcadDataset.BUILDING else None
+        )
+        summary = hcad_fast.validate_dataset(
+            schema,
+            paths,
+            account_map=None if dataset is HcadDataset.PROPERTY else rust_account_map,
+            fixtures=fixtures_tables,
+        )
+        for file_name, identity in summary.conflicts:
+            result.errors.append(f"{file_name}: conflicting canonical {schema} identity {identity}")
+        if dataset is HcadDataset.PROPERTY and summary.account_map is not None:
+            rust_account_map = summary.account_map
+        result.translated[schema] = {
+            "loaded": summary.loaded,
+            "invalid": summary.invalid,
+            "skipped": summary.skipped,
+        }
     for path in gis_paths:
         try:
             inspection = inspect_gis_parcels(str(path), expected_source_year=year)

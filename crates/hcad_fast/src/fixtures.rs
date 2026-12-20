@@ -625,7 +625,7 @@ fn room_bit(fixture_type: &[u8]) -> Option<u8> {
 
 /// Matches Python `str.strip()` for all 256 `latin-1` byte values.
 #[inline]
-fn is_py_latin1_whitespace(b: u8) -> bool {
+pub(crate) fn is_py_latin1_whitespace(b: u8) -> bool {
     matches!(
         b,
         b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r' | 0x1c..=0x1f | 0x85 | 0xa0
@@ -633,7 +633,7 @@ fn is_py_latin1_whitespace(b: u8) -> bool {
 }
 
 #[inline]
-fn trim_py_latin1(mut bytes: &[u8]) -> &[u8] {
+pub(crate) fn trim_py_latin1(mut bytes: &[u8]) -> &[u8] {
     while let Some(&first) = bytes.first() {
         if is_py_latin1_whitespace(first) {
             bytes = &bytes[1..];
@@ -739,7 +739,7 @@ fn parse_py_finite_f64(bytes: &[u8]) -> Option<f64> {
         .filter(|v| v.is_finite())
 }
 
-fn consume_py_digits(
+pub(crate) fn consume_py_digits(
     bytes: &[u8],
     mut i: usize,
     out: &mut Vec<u8>,

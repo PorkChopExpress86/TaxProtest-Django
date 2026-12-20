@@ -14,12 +14,14 @@ an input: each consumer supplies its own.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from fnmatch import fnmatch
 from functools import cached_property
 from pathlib import Path
+
+import hcad_fast
 
 from counties.harris.source_catalog import (
     DEFAULT_HCAD_SOURCE_CATALOG,
@@ -97,6 +99,46 @@ class TranslatedFile:
             return iter_building_rows(self.path, account_map, self._room_counts())
         return iter_extra_feature_rows(self.path, account_map, ordinals=self._ordinals)
 
+    def copy_stream(
+        self,
+        account_map: hcad_fast.AccountMap | dict[str, int] | None = None,
+        *,
+        metadata: Sequence[str] = (),
+        limit: int | None = None,
+    ) -> hcad_fast.DatasetCopyReader:
+        """Return a Rust ``DatasetCopyReader`` emitting COPY FORMAT text UTF-8 bytes."""
+        meta_list = list(metadata)
+        if self.dataset is HcadDataset.PROPERTY:
+            return hcad_fast.open_property_copy_stream(
+                [str(self.path)], metadata=meta_list, limit=limit
+            )
+        if account_map is None:
+            raise ValueError(f"{self.dataset.value} rows need the residential account map")
+        if self.dataset is HcadDataset.BUILDING:
+            room_counts = self._room_counts()
+            if not isinstance(room_counts, FixturesAggregator):
+                raise TypeError("Rust building copy stream requires FixturesAggregator")
+            return hcad_fast.open_building_copy_stream(
+                [str(self.path)], account_map, room_counts.table, metadata=meta_list
+            )
+        return hcad_fast.open_extra_feature_copy_stream(
+            [str(self.path)], account_map, metadata=meta_list
+        )
+
+
+def open_extra_feature_copy_stream(
+    files: Sequence[TranslatedFile],
+    account_map: hcad_fast.AccountMap | dict[str, int],
+    *,
+    metadata: Sequence[str] = (),
+) -> hcad_fast.DatasetCopyReader:
+    """Open one Rust COPY stream spanning all Extra Feature files with continuous ordinals."""
+    return hcad_fast.open_extra_feature_copy_stream(
+        [str(item.path) for item in files],
+        account_map,
+        metadata=list(metadata),
+    )
+
 
 class _DatasetFiles:
     """The files of each dataset, over the source readings a reading holds, in their order."""
@@ -115,6 +157,10 @@ class _DatasetFiles:
     def files(self, dataset: HcadDataset) -> tuple[Path, ...]:
         """The files of ``dataset``, source by source, in path order within a source."""
         return tuple(path for _, path in self._source_files(dataset))
+
+    def fixtures_tables(self, dataset: HcadDataset) -> list[hcad_fast.FixturesTable]:
+        """The Rust room-count table for each file of ``dataset`` in ``files`` order."""
+        return [source.room_counts().table for source, _ in self._source_files(dataset)]
 
     def translated_files(self, dataset: HcadDataset) -> tuple[TranslatedFile, ...]:
         """The files of ``dataset``, as ``files`` orders them, as one translation pass."""
@@ -248,6 +294,7 @@ __all__ = [
     "ReadMember",
     "SourceReading",
     "TranslatedFile",
+    "open_extra_feature_copy_stream",
     "read_hcad_source",
     "read_hcad_sources",
 ]
