@@ -17,6 +17,7 @@ from enum import StrEnum
 from typing import Protocol
 from uuid import uuid4
 
+import hcad_fast
 from django.db import DEFAULT_DB_ALIAS, connection, transaction
 from django.db.models import Model
 from django.utils import timezone
@@ -83,11 +84,18 @@ class UnsafeReplacementError(PersistenceError):
 
 
 @dataclass(frozen=True)
+class CopyStreamSource:
+    """Descriptor for streaming PostgreSQL COPY bytes directly from ``hcad_fast``."""
+
+    open_stream: Callable[[tuple[str, ...]], hcad_fast.DatasetCopyReader]
+
+
+@dataclass(frozen=True)
 class PersistenceRequest:
     """One stateless request to persist a logical Harris dataset."""
 
     dataset: PersistenceDataset
-    rows: Iterable[RowResult]
+    rows: Iterable[RowResult] | CopyStreamSource
     write_mode: PersistenceWriteMode
 
     def __post_init__(self) -> None:
@@ -205,6 +213,61 @@ class _ValidatedRows:
 
 class HarrisPersistenceAdapter(Protocol):
     """The internal adapter seam for writing validated translated rows."""
+
+    def persist_copy_stream(
+        self,
+        dataset: PersistenceDataset,
+        source: CopyStreamSource,
+        *,
+        write_mode: PersistenceWriteMode,
+        metadata: _PersistenceMetadata,
+    ) -> tuple[int, int, int]:
+        """Stream Rust-emitted COPY UTF-8 bytes directly into PostgreSQL staging."""
+        from ..models import BuildingDetail, ExtraFeature, PropertyRecord
+
+        contract = _DATASET_CONTRACTS[dataset]
+        model_class: type[Model] = (
+            PropertyRecord
+            if dataset is PersistenceDataset.PROPERTY
+            else (BuildingDetail if dataset is PersistenceDataset.BUILDING else ExtraFeature)
+        )
+        columns = (*contract.field_order, *contract.metadata_fields)
+        quoted_columns = ", ".join(connection.ops.quote_name(column) for column in columns)
+        table = connection.ops.quote_name(model_class._meta.db_table)
+        staging_table = connection.ops.quote_name(contract.staging_table)
+        timestamp = metadata.timestamp.isoformat()
+        metadata_values: tuple[str, ...]
+        if dataset is PersistenceDataset.PROPERTY:
+            metadata_values = (timestamp, timestamp)
+        else:
+            metadata_values = (timestamp, metadata.batch_id, timestamp, timestamp)
+
+        stream = source.open_stream(metadata_values)
+        with transaction.atomic(), connection.cursor() as cursor:
+            if write_mode is PersistenceWriteMode.REPLACE:
+                cursor.execute(f"TRUNCATE TABLE {table} RESTART IDENTITY CASCADE")
+            cursor.execute(
+                f"CREATE TEMPORARY TABLE {staging_table} ON COMMIT DROP AS "
+                f"SELECT {quoted_columns} FROM {table} WHERE FALSE"
+            )
+            cursor.copy_expert(
+                f"COPY {staging_table} ({quoted_columns}) FROM STDIN WITH (FORMAT text)",
+                stream,
+            )
+            if write_mode is PersistenceWriteMode.REPLACE and stream.candidates == 0:
+                raise UnsafeReplacementError(
+                    dataset=dataset,
+                    invalid=stream.invalid,
+                    skipped=stream.skipped,
+                )
+            cursor.execute(
+                f"INSERT INTO {table} ({quoted_columns}) "
+                f"SELECT {quoted_columns} FROM {staging_table} ON CONFLICT DO NOTHING"
+            )
+            loaded = cursor.rowcount
+
+        skipped = stream.skipped + (stream.candidates - loaded)
+        return loaded, stream.invalid, skipped
 
     def persist_property(
         self,
@@ -340,6 +403,61 @@ class OrmPersistenceAdapter:
             .filter(account_number__in=account_numbers)
             .values_list(*key_fields)
         )
+
+    def persist_copy_stream(
+        self,
+        dataset: PersistenceDataset,
+        source: CopyStreamSource,
+        *,
+        write_mode: PersistenceWriteMode,
+        metadata: _PersistenceMetadata,
+    ) -> tuple[int, int, int]:
+        """Stream Rust-emitted COPY UTF-8 bytes directly into PostgreSQL staging."""
+        from ..models import BuildingDetail, ExtraFeature, PropertyRecord
+
+        contract = _DATASET_CONTRACTS[dataset]
+        model_class: type[Model] = (
+            PropertyRecord
+            if dataset is PersistenceDataset.PROPERTY
+            else (BuildingDetail if dataset is PersistenceDataset.BUILDING else ExtraFeature)
+        )
+        columns = (*contract.field_order, *contract.metadata_fields)
+        quoted_columns = ", ".join(connection.ops.quote_name(column) for column in columns)
+        table = connection.ops.quote_name(model_class._meta.db_table)
+        staging_table = connection.ops.quote_name(contract.staging_table)
+        timestamp = metadata.timestamp.isoformat()
+        metadata_values: tuple[str, ...]
+        if dataset is PersistenceDataset.PROPERTY:
+            metadata_values = (timestamp, timestamp)
+        else:
+            metadata_values = (timestamp, metadata.batch_id, timestamp, timestamp)
+
+        stream = source.open_stream(metadata_values)
+        with transaction.atomic(), connection.cursor() as cursor:
+            if write_mode is PersistenceWriteMode.REPLACE:
+                cursor.execute(f"TRUNCATE TABLE {table} RESTART IDENTITY CASCADE")
+            cursor.execute(
+                f"CREATE TEMPORARY TABLE {staging_table} ON COMMIT DROP AS "
+                f"SELECT {quoted_columns} FROM {table} WHERE FALSE"
+            )
+            cursor.copy_expert(
+                f"COPY {staging_table} ({quoted_columns}) FROM STDIN WITH (FORMAT text)",
+                stream,
+            )
+            if write_mode is PersistenceWriteMode.REPLACE and stream.candidates == 0:
+                raise UnsafeReplacementError(
+                    dataset=dataset,
+                    invalid=stream.invalid,
+                    skipped=stream.skipped,
+                )
+            cursor.execute(
+                f"INSERT INTO {table} ({quoted_columns}) "
+                f"SELECT {quoted_columns} FROM {staging_table} ON CONFLICT DO NOTHING"
+            )
+            loaded = cursor.rowcount
+
+        skipped = stream.skipped + (stream.candidates - loaded)
+        return loaded, stream.invalid, skipped
 
     def persist_property(
         self,
@@ -480,6 +598,61 @@ class CopyPersistenceAdapter:
         rows.skipped += rows.candidates - loaded
         return loaded
 
+    def persist_copy_stream(
+        self,
+        dataset: PersistenceDataset,
+        source: CopyStreamSource,
+        *,
+        write_mode: PersistenceWriteMode,
+        metadata: _PersistenceMetadata,
+    ) -> tuple[int, int, int]:
+        """Stream Rust-emitted COPY UTF-8 bytes directly into PostgreSQL staging."""
+        from ..models import BuildingDetail, ExtraFeature, PropertyRecord
+
+        contract = _DATASET_CONTRACTS[dataset]
+        model_class: type[Model] = (
+            PropertyRecord
+            if dataset is PersistenceDataset.PROPERTY
+            else (BuildingDetail if dataset is PersistenceDataset.BUILDING else ExtraFeature)
+        )
+        columns = (*contract.field_order, *contract.metadata_fields)
+        quoted_columns = ", ".join(connection.ops.quote_name(column) for column in columns)
+        table = connection.ops.quote_name(model_class._meta.db_table)
+        staging_table = connection.ops.quote_name(contract.staging_table)
+        timestamp = metadata.timestamp.isoformat()
+        metadata_values: tuple[str, ...]
+        if dataset is PersistenceDataset.PROPERTY:
+            metadata_values = (timestamp, timestamp)
+        else:
+            metadata_values = (timestamp, metadata.batch_id, timestamp, timestamp)
+
+        stream = source.open_stream(metadata_values)
+        with transaction.atomic(), connection.cursor() as cursor:
+            if write_mode is PersistenceWriteMode.REPLACE:
+                cursor.execute(f"TRUNCATE TABLE {table} RESTART IDENTITY CASCADE")
+            cursor.execute(
+                f"CREATE TEMPORARY TABLE {staging_table} ON COMMIT DROP AS "
+                f"SELECT {quoted_columns} FROM {table} WHERE FALSE"
+            )
+            cursor.copy_expert(
+                f"COPY {staging_table} ({quoted_columns}) FROM STDIN WITH (FORMAT text)",
+                stream,
+            )
+            if write_mode is PersistenceWriteMode.REPLACE and stream.candidates == 0:
+                raise UnsafeReplacementError(
+                    dataset=dataset,
+                    invalid=stream.invalid,
+                    skipped=stream.skipped,
+                )
+            cursor.execute(
+                f"INSERT INTO {table} ({quoted_columns}) "
+                f"SELECT {quoted_columns} FROM {staging_table} ON CONFLICT DO NOTHING"
+            )
+            loaded = cursor.rowcount
+
+        skipped = stream.skipped + (stream.candidates - loaded)
+        return loaded, stream.invalid, skipped
+
     def persist_property(
         self,
         rows: _ValidatedRows,
@@ -537,27 +710,41 @@ class HarrisPersistence:
 
     def persist(self, request: PersistenceRequest) -> PersistenceResult:
         """Persist one logical dataset, propagating operational database failures."""
-        rows = _ValidatedRows(request.dataset, request.rows)
         metadata = _PersistenceMetadata(timestamp=timezone.now(), batch_id=uuid4().hex)
         try:
-            if request.dataset is PersistenceDataset.PROPERTY:
-                loaded = self._adapter.persist_property(
-                    rows,
-                    write_mode=request.write_mode,
-                    metadata=metadata,
-                )
-            elif request.dataset is PersistenceDataset.BUILDING:
-                loaded = self._adapter.persist_building(
-                    rows,
+            if isinstance(request.rows, CopyStreamSource):
+                if not isinstance(self._adapter, CopyPersistenceAdapter):
+                    raise InvalidPersistenceRequest(
+                        "CopyStreamSource requires CopyPersistenceAdapter (PostgreSQL)"
+                    )
+                loaded, invalid_count, skipped_count = self._adapter.persist_copy_stream(
+                    request.dataset,
+                    request.rows,
                     write_mode=request.write_mode,
                     metadata=metadata,
                 )
             else:
-                loaded = self._adapter.persist_extra_feature(
-                    rows,
-                    write_mode=request.write_mode,
-                    metadata=metadata,
-                )
+                rows = _ValidatedRows(request.dataset, request.rows)
+                if request.dataset is PersistenceDataset.PROPERTY:
+                    loaded = self._adapter.persist_property(
+                        rows,
+                        write_mode=request.write_mode,
+                        metadata=metadata,
+                    )
+                elif request.dataset is PersistenceDataset.BUILDING:
+                    loaded = self._adapter.persist_building(
+                        rows,
+                        write_mode=request.write_mode,
+                        metadata=metadata,
+                    )
+                else:
+                    loaded = self._adapter.persist_extra_feature(
+                        rows,
+                        write_mode=request.write_mode,
+                        metadata=metadata,
+                    )
+                invalid_count = rows.invalid
+                skipped_count = rows.skipped
         except PersistenceError as exc:
             logger.warning(
                 "Harris %s persistence rejected for write mode %s: %s",
@@ -586,8 +773,8 @@ class HarrisPersistence:
             dataset=request.dataset,
             write_mode=request.write_mode,
             loaded=loaded,
-            invalid=rows.invalid,
-            skipped=rows.skipped,
+            invalid=invalid_count,
+            skipped=skipped_count,
             batch_id=metadata.batch_id,
             invalidated_datasets=invalidated,
         )
