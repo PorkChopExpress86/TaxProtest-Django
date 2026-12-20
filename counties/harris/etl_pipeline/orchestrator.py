@@ -898,12 +898,10 @@ def harris_candidate_load(
         }
 
     def run(candidate: ImportCandidate, operation: ImportOperation) -> Loaded:
+        from .candidate import MODELS
+
         # A load that replaces every staged row maintains only its keys while it writes.
-        deferred = (
-            None
-            if carries_published
-            else defer_secondary_indexes(candidate, (PropertyRecord, BuildingDetail, ExtraFeature))
-        )
+        deferred = None if carries_published else defer_secondary_indexes(candidate, MODELS)
         result = execution.run(deferred)
         return Loaded(
             complete=result.status is HarrisImportStatus.COMPLETED,
