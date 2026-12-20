@@ -5,17 +5,28 @@ from __future__ import annotations
 import hashlib
 import tempfile
 from pathlib import Path
+from unittest import skipUnless
 
 import hcad_fast
-from django.test import SimpleTestCase
+from django.db import connection
+from django.test import SimpleTestCase, TestCase
 
 from counties.harris.etl_pipeline.fixtures_aggregator import FixturesAggregator
-from counties.harris.etl_pipeline.persistence import CopyPersistenceAdapter
+from counties.harris.etl_pipeline.persistence import (
+    CopyPersistenceAdapter,
+    CopyStreamSource,
+    HarrisPersistence,
+    PersistenceDataset,
+    PersistenceRequest,
+    PersistenceWriteMode,
+    UnsafeReplacementError,
+)
 from counties.harris.etl_pipeline.row_reader import (
     iter_building_rows,
     iter_extra_feature_rows,
     iter_property_rows,
 )
+from counties.harris.models import PropertyRecord
 
 
 def _python_copy_bytes(rows, metadata: tuple[str, ...] = ()) -> tuple[bytes, int, int, int]:
@@ -341,4 +352,80 @@ class HcadFastRowsParityTests(SimpleTestCase):
                     self.assertEqual(stream.read(-1), py_bytes)
                     self.assertEqual(
                         (stream.candidates, stream.invalid, stream.skipped), (py_l, py_i, py_s)
+                    )
+
+    def test_readinto_rejects_non_contiguous_buffer_without_advancing_stream(self) -> None:
+        payload = b"acct\tsite_addr_1\tstate_class\nP1\t1 OAK\tA1\n"
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._write_bytes(directory, "real_acct.txt", payload)
+            stream = hcad_fast.open_property_copy_stream([str(path)])
+            expected = hcad_fast.open_property_copy_stream([str(path)]).read(-1)
+
+            non_contiguous = memoryview(bytearray(16))[::2]
+            with self.assertRaises(ValueError):
+                stream.readinto(non_contiguous)
+
+            self.assertEqual(stream.read(-1), expected)
+
+    def test_coerce_int_above_2_pow_53_matches_python_exactly(self) -> None:
+        # 9007199254740993 == 2**53 + 1; Python int(float(...)) rounds to 9007199254740992.
+        building_payload = b"acct\tbld_num\tfireplace\nP1\t1\t9007199254740993\n"
+        account_map = {"P1": 10}
+        with tempfile.TemporaryDirectory() as directory:
+            bld_path = self._write_bytes(directory, "building_res.txt", building_payload)
+            fx = FixturesAggregator()
+            py_bytes, py_l, py_i, py_s = _python_copy_bytes(
+                iter_building_rows(bld_path, account_map, fx)
+            )
+            stream = hcad_fast.open_building_copy_stream(
+                [str(bld_path)],
+                hcad_fast.AccountMap.from_dict(account_map),
+                fx.table,
+            )
+            rs_bytes = stream.read(-1)
+
+        self.assertIn(b"\t9007199254740992\t", py_bytes)
+        self.assertEqual(rs_bytes, py_bytes)
+        self.assertEqual((stream.candidates, stream.invalid, stream.skipped), (py_l, py_i, py_s))
+
+
+@skipUnless(connection.vendor == "postgresql", "CopyStreamSource requires PostgreSQL")
+class CopyStreamSourcePersistenceTests(TestCase):
+    def test_replace_rejects_empty_and_all_invalid_copy_streams(self) -> None:
+        PropertyRecord.objects.create(
+            account_number="KEEP001",
+            address="1 KEEP ST",
+            city="Houston",
+            zipcode="77001",
+            state_class="A1",
+            is_residential=True,
+        )
+        cases = (
+            ("empty", b"acct\tsite_addr_1\tstate_class\n", 0, 0),
+            ("all_invalid", b"acct\tsite_addr_1\tstate_class\nBAD\tROW\n", 1, 0),
+        )
+        persistence = HarrisPersistence(CopyPersistenceAdapter())
+        with tempfile.TemporaryDirectory() as directory:
+            for name, payload, expected_invalid, expected_skipped in cases:
+                with self.subTest(case=name):
+                    path = Path(directory) / f"{name}.txt"
+                    path.write_bytes(payload)
+                    source = CopyStreamSource(
+                        open_stream=lambda meta, p=str(path): hcad_fast.open_property_copy_stream(
+                            [p], metadata=list(meta)
+                        )
+                    )
+                    with self.assertRaises(UnsafeReplacementError) as ctx:
+                        persistence.persist(
+                            PersistenceRequest(
+                                dataset=PersistenceDataset.PROPERTY,
+                                rows=source,
+                                write_mode=PersistenceWriteMode.REPLACE,
+                            )
+                        )
+                    self.assertEqual(ctx.exception.dataset, PersistenceDataset.PROPERTY)
+                    self.assertEqual(ctx.exception.invalid, expected_invalid)
+                    self.assertEqual(ctx.exception.skipped, expected_skipped)
+                    self.assertTrue(
+                        PropertyRecord.objects.filter(account_number="KEEP001").exists()
                     )

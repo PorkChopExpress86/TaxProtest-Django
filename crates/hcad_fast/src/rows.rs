@@ -398,8 +398,9 @@ fn coerce_int(raw: Option<&[u8]>) -> Option<i64> {
     if trimmed.is_empty() {
         return None;
     }
-    // Fast path for plain ASCII integer literals (most year_built, bld_num, fireplaces).
-    if trimmed.len() <= 18 && trimmed.iter().all(u8::is_ascii_digit) {
+    // Fast path for plain ASCII integer literals strictly inside f64 exact range
+    // (15 digits max < 2^53). Longer literals go through f64 to match Python `int(float(s))`.
+    if trimmed.len() <= 15 && trimmed.iter().all(u8::is_ascii_digit) {
         return std::str::from_utf8(trimmed).ok()?.parse::<i64>().ok();
     }
     let v = parse_py_f64(trimmed)?;
@@ -1725,6 +1726,18 @@ mod tests {
         assert_eq!(layout.indices[0], Some(3)); // last `acct` wins
         assert_eq!(layout.indices[9], Some(1)); // `tot_appr_val` alias beats `mkt_val`
         assert_eq!(layout.indices[8], None); // padded header is NOT stripped in row_reader.py
+    }
+
+    #[test]
+    fn coerce_int_matches_python_float_precision_above_2_pow_53() {
+        assert_eq!(
+            coerce_int(Some(b"9007199254740993")),
+            Some(9_007_199_254_740_992)
+        );
+        assert_eq!(
+            coerce_int(Some(b"999999999999999")),
+            Some(999_999_999_999_999)
+        );
     }
 
     #[test]

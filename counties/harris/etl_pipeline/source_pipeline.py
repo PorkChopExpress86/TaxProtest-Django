@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import islice
 from typing import Any
@@ -133,6 +133,24 @@ class HarrisSourcePipeline:
                     f"{stats['with_bathrooms']:,} with bathrooms"
                 )
 
+    def _build_payload(
+        self,
+        open_copy_stream: Callable[
+            [hcad_fast.AccountMap | None, tuple[str, ...]], hcad_fast.DatasetCopyReader
+        ],
+        iter_rows: Callable[[dict[str, int] | None], Iterator[RowResult]],
+        *,
+        needs_account_map: bool,
+    ) -> Iterator[RowResult] | CopyStreamSource:
+        if connection.vendor == "postgresql":
+            rust_account_map = self.get_rust_account_map() if needs_account_map else None
+            return CopyStreamSource(
+                open_stream=lambda meta: open_copy_stream(rust_account_map, meta)
+            )
+        # The staged table holds no property row to map until the property persist.
+        account_map = self.get_account_to_property_map() if needs_account_map else None
+        return iter_rows(account_map)
+
     def process_data_file(
         self,
         translated: TranslatedFile,
@@ -155,26 +173,19 @@ class HarrisSourcePipeline:
             truncate = not property_file.append
 
         if dataset in {HcadDataset.PROPERTY, HcadDataset.BUILDING}:
-            payload: Iterator[RowResult] | CopyStreamSource
-            if connection.vendor == "postgresql":
-                rust_account_map = (
-                    None if dataset is HcadDataset.PROPERTY else self.get_rust_account_map()
-                )
-                payload = CopyStreamSource(
-                    open_stream=lambda meta: translated.copy_stream(
-                        account_map=rust_account_map,
-                        metadata=meta,
-                        limit=limit,
-                    )
-                )
-            else:
-                # The staged table holds no property row to map until the property persist.
-                rows = translated.rows(
-                    None if dataset is HcadDataset.PROPERTY else self.get_account_to_property_map()
-                )
-                if limit is not None:
-                    rows = islice(rows, limit)
-                payload = rows
+            payload = self._build_payload(
+                lambda rust_map, meta: translated.copy_stream(
+                    account_map=rust_map,
+                    metadata=meta,
+                    limit=limit,
+                ),
+                lambda py_map: (
+                    islice(translated.rows(py_map), limit)
+                    if limit is not None
+                    else translated.rows(py_map)
+                ),
+                needs_account_map=dataset is not HcadDataset.PROPERTY,
+            )
             persisted = persistence_for_connection(
                 orm_batch_size=property_file.batch_size if property_file else 5000
             ).persist(
@@ -206,21 +217,19 @@ class HarrisSourcePipeline:
     def process_extra_feature_files(self, files: Sequence[TranslatedFile]) -> SourceFileCounts:
         """Persist every selected Extra Feature source as one logical dataset."""
 
-        payload: Iterator[RowResult] | CopyStreamSource
-        if connection.vendor == "postgresql":
-            rust_account_map = self.get_rust_account_map()
-            payload = CopyStreamSource(
-                open_stream=lambda meta: open_extra_feature_copy_stream(
-                    files, rust_account_map, metadata=meta
-                )
-            )
-        else:
+        def translated_rows(py_map: dict[str, int] | None) -> Iterator[RowResult]:
+            for translated in files:
+                yield from translated.rows(py_map)
 
-            def translated_rows() -> Iterator[RowResult]:
-                for translated in files:
-                    yield from translated.rows(self.get_account_to_property_map())
-
-            payload = translated_rows()
+        payload = self._build_payload(
+            lambda rust_map, meta: open_extra_feature_copy_stream(
+                files,
+                rust_map if rust_map is not None else {},
+                metadata=meta,
+            ),
+            translated_rows,
+            needs_account_map=True,
+        )
 
         persisted = persistence_for_connection().persist(
             PersistenceRequest(

@@ -21,13 +21,18 @@ from counties.common.candidate_staging import drop_candidate_schema
 from counties.common.import_states import CandidateState
 from counties.common.models import ImportAuditEntry, ImportCandidate, ImportOperation
 
+_PG_INT32_MIN = -2_147_483_648
+_PG_INT32_MAX = 2_147_483_647
+
 
 def source_year_from_evidence(evidence: object) -> int | None:
-    """Extract an integer property_source_year from candidate evidence, if present."""
+    """Extract a signed 32-bit integer property_source_year from candidate evidence."""
     if not isinstance(evidence, dict):
         return None
     value = evidence.get("property_source_year")
     if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if not (_PG_INT32_MIN <= value <= _PG_INT32_MAX):
         return None
     return value
 

@@ -75,5 +75,5 @@ def validate_dataset(
     dataset: str,
     paths: list[str],
     account_map: AccountMap | dict[str, int] | None = None,
-    fixtures: FixturesTable | list[FixturesTable] | None = None,
+    fixtures: list[FixturesTable] | None = None,
 ) -> ValidationSummary: ...

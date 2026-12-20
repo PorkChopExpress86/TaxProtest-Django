@@ -30,6 +30,9 @@ from .source_reading import HcadDataset, HcadSourceReading
 class HarrisSourceValidation:
     errors: list[str] = field(default_factory=list)
     translated: dict[str, dict[str, int]] = field(default_factory=dict)
+    # Populated only on the DB-fallback branch when real_acct is absent; when real_acct is
+    # validated through hcad_fast, the map stays inside rust_account_map to avoid eagerly
+    # materializing ~1.17M Python dict entries.
     account_map: dict[str, int] = field(default_factory=dict)
     files: list[dict[str, Any]] = field(default_factory=list)
     # Room-count units and row counts per (acct, bld_num, type), for conflict accounting.
@@ -366,6 +369,7 @@ def validate_harris_sources(
         for file_name, identity in summary.conflicts:
             result.errors.append(f"{file_name}: conflicting canonical {schema} identity {identity}")
         if dataset is HcadDataset.PROPERTY and summary.account_map is not None:
+            # Keep the map in Rust; result.account_map intentionally stays empty here.
             rust_account_map = summary.account_map
         result.translated[schema] = {
             "loaded": summary.loaded,
