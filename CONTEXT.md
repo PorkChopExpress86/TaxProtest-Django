@@ -188,9 +188,11 @@ _Avoid_: county config, county plugin, ETL registry
 The county-neutral database isolation mechanism that provisions a temporary
 PostgreSQL candidate schema, mirrors production table definitions, names, grants
 and sequences, and facilitates atomic publication cutover, which exchanges
-county-owned tables whole (ADR-0025). The schema lives only while its
-candidate can still be reviewed or published: the lifecycle drops it once the
-candidate is published, superseded, rejected, or blocked.
+county-owned tables whole (ADR-0025). A load that replaces every staged row
+writes before its secondary indexes exist and builds them last (ADR-0027). The
+schema lives only while its candidate can still be reviewed or published: the
+lifecycle drops it once the candidate is published, superseded, rejected, or
+blocked.
 _Avoid_: ETL framework, cross-county staging, table swap script
 
 **Brazos property import**:

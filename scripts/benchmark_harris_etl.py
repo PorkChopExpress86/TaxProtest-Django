@@ -7,6 +7,8 @@ and drops the schema plus temporary TSV files unconditionally in ``finally`` blo
 Usage:
     docker exec -i taxprotest-web python - < scripts/benchmark_harris_etl.py
     docker exec -i taxprotest-web python - --runs 3 --gis-runs 3 < scripts/benchmark_harris_etl.py
+    docker exec -i taxprotest-web python - --sha-runs 1 --runs 1 --gis-runs 1 \
+        --maintenance-work-mem 64MB,256MB,1GB < scripts/benchmark_harris_etl.py
 """
 
 from __future__ import annotations
@@ -297,46 +299,27 @@ def _create_preindexed_schema(schema: str) -> None:
 
 
 def _create_unique_only_schema(schema: str) -> list[tuple[str, str, str]]:
-    """Create heap tables with only the unique indexes needed for ON CONFLICT DO NOTHING.
+    """Create the pre-indexed schema, then drop what candidate staging defers (#218).
 
-    Returns deferred ``(table, indexname, indexdef)`` entries to build after loading.
+    Keys, unique constraints and foreign keys stay, as in
+    ``counties.common.candidate_staging.defer_secondary_indexes``. Returns the dropped
+    ``(table, indexname, indexdef)`` entries to build after loading.
     """
-    _validate_bench_schema(schema)
+    _create_preindexed_schema(schema)
     deferred: list[tuple[str, str, str]] = []
     with transaction.atomic(), connection.cursor() as cursor:
-        cursor.execute(f'CREATE SCHEMA "{schema}"')
         for table in HARRIS_TABLES:
             cursor.execute(
-                f'CREATE TABLE "{schema}"."{table}" (LIKE "public"."{table}" INCLUDING DEFAULTS)'
-            )
-            cursor.execute("SELECT pg_get_serial_sequence(%s, 'id')", [f"{schema}.{table}"])
-            if cursor.fetchone()[0] is None:
-                seq = f"{table}_id_seq"
-                cursor.execute(
-                    f'CREATE SEQUENCE "{schema}"."{seq}" OWNED BY "{schema}"."{table}".id'
-                )
-                cursor.execute(
-                    f'ALTER TABLE "{schema}"."{table}" ALTER COLUMN id '
-                    f"SET DEFAULT nextval(%s::regclass)",
-                    [f"{schema}.{seq}"],
-                )
-            cursor.execute(
-                "SELECT indexname, indexdef FROM pg_indexes "
-                "WHERE schemaname = 'public' AND tablename = %s "
-                "AND indexname NOT LIKE '%%_pkey' ORDER BY 1",
-                [table],
+                "SELECT c.relname, pg_get_indexdef(i.indexrelid) FROM pg_index i "
+                "JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = %s::regclass "
+                "AND NOT i.indisunique AND NOT EXISTS "
+                "(SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid) ORDER BY 1",
+                [f'"{schema}"."{table}"'],
             )
             for name, indexdef in cursor.fetchall():
-                name_s, defn_s = str(name), str(indexdef)
-                if defn_s.startswith("CREATE UNIQUE INDEX "):
-                    cursor.execute(_rewrite_indexdef(defn_s, schema))
-                else:
-                    deferred.append((table, name_s, defn_s))
+                deferred.append((table, str(name), str(indexdef)))
+                cursor.execute(f'DROP INDEX "{schema}"."{name}"')
     return deferred
-
-
-def _rewrite_indexdef(indexdef: str, schema: str) -> str:
-    return indexdef.replace(" ON public.", f' ON "{schema}".', 1)
 
 
 def _copy_tsv_to_temp(
@@ -557,7 +540,11 @@ def _gis_db_apply_to_bench(
             safe_parcel = copy_value(parcel_id[:50])
             fh.write(f"{safe_account}\t{lat}\t{lon}\t{safe_parcel}\n".encode())
     t1 = time.perf_counter()
+    return {"format_s": t1 - t0, **_gis_db_copy_update(schema, tsv_path)}
 
+
+def _gis_db_copy_update(schema: str, tsv_path: Path) -> dict[str, float | int]:
+    _validate_bench_schema(schema)
     with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute("DROP TABLE IF EXISTS pg_temp._gis_staging")
         cursor.execute("""
@@ -588,7 +575,6 @@ def _gis_db_apply_to_bench(
         updated = int(cursor.rowcount)
         t4 = time.perf_counter()
     return {
-        "format_s": t1 - t0,
         "copy_s": t3 - t2,
         "update_s": t4 - t3,
         "updated": updated,
@@ -644,6 +630,7 @@ def _run_benchmark(
     runs: int,
     gis_runs: int,
     run_deferred_index: bool,
+    maintenance_work_mem: tuple[str, ...] = ("64MB",),
 ) -> dict[str, Any]:
     before = _public_snapshot()
     start_iso = datetime.now(UTC).isoformat()
@@ -954,7 +941,8 @@ def _run_benchmark(
                 flush=True,
             )
 
-        # 6. Optional deferred-index comparison (unique indexes pre-created; secondary+GIN deferred)
+        # 6. Optional deferred-index comparison: keys only through INSERT, GIS update and
+        # readiness refresh, then every deferred index built once per maintenance_work_mem.
         deferred_index_report: dict[str, Any] | None = None
         if run_deferred_index:
             with _disposable_schema() as schema:
@@ -970,23 +958,64 @@ def _run_benchmark(
                     heap_loads[ds.value] = _stage_copy_and_insert(
                         schema, ds, tsv, with_conflict_clause=True
                     )
-                index_timings: dict[str, dict[str, float]] = {}
-                gin_total = 0.0
-                btree_total = 0.0
-                with connection.cursor() as cursor:
-                    for table, name, indexdef in deferred:
-                        sql = _rewrite_indexdef(indexdef, schema)
-                        t_i0 = time.perf_counter()
-                        cursor.execute(sql)
-                        elapsed = time.perf_counter() - t_i0
-                        index_timings.setdefault(table, {})[name] = round(elapsed, 3)
-                        if "USING gin " in indexdef:
-                            gin_total += elapsed
-                        else:
-                            btree_total += elapsed
+                _analyze_tables(schema)
+                gis_def = _gis_db_copy_update(schema, gis_tsv)
+                ready_def = _readiness_refresh_bench(schema)
+                if int(gis_def["updated"]) != counts.get("gis_db_updated"):
+                    errors.append("deferred gis updated count differs from the indexed run")
+                if {"cleared": ready_def["cleared"], "ready": ready_def["ready"]} != counts.get(
+                    "readiness"
+                ):
+                    errors.append("deferred readiness counts differ from the indexed run")
+                builds: dict[str, dict[str, Any]] = {}
+                with transaction.atomic(), connection.cursor() as cursor:
+                    for v_idx, setting in enumerate(maintenance_work_mem):
+                        cursor.execute("SET LOCAL maintenance_work_mem = %s", [setting])
+                        index_timings: dict[str, dict[str, float]] = {}
+                        gin_total = 0.0
+                        btree_total = 0.0
+                        for table, name, indexdef in deferred:
+                            t_i0 = time.perf_counter()
+                            cursor.execute(indexdef)
+                            elapsed = time.perf_counter() - t_i0
+                            index_timings.setdefault(table, {})[name] = round(elapsed, 3)
+                            if "USING gin " in indexdef:
+                                gin_total += elapsed
+                            else:
+                                btree_total += elapsed
+                        builds[setting] = {
+                            "btree_s": round(btree_total, 3),
+                            "gin_trgm_s": round(gin_total, 3),
+                            "total_s": round(btree_total + gin_total, 3),
+                            "per_table_indexes_s": index_timings,
+                        }
+                        print(
+                            f"[deferred_idx mwm={setting}] btree={btree_total:.2f}s "
+                            f"gin={gin_total:.2f}s",
+                            flush=True,
+                        )
+                        if v_idx < len(maintenance_work_mem) - 1:
+                            for _, name, _ in deferred:
+                                cursor.execute(f'DROP INDEX "{schema}"."{name}"')
                 analyze_def = _analyze_tables(schema)
+                writes_s = (
+                    sum(float(load["insert_s"]) for load in heap_loads.values())
+                    + float(gis_def["update_s"])
+                    + float(ready_def["seconds"])
+                )
+                indexed_s = sum(
+                    phases[name].median
+                    for name in (
+                        "insert_property_indexed",
+                        "insert_building_indexed",
+                        "insert_extra_features_indexed",
+                        "gis_db_update",
+                        "readiness_refresh",
+                    )
+                )
                 deferred_index_report = {
                     "unique_only_ddl_s": round(ddl_s, 3),
+                    "deferred_index_count": len(deferred),
                     "loads": {
                         k: {
                             kk: round(vv, 3) if isinstance(vv, float) else vv
@@ -994,15 +1023,21 @@ def _run_benchmark(
                         }
                         for k, v in heap_loads.items()
                     },
-                    "deferred_btree_index_build_s": round(btree_total, 3),
-                    "deferred_gin_trgm_index_build_s": round(gin_total, 3),
-                    "deferred_total_index_build_s": round(btree_total + gin_total, 3),
+                    "gis_db_update_s": round(float(gis_def["update_s"]), 3),
+                    "readiness_refresh_s": round(float(ready_def["seconds"]), 3),
+                    "index_builds_by_maintenance_work_mem": builds,
                     "analyze_s": round(sum(analyze_def.values()), 3),
-                    "per_table_indexes_s": index_timings,
+                    # INSERT + GIS update + readiness, with and without the deferred indexes.
+                    "indexed_writes_median_s": round(indexed_s, 3),
+                    "deferred_writes_plus_index_build_s": {
+                        setting: round(writes_s + build["total_s"], 3)
+                        for setting, build in builds.items()
+                    },
                 }
                 print(
-                    f"[deferred_idx] btree={btree_total:.2f}s gin={gin_total:.2f}s "
-                    f"analyze={sum(analyze_def.values()):.2f}s",
+                    f"[deferred] inserts+gis+readiness={writes_s:.2f}s "
+                    f"(indexed median {indexed_s:.2f}s) "
+                    f"gis={gis_def['update_s']:.2f}s ready={ready_def['seconds']:.2f}s",
                     flush=True,
                 )
 
@@ -1093,6 +1128,7 @@ def _run_benchmark(
             "runs": runs,
             "gis_runs": gis_runs,
             "run_deferred_index": run_deferred_index,
+            "maintenance_work_mem": list(maintenance_work_mem),
         },
         "total_staging_median_s": round(total_median, 3),
         "phases": {
@@ -1159,9 +1195,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--gis-runs", type=int, default=3)
     parser.add_argument("--no-deferred-index", action="store_true")
+    parser.add_argument(
+        "--maintenance-work-mem",
+        default="64MB",
+        help="Comma-separated settings to build the deferred indexes under, e.g. 64MB,1GB",
+    )
     parser.add_argument("--json-out", type=Path, default=None)
     args = parser.parse_args(argv)
 
+    settings = tuple(args.maintenance_work_mem.split(","))
+    for setting in settings:
+        if not re.fullmatch(r"\d+(kB|MB|GB)", setting):
+            parser.error(f"invalid --maintenance-work-mem value: {setting}")
     sources = _resolve_sources(args.extract_dir)
     report = _run_benchmark(
         sources,
@@ -1169,6 +1214,7 @@ def main(argv: list[str] | None = None) -> int:
         runs=args.runs,
         gis_runs=args.gis_runs,
         run_deferred_index=not args.no_deferred_index,
+        maintenance_work_mem=settings,
     )
     _print_report(report)
     if args.json_out is not None:
