@@ -210,6 +210,16 @@ class HarrisSearchQueryTests(TestCase):
         self.assertIn(" ILIKE ", sql)
         self.assertEqual(sql_params[-1], r"%100\%\_a\\b%")
 
+    def test_postgresql_explain_uses_ilike_without_upper(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("PostgreSQL EXPLAIN assertion requires PostgreSQL backend")
+
+        qs = build_property_search_queryset({"address": "1700 St Charles"})
+        plan = qs.explain()
+
+        self.assertIn("~~*", plan)
+        self.assertNotIn("upper(", plan.lower())
+
     def test_non_postgresql_backend_falls_back_to_icontains(self):
         sqlite_conn = SQLiteDatabaseWrapper(
             {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}

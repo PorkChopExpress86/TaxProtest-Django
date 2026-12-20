@@ -226,15 +226,15 @@ impl PyDatasetCopyReader {
         if py_buf.readonly() {
             return Err(PyValueError::new_err("buffer must be writable"));
         }
+        if !py_buf.is_c_contiguous() {
+            return Err(PyValueError::new_err("buffer must be C-contiguous"));
+        }
         let len = py_buf.item_count();
         let mut temp = vec![0u8; len];
         let map_ref = self.account_map.as_ref().map(|m| m.get().inner());
         let fx_ref = self.fixtures.as_ref().map(|f| f.get().inner());
         let count = py.detach(|| self.stream.read_into(&mut temp, map_ref, fx_ref))?;
         if count > 0 {
-            if !py_buf.is_c_contiguous() {
-                return Err(PyValueError::new_err("buffer must be C-contiguous"));
-            }
             // SAFETY: GIL is held (`py`), buffer is verified writable and C-contiguous,
             // `count <= len == py_buf.len_bytes()`, and `temp` is a disjoint local Vec.
             unsafe {
@@ -382,7 +382,7 @@ fn validate_dataset(
     dataset: &str,
     paths: Vec<String>,
     account_map: Option<&Bound<'_, PyAny>>,
-    fixtures: Option<&Bound<'_, PyAny>>,
+    fixtures: Option<Vec<Py<PyFixturesTable>>>,
 ) -> PyResult<PyValidationSummary> {
     let kind = DatasetKind::from_schema_name(dataset)
         .ok_or_else(|| PyValueError::new_err(format!("unknown HCAD dataset: {dataset}")))?;
@@ -393,16 +393,7 @@ fn validate_dataset(
         None => None,
     };
 
-    let fixtures_list: Vec<Py<PyFixturesTable>> = match fixtures {
-        None => Vec::new(),
-        Some(obj) => {
-            if let Ok(single) = obj.extract::<Py<PyFixturesTable>>() {
-                (0..path_bufs.len()).map(|_| single.clone_ref(py)).collect()
-            } else {
-                obj.extract::<Vec<Py<PyFixturesTable>>>()?
-            }
-        }
-    };
+    let fixtures_list: Vec<Py<PyFixturesTable>> = fixtures.unwrap_or_default();
 
     let map_ref = map_py.as_ref().map(|m| m.get().inner());
     let fx_refs: Vec<&FixturesTable> = fixtures_list.iter().map(|f| f.get().inner()).collect();

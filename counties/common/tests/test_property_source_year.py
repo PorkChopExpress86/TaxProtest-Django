@@ -62,6 +62,18 @@ class PropertySourceYearBackfillTests(TestCase):
             "overflow_int": self._candidate(
                 state="superseded", evidence={"property_source_year": 999999999999}
             ),
+            "int32_max": self._candidate(
+                state="superseded", evidence={"property_source_year": 2_147_483_647}
+            ),
+            "int32_min": self._candidate(
+                state="superseded", evidence={"property_source_year": -2_147_483_648}
+            ),
+            "above_int32_max": self._candidate(
+                state="superseded", evidence={"property_source_year": 2_147_483_648}
+            ),
+            "below_int32_min": self._candidate(
+                state="superseded", evidence={"property_source_year": -2_147_483_649}
+            ),
         }
 
         with connection.schema_editor() as schema_editor:
@@ -72,6 +84,8 @@ class PropertySourceYearBackfillTests(TestCase):
 
         self.assertEqual(rows["int_published"].property_source_year, 2026)
         self.assertEqual(rows["int_superseded"].property_source_year, 2025)
+        self.assertEqual(rows["int32_max"].property_source_year, 2_147_483_647)
+        self.assertEqual(rows["int32_min"].property_source_year, -2_147_483_648)
         for name in (
             "null_value",
             "missing_key",
@@ -80,6 +94,8 @@ class PropertySourceYearBackfillTests(TestCase):
             "float_value",
             "bool_value",
             "overflow_int",
+            "above_int32_max",
+            "below_int32_min",
         ):
             with self.subTest(case=name):
                 self.assertIsNone(rows[name].property_source_year)
@@ -113,6 +129,8 @@ class PropertySourceYearTransitionTests(TransactionTestCase):
             ("null", {"property_source_year": None}),
             ("string", {"property_source_year": "2026"}),
             ("bool", {"property_source_year": True}),
+            ("above_int32_max", {"property_source_year": 2_147_483_648}),
+            ("below_int32_min", {"property_source_year": -2_147_483_649}),
         ):
             with self.subTest(case=label):
                 candidate = self._candidate(evidence=evidence, year=2025)

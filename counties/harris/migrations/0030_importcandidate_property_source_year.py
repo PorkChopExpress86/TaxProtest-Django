@@ -11,7 +11,8 @@ def backfill_property_source_year(apps, schema_editor):
             SET property_source_year = (evidence->>'property_source_year')::integer
             WHERE property_source_year IS NULL
               AND jsonb_typeof(evidence->'property_source_year') = 'number'
-              AND (evidence->>'property_source_year') ~ '^-?[0-9]{1,9}$'
+              AND (evidence->>'property_source_year') ~ '^-?[0-9]+$'
+              AND (evidence->>'property_source_year')::numeric BETWEEN -2147483648 AND 2147483647
             """
         )
         return
@@ -19,7 +20,11 @@ def backfill_property_source_year(apps, schema_editor):
     alias = schema_editor.connection.alias
     for candidate in model.objects.using(alias).filter(property_source_year__isnull=True).iterator():
         value = candidate.evidence.get("property_source_year") if isinstance(candidate.evidence, dict) else None
-        if isinstance(value, int) and not isinstance(value, bool) and -999_999_999 <= value <= 999_999_999:
+        if (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+            and -2_147_483_648 <= value <= 2_147_483_647
+        ):
             candidate.property_source_year = value
             candidate.save(using=alias, update_fields=["property_source_year"])
 
@@ -34,7 +39,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="importcandidate",
             name="property_source_year",
-            field=models.IntegerField(null=True),
+            field=models.IntegerField(null=True, blank=True),
         ),
         migrations.RunPython(backfill_property_source_year, migrations.RunPython.noop),
     ]
