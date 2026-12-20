@@ -249,40 +249,9 @@ def production_sources() -> dict[str, str]:
 # Dead definitions that predate this guard, each with the reason it stays for now. The
 # scan must match this list exactly; delete an entry with its definition.
 BASELINE: dict[str, str] = {
-    "counties/brazos/parsers/pacs.py::parse_entity_line": (
-        "No production caller; only test_parsers.py calls it. Delete it with its test."
-    ),
     "counties/common/county_registry.py::isolated_registrations": (
         "A test seam kept in a production module; only tests (fake_county.py) call it. "
         "Move it beside the fake county or delete it."
-    ),
-    "counties/common/tax_evaluation.py::evaluate_tax_impact": (
-        "No production caller; only its own __all__ entry and test_tax_evaluation.py name it. "
-        "Delete it, its __all__ entry and its tests."
-    ),
-    "counties/harris/etl_pipeline/extract.py::ArchiveValidationError": (
-        "Never raised or caught anywhere, tests included. Delete it."
-    ),
-    "counties/harris/etl_pipeline/fixtures_aggregator.py::update_building_room_counts": (
-        "No production caller; only tests call it. Wire it into the import or delete it "
-        "with its tests."
-    ),
-    "counties/harris/etl_pipeline/transform.py::get_schema": (
-        "Never called anywhere, tests included. Delete it."
-    ),
-    "counties/harris/etl_pipeline/translated_loader.py::load_property_file": (
-        "The loader module is itself an orphan (only test_property_persistence.py imports "
-        "it). Delete the module and this entry."
-    ),
-    "counties/harris/management/commands/load_gis_data.py::find_preferred_shapefile": (
-        "The command does not call it; only test_load_gis_data.py does. Use it in the "
-        "command or delete it with its tests."
-    ),
-    "counties/harris/tasks_new.py::candidate_cama_years": (
-        "Never called anywhere, tests included. Delete it."
-    ),
-    "taxprotest/runtime_paths.py::resolve_from_base": (
-        "Never called anywhere, tests included. Delete it."
     ),
 }
 

@@ -60,7 +60,6 @@ Usage:
 """
 
 import logging
-import re
 import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -78,6 +77,7 @@ from counties.brazos.models import (
     PropertyAccount,
 )
 from counties.brazos.parsers.pacs import (
+    ENTITY_INFO_DESCRIPTION,
     ENTITY_INFO_LAYOUT,
     iter_pacs_lines,
     malformed_numeric_fields,
@@ -85,6 +85,8 @@ from counties.brazos.parsers.pacs import (
 )
 from counties.brazos.portal import (
     USER_AGENT,
+    YEAR_RE,
+    ZIP_RE,
     download_archive,
     extract_zip,
     resolve_timestamped_file,
@@ -96,9 +98,6 @@ from counties.common.tax_models import AssessmentHistory
 logger = logging.getLogger("brazos_cad")
 
 PORTAL_URL = "https://brazoscad.org/certified-data-downloads/"
-
-YEAR_RE = re.compile(r"(19|20)\d{2}")
-ZIP_RE = re.compile(r"\.zip$", re.IGNORECASE)
 
 ENTITY_INFO_FILENAME = "APPRAISAL_ENTITY_INFO.TXT"
 
@@ -280,11 +279,15 @@ class Command(BaseCommand):
                 f"{archive} needs `7z` to extract (zipfile doesn't support its "
                 "compression method) but `7z` isn't installed. Install p7zip-full."
             )
-        result = subprocess.run(
-            ["7z", "x", f"-o{extract_dir}", "-y", str(archive)],
-            capture_output=True,
-            text=True,
-        )
+        try:
+            result = subprocess.run(
+                ["7z", "x", f"-o{extract_dir}", "-y", str(archive)],
+                capture_output=True,
+                text=True,
+                timeout=300,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise CommandError(f"7z timed out extracting {archive}") from exc
         if result.returncode != 0:
             raise CommandError(
                 f"7z failed to extract {archive} (exit {result.returncode}): "
@@ -310,9 +313,13 @@ class Command(BaseCommand):
     ) -> list[YearRollup]:
         seen: dict[str, YearRollup] = {}
         mismatched = 0
+        truncated = 0
         skipped_unscoped = 0
 
         for line in self._iter_lines(entity_info_path):
+            if len(line) < ENTITY_INFO_DESCRIPTION.minimum_length:
+                truncated += 1
+                continue
             fields = parse_entity_info_line(line)
             record_year = fields.get("tax_year")
             if record_year is not None and record_year != tax_year:
@@ -338,6 +345,14 @@ class Command(BaseCommand):
                 ),
             )
 
+        if truncated:
+            logger.warning(
+                "%s (%s): skipped %d truncated line(s) shorter than %d chars",
+                ENTITY_INFO_FILENAME,
+                tax_year,
+                truncated,
+                ENTITY_INFO_DESCRIPTION.minimum_length,
+            )
         if mismatched:
             logger.warning(
                 "%s (%s): skipped %d rows whose in-record tax_year didn't match requested %d",
@@ -455,6 +470,8 @@ class Command(BaseCommand):
                     "--end-year is required when --skip-download is set (no portal "
                     "scrape to infer it from)."
                 )
+        if options["years"] < 1:
+            raise CommandError("--years must be at least 1")
         start_year = options.get("start_year")
         if start_year is None:
             start_year = end_year - options["years"] + 1
@@ -620,9 +637,17 @@ class Command(BaseCommand):
         )
 
         if not skip_extract and not options["keep_extracted"] and not dry_run:
+            cleanup_warnings = 0
             for year in years:
                 year_extract_dir = extract_root / str(year)
                 if year_extract_dir.exists():
-                    with fenced_write():
-                        shutil.rmtree(year_extract_dir)
-            self.stdout.write(self.style.SUCCESS("Cleaned up uncompressed extracted files."))
+                    try:
+                        with fenced_write():
+                            shutil.rmtree(year_extract_dir)
+                    except OSError as exc:
+                        cleanup_warnings += 1
+                        warning = f"Post-commit cleanup failed for {year_extract_dir}: {exc}"
+                        self._operation.warnings.append(warning)
+                        self.stdout.write(self.style.WARNING(warning))
+            if not cleanup_warnings:
+                self.stdout.write(self.style.SUCCESS("Cleaned up uncompressed extracted files."))

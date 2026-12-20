@@ -26,9 +26,11 @@ several timestamped copies" question to answer -- and stays where it is.
 from __future__ import annotations
 
 import logging
+import re
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import urlparse
 
 import requests
 from django.core.management.base import CommandError
@@ -37,6 +39,37 @@ logger = logging.getLogger("brazos_cad")
 
 USER_AGENT = "TaxProtest-Django/1.0 (+brazos_cad loader)"
 DOWNLOAD_TIMEOUT = 300  # seconds
+YEAR_RE = re.compile(r"(19|20)\d{2}")
+ZIP_RE = re.compile(r"\.zip$", re.IGNORECASE)
+
+
+def select_offline_source_year(
+    requested_year: int | None,
+    download_dir: Path,
+    extract_root: Path,
+    *,
+    archive_prefix: str,
+) -> int | None:
+    """Prefer a retained requested source; otherwise expose the newest on disk."""
+    if requested_year is not None:
+        archive = download_dir / f"{archive_prefix}{requested_year}.zip"
+        extracted = extract_root / str(requested_year)
+        if archive.exists() or extracted.is_dir():
+            return requested_year
+
+    years: set[int] = set()
+    if extract_root.is_dir():
+        years.update(
+            int(child.name)
+            for child in extract_root.iterdir()
+            if child.is_dir() and child.name.isdigit()
+        )
+    if download_dir.is_dir():
+        for archive in download_dir.glob(f"{archive_prefix}*.zip"):
+            label = archive.stem.removeprefix(archive_prefix)
+            if label.isdigit():
+                years.add(int(label))
+    return max(years) if years else None
 
 
 def download_archive(
@@ -48,8 +81,12 @@ def download_archive(
     log: Callable[[str], None],
 ) -> Path:
     """Stream-download ``url`` to ``destination``, skipping if already on disk."""
+    parsed = urlparse(url)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        raise CommandError(f"Unsupported download URL: {url}")
+
     destination.parent.mkdir(parents=True, exist_ok=True)
-    if destination.exists() and not force:
+    if destination.exists() and destination.stat().st_size > 0 and not force:
         log(f"Archive already on disk: {destination}")
         return destination
 
@@ -98,10 +135,18 @@ def extract_zip(
     extract_dir.mkdir(parents=True, exist_ok=True)
 
     try:
+        extract_root = extract_dir.resolve()
         with zipfile.ZipFile(archive) as zf:
-            names = zf.namelist()
+            infos = zf.infolist()
+            for info in infos:
+                normalized = info.filename.replace("\\", "/")
+                if normalized.startswith("/") or (len(normalized) >= 2 and normalized[1] == ":"):
+                    raise CommandError(f"Unsafe zip member path in {archive}: {info.filename}")
+                target = (extract_root / normalized).resolve()
+                if target != extract_root and extract_root not in target.parents:
+                    raise CommandError(f"Unsafe zip member path in {archive}: {info.filename}")
             if dry_run:
-                log(f"[dry-run] would extract {len(names)} files into {extract_dir}")
+                log(f"[dry-run] would extract {len(infos)} files into {extract_dir}")
                 return
             zf.extractall(extract_dir)
     except zipfile.BadZipFile as exc:

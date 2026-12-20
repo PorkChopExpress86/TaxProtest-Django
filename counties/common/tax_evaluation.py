@@ -7,7 +7,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from counties.common.cap_status import evaluate_cap_status
-from counties.common.tax_impact import TaxImpactResult, calculate_tax_impact
+from counties.common.tax_impact import TaxImpactResult
 from counties.common.tax_models import AssessmentHistory
 
 ONE_HUNDRED = Decimal("100")
@@ -70,25 +70,9 @@ def evaluate_assessment_history(
     return rows
 
 
-def evaluate_tax_impact(
-    county: str,
-    account_number: str,
-    tax_year: int | None,
-    target_assessed_value: Decimal | float | None,
-) -> TaxImpactResult:
-    """Calculate tax liability scenarios under Texas Tax Code rules."""
-    return calculate_tax_impact(
-        account_number=account_number,
-        tax_year=tax_year,
-        median_assessed_value=target_assessed_value,
-        county=county,
-    )
-
-
 __all__ = [
     "TaxImpactResult",
     "evaluate_assessment_history",
-    "evaluate_tax_impact",
     "history_availability_notice",
     "year_over_year_percent",
 ]

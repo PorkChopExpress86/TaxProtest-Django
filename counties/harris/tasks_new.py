@@ -37,11 +37,6 @@ logger = logging.getLogger(__name__)
 HCAD_ARCHIVE_SOURCES = DEFAULT_HCAD_SOURCE_CATALOG.legacy_archives()
 
 
-def candidate_cama_years(reference_year: int | None = None) -> list[int]:
-    """Return candidate CAMA data years, preferring the current year then previous year."""
-    return DEFAULT_HCAD_SOURCE_CATALOG.candidate_years(reference_year or datetime.now().year)
-
-
 def build_archive_candidate_urls(
     source: dict[str, Any], reference_year: int | None = None
 ) -> list[str]:

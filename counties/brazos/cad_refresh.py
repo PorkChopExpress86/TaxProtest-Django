@@ -40,7 +40,6 @@ from __future__ import annotations
 
 import logging
 import re
-import shutil
 from collections.abc import Callable, Iterator, Mapping
 from decimal import Decimal
 from pathlib import Path
@@ -75,9 +74,12 @@ from counties.brazos.parsers.pacs import (
 )
 from counties.brazos.portal import (
     USER_AGENT,
+    YEAR_RE,
+    ZIP_RE,
     download_archive,
     extract_zip,
     resolve_timestamped_file,
+    select_offline_source_year,
 )
 from counties.brazos.source_validation import retain_sources
 from counties.brazos.stage_contract import (
@@ -97,9 +99,6 @@ _Record = TypeVar("_Record", bound=Mapping[str, object])
 
 
 BCAD_PORTAL_URL = "https://brazoscad.org/certified-data-downloads/"
-
-YEAR_RE = re.compile(r"(19|20)\d{2}")
-ZIP_RE = re.compile(r"\.zip$", re.IGNORECASE)
 
 # Only these three exemption-amount fields are ingested -- see the
 # ENTITY_INFO_LAYOUT docstring in parsers/pacs.py for why dv_amt and the
@@ -645,32 +644,19 @@ class CadRefreshStage:
                 results[description.filename] = special_loaders[description](text_file, tax_year)
         return results
 
-    def _offline_source_year(download_dir: Path, extract_root: Path) -> int | None:
-        """Return the newest source label retained locally for an offline run."""
-        years: set[int] = set()
-        if extract_root.is_dir():
-            years.update(int(path.name) for path in extract_root.iterdir() if path.name.isdigit())
-        if download_dir.is_dir():
-            for archive in download_dir.glob("bcad_certified_*.zip"):
-                label = archive.stem.removeprefix("bcad_certified_")
-                if label.isdigit():
-                    years.add(int(label))
-        return max(years) if years else None
-
-    @classmethod
+    @staticmethod
     def _selected_offline_source_year(
-        cls,
         requested_year: int | None,
         download_dir: Path,
         extract_root: Path,
     ) -> int | None:
         """Prefer a retained requested source; otherwise expose the actual newest one."""
-        if requested_year is not None:
-            archive = download_dir / f"bcad_certified_{requested_year}.zip"
-            extracted = extract_root / str(requested_year)
-            if archive.exists() or extracted.is_dir():
-                return requested_year
-        return cls._offline_source_year(download_dir, extract_root)
+        return select_offline_source_year(
+            requested_year,
+            download_dir,
+            extract_root,
+            archive_prefix="bcad_certified_",
+        )
 
     def prepare(self, options: RefreshOptions) -> StagePreparation:
         """Stage the certified source without changing database rows.
@@ -799,15 +785,6 @@ class CadRefreshStage:
         for filename, count in results.items():
             self.stdout.write(f"  {filename}: {count} rows")
         return StageResult(name=self.name, metrics=results)
-
-    def cleanup(self, preparation: StagePreparation) -> None:
-        """Remove CAD extraction output after a completed refresh."""
-        payload = preparation.payload
-        if not isinstance(payload, CadStagePayload):
-            raise TypeError("CAD stage received a preparation from another adapter")
-        if payload.extract_dir.exists():
-            shutil.rmtree(payload.extract_dir, ignore_errors=True)
-            self.stdout.write(self.style.SUCCESS("Cleaned up CAD extracted files."))
 
 
 def inspect_cad(operation: ImportOperation, preparation: StagePreparation) -> StageResult:

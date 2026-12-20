@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 
-from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.db.models import OuterRef, Q, QuerySet, Subquery
 
 from counties.common.analysis import MIN_COMPS_FOR_RECOMMENDATION
 from counties.common.import_coverage import OutcomePopulation
@@ -253,16 +253,23 @@ class HarrisReadinessProjection:
     def dataset_facts(self) -> HarrisDatasetFacts:
         # Necessary conditions for positive equity inputs keep the scan to likely
         # pool members; the rule itself still decides membership.
-        pool = PropertyRecord.objects.queryable().filter(
-            Q(assessed_value__gt=0) | Q(value__gt=0),
-            Q(building_area__gt=0)
-            | Exists(
-                BuildingDetail.objects.filter(
-                    account_number=OuterRef("account_number"), is_active=True, heat_area__gt=0
-                )
-            ),
-            latitude__isnull=False,
-            longitude__isnull=False,
+        first_heat_area = Subquery(
+            BuildingDetail.objects.filter(
+                account_number=OuterRef("account_number"),
+                is_active=True,
+            )
+            .order_by("id")
+            .values("heat_area")[:1]
+        )
+        pool = (
+            PropertyRecord.objects.queryable()
+            .annotate(first_heat_area=first_heat_area)
+            .filter(
+                Q(assessed_value__gt=0) | Q(value__gt=0),
+                Q(building_area__gt=0) | Q(first_heat_area__gt=0),
+                latitude__isnull=False,
+                longitude__isnull=False,
+            )
         )
         return _dataset_facts(
             published_year(),

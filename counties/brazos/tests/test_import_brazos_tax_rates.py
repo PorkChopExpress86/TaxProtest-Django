@@ -163,3 +163,26 @@ class ImportBrazosTaxRatesTests(TestCase):
         ):
             with self.assertRaises(CommandError):
                 call_command("import_brazos_tax_rates")
+
+    def test_dry_run_does_not_write_retained_html_to_disk(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.settings(BCAD_DOWNLOAD_DIR=tmp):
+                with patch(
+                    "counties.brazos.management.commands.import_brazos_tax_rates.requests.get",
+                    return_value=_mock_response(FIXTURE_HTML),
+                ):
+                    call_command("import_brazos_tax_rates", "--dry-run")
+                self.assertFalse((Path(tmp) / "adopted-tax-rates.html").exists())
+
+    def test_rejects_negative_or_out_of_range_tax_rate(self):
+        for bad_rate in ("$-0.10", "$100.00", "$NaN"):
+            html = FIXTURE_HTML.replace("$0.419700", bad_rate)
+            with patch(
+                "counties.brazos.management.commands.import_brazos_tax_rates.requests.get",
+                return_value=_mock_response(html),
+            ):
+                with self.assertRaises(CommandError):
+                    call_command("import_brazos_tax_rates")

@@ -197,6 +197,25 @@ class BuildProtestDossierTests(SimpleTestCase):
         self.assertIsNone(outcome.dossier)
         self.assertIsNone(outcome.error)
 
+    def test_clamped_float_rejects_non_finite_values(self):
+        from counties.common.analysis import clamped_float
+
+        for bad in ("nan", "NaN", "inf", "-inf", "not-a-float"):
+            self.assertEqual(clamped_float(bad, 70.0, 52.0, 100.0), 70.0)
+
+    def test_export_document_strips_newlines_from_filename(self):
+        from counties.common.exports import ExportDocument
+
+        response = ExportDocument(
+            filename='report"\r\nX-Injected: 1.csv',
+            content_type="text/csv",
+            payload=b"a,b\n",
+        ).to_response()
+        self.assertEqual(
+            response["Content-Disposition"],
+            'attachment; filename="reportX-Injected: 1.csv"',
+        )
+
     def test_not_found_never_asks_capabilities(self):
         adapter = RecordingAdapter(subject=None)
 

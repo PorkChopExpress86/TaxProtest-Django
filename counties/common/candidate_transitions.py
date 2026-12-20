@@ -45,8 +45,8 @@ def block_unsaved_preparation(candidate: ImportCandidate, error: str) -> None:
     """Best effort after preparation's ending could not be saved: block with ``error`` only.
 
     Its evidence may be what could not be saved, so only the error is kept. A database
-    failure here is ignored: the next writer's reconciliation blocks it and drops its
-    schema.
+    failure here is ignored: source retention's sweep or the next writer's reconciliation
+    reclaims any leftover schema.
     """
     candidate.state = CandidateState.BLOCKED
     candidate.evidence = {"error": error}

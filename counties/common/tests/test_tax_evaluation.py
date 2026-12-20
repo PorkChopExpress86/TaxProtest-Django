@@ -8,7 +8,6 @@ from django.test import SimpleTestCase, TestCase
 
 from counties.common.tax_evaluation import (
     evaluate_assessment_history,
-    evaluate_tax_impact,
     history_availability_notice,
     year_over_year_percent,
 )
@@ -83,10 +82,3 @@ class EvaluateAssessmentHistoryTests(TestCase):
         self.assertIn("cap_status", rows[0])
         self.assertEqual(rows[1]["tax_year"], 2025)
         self.assertIsNone(rows[1]["increase_percent"])
-
-
-class EvaluateTaxImpactTests(TestCase):
-    def test_evaluates_tax_impact_delegation(self):
-        result = evaluate_tax_impact("harris", "NON_EXISTENT", 2026, Decimal("300000"))
-        self.assertEqual(result.tax_year, 2026)
-        self.assertIn("missing", result.completeness)

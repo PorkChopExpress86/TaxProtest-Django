@@ -1,3 +1,4 @@
+from contextvars import ContextVar
 from urllib.parse import urlencode
 
 from django import forms
@@ -99,6 +100,11 @@ class ImportAuditInline(admin.TabularInline):
         return request.user.has_perm("data.view_importoperation")
 
 
+_WRITER_STATUS_CACHE: ContextVar[dict[str, str] | None] = ContextVar(
+    "import_operation_writer_status_cache", default=None
+)
+
+
 @admin.register(ImportOperation)
 class ImportOperationAdmin(admin.ModelAdmin):
     inlines = (ImportAuditInline,)
@@ -194,8 +200,20 @@ class ImportOperationAdmin(admin.ModelAdmin):
             },
         )
 
+    def changelist_view(self, request, extra_context=None):
+        token = _WRITER_STATUS_CACHE.set({})
+        try:
+            return super().changelist_view(request, extra_context=extra_context)
+        finally:
+            _WRITER_STATUS_CACHE.reset(token)
+
     @admin.display(description="County writer")
     def county_writer(self, obj):
+        cache = _WRITER_STATUS_CACHE.get()
+        if cache is not None:
+            if obj.county not in cache:
+                cache[obj.county] = writer_status(obj.county)
+            return cache[obj.county]
         return writer_status(obj.county)
 
     def cleanup_sources_view(self, request, operation_id):

@@ -13,6 +13,7 @@ so a county gets them for free once its adapter can produce comps.
 
 from __future__ import annotations
 
+import math
 import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -374,6 +375,8 @@ def clamped_float(value: Any, default: float, lower: float, upper: float) -> flo
     try:
         parsed = float(value)
     except (TypeError, ValueError):
+        return default
+    if not math.isfinite(parsed):
         return default
     return max(lower, min(upper, parsed))
 

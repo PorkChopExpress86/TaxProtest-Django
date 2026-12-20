@@ -6,10 +6,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import geopandas as gpd
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
 from shapely.geometry import Point, box
 
-from counties.harris.etl_pipeline.gis_loader import inspect_gis_parcels
+from counties.harris.etl_pipeline.gis_loader import inspect_gis_parcels, load_gis_parcels
+from counties.harris.models import PropertyRecord
 
 _X, _Y = 3100000, 13800000
 # A 100 ft square and a disjoint 200 ft square; their union's centroid is area-weighted.
@@ -69,3 +70,38 @@ class ParcelLayoutTests(SimpleTestCase):
         self.assertEqual(sorted(inspection.coordinates), ["A", "B"])
         self.assertEqual(inspection.coordinates["B"][2], "B")
         self.assertEqual(inspection.invalid, 1)
+
+
+class GisBoundaryTests(TestCase):
+    def test_non_numeric_tax_year_raises_value_error(self) -> None:
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "parcels.shp"
+            gpd.GeoDataFrame(
+                {"ACCT": ["A"], "TAX_YEAR": ["not-a-year"]},
+                geometry=[_SMALL],
+                crs="EPSG:2278",
+            ).to_file(path)
+            with self.assertRaisesMessage(ValueError, "Invalid GIS source year"):
+                inspect_gis_parcels(str(path))
+
+    def test_load_gis_parcels_escapes_copy_chars_and_truncates_long_parcel_id(self) -> None:
+        PropertyRecord.objects.create(
+            account_number="1234567890",
+            is_residential=True,
+            is_data_ready=True,
+        )
+        raw_parcel_id = "P\t1\\2\n" + ("X" * 60)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "parcels.shp"
+            gpd.GeoDataFrame(
+                {"ACCT": ["1234567890"], "PARCEL_ID": [raw_parcel_id]},
+                geometry=[_SMALL],
+                crs="EPSG:2278",
+            ).to_file(path)
+            updated = load_gis_parcels(str(path))
+
+        self.assertEqual(updated, 1)
+        record = PropertyRecord.objects.get(account_number="1234567890")
+        self.assertEqual(record.parcel_id, raw_parcel_id[:50])
+        self.assertIsNotNone(record.latitude)
+        self.assertIsNotNone(record.longitude)

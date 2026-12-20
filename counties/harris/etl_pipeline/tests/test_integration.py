@@ -30,11 +30,6 @@ from counties.harris.etl_pipeline.row_reader import (
     iter_extra_feature_rows,
     iter_property_rows,
 )
-from counties.harris.etl_pipeline.transform import (
-    EXTRA_FEATURES_SCHEMA,
-    REAL_ACCT_SCHEMA,
-    DataTransformer,
-)
 from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 from counties.harris.source_catalog import HcadSourceId, SourceMember
 
@@ -214,92 +209,6 @@ class TestExtractManagerIntegration(TestCase):
         assert not manager.verify_archive(corrupt_zip)
 
 
-class TestDataTransformerIntegration(TestCase):
-    """Integration tests for data transformer."""
-
-    def setUp(self):
-        self.tmpdir = tempfile.mkdtemp()
-        self.config = ETLConfig(
-            download_dir=Path(self.tmpdir) / "downloads",
-            extract_dir=Path(self.tmpdir) / "extracted",
-            log_dir=Path(self.tmpdir) / "logs",
-        )
-
-    def tearDown(self):
-        shutil.rmtree(self.tmpdir, ignore_errors=True)
-
-    def test_transform_csv_file(self):
-        """Test transforming a CSV file."""
-        # Create test CSV
-        csv_path = Path(self.tmpdir) / "test.csv"
-        csv_path.write_text(
-            "acct,site_addr_1,zip,tot_appr_val\n"
-            "12345,123 Main St,77001,250000\n"
-            "67890,456 Oak Ave,77002,350000\n"
-        )
-
-        transformer = DataTransformer(self.config)
-
-        records = list(transformer.iter_records(csv_path, REAL_ACCT_SCHEMA))
-
-        assert len(records) == 2
-        assert records[0]["account_number"] == "12345"
-        assert records[0]["value"] == 250000.0
-
-    def test_transform_tab_delimited(self):
-        """Test transforming tab-delimited file."""
-        # Create test TSV
-        tsv_path = Path(self.tmpdir) / "test.txt"
-        tsv_path.write_text(
-            "acct\tsite_addr_1\tzip\ttot_appr_val\n" "12345\t123 Main St\t77001\t$250,000\n"
-        )
-
-        transformer = DataTransformer(self.config)
-
-        records = list(transformer.iter_records(tsv_path, REAL_ACCT_SCHEMA))
-
-        assert len(records) == 1
-        assert records[0]["account_number"] == "12345"
-        assert records[0]["value"] == 250000.0  # Currency parsed
-
-    def test_transform_extra_feature_detail_file_uses_detail_columns(self):
-        """Detail feature files should expose descriptions and dimensions."""
-        path = Path(self.tmpdir) / "extra_features_detail1.txt"
-        path.write_text(
-            "acct\tcd\tdscr\tgrade\tcond_cd\tbld_num\tlength\twidth\tunits\tact_yr\tasd_val\n"
-            "0020720000014\tRRP5  \tGunite Pool\t4   \tA \t0\t21\t11\t231.00\t2021\t10589\n"
-            "0021480000001\tRRG1  \tFrame Detached Garage\t5   \tF \t0\t30\t28\t840.00\t2004\t7317\n"
-        )
-
-        transformer = DataTransformer(self.config)
-        records = list(transformer.iter_records(path, EXTRA_FEATURES_SCHEMA))
-
-        assert records[0]["feature_code"] == "RRP5"
-        assert records[0]["feature_description"] == "Gunite Pool"
-        assert records[0]["quantity"] == 231.0
-        assert records[0]["length"] == 21.0
-        assert records[0]["width"] == 11.0
-        assert records[0]["condition_code"] == "A"
-        assert records[0]["year_built"] == 2021
-        assert records[0]["value"] == 10589.0
-        assert records[1]["feature_description"] == "Frame Detached Garage"
-
-    def test_transform_extra_feature_fallback_file_uses_long_description(self):
-        """Fallback extra_features.txt should still use l_dscr/count/uts."""
-        path = Path(self.tmpdir) / "extra_features.txt"
-        path.write_text(
-            "acct\tbld_num\tcount\tgrade\tcd\ts_dscr\tl_dscr\tcat\tdscr\tnote\tuts\n"
-            "0010020000001\t0\t1\t4   \tCPA1  \tPavAsp\tPaving - Asphalt\tMS\tMisc\t\t5000.00\n"
-        )
-
-        transformer = DataTransformer(self.config)
-        records = list(transformer.iter_records(path, EXTRA_FEATURES_SCHEMA))
-
-        assert records[0]["feature_description"] == "Paving - Asphalt"
-        assert records[0]["quantity"] == 1.0
-        assert records[0]["value"] == 5000.0
-
-
 class TestPersistenceExtraFeatures(TestCase):
     def setUp(self):
         self.tmpdir = tempfile.mkdtemp()
@@ -354,9 +263,9 @@ class TestEndToEndPipeline(TestCase):
         with zipfile.ZipFile(path, "w") as zf:
             # Create real_acct.txt
             real_acct_data = (
-                "acct\tstr_num\tstr\tsite_addr_1\tsite_addr_3\ttot_appr_val\n"
-                "1234567890123\t100\tMAIN ST\t100 MAIN ST\t77001\t250000\n"
-                "1234567890124\t200\tOAK AVE\t200 OAK AVE\t77002\t350000\n"
+                "acct\tstr_num\tstr\tsite_addr_1\tsite_addr_3\ttot_appr_val\tstate_class\n"
+                "1234567890123\t100\tMAIN ST\t100 MAIN ST\t77001\t250000\tA1\n"
+                "1234567890124\t200\tOAK AVE\t200 OAK AVE\t77002\t350000\tA1\n"
             )
             zf.writestr("real_acct.txt", real_acct_data)
 
@@ -414,14 +323,11 @@ class TestEndToEndPipeline(TestCase):
         assert extract_result.success
         assert len(extract_result.files_extracted) == 2
 
-        # Transform
-        transformer = DataTransformer(self.config)
         real_acct_file = extract_result.extract_dir / "real_acct.txt"
-
-        records = list(transformer.iter_records(real_acct_file, REAL_ACCT_SCHEMA))
+        records = [r for r in iter_property_rows(real_acct_file) if r.values]
 
         assert len(records) == 2
-        assert records[0]["account_number"] == "1234567890123"
+        assert records[0].values[0] == "1234567890123"
 
 
 class TestPersistenceIntegration(TestCase):

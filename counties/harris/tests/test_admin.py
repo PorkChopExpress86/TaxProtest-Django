@@ -4,7 +4,7 @@ from typing import cast
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import UserManager
+from django.contrib.auth.models import Permission, UserManager
 from django.contrib.messages import get_messages
 from django.test import TestCase
 from django.urls import reverse
@@ -78,3 +78,46 @@ class AdminETLPipelineViewTests(TestCase):
 
         queued_messages = [message.message for message in get_messages(response.wsgi_request)]
         self.assertTrue(any("etl-task-123" in message for message in queued_messages))
+
+    def test_staff_without_downloadrecord_permission_is_forbidden_from_etl_views(self) -> None:
+        user_manager = cast(UserManager, get_user_model().objects)
+        staff_user = user_manager.create_user(
+            username="staff_no_perm",
+            email="staff@example.com",
+            password="password123",
+            is_staff=True,
+        )
+        self.client.force_login(staff_user)
+
+        for url in (
+            self.etl_url,
+            reverse("admin:data_downloadrecord_trigger_gis_import"),
+            reverse("admin:data_downloadrecord_trigger_building_import"),
+            reverse("admin:data_downloadrecord_task_status", args=["task-1"]),
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 403)
+                self.assertEqual(self.client.post(url).status_code, 403)
+
+    @patch("counties.harris.admin.download_and_import_gis_data.delay")
+    def test_staff_with_change_downloadrecord_permission_can_access_etl_views(
+        self, mocked_delay
+    ) -> None:
+        user_manager = cast(UserManager, get_user_model().objects)
+        staff_user = user_manager.create_user(
+            username="staff_with_perm",
+            email="perm@example.com",
+            password="password123",
+            is_staff=True,
+        )
+        perm = Permission.objects.get(
+            content_type__app_label="data", codename="change_downloadrecord"
+        )
+        staff_user.user_permissions.add(perm)
+        self.client.force_login(staff_user)
+        mocked_delay.return_value.id = "gis-task-1"
+
+        self.assertEqual(self.client.get(self.etl_url).status_code, 200)
+        response = self.client.post(reverse("admin:data_downloadrecord_trigger_gis_import"))
+        self.assertEqual(response.status_code, 302)
+        mocked_delay.assert_called_once_with(actor="staff_with_perm")

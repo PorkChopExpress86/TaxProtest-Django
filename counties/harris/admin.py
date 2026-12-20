@@ -4,6 +4,7 @@ from typing import Any, cast
 
 from django import forms
 from django.contrib import admin, messages
+from django.core.exceptions import PermissionDenied
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
@@ -21,8 +22,8 @@ class ETLPipelineAdminForm(forms.Form):
     data_year = forms.IntegerField(
         label="HCAD data year",
         min_value=2020,
+        max_value=2100,
         required=False,
-        initial=timezone.now().year,
         help_text="Leave blank to use the pipeline's configured default year.",
     )
     skip_download = forms.BooleanField(
@@ -98,18 +99,25 @@ class DownloadRecordAdmin(admin.ModelAdmin):
         )
         return HttpResponseRedirect(changelist_url)
 
+    def _require_etl_permission(self, request: HttpRequest) -> None:
+        if not self.has_change_permission(request):
+            raise PermissionDenied
+
     def trigger_gis_import_view(self, request: HttpRequest) -> HttpResponse:
+        self._require_etl_permission(request)
         return self._trigger_import_task(
             request, download_and_import_gis_data, "GIS Import", "30+ minutes"
         )
 
     def trigger_building_import_view(self, request: HttpRequest) -> HttpResponse:
+        self._require_etl_permission(request)
         return self._trigger_import_task(
             request, download_and_import_building_data, "Building Import", "15+ minutes"
         )
 
     def task_status_view(self, request: HttpRequest, task_id: str) -> JsonResponse:
         """Return JSON Celery task state for frontend polling."""
+        self._require_etl_permission(request)
         from celery.result import AsyncResult
 
         result = AsyncResult(task_id)
@@ -124,6 +132,7 @@ class DownloadRecordAdmin(admin.ModelAdmin):
 
     def etl_pipeline_view(self, request: HttpRequest) -> HttpResponse:
         """Admin-only page to queue a full ETL pipeline run."""
+        self._require_etl_permission(request)
         changelist_url = reverse("admin:data_downloadrecord_changelist")
 
         if request.method == "POST":
@@ -214,10 +223,6 @@ class BuildingDetailAdmin(admin.ModelAdmin):
     )
     date_hierarchy = "import_date"
     list_select_related = ("property",)
-
-    def get_queryset(self, request):
-        qs = super().get_queryset(request)
-        return qs.select_related("property")
 
     fieldsets = (
         (
@@ -337,10 +342,6 @@ class ExtraFeatureAdmin(admin.ModelAdmin):
     )
     date_hierarchy = "import_date"
     list_select_related = ("property",)
-
-    def get_queryset(self, request):
-        qs = super().get_queryset(request)
-        return qs.select_related("property")
 
     fieldsets = (
         (

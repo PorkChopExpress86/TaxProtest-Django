@@ -8,7 +8,6 @@ Modules:
     config: Configuration management for data sources and settings
     download: Download manager with retry logic and validation
     extract: Archive extraction with streaming support
-    transform: Data parsing, validation, and normalization
     persistence: Authoritative translated-row persistence and database adapters
     source_pipeline: Stateless tabular transformation and persistence pipeline
     orchestrator: Deep, stateless Harris import boundary
@@ -48,14 +47,12 @@ from .orchestrator import (
     run_harris_import,
 )
 from .source_pipeline import HarrisSourcePipeline
-from .transform import DataTransformer
 
 __all__ = [
     "ETLConfig",
     "DataSource",
     "DownloadManager",
     "ExtractManager",
-    "DataTransformer",
     "ETLLogger",
     "HarrisImportPlan",
     "HarrisSourcePipeline",

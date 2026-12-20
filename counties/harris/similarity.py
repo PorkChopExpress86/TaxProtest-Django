@@ -3,7 +3,7 @@ Similarity search algorithm for finding comparable properties.
 Uses location (lat/long), size, age, and features to find similar properties.
 """
 
-from typing import TYPE_CHECKING, Optional
+from typing import Optional
 
 from counties.common.similarity_math import (
     AGE_CURVE,
@@ -23,10 +23,6 @@ from counties.common.similarity_math import (
 )
 
 from .models import BuildingDetail, ExtraFeature, PropertyRecord
-
-if TYPE_CHECKING:
-    pass
-
 
 QUALITY_RANK = {"X": 7, "A": 6, "B": 5, "C": 4, "D": 3, "E": 2, "F": 1}
 
@@ -267,11 +263,8 @@ def find_similar_properties(
     Optimized to perform distance calculation in the database.
     """
     # Get the target property
-    try:
-        target = PropertyRecord.objects.queryable().filter(account_number=account_number).first()
-        if not target:
-            return []
-    except Exception:
+    target = PropertyRecord.objects.queryable().filter(account_number=account_number).first()
+    if not target:
         return []
 
     # Check if target has coordinates
@@ -320,10 +313,11 @@ def find_similar_properties(
 
     candidate_accts = [c.account_number for c in candidate_list]
 
-    # Bulk fetch buildings
-    buildings_map = {}
-    for b in BuildingDetail.objects.filter(account_number__in=candidate_accts, is_active=True):
-        buildings_map[b.account_number] = b
+    buildings_map: dict[str, BuildingDetail] = {}
+    for b in BuildingDetail.objects.filter(
+        account_number__in=candidate_accts, is_active=True
+    ).order_by("id"):
+        buildings_map.setdefault(b.account_number, b)
 
     # Bulk fetch features
     from collections import defaultdict

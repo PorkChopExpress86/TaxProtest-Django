@@ -19,10 +19,7 @@ from counties.harris.etl_pipeline import (
     HarrisExtractionMode,
     HarrisFailurePolicy,
 )
-from counties.harris.etl_pipeline.fixtures_aggregator import (
-    FixturesAggregator,
-    update_building_room_counts,
-)
+from counties.harris.etl_pipeline.fixtures_aggregator import FixturesAggregator
 from counties.harris.etl_pipeline.gis_loader import load_gis_parcels
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
 from counties.harris.etl_pipeline.persistence import (
@@ -646,55 +643,6 @@ class ETLLoaderOptimizationTests(TestCase):
         self.assertEqual(feature.feature_description, "Paving - Asphalt")
         self.assertEqual(feature.quantity, Decimal("1"))
         self.assertEqual(feature.value, Decimal("5000"))
-
-    def test_load_fixtures_room_counts_bulk_updates_and_not_found_tracking(self) -> None:
-        prop = PropertyRecord.objects.create(
-            address="3 MAIN ST",
-            city="Houston",
-            zipcode="77001",
-            account_number="ACC3",
-            state_class="A1",
-            is_residential=True,
-        )
-        b1 = BuildingDetail.objects.create(
-            property=prop,
-            account_number="ACC3",
-            building_number=1,
-            is_active=True,
-        )
-        b2 = BuildingDetail.objects.create(
-            property=prop,
-            account_number="ACC3",
-            building_number=2,
-            is_active=True,
-        )
-        path = self._create_temp_file(
-            "acct\tbld_num\ttype\ttype_dscr\tunits",
-            [
-                "ACC3\t1\tRMB\tRoom: Bedroom\t4.00",
-                "ACC3\t1\tRMF\tRoom: Full Bath\t2.00",
-                "ACC3\t1\tRMH\tRoom: Half Bath\t1.00",
-                "ACC3\t2\tRMB\tRoom: Bedroom\t3.00",
-                "ACC3\t2\tRMF\tRoom: Full Bath\t1.00",
-                "NOPE\t1\tRMB\tRoom: Bedroom\t2.00",
-            ],
-        )
-
-        result = update_building_room_counts(
-            Path(path),
-            chunk_size=2,
-            refresh_readiness=False,
-        )
-
-        b1.refresh_from_db()
-        b2.refresh_from_db()
-        self.assertEqual(result["buildings_updated"], 2)
-        self.assertEqual(result["buildings_not_found"], 1)
-        self.assertEqual(b1.bedrooms, 4)
-        self.assertEqual(b1.bathrooms, Decimal("2.5"))
-        self.assertEqual(b1.half_baths, 1)
-        self.assertEqual(b2.bedrooms, 3)
-        self.assertEqual(b2.bathrooms, Decimal("1"))
 
     @patch("counties.harris.etl_pipeline.gis_loader.gpd.read_file")
     @patch("counties.harris.etl_pipeline.gis_loader.GEOPANDAS_AVAILABLE", True)

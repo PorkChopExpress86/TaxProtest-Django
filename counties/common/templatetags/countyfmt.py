@@ -87,15 +87,6 @@ def score_classes(score):
     return "bg-yellow-100 text-yellow-800"
 
 
-@register.simple_tag
-def sort_url(base_query: str, sort: str, current_sort: str, current_dir: str):
-    """Build a sort URL toggling direction when the same column is clicked."""
-    next_dir = "desc" if current_sort == sort and current_dir == "asc" else "asc"
-    if base_query:
-        return f"?{base_query}&sort={sort}&dir={next_dir}"
-    return f"?sort={sort}&dir={next_dir}"
-
-
 @register.inclusion_tag("components/sort_header.html")
 def sort_header(
     label: str, key: str, base_query: str, current_sort: str, current_dir: str, align: str = "left"

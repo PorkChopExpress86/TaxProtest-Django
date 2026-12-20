@@ -149,13 +149,6 @@ def resolve_runtime_paths(
     )
 
 
-def resolve_from_base(base_dir: str | os.PathLike[str], value: str | os.PathLike[str]) -> Path:
-    candidate = Path(value)
-    if candidate.is_absolute():
-        return candidate
-    return Path(base_dir) / candidate
-
-
 def _merge_tree(source: Path, destination: Path) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     for entry in source.iterdir():
