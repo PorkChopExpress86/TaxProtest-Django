@@ -26,6 +26,7 @@ from counties.common.candidate_transitions import (
     block_unsaved_preparation,
     end_preparation,
     publish_candidate,
+    source_year_from_evidence,
 )
 from counties.common.county_registry import registration_for
 from counties.common.import_audit import audited_operation
@@ -252,6 +253,7 @@ def prepare(
             loaded = load.run(candidate, operation)
             candidate.request.update(loaded.identity)
             candidate.evidence.update(loaded.evidence, audit=dict(loaded.audit))
+            candidate.property_source_year = source_year_from_evidence(candidate.evidence)
             coverage = None
             if loaded.complete:
                 current = port.outcomes(candidate)

@@ -22,6 +22,16 @@ from counties.common.import_states import CandidateState
 from counties.common.models import ImportAuditEntry, ImportCandidate, ImportOperation
 
 
+def source_year_from_evidence(evidence: object) -> int | None:
+    """Extract an integer property_source_year from candidate evidence, if present."""
+    if not isinstance(evidence, dict):
+        return None
+    value = evidence.get("property_source_year")
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
 def end_preparation(
     candidate: ImportCandidate, state: CandidateState, *, error: str | None = None
 ) -> None:
@@ -35,6 +45,7 @@ def end_preparation(
     candidate.state = state
     if error is not None:
         candidate.evidence["error"] = error
+    candidate.property_source_year = source_year_from_evidence(candidate.evidence)
     candidate.save()
     if state == CandidateState.BLOCKED:
         # Dropped with the blocked state, so a rollback undoes both.
@@ -50,9 +61,12 @@ def block_unsaved_preparation(candidate: ImportCandidate, error: str) -> None:
     """
     candidate.state = CandidateState.BLOCKED
     candidate.evidence = {"error": error}
+    candidate.property_source_year = None
     try:
         ImportCandidate.objects.filter(pk=candidate.pk).update(
-            state=candidate.state, evidence=candidate.evidence
+            state=candidate.state,
+            evidence=candidate.evidence,
+            property_source_year=None,
         )
         drop_candidate_schema(candidate)
     except DatabaseError:
@@ -110,5 +124,6 @@ def publish_candidate(candidate: ImportCandidate, operation: ImportOperation) ->
         )
     candidate.state = CandidateState.PUBLISHED
     candidate.published_at = now
-    candidate.save(update_fields=["state", "published_at"])
+    candidate.property_source_year = source_year_from_evidence(candidate.evidence)
+    candidate.save(update_fields=["state", "published_at", "property_source_year"])
     drop_candidate_schema(candidate)  # cut over, so published data no longer needs it
