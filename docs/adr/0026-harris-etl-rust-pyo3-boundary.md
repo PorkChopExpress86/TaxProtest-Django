@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # Harris ETL flat-file parsing uses an in-repo Rust PyO3 extension

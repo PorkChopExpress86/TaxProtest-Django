@@ -356,13 +356,13 @@ def validate_harris_sources(
         rust_account_map = hcad_fast.AccountMap.from_dict(result.account_map)
     for dataset in (HcadDataset.PROPERTY, HcadDataset.BUILDING, HcadDataset.EXTRA_FEATURE):
         schema = dataset.value
-        paths = [str(path) for path in reading.files(dataset)]
+        dataset_paths = [str(path) for path in reading.files(dataset)]
         fixtures_tables = (
             reading.fixtures_tables(dataset) if dataset is HcadDataset.BUILDING else None
         )
         summary = hcad_fast.validate_dataset(
             schema,
-            paths,
+            dataset_paths,
             account_map=None if dataset is HcadDataset.PROPERTY else rust_account_map,
             fixtures=fixtures_tables,
         )

@@ -13,9 +13,9 @@ report surface.
   `docs/guides/`; verify commands against `docker-compose.yml` or `Makefile` before relying on prose.
 - Similarity behavior: use `docs/guides/SIMILARITY.md` and the county implementation/tests.
 - HCAD source fields: use `docs/hcad_docs/HCAD_DATA_REFERENCE.md` and the importer tests.
-- Code review: `mattpocock-skills:code-review`, fully qualified (the bare `code-review` is a
-  correctness-only reviewer). Run it from a worktree on the branch under review, per
-  `docs/guides/WORKTREES.md`; `CODING_STANDARDS.md` is its Standards source.
+- Code review: use the two-axis `code-review` skill (Standards + Spec), with
+  `CODING_STANDARDS.md` as its Standards source. Run it from a worktree on the branch under review,
+  per `docs/guides/WORKTREES.md`.
 - Issue work or triage: follow `docs/agents/issue-tracker.md` and
   `docs/agents/triage-labels.md` before making GitHub changes.
 
@@ -72,7 +72,9 @@ Python. Use `scripts/dc` so worktrees and parallel runs isolate their test datab
   `taxprotest/tests/test_no_orphan_functions.py`. They need no database and finish in seconds.
 - Quality gates: run `scripts/dc fmt`, then `scripts/dc check` (runs `ruff check .`,
   `black --check .`, `mypy taxprotest counties`, and `python manage.py makemigrations --check --dry-run`
-  in one container; `make check` covers single-checkout hosts)
+  in one container; `make check` covers single-checkout hosts). For `crates/hcad_fast/`
+  (ADR-0026), run `scripts/dc rust-check`; rebuild the image after crate edits because the
+  compiled wheel lives in `site-packages`, outside the `.:/app` bind mount.
 - Full suite: push the branch and inspect the CI run (`ci.yml`) rather than blocking on local
   full-suite Docker runs; run `git diff --check` before finishing.
 
