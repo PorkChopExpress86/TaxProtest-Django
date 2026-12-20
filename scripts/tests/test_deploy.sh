@@ -219,10 +219,24 @@ test_workflow_runs_the_target_revision_deployment_module() {
         'git fetch --quiet origin main && mkdir -p .deploy-state && git show origin/main:scripts/deploy.sh > .deploy-state/target-deploy.sh && bash .deploy-state/target-deploy.sh && rm -f .deploy-state/target-deploy.sh'
 }
 
+test_crates_change_forces_full_rebuild() {
+    local changed_path
+    for changed_path in "crates/hcad_fast/src/lib.rs" "crates/hcad_fast/README.md" "Cargo.toml" "Cargo.lock"; do
+        prepare_case "rust-${changed_path//\//-}" "$changed_path"
+        mkdir -p "$CASE_PROJECT/.deploy-state"
+        printf '%s\n' "$SOURCE_REVISION" > "$CASE_PROJECT/.deploy-state/last-complete-revision"
+
+        run_deploy
+
+        assert_file_contains "$CASE_LOG" "compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build"
+    done
+}
+
 test_missing_state_forces_full_rebuild
 test_docs_only_change_skips_rebuild_and_advances_state
 test_former_partial_path_now_forces_full_rebuild
 test_no_change_is_a_no_op
 test_readiness_failure_keeps_prior_state
 test_workflow_runs_the_target_revision_deployment_module
+test_crates_change_forces_full_rebuild
 echo "PASS: deployment module behavior"

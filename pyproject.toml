@@ -2,13 +2,13 @@
 line-length = 100
 # Target syntax baseline (conservative minimum; Docker runtime is Python 3.14)
 target-version = ["py311"]
-extend-exclude = "/migrations/"
+extend-exclude = "/(migrations|target)/"
 
 [tool.ruff]
 line-length = 100
 # Target syntax baseline (conservative minimum; Docker runtime is Python 3.14)
 target-version = "py311"
-extend-exclude = ["migrations"]
+extend-exclude = ["migrations", "target", "crates/target"]
 
 [tool.ruff.lint]
 select = [

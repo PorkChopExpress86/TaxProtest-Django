@@ -1,4 +1,26 @@
-# Use Python 3.14 slim image
+# Stage 1: build the mandatory hcad_fast Rust PyO3 wheel (ADR-0026).
+# rust:1-slim-trixie matches python:3.14-slim's Debian 13 (trixie) / GLIBC 2.41 baseline.
+FROM rust:1-slim-trixie AS rust-builder
+
+WORKDIR /build
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+    python3 \
+    python3-pip \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir --break-system-packages maturin==1.16.0
+
+COPY Cargo.toml Cargo.lock /build/
+COPY crates /build/crates
+
+ENV CARGO_TARGET_DIR=/build/target
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/build/target \
+    maturin build --release --locked --manifest-path crates/hcad_fast/Cargo.toml --out /wheels
+
+# Stage 2: Python 3.14 slim runtime image (no rustc/cargo shipped).
 # Keep mypy.ini python_version equal to this; ruff/black targets must not exceed it.
 FROM python:3.14-slim
 
@@ -23,9 +45,14 @@ RUN apt-get update \
     p7zip-full \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python dependencies
+# Install Python dependencies first so crate edits do not invalidate this layer
 COPY requirements.txt /app/
 RUN pip install --no-cache-dir -r requirements.txt
+
+# Install the compiled hcad_fast extension wheel
+COPY --from=rust-builder /wheels /tmp/wheels
+RUN pip install --no-cache-dir --no-index /tmp/wheels/*.whl \
+    && rm -rf /tmp/wheels
 
 # Create the app user before copying so files land correctly owned. A later
 # `chown -R /app` would rewrite every file into a second copy-on-write layer,
