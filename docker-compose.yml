@@ -3,6 +3,7 @@ services:
     container_name: taxprotest-postgres
     image: postgres:15
     restart: unless-stopped
+    command: ["postgres", "-c", "work_mem=32MB"]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-taxprotest}
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
