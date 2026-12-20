@@ -34,7 +34,7 @@ class PropertySourceYearBackfillTests(TestCase):
 
     def test_backfill_maps_integers_and_leaves_invalid_or_missing_null(self):
         migration = import_module(
-            "counties.harris.migrations.0029_importcandidate_property_source_year"
+            "counties.harris.migrations.0030_importcandidate_property_source_year"
         )
         rows = {
             "int_published": self._candidate(

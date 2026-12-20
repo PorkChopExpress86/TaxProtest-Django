@@ -27,7 +27,7 @@ def backfill_property_source_year(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("data", "0028_import_operation_writer_held_at"),
+        ("data", "0029_propertyrecord_lat_lon_partial_index"),
     ]
 
     operations = [
