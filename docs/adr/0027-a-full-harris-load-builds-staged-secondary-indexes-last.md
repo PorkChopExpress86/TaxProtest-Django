@@ -19,7 +19,8 @@ arbitrates on them, the GIS update joins on the unique account number, and the d
 foreign key checks look up the parent key. Once the load and the readiness refresh have
 written their rows, the load recreates each dropped index from the exact definition it
 captured, before completeness validation, coverage, dataset identity or publication reads
-the tables.
+the tables. On the full dataset this cut the inserts, GIS update and readiness refresh
+from about 415 s to 60 s, plus about 30 s to build the 35 deferred indexes (#218).
 
 This is not the index drop that ADR-0025 rejected. That drop was on published tables, where
 the dropped indexes would hold an exclusive lock that live search waits behind. A staged
