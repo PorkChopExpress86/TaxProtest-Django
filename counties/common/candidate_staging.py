@@ -438,6 +438,9 @@ class DeferredIndexes:
     def build(self) -> None:
         """Create each deferred index with the exact definition it was dropped with."""
         with fenced_write(), connection.cursor() as cursor:
+            # A transaction that wrote staged rows cannot index their tables while its
+            # deferred foreign-key checks are pending, so run those checks now.
+            connection.check_constraints()
             for definition in self._definitions:
                 cursor.execute(definition)
 
