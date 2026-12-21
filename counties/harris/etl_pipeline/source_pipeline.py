@@ -46,7 +46,6 @@ class TabularSourceResult:
     skipped: int = 0
     failed: int = 0
     errors: tuple[str, ...] = ()
-    warnings: tuple[str, ...] = ()
     did_work: bool = False
 
 
@@ -253,19 +252,10 @@ class HarrisSourcePipeline:
     ) -> TabularSourceResult:
         """Persist one tabular source's translated rows.
 
-        Source validation has already failed the import for a required source whose
-        extract directory or required members are missing; an optional source with no
-        extract directory is only a warning.
+        Source validation has already failed the import for any selected source whose
+        extract directory or required members are missing.
         """
         reading = self.reading.source_reading(source)
-        if not source.required:
-            extract_path = reading.extract_dir
-            if not extract_path.exists():
-                msg = f"Extract path not found for {source.name}: {extract_path}"
-                if self.logger:
-                    self.logger.warning(msg)
-                return TabularSourceResult(warnings=(msg,))
-
         schema_loaded: dict[HcadDataset, bool] = {}
         extra_feature_files = reading.translated_files(HcadDataset.EXTRA_FEATURE)
         total_loaded = total_invalid = total_skipped = total_failed = 0
@@ -317,6 +307,5 @@ class HarrisSourcePipeline:
             skipped=total_skipped,
             failed=total_failed,
             errors=tuple(source_errors),
-            warnings=(),
             did_work=source_did_work,
         )
