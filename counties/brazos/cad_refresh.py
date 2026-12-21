@@ -1,7 +1,7 @@
 """Certified CAD source stage for a Brazos annual property refresh.
 
 Pipeline:
-  1. Scrape https://brazoscad.org/certified-data-downloads/ to locate the
+  1. Scrape BCAD's certified-data-downloads portal (``BCAD_PORTAL_URL``) to locate the
      certified .zip archive for --year (the latest one when --year is omitted).
   2. Stream-download the archive into BCAD_DOWNLOAD_DIR (idempotent unless
      --force).
@@ -73,9 +73,12 @@ from counties.brazos.parsers.pacs import (
     row_fingerprint,
 )
 from counties.brazos.portal import (
+    BCAD_PORTAL_URL,
+    CERTIFIED_ARCHIVE_PREFIX,
     USER_AGENT,
     YEAR_RE,
     ZIP_RE,
+    certified_archive_name,
     download_archive,
     extract_zip,
     resolve_timestamped_file,
@@ -97,8 +100,6 @@ logger = logging.getLogger("brazos_cad")
 
 _Record = TypeVar("_Record", bound=Mapping[str, object])
 
-
-BCAD_PORTAL_URL = "https://brazoscad.org/certified-data-downloads/"
 
 # Only these three exemption-amount fields are ingested -- see the
 # ENTITY_INFO_LAYOUT docstring in parsers/pacs.py for why dv_amt and the
@@ -655,7 +656,7 @@ class CadRefreshStage:
             requested_year,
             download_dir,
             extract_root,
-            archive_prefix="bcad_certified_",
+            archive_prefix=CERTIFIED_ARCHIVE_PREFIX,
         )
 
     def prepare(self, options: RefreshOptions) -> StagePreparation:
@@ -693,7 +694,7 @@ class CadRefreshStage:
                 )
             )
 
-        archive = download_dir / f"bcad_certified_{source_year}.zip"
+        archive = download_dir / certified_archive_name(source_year)
         extract_dir = extract_root / str(source_year)
         if options.skip_download:
             if not archive.exists() and not options.skip_extract:

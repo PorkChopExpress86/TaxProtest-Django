@@ -216,8 +216,9 @@ _Avoid_: parseable archive, partial CAD archive, best-effort load
 **PACS file description**:
 The single statement of one certified PACS file: its name, fixed-width layout,
 required fields and identity key. CAD inspection (which enforces preflight
-rules) and persistence both read it, and the descriptions together are the
-complete expected PACS file set.
+rules) and persistence both read it, as does the assessment-history import for
+the entity-information file, and the descriptions together are the complete
+expected PACS file set.
 _Avoid_: ingest spec, preflight spec, layout table
 
 **Partial property import**:

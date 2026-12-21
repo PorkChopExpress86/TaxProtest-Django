@@ -42,6 +42,16 @@ DOWNLOAD_TIMEOUT = 300  # seconds
 YEAR_RE = re.compile(r"(19|20)\d{2}")
 ZIP_RE = re.compile(r"\.zip$", re.IGNORECASE)
 
+#: BCAD's certified-data-downloads page: one certified PACS archive per tax year.
+BCAD_PORTAL_URL = "https://brazoscad.org/certified-data-downloads/"
+#: Name prefix of a retained certified archive, ``<prefix><year>.zip``.
+CERTIFIED_ARCHIVE_PREFIX = "bcad_certified_"
+
+
+def certified_archive_name(year: int) -> str:
+    """File name a certified year's archive is retained under."""
+    return f"{CERTIFIED_ARCHIVE_PREFIX}{year}.zip"
+
 
 def select_offline_source_year(
     requested_year: int | None,
