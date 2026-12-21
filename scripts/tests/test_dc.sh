@@ -14,6 +14,8 @@ readonly DJANGO_TEST_PREFIX="test_"
 
 cleanup() {
     rm -rf "$TEST_ROOT"
+    # scripts/dc locks under /tmp; these are the two fake definitions' lock files.
+    rm -f "/tmp/taxprotest-dc-0123456789ab-$(id -u).lock" "/tmp/taxprotest-dc-fedcba987654-$(id -u).lock"
 }
 trap cleanup EXIT
 
@@ -44,7 +46,11 @@ for argument in "$@"; do
     esac
 done
 FAKE
-chmod +x "$TEST_ROOT/bin/docker"
+cat >"$TEST_ROOT/bin/flock" <<'FAKE'
+#!/usr/bin/env bash
+echo "flock $*" >>"${FAKE_LOG:-/dev/null}"
+FAKE
+chmod +x "$TEST_ROOT/bin/docker" "$TEST_ROOT/bin/flock"
 
 # Make a standalone checkout at $1 holding a copy of scripts/dc.
 make_checkout() {
@@ -128,7 +134,8 @@ build_log="$TEST_ROOT/build.log"
 : >"$build_log"
 FAKE_NO_IMAGE=1 FAKE_LOG="$build_log" PATH="$TEST_ROOT/bin:$PATH" \
     bash "$image_checkout/scripts/dc" ruff check . >/dev/null 2>&1
-grep -q " compose .* build taxprotest-dev" "$build_log" || fail "a missing dev image was not built"
+grep -q " compose -p taxprotest-dc .* build taxprotest-dev" "$build_log" ||
+    fail "a missing dev image was not built in the development project"
 : >"$build_log"
 FAKE_LOG="$build_log" PATH="$TEST_ROOT/bin:$PATH" bash "$image_checkout/scripts/dc" ruff check . >/dev/null
 if grep -q " build " "$build_log"; then fail "a present dev image was rebuilt"; fi
@@ -172,11 +179,15 @@ for checkout in "$production" "$worktree"; do
         if grep " compose " "$dc_log" | grep -qv " compose -p taxprotest-dc"; then
             fail "$where ran Compose outside the development project: $(cat "$dc_log")"
         fi
-        if grep -q "production-secret\|taxprotest-postgres" "$dc_log"; then
-            fail "$where used production settings"
+        if grep " compose " "$dc_log" | grep -qv " -f $checkout/docker-compose.dc.yml "; then
+            fail "$where left out the overlay that renames the postgres container"
+        fi
+        if grep " compose " "$dc_log" | grep -qv " password=dc-only "; then
+            fail "$where did not fix the throwaway credentials, so Compose would read .env"
         fi
         grep " run " "$dc_log" | grep -q " --no-deps " || fail "$where lets Compose recreate postgres"
-        grep -q " up .*--no-recreate .*postgres$" "$dc_log" || fail "$where did not start postgres safely"
+        grep -q " up .*--wait .*--no-recreate .*postgres$" "$dc_log" || fail "$where did not start postgres safely"
+        grep -B1 " up " "$dc_log" | head -1 | grep -q "^flock " || fail "$where started postgres unlocked"
         started="$(grep -n " up " "$dc_log" | head -1 | cut -d: -f1)"
         ran="$(grep -n " run " "$dc_log" | head -1 | cut -d: -f1)"
         [ "$started" -lt "$ran" ] || fail "$where ran before postgres was up"
@@ -184,6 +195,11 @@ for checkout in "$production" "$worktree"; do
         [ "$(compose_project "$dc_log")" = "$project" ] || fail "$where used another development Postgres"
     done
 done
+
+# The overlay drops what would tie the development Postgres to the main stack.
+overlay="$SCRIPT_DIRECTORY/../../docker-compose.dc.yml"
+grep -q "container_name: !reset null" "$overlay" || fail "the overlay keeps the main container name"
+grep -q "ports: !reset \[\]" "$overlay" || fail "the overlay publishes the main stack's port"
 
 # A changed postgres definition gets a Postgres of its own; the old one is left alone.
 FAKE_POSTGRES_HASH=fedcba9876543210 run_dc "$worktree" pytest -q

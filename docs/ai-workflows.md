@@ -2,7 +2,7 @@
 
 This project is **Docker-first** for development and validation.
 
-Do not assume host Python tooling is installed. Use Docker Compose for linting, tests, ingestion, refresh, and app workflows.
+Do not assume host Python tooling is installed. Use `scripts/dc` for linting and tests, and Docker Compose for ingestion, refresh, and app workflows.
 
 ## Recommended Agent Roles
 

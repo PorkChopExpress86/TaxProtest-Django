@@ -27,7 +27,8 @@ that stack:
   gets a new Postgres, and runs using the old one carry on.
 - **This checkout's code:** the dev container mounts the checkout the script lives in, so
   it works from any directory.
-- **Settings:** it uses fixed throwaway credentials and reads no `.env`.
+- **Settings:** its fixed throwaway credentials and secret key override any `.env`; a
+  worktree needs none.
 - **Own dev image:** the image is tagged by a hash of what its build bakes outside the
   `.:/app` bind mount: the `Dockerfile`, `requirements.txt` and the Rust workspace, whose
   compiled `hcad_fast` wheel lives in `site-packages`. The first run with new inputs, such
@@ -61,7 +62,19 @@ docker ps -a --filter name=taxprotest-dc-
 docker compose -p taxprotest-dc-<hash> down -v
 ```
 
-### Harris ETL benchmark
+## Creating a worktree
+
+Create a worktree from the main checkout:
+
+```bash
+git worktree add --no-track ../TaxProtest-Django-wt/<name> -b <name> <base-branch>
+```
+
+`--no-track` matters when `<base-branch>` is a remote ref such as `origin/main`: without it the
+new branch tracks `main`, and a bare `git push` aims at it. Push a new branch with
+`git push -u origin <name>`.
+
+## Harris ETL benchmark
 
 `scripts/benchmark_harris_etl.py` copies its table definitions from the development database, so
 run `migrate` first. `TAXPROTEST_HCAD_EXTRACT` mounts a directory of extracted HCAD sources
@@ -74,16 +87,6 @@ TAXPROTEST_HCAD_EXTRACT=/path/to/extracted \
 
 The live database is not involved, but the machine's CPU and disk still are: on the deployment
 host a full-size run can slow the site.
-
-Create a worktree from the main checkout:
-
-```bash
-git worktree add --no-track ../TaxProtest-Django-wt/<name> -b <name> <base-branch>
-```
-
-`--no-track` matters when `<base-branch>` is a remote ref such as `origin/main`: without it the
-new branch tracks `main`, and a bare `git push` aims at it. Push a new branch with
-`git push -u origin <name>`.
 
 ## Which tests to run
 

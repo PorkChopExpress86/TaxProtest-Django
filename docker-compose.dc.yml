@@ -8,3 +8,6 @@ services:
     ports: !reset []
     # scripts/dc starts it when needed; a retired one must not return with every reboot.
     restart: "no"
+    # Over TCP: the image's first-start setup server answers on the socket only, then restarts.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER"]

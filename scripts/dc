@@ -141,7 +141,8 @@ project="taxprotest-dc-${postgres_hash:0:12}"
 # where flock exists. --no-recreate leaves a server that other runs are using alone.
 (
   if command -v flock >/dev/null 2>&1; then
-    exec 9>"${TMPDIR:-/tmp}/$project-$(id -u).lock"
+    # Not under TMPDIR, which can differ between shells that must share the lock.
+    exec 9>"/tmp/$project-$(id -u).lock"
     flock 9
   fi
   docker compose -p "$project" "${compose_files[@]}" up -d --wait --no-recreate postgres >&2 9>&-
