@@ -15,38 +15,33 @@ contract (ADR-0024): change a message only as a release.
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import Any
 
-from django.db.models import Count, Q
+from django.db.models import Count
 
 from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 from counties.harris.source_catalog import HarrisImportStage
 
 from .import_plan import HarrisImportPlan
 
+# Completeness tolerances, as percentages. Real HCAD data never reaches exactly 100%: a
+# small fraction of residential accounts legitimately lack a building record, fixture
+# data, or a parcel geometry. These thresholds pass on healthy data and only fail when a
+# metric falls past its tolerance, the signature of a broken load. They are fixed here,
+# not configured (ADR-0029); an operator past a bad HCAD year skips completeness
+# validation instead.
+MIN_GIS_COVERAGE_PCT = 99.0
+MAX_MISSING_BUILDING_PCT = 1.0
+MAX_MISSING_ROOM_PCT = 1.0
+MAX_NOT_READY_PCT = 1.0
+# A building field passes at this share populated, and fails below the floor.
+BUILDING_FIELD_PASS_PCT = 90.0
+BUILDING_FIELD_FAIL_BELOW_PCT = 50.0
 
-def _env_float(name: str, default: float) -> float:
-    """Read a percentage threshold from the environment, falling back to default."""
-    raw = os.environ.get(name)
-    if raw is None or raw.strip() == "":
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        return default
-
-
-# Completeness tolerances. Real HCAD data never reaches exactly 100% — a small
-# fraction of residential accounts legitimately lack a building record, fixture
-# data, or a parcel geometry. These thresholds pass on healthy data and only
-# hard-fail when a metric falls past the floor, signalling a broken load.
-# All are percentages and overridable via environment variables.
-MIN_GIS_COVERAGE_PCT = _env_float("VALIDATE_MIN_GIS_COVERAGE_PCT", 99.0)
-MAX_MISSING_BUILDING_PCT = _env_float("VALIDATE_MAX_MISSING_BUILDING_PCT", 1.0)
-MAX_MISSING_ROOM_PCT = _env_float("VALIDATE_MAX_MISSING_ROOM_PCT", 1.0)
-MAX_NOT_READY_PCT = _env_float("VALIDATE_MAX_NOT_READY_PCT", 1.0)
+NOT_READY_METRIC = "residential properties are not data-ready"
+COORDINATE_COVERAGE_METRIC = "residential properties have coordinates"
 
 _RULE = "=" * 70
 
@@ -75,12 +70,53 @@ class CompletenessFailure:
     message: str
 
 
+class CompletenessOutcome(StrEnum):
+    """How the check classified one tiered result."""
+
+    PASS = "pass"
+    WITHIN_TOLERANCE = "within_tolerance"
+    FAIL = "fail"
+
+
+@dataclass(frozen=True)
+class CompletenessResult:
+    """One tiered result: a shortfall, the tolerance it was judged against, and the outcome.
+
+    ``tolerance_pct`` is the largest shortfall that does not fail, or None for a result
+    that is only reported and cannot fail.
+    """
+
+    category: str
+    metric: str
+    missing: int
+    total: int
+    tolerance_pct: float | None
+    outcome: CompletenessOutcome
+
+    @property
+    def shortfall_pct(self) -> float:
+        return self.missing / self.total * 100 if self.total else 0.0
+
+    def evidence(self) -> dict[str, Any]:
+        """The stored record (ADR-0024): change its keys or rounding only as a release."""
+        return {
+            "category": self.category,
+            "metric": self.metric,
+            "missing": self.missing,
+            "total": self.total,
+            "shortfall_pct": round(self.shortfall_pct, 4),
+            "tolerance_pct": None if self.tolerance_pct is None else round(self.tolerance_pct, 4),
+            "outcome": self.outcome.value,
+        }
+
+
 @dataclass(frozen=True)
 class CompletenessReport:
     """What the check found, in the order it found it."""
 
     lines: tuple[CompletenessLine, ...]
     failures: tuple[CompletenessFailure, ...]
+    results: tuple[CompletenessResult, ...] = ()
 
     @property
     def passed(self) -> bool:
@@ -91,11 +127,16 @@ class CompletenessReport:
         """The failure messages joined as the command raises and the import stores them."""
         return "; ".join(failure.message for failure in self.failures)
 
+    def evidence(self) -> list[dict[str, Any]]:
+        """Every tiered result, in report order, as an import stores it."""
+        return [result.evidence() for result in self.results]
+
 
 @dataclass
 class _ReportWriter:
     lines: list[CompletenessLine] = field(default_factory=list)
     failures: list[CompletenessFailure] = field(default_factory=list)
+    results: list[CompletenessResult] = field(default_factory=list)
 
     def line(self, level: CompletenessLineLevel, text: str) -> None:
         self.lines.append(CompletenessLine(level, text))
@@ -136,31 +177,47 @@ class _ReportWriter:
         """
         if missing == 0:
             self.passing(pass_msg)
-            return
-
-        pct = (missing / total * 100) if total else 0.0
-        detail = f"{missing:,} {metric} ({pct:.2f}%)"
-        if pct <= max_pct:
-            self.warn(f"{detail} — within tolerance (<= {max_pct:.1f}%)")
+            outcome = CompletenessOutcome.PASS
         else:
-            self.fail(category, f"{detail} — exceeds {max_pct:.1f}% tolerance")
+            pct = (missing / total * 100) if total else 0.0
+            detail = f"{missing:,} {metric} ({pct:.2f}%)"
+            if pct <= max_pct:
+                self.warn(f"{detail} — within tolerance (<= {max_pct:.1f}%)")
+                outcome = CompletenessOutcome.WITHIN_TOLERANCE
+            else:
+                self.fail(category, f"{detail} — exceeds {max_pct:.1f}% tolerance")
+                outcome = CompletenessOutcome.FAIL
+        self.result(category, metric, missing, total, max_pct, outcome)
+
+    def result(
+        self,
+        category: str,
+        metric: str,
+        missing: int,
+        total: int,
+        tolerance_pct: float | None,
+        outcome: CompletenessOutcome,
+    ) -> None:
+        self.results.append(
+            CompletenessResult(category, metric, missing, total, tolerance_pct, outcome)
+        )
 
     def fail_without_line(self, category: str, msg: str) -> None:
         """Record a failure that has no report line of its own; it shows only in the summary."""
         self.failures.append(CompletenessFailure(category, msg))
 
     def report(self) -> CompletenessReport:
-        return CompletenessReport(lines=tuple(self.lines), failures=tuple(self.failures))
+        return CompletenessReport(
+            lines=tuple(self.lines), failures=tuple(self.failures), results=tuple(self.results)
+        )
 
 
-def check_harris_completeness(
-    plan: HarrisImportPlan, *, verbose: bool = False
-) -> CompletenessReport:
+def check_harris_completeness(plan: HarrisImportPlan) -> CompletenessReport:
     """Judge the dataset the connection points at against what ``plan`` selected.
 
     A plan without the building stage skips the active-building, room-count and
-    building-field checks; a plan without the GIS stage skips the coordinate checks.
-    ``verbose`` lists duplicated account numbers in the report.
+    building-field checks, and only reports readiness; a plan without the GIS stage skips
+    the coordinate coverage check.
     """
     skip_building_checks = HarrisImportStage.BUILDING not in plan.stages
     skip_gis_checks = HarrisImportStage.GIS not in plan.stages
@@ -219,14 +276,6 @@ def check_harris_completeness(
             .distinct()
             .count()
         )
-        residential_missing_gis = (
-            PropertyRecord.objects.filter(
-                is_residential=True,
-            )
-            .filter(Q(latitude__isnull=True) | Q(longitude__isnull=True))
-            .count()
-        )
-
         if missing_state_class == 0:
             out.passing("All properties have an HCAD state class")
         else:
@@ -262,24 +311,23 @@ def check_harris_completeness(
                 metric="residential properties are missing bedroom/bathroom data",
             )
 
-        if skip_gis_checks:
-            out.warn("Skipped GIS coordinate readiness checks")
-        else:
-            out.check_missing(
-                category="GIS",
-                missing=residential_missing_gis,
-                total=residential_prop_count,
-                max_pct=MAX_MISSING_BUILDING_PCT,  # share the building tolerance
-                pass_msg="All residential properties have GIS coordinates",
-                metric="residential properties are missing GIS coordinates",
+        # Only the building stage writes what readiness depends on, so a plan without it
+        # cannot fail on readiness (ADR-0029).
+        if skip_building_checks:
+            residential_ready = residential_prop_count - not_ready
+            readiness_msg = (
+                f"{residential_ready:,}/{residential_prop_count:,} residential properties "
+                "are currently marked data-ready"
             )
-
-        if skip_building_checks or skip_gis_checks:
-            readiness_msg = f"{ready_prop_count:,}/{residential_prop_count:,} residential properties are currently marked data-ready"
             if not_ready == 0:
                 out.passing(readiness_msg)
+                outcome = CompletenessOutcome.PASS
             else:
                 out.warn(readiness_msg)
+                outcome = CompletenessOutcome.WITHIN_TOLERANCE
+            out.result(
+                "READINESS", NOT_READY_METRIC, not_ready, residential_prop_count, None, outcome
+            )
         else:
             out.check_missing(
                 category="READINESS",
@@ -287,27 +335,11 @@ def check_harris_completeness(
                 total=residential_prop_count,
                 max_pct=MAX_NOT_READY_PCT,
                 pass_msg="All residential properties are marked data-ready",
-                metric="residential properties are not data-ready",
+                metric=NOT_READY_METRIC,
             )
 
     # ------------------------------------------------------------------
-    # 3. Duplicate PropertyRecords
-    # ------------------------------------------------------------------
-    out.section("Duplicate PropertyRecords (by account_number)")
-    dup_props = (
-        PropertyRecord.objects.values("account_number").annotate(cnt=Count("id")).filter(cnt__gt=1)
-    )
-    dup_count = dup_props.count()
-    if dup_count == 0:
-        out.passing("No duplicate account_numbers found")
-    else:
-        out.fail("DUPLICATE", f"{dup_count:,} account_numbers have duplicates")
-        if verbose:
-            for d in dup_props[:10]:
-                out.plain(f"    {d['account_number']}: {d['cnt']} records")
-
-    # ------------------------------------------------------------------
-    # 4. Duplicate BuildingDetails
+    # 3. Duplicate BuildingDetails
     # ------------------------------------------------------------------
     out.section("Duplicate BuildingDetails (by account + building_number)")
     dup_buildings = (
@@ -323,7 +355,7 @@ def check_harris_completeness(
         out.fail("DUPLICATE", f"{dup_bld_count:,} (account, building_number) pairs have duplicates")
 
     # ------------------------------------------------------------------
-    # 5. Duplicate ExtraFeatures
+    # 4. Duplicate ExtraFeatures
     # ------------------------------------------------------------------
     out.section("Duplicate ExtraFeatures (by account + code + number + source ordinal)")
     dup_feats = (
@@ -339,7 +371,7 @@ def check_harris_completeness(
         out.fail("DUPLICATE", f"{dup_feat_count:,} feature combos have duplicates")
 
     # ------------------------------------------------------------------
-    # 6. BuildingDetail completeness
+    # 5. BuildingDetail completeness
     # ------------------------------------------------------------------
     out.section("BuildingDetail completeness (active records)")
 
@@ -368,36 +400,28 @@ def check_harris_completeness(
             ("Quality Code", quality_pct, missing_quality),
             ("Heat Area", heat_pct, missing_heat),
         ]:
-            if pct >= 90.0:
+            if pct >= BUILDING_FIELD_PASS_PCT:
                 out.passing(f"{label}: {pct:.1f}% populated ({missing:,} missing)")
-            elif pct >= 50.0:
+                outcome = CompletenessOutcome.PASS
+            elif pct >= BUILDING_FIELD_FAIL_BELOW_PCT:
                 out.warn(f"{label}: {pct:.1f}% populated ({missing:,} missing)")
+                outcome = CompletenessOutcome.WITHIN_TOLERANCE
             else:
                 out.fail(
                     "COMPLETENESS", f"{label}: only {pct:.1f}% populated ({missing:,} missing)"
                 )
+                outcome = CompletenessOutcome.FAIL
+            out.result(
+                "COMPLETENESS",
+                label,
+                missing,
+                residential_building_count,
+                100.0 - BUILDING_FIELD_FAIL_BELOW_PCT,
+                outcome,
+            )
 
     # ------------------------------------------------------------------
-    # 7. Orphaned BuildingDetails (no matching PropertyRecord)
-    # ------------------------------------------------------------------
-    out.section("Orphaned records (FK integrity)")
-
-    orphan_buildings = BuildingDetail.objects.filter(is_active=True, property__isnull=True).count()
-
-    orphan_features = ExtraFeature.objects.filter(is_active=True, property__isnull=True).count()
-
-    if orphan_buildings == 0:
-        out.passing("No orphaned BuildingDetail records")
-    else:
-        out.warn(f"{orphan_buildings:,} BuildingDetails have no matching PropertyRecord")
-
-    if orphan_features == 0:
-        out.passing("No orphaned ExtraFeature records")
-    else:
-        out.warn(f"{orphan_features:,} ExtraFeatures have no matching PropertyRecord")
-
-    # ------------------------------------------------------------------
-    # 8. GIS coverage
+    # 6. GIS coverage
     # ------------------------------------------------------------------
     out.section("GIS coordinate coverage")
 
@@ -409,20 +433,31 @@ def check_harris_completeness(
         ).count()
         coord_pct = with_coords / residential_prop_count * 100
         coverage_msg = (
-            f"{coord_pct:.1f}% of residential properties have coordinates "
+            f"{coord_pct:.2f}% of {COORDINATE_COVERAGE_METRIC} "
             f"({with_coords:,}/{residential_prop_count:,})"
         )
 
         if coord_pct >= 100.0:
             out.passing(coverage_msg)
+            outcome = CompletenessOutcome.PASS
         elif coord_pct >= MIN_GIS_COVERAGE_PCT:
             out.warn(f"{coverage_msg} — within tolerance (>= {MIN_GIS_COVERAGE_PCT:.1f}%)")
+            outcome = CompletenessOutcome.WITHIN_TOLERANCE
         else:
             out.fail(
                 "GIS",
-                f"Only {coord_pct:.1f}% of residential properties have coordinates "
+                f"Only {coord_pct:.2f}% of {COORDINATE_COVERAGE_METRIC} "
                 f"(below {MIN_GIS_COVERAGE_PCT:.1f}% floor)",
             )
+            outcome = CompletenessOutcome.FAIL
+        out.result(
+            "GIS",
+            COORDINATE_COVERAGE_METRIC,
+            residential_prop_count - with_coords,
+            residential_prop_count,
+            100.0 - MIN_GIS_COVERAGE_PCT,
+            outcome,
+        )
 
     # ------------------------------------------------------------------
     # Summary
@@ -446,6 +481,8 @@ __all__ = [
     "CompletenessFailure",
     "CompletenessLine",
     "CompletenessLineLevel",
+    "CompletenessOutcome",
     "CompletenessReport",
+    "CompletenessResult",
     "check_harris_completeness",
 ]

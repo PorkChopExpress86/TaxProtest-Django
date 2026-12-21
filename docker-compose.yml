@@ -145,6 +145,8 @@ services:
   # Lightweight dev service for linting, type checking, and testing.
   # Never downloads HCAD data. Bypasses the entrypoint so commands run directly.
   taxprotest-dev:
+    # scripts/dc names the image for its build inputs, so each checkout runs its own wheel.
+    image: ${TAXPROTEST_DEV_IMAGE:-taxprotest-django-taxprotest-dev}
     build:
       context: .
       args:

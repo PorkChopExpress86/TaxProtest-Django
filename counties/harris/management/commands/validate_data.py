@@ -6,7 +6,6 @@ candidate's staged tables with the same rule before publication.
 
 Usage:
     python manage.py validate_data
-    python manage.py validate_data --verbose
     python manage.py validate_data --skip-building-checks --skip-gis-checks
 """
 
@@ -34,19 +33,17 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser) -> None:  # type: ignore[override]
         parser.add_argument(
-            "--verbose",
-            action="store_true",
-            help="Show detailed output for each check.",
-        )
-        parser.add_argument(
             "--skip-building-checks",
             action="store_true",
-            help="Skip active-building and room-count completeness checks.",
+            help=(
+                "Skip active-building, room-count and building-field completeness checks; "
+                "readiness is then reported but not enforced."
+            ),
         )
         parser.add_argument(
             "--skip-gis-checks",
             action="store_true",
-            help="Skip GIS coordinate completeness checks.",
+            help="Skip the GIS coordinate coverage check.",
         )
 
     def handle(self, *args, **options) -> None:  # type: ignore[override]
@@ -56,9 +53,7 @@ class Command(BaseCommand):
         if options["skip_gis_checks"]:
             stages.discard(HarrisImportStage.GIS)
 
-        report = check_harris_completeness(
-            HarrisImportPlan(frozenset(stages)), verbose=options["verbose"]
-        )
+        report = check_harris_completeness(HarrisImportPlan(frozenset(stages)))
 
         styles: dict[CompletenessLineLevel, Callable[[str], str]] = {
             CompletenessLineLevel.HEADING: self.style.SUCCESS,
