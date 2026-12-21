@@ -7,8 +7,9 @@
 //! - Exact required columns: `acct`, `bld_num`, `type`, `units`
 //! - Malformed row skipping (wrong column count, non-integer `bld_num`, non-float/non-finite `units`)
 //! - Only `RMB` (`bedrooms`), `RMF` (`full_baths`), `RMH` (`half_baths`) aggregated
-//! - Room rows dropped for an unreadable `bld_num` or `units`, or kept with `bld_num` < 1,
-//!   are recorded as problems (#230); the table itself is unchanged
+//! - Room rows dropped for an unreadable `bld_num` or `units`, or kept with `bld_num` < 1, a
+//!   fractional bedroom or half-bath count, or a blank or overlong `acct`, are recorded as
+//!   problems (#230); the table itself is unchanged
 //! - Duplicate `(acct, bld_num, room_field)` with different units marks the field conflicting,
 //!   resets its stored value to `0.0`, and removes it from `fixture_fields`
 
@@ -20,15 +21,13 @@ use std::io::{self, Read};
 use std::path::Path;
 
 use crate::problems::{ProblemKind, ProblemLog};
+use crate::rows::{MAX_ACCOUNT_LEN, MIN_BUILDING_NUMBER};
 
 pub const BEDROOM_BIT: u8 = 1 << 0;
 pub const FULL_BATH_BIT: u8 = 1 << 1;
 pub const HALF_BATH_BIT: u8 = 1 << 2;
 
 const READ_BUF_SIZE: usize = 1024 * 1024;
-
-/// HCAD numbers buildings from 1.
-const MIN_BUILDING_NUMBER: i64 = 1;
 
 #[derive(Default)]
 pub struct FxHasher {
@@ -389,6 +388,16 @@ impl Parser {
 
         // Every line after the header counts as a record, so this is its 1-based file line.
         let line_number = self.total_fixture_records + 1;
+        // The translator looks the account up as read, truncated to its column, so a blank or
+        // overlong room-row account is a count no building row can find.
+        let acct_trimmed = trim_py_latin1(fields.acct);
+        if acct_trimmed.is_empty() {
+            self.problems
+                .record(line_number, "acct", ProblemKind::Blank);
+        } else if acct_trimmed.len() > MAX_ACCOUNT_LEN {
+            self.problems
+                .record(line_number, "acct", ProblemKind::DoesNotFit);
+        }
         let bld_num = trim_py_latin1(fields.bld_num);
         let Some(building_num) = parse_py_int_i64(bld_num) else {
             let kind = if bld_num.is_empty() {
@@ -413,8 +422,12 @@ impl Parser {
             }
             return;
         };
+        // Bedrooms and half baths are stored as integers; the translator truncates a fraction.
+        if bit != FULL_BATH_BIT && units.fract() != 0.0 {
+            self.problems
+                .record(line_number, "units", ProblemKind::NotInteger);
+        }
 
-        let acct_trimmed = trim_py_latin1(fields.acct);
         if acct_trimmed.is_ascii() {
             // Safe because `is_ascii()` guarantees valid UTF-8.
             let acct_str = std::str::from_utf8(acct_trimmed).expect("ASCII is valid UTF-8");
@@ -896,6 +909,38 @@ P1\t1\tRMF\tFull\t2.00\r\n";
             fixture_problems("P2\t\tRMH\t1"),
             [(3, "bld_num", "bld_num is blank".to_string())]
         );
+    }
+
+    #[test]
+    fn room_row_bedroom_and_half_bath_units_must_be_integers() {
+        assert!(fixture_problems("P2\t1\tRMB\t2.0").is_empty());
+        assert_eq!(
+            fixture_problems("P2\t1\tRMB\t2.5"),
+            [(3, "units", "units is not an integer".to_string())]
+        );
+        assert_eq!(
+            fixture_problems("P2\t1\tRMH\t0.5"),
+            [(3, "units", "units is not an integer".to_string())]
+        );
+        // Full baths only feed the decimal bathroom total.
+        assert!(fixture_problems("P2\t1\tRMF\t1.5").is_empty());
+    }
+
+    #[test]
+    fn room_row_account_must_be_non_blank_and_fit_twenty_characters() {
+        let twenty = "A".repeat(20);
+        let twenty_one = "A".repeat(21);
+        assert!(fixture_problems(&format!("{twenty}\t1\tRMB\t2")).is_empty());
+        assert_eq!(
+            fixture_problems(&format!("{twenty_one}\t1\tRMB\t2")),
+            [(3, "acct", "acct does not fit the column".to_string())]
+        );
+        assert_eq!(
+            fixture_problems(" \t1\tRMB\t2"),
+            [(3, "acct", "acct is blank".to_string())]
+        );
+        // Rows no room count reads keep their current handling.
+        assert!(fixture_problems(&format!("{twenty_one}\t1\tRMX\t2")).is_empty());
     }
 
     #[test]

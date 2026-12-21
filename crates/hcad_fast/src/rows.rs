@@ -469,11 +469,11 @@ fn coerce_int(raw: Option<&[u8]>) -> Option<i64> {
 type RowProblems = Vec<(&'static str, ProblemKind)>;
 
 /// HCAD numbers buildings from 1.
-const MIN_BUILDING_NUMBER: i64 = 1;
+pub(crate) const MIN_BUILDING_NUMBER: i64 = 1;
 /// HCAD feature number 0 is a site feature that belongs to no building.
 const MIN_FEATURE_NUMBER: i64 = 0;
 /// `account_number` is `varchar(20)`.
-const MAX_ACCOUNT_LEN: usize = 20;
+pub(crate) const MAX_ACCOUNT_LEN: usize = 20;
 
 /// Smallest magnitude a `Decimal(max_digits, 2)` column cannot store once PostgreSQL rounds
 /// the value to 2 places: `10^(max_digits - 2)` less half a cent.
@@ -488,13 +488,14 @@ fn is_blank(raw: Option<&[u8]>) -> bool {
 
 /// The account must be non-blank and fit its column; the translator would truncate it.
 #[inline]
-fn check_account(raw: Option<&[u8]>, problems: &mut RowProblems) {
+fn read_account<'a>(raw: Option<&'a [u8]>, problems: &mut RowProblems) -> &'a [u8] {
     let account = raw.map_or(&b""[..], trim_py_latin1);
     if account.is_empty() {
         problems.push(("account_number", ProblemKind::Blank));
     } else if account.len() > MAX_ACCOUNT_LEN {
         problems.push(("account_number", ProblemKind::DoesNotFit));
     }
+    coerce_str_bytes(raw, Some(MAX_ACCOUNT_LEN))
 }
 
 /// Integer fields accept only an exact integer (`3.0`) that fits `int32`.
@@ -819,9 +820,10 @@ fn translate_property_row(
         return RowOutcome::Invalid;
     }
 
-    let acct_cell = scratch.splitter.get(line, layout.indices[0]);
-    check_account(acct_cell, &mut scratch.problems);
-    let acct = coerce_str_bytes(acct_cell, Some(MAX_ACCOUNT_LEN));
+    let acct = read_account(
+        scratch.splitter.get(line, layout.indices[0]),
+        &mut scratch.problems,
+    );
     if acct.is_empty() {
         return RowOutcome::Skipped;
     }
@@ -959,9 +961,10 @@ fn translate_building_row(
         return RowOutcome::Invalid;
     }
 
-    let acct_cell = scratch.splitter.get(line, layout.indices[0]);
-    check_account(acct_cell, &mut scratch.problems);
-    let acct = coerce_str_bytes(acct_cell, Some(MAX_ACCOUNT_LEN));
+    let acct = read_account(
+        scratch.splitter.get(line, layout.indices[0]),
+        &mut scratch.problems,
+    );
     if acct.is_empty() {
         return RowOutcome::Skipped;
     }
@@ -1212,9 +1215,10 @@ fn translate_extra_feature_row(
         return RowOutcome::Invalid;
     }
 
-    let acct_cell = scratch.splitter.get(line, layout.indices[0]);
-    check_account(acct_cell, &mut scratch.problems);
-    let acct = coerce_str_bytes(acct_cell, Some(MAX_ACCOUNT_LEN));
+    let acct = read_account(
+        scratch.splitter.get(line, layout.indices[0]),
+        &mut scratch.problems,
+    );
     if acct.is_empty() {
         return RowOutcome::Invalid;
     }
@@ -2322,6 +2326,20 @@ P1\t1\tRMH\t1.00\n",
                 &[]
             )),
             ["invalid layout; duplicate account_number columns"]
+        );
+    }
+
+    #[test]
+    fn header_with_two_aliases_of_one_field_is_not_a_layout_problem() {
+        // The real extra_features.txt carries both `l_dscr` and `dscr`; the first alias wins,
+        // so only one column resolves to `feature_description` (#230, decision open on #180).
+        assert!(
+            file_problems(
+                DatasetKind::ExtraFeature,
+                "acct\tbld_num\tcd\tl_dscr\tdscr",
+                &[]
+            )
+            .is_empty()
         );
     }
 
