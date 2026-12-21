@@ -1,9 +1,14 @@
 """The Harris completeness check, asked a plan and judged by the report it returns."""
 
+import importlib.util
+import os
+import sys
 from decimal import Decimal
+from unittest import mock
 
 from django.test import TestCase
 
+from counties.harris.etl_pipeline import completeness
 from counties.harris.etl_pipeline.completeness import (
     CompletenessFailure,
     check_harris_completeness,
@@ -14,6 +19,21 @@ from counties.harris.models import BuildingDetail, PropertyRecord
 
 FULL = HarrisImportPlan.from_legacy_scope("full")
 WITHOUT_GIS = HarrisImportPlan.from_legacy_scope("property-and-building")
+NOT_READY_PAST_TOLERANCE = CompletenessFailure(
+    "READINESS",
+    "1 residential properties are not data-ready (2.00%) — exceeds 1.0% tolerance",
+)
+
+
+def freshly_imported_check():
+    """A new copy of the check module, imported now, under whatever environment is set."""
+    name = "counties.harris.etl_pipeline._completeness_fresh_copy"
+    spec = importlib.util.spec_from_file_location(name, completeness.__file__)
+    module = importlib.util.module_from_spec(spec)
+    # Dataclasses look their module up while the class body runs.
+    with mock.patch.dict(sys.modules, {name: module}):
+        spec.loader.exec_module(module)
+    return module.check_harris_completeness
 
 
 class HarrisCompletenessCheckTests(TestCase):
@@ -53,6 +73,12 @@ class HarrisCompletenessCheckTests(TestCase):
         prop.longitude = None
         prop.save(update_fields=["latitude", "longitude"])
         return prop
+
+    def two_percent_not_ready(self):
+        """50 complete residential properties, one of them marked not data-ready."""
+        for i in range(50):
+            self.ready_property(f"R{i:04d}")
+        PropertyRecord.objects.filter(account_number="R0000").update(is_data_ready=False)
 
     def test_a_ready_residential_dataset_passes(self):
         self.ready_property()
@@ -126,4 +152,15 @@ class HarrisCompletenessCheckTests(TestCase):
                     "Only 50.0% of residential properties have coordinates (below 99.0% floor)",
                 ),
             ),
+        )
+
+    def test_a_validate_environment_variable_does_not_loosen_a_tolerance(self):
+        self.two_percent_not_ready()
+
+        with mock.patch.dict(os.environ, {"VALIDATE_MAX_NOT_READY_PCT": "50"}):
+            report = freshly_imported_check()(FULL)
+
+        self.assertEqual(
+            [(failure.category, failure.message) for failure in report.failures],
+            [(NOT_READY_PAST_TOLERANCE.category, NOT_READY_PAST_TOLERANCE.message)],
         )

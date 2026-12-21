@@ -41,6 +41,10 @@ _Avoid_: scope string, flag combination
 The Harris rule that judges whether a property dataset is complete enough for the stages a Harris import plan selected: residential-only rows, active buildings, room counts, coordinates and readiness, each within its tolerance. It judges whichever dataset it is pointed at, a candidate during an import or the published data when an operator runs it. A failure blocks the candidate and cannot be approved in review.
 _Avoid_: data validation, integrity check, contract validation
 
+**Within-tolerance gap**:
+A completeness shortfall the Harris completeness check reports and records as evidence that does not block the import, because it is inside its tolerance. A gap past its tolerance is a completeness failure.
+_Avoid_: completeness warning, soft failure
+
 **HCAD source catalog**:
 The authoritative identity, acquisition and extracted-layout facts for HCAD
 source archives used by build-time and runtime Harris imports: each source's

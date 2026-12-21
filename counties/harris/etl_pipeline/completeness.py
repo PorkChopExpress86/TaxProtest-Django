@@ -15,7 +15,6 @@ contract (ADR-0024): change a message only as a release.
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -26,27 +25,19 @@ from counties.harris.source_catalog import HarrisImportStage
 
 from .import_plan import HarrisImportPlan
 
-
-def _env_float(name: str, default: float) -> float:
-    """Read a percentage threshold from the environment, falling back to default."""
-    raw = os.environ.get(name)
-    if raw is None or raw.strip() == "":
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        return default
-
-
-# Completeness tolerances. Real HCAD data never reaches exactly 100% — a small
-# fraction of residential accounts legitimately lack a building record, fixture
-# data, or a parcel geometry. These thresholds pass on healthy data and only
-# hard-fail when a metric falls past the floor, signalling a broken load.
-# All are percentages and overridable via environment variables.
-MIN_GIS_COVERAGE_PCT = _env_float("VALIDATE_MIN_GIS_COVERAGE_PCT", 99.0)
-MAX_MISSING_BUILDING_PCT = _env_float("VALIDATE_MAX_MISSING_BUILDING_PCT", 1.0)
-MAX_MISSING_ROOM_PCT = _env_float("VALIDATE_MAX_MISSING_ROOM_PCT", 1.0)
-MAX_NOT_READY_PCT = _env_float("VALIDATE_MAX_NOT_READY_PCT", 1.0)
+# Completeness tolerances, as percentages. Real HCAD data never reaches exactly 100%: a
+# small fraction of residential accounts legitimately lack a building record, fixture
+# data, or a parcel geometry. These thresholds pass on healthy data and only fail when a
+# metric falls past its tolerance, the signature of a broken load. They are fixed here,
+# not configured (ADR-0029); an operator past a bad HCAD year skips completeness
+# validation instead.
+MIN_GIS_COVERAGE_PCT = 99.0
+MAX_MISSING_BUILDING_PCT = 1.0
+MAX_MISSING_ROOM_PCT = 1.0
+MAX_NOT_READY_PCT = 1.0
+# A building field passes at this share populated, and fails below the floor.
+BUILDING_FIELD_PASS_PCT = 90.0
+BUILDING_FIELD_FAIL_BELOW_PCT = 50.0
 
 _RULE = "=" * 70
 
@@ -368,9 +359,9 @@ def check_harris_completeness(
             ("Quality Code", quality_pct, missing_quality),
             ("Heat Area", heat_pct, missing_heat),
         ]:
-            if pct >= 90.0:
+            if pct >= BUILDING_FIELD_PASS_PCT:
                 out.passing(f"{label}: {pct:.1f}% populated ({missing:,} missing)")
-            elif pct >= 50.0:
+            elif pct >= BUILDING_FIELD_FAIL_BELOW_PCT:
                 out.warn(f"{label}: {pct:.1f}% populated ({missing:,} missing)")
             else:
                 out.fail(
