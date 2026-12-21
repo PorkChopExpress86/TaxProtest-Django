@@ -660,7 +660,6 @@ class _HarrisImportExecution:
                     continue
 
                 source_result = pipeline.process_tabular_source(source, strict=strict)
-                self.warnings.extend(source_result.warnings)
                 if source_result.errors:
                     source_errors.extend(source_result.errors)
                 total_loaded += source_result.loaded
