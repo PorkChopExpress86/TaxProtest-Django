@@ -86,6 +86,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from counties.brazos.models import (
     BrazosHistoricalCoverage,
+    HistoricalCoverageFailure,
     HistoricalCoverageStatus,
     PropertyAccount,
 )
@@ -128,10 +129,10 @@ COUNTY = "brazos"
 #: history rows whatever its coverage was (#227).
 ACQUISITION_FAILURE_CATEGORIES = frozenset(
     {
-        "source_listing_failed",
-        "source_unavailable",
-        "source_download_failed",
-        "source_extract_failed",
+        HistoricalCoverageFailure.SOURCE_LISTING_FAILED,
+        HistoricalCoverageFailure.SOURCE_UNAVAILABLE,
+        HistoricalCoverageFailure.SOURCE_DOWNLOAD_FAILED,
+        HistoricalCoverageFailure.SOURCE_EXTRACT_FAILED,
     }
 )
 
@@ -183,12 +184,12 @@ class EntityInfoRollup:
     truncated: int
 
     @property
-    def rejection_category(self) -> str | None:
+    def rejection_category(self) -> HistoricalCoverageFailure | None:
         """The unavailable-coverage category a rejected row earns its year, if any."""
         if self.year_mismatch:
-            return "entity_info_year_mismatch"
+            return HistoricalCoverageFailure.ENTITY_INFO_YEAR_MISMATCH
         if self.truncated:
-            return "entity_info_truncated"
+            return HistoricalCoverageFailure.ENTITY_INFO_TRUNCATED
         return None
 
 
@@ -427,13 +428,17 @@ class Command(BaseCommand):
                 "against this year's real export before retrying."
             )
 
-    def _record_year_failure(self, tax_year: int, failure_category: str, *, dry_run: bool) -> None:
+    def _record_year_failure(
+        self, tax_year: int, failure: HistoricalCoverageFailure, *, dry_run: bool
+    ) -> None:
+        # The stored category, exactly as earlier imports wrote it (ADR-0024).
+        failure_category = failure.value
         if dry_run:
             # Reported only: a dry run writes no coverage and no evidence beyond its own.
             self._operation.warnings.append(f"History {tax_year}: {failure_category} (dry run)")
             return
         with fenced_write():
-            if failure_category in ACQUISITION_FAILURE_CATEGORIES:
+            if failure in ACQUISITION_FAILURE_CATEGORIES:
                 kept = BrazosHistoricalCoverage.objects.filter(
                     tax_year=tax_year, status=HistoricalCoverageStatus.AVAILABLE
                 ).exists()
@@ -501,7 +506,9 @@ class Command(BaseCommand):
                         "--start-year must be less than or equal to --end-year"
                     ) from exc
                 for year in range(requested_start_year, requested_end_year + 1):
-                    self._record_year_failure(year, "source_listing_failed", dry_run=dry_run)
+                    self._record_year_failure(
+                        year, HistoricalCoverageFailure.SOURCE_LISTING_FAILED, dry_run=dry_run
+                    )
                 outcome = "could not verify" if dry_run else "recorded the failure for"
                 self.stdout.write(
                     self.style.WARNING(
@@ -551,7 +558,9 @@ class Command(BaseCommand):
             if not skip_download:
                 url = archives.get(year)
                 if url is None:
-                    self._record_year_failure(year, "source_unavailable", dry_run=dry_run)
+                    self._record_year_failure(
+                        year, HistoricalCoverageFailure.SOURCE_UNAVAILABLE, dry_run=dry_run
+                    )
                     self.stdout.write(
                         self.style.WARNING(f"  source unavailable for {year}; continuing")
                     )
@@ -560,7 +569,9 @@ class Command(BaseCommand):
                     with fenced_write():
                         self._download(url, archive, force=force, dry_run=dry_run)
                 except (CommandError, OSError, requests.RequestException) as exc:
-                    self._record_year_failure(year, "source_download_failed", dry_run=dry_run)
+                    self._record_year_failure(
+                        year, HistoricalCoverageFailure.SOURCE_DOWNLOAD_FAILED, dry_run=dry_run
+                    )
                     self.stdout.write(
                         self.style.WARNING(
                             f"  source download failed for {year}: {exc}; continuing"
@@ -568,7 +579,9 @@ class Command(BaseCommand):
                     )
                     continue
             elif not archive.exists() and not dry_run:
-                self._record_year_failure(year, "source_unavailable", dry_run=dry_run)
+                self._record_year_failure(
+                    year, HistoricalCoverageFailure.SOURCE_UNAVAILABLE, dry_run=dry_run
+                )
                 self.stdout.write(
                     self.style.WARNING(f"  source unavailable for {year}; continuing")
                 )
@@ -587,7 +600,9 @@ class Command(BaseCommand):
                         # working root, never the shared base root.
                         self._extract(archive, extract_dir, dry_run=False)
                 except (CommandError, OSError) as exc:
-                    self._record_year_failure(year, "source_extract_failed", dry_run=dry_run)
+                    self._record_year_failure(
+                        year, HistoricalCoverageFailure.SOURCE_EXTRACT_FAILED, dry_run=dry_run
+                    )
                     self.stdout.write(
                         self.style.WARNING(
                             f"  source extraction failed for {year}: {exc}; continuing"
@@ -598,7 +613,9 @@ class Command(BaseCommand):
             try:
                 entity_info_path = self._resolve_entity_info_file(extract_dir)
                 if entity_info_path is None:
-                    self._record_year_failure(year, "entity_info_missing", dry_run=dry_run)
+                    self._record_year_failure(
+                        year, HistoricalCoverageFailure.ENTITY_INFO_MISSING, dry_run=dry_run
+                    )
                     self.stdout.write(
                         self.style.WARNING(
                             f"  entity information unavailable for {year}; continuing"
@@ -643,7 +660,9 @@ class Command(BaseCommand):
                     continue
                 self._verify_sane_order(year, rollups)
             except (OSError, UnicodeError) as exc:
-                self._record_year_failure(year, "entity_info_read_failed", dry_run=dry_run)
+                self._record_year_failure(
+                    year, HistoricalCoverageFailure.ENTITY_INFO_READ_FAILED, dry_run=dry_run
+                )
                 self.stdout.write(
                     self.style.WARNING(
                         f"  entity information could not be read for {year}: {exc}; continuing"
@@ -651,7 +670,9 @@ class Command(BaseCommand):
                 )
                 continue
             except CommandError:
-                self._record_year_failure(year, "entity_info_preflight_failed", dry_run=dry_run)
+                self._record_year_failure(
+                    year, HistoricalCoverageFailure.ENTITY_INFO_PREFLIGHT_FAILED, dry_run=dry_run
+                )
                 self.stdout.write(
                     self.style.WARNING(f"  entity preflight failed for {year}; continuing")
                 )

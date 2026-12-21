@@ -8,13 +8,17 @@ from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils.html import escape
 
 from counties.brazos.models import (
+    BrazosHistoricalCoverage,
     BrazosPropertySnapshot,
+    HistoricalCoverageStatus,
     PropertyAccount,
     PropertyLand,
     SnapshotOutcome,
 )
+from counties.common.tax_models import AssessmentHistory
 
 
 class BrazosIndexViewTests(TestCase):
@@ -215,3 +219,53 @@ class ProtestAnalysisViewTests(TestCase):
             reverse("brazos_protest_analysis", args=["000000010013"]), {"min_score": "10"}
         )
         self.assertIn("three", response.context["error"])
+
+
+class HistoryCoverageReasonPageTests(TestCase):
+    """Both pages that show the history panel give a reason, not a category (#228)."""
+
+    REASON = "BCAD's records for this year did not pass data checks."
+
+    def setUp(self):
+        BrazosPropertySnapshot.objects.create(
+            tax_year=2025,
+            outcome=SnapshotOutcome.COMPLETED,
+            cad_source_year=2025,
+            gis_source_year=2025,
+        )
+        # The subject and four same-mode peers make the subject report-ready.
+        for index in range(5):
+            PropertyAccount.objects.create(
+                prop_id=f"00000001001{index}",
+                tax_year=2025,
+                owner_name=f"OWNER {index}",
+                situs_address=f"{100 + index} MAIN ST",
+                latitude=Decimal("30.6700000") + Decimal(index) / 10000,
+                longitude=Decimal("-96.3700000"),
+                coordinate_source="bcad-certified-gis",
+                coordinate_source_year=2025,
+                living_area=Decimal("2000") + index * 50,
+                assessed_value=Decimal("300000") + index * 5000,
+                class_code="RV3",
+                year_built=2005,
+            )
+        AssessmentHistory.objects.create(
+            account_number="000000010010",
+            tax_year=2025,
+            county="brazos",
+            assessed_value=Decimal("300000"),
+        )
+        BrazosHistoricalCoverage.objects.create(
+            tax_year=2023,
+            status=HistoricalCoverageStatus.UNAVAILABLE,
+            failure_category="entity_info_preflight_failed",
+        )
+
+    def test_each_history_page_shows_the_reason_and_no_category(self):
+        for route in ("brazos_similar_properties", "brazos_protest_analysis"):
+            with self.subTest(route=route):
+                response = self.client.get(reverse(route, args=["000000010010"]))
+
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, escape(f"Unavailable: {self.REASON}"))
+                self.assertNotContains(response, "entity_info_preflight_failed")

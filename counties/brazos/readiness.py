@@ -14,6 +14,7 @@ from django.db.models.functions import Trim
 from counties.brazos.models import (
     BrazosHistoricalCoverage,
     BrazosPropertySnapshot,
+    HistoricalCoverageFailure,
     HistoricalCoverageStatus,
     PropertyAccount,
     PropertyBuildingCharacteristic,
@@ -34,6 +35,29 @@ NO_EQUITY_FACTS = "Positive assessed value and living area are required for a re
 POOL_TOO_SMALL = (
     "At least three same-mode comparable-ready properties with equity facts are required."
 )
+
+# The coverage reason users read for an unavailable history year, never its stored
+# failure category (#228).
+_NOT_RETRIEVED = "BCAD's certified records for this year could not be retrieved."
+_FAILED_CHECKS = "BCAD's records for this year did not pass data checks."
+COVERAGE_REASONS: dict[str, str] = {
+    HistoricalCoverageFailure.SOURCE_LISTING_FAILED: _NOT_RETRIEVED,
+    HistoricalCoverageFailure.SOURCE_UNAVAILABLE: _NOT_RETRIEVED,
+    HistoricalCoverageFailure.SOURCE_DOWNLOAD_FAILED: _NOT_RETRIEVED,
+    HistoricalCoverageFailure.SOURCE_EXTRACT_FAILED: _NOT_RETRIEVED,
+    HistoricalCoverageFailure.ENTITY_INFO_MISSING: _NOT_RETRIEVED,
+    HistoricalCoverageFailure.ENTITY_INFO_YEAR_MISMATCH: _FAILED_CHECKS,
+    HistoricalCoverageFailure.ENTITY_INFO_TRUNCATED: _FAILED_CHECKS,
+    HistoricalCoverageFailure.ENTITY_INFO_READ_FAILED: _FAILED_CHECKS,
+    HistoricalCoverageFailure.ENTITY_INFO_PREFLIGHT_FAILED: _FAILED_CHECKS,
+}
+#: The reason for a stored category with no sentence: unknown, older or blank.
+UNVERIFIED_COVERAGE_REASON = "Records for this year could not be verified."
+
+
+def coverage_reason(failure_category: str) -> str:
+    """The plain-language reason users read for an unavailable year."""
+    return COVERAGE_REASONS.get(failure_category, UNVERIFIED_COVERAGE_REASON)
 
 
 @dataclass(frozen=True)
@@ -308,7 +332,7 @@ class BrazosActiveSnapshotReadiness:
                         "tax_year": year,
                         "assessed_value": None,
                         "coverage_status": "unavailable",
-                        "coverage_reason": coverage.failure_category,
+                        "coverage_reason": coverage_reason(coverage.failure_category),
                     }
                 )
             elif entry is not None:

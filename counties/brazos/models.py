@@ -46,6 +46,8 @@ yet done, so it remains at its default (False) for now.
 
 from __future__ import annotations
 
+from enum import StrEnum
+
 from django.db import models
 from django.db.models.functions import Now
 
@@ -141,6 +143,26 @@ class CoordinateEnrichmentAudit(models.Model):
 class HistoricalCoverageStatus(models.TextChoices):
     AVAILABLE = "available", "Available"
     UNAVAILABLE = "unavailable", "Unavailable"
+
+
+class HistoricalCoverageFailure(StrEnum):
+    """Why a history year is unavailable, as ``BrazosHistoricalCoverage.failure_category``.
+
+    Operator vocabulary: the values are stored in coverage rows and in the import
+    operation's warnings and evidence, so they never change (ADR-0024). Users read the
+    year's coverage reason instead (``counties.brazos.readiness``). The field takes no
+    ``choices``, so a row written under another category still reads (#228).
+    """
+
+    SOURCE_LISTING_FAILED = "source_listing_failed"
+    SOURCE_UNAVAILABLE = "source_unavailable"
+    SOURCE_DOWNLOAD_FAILED = "source_download_failed"
+    SOURCE_EXTRACT_FAILED = "source_extract_failed"
+    ENTITY_INFO_MISSING = "entity_info_missing"
+    ENTITY_INFO_YEAR_MISMATCH = "entity_info_year_mismatch"
+    ENTITY_INFO_TRUNCATED = "entity_info_truncated"
+    ENTITY_INFO_READ_FAILED = "entity_info_read_failed"
+    ENTITY_INFO_PREFLIGHT_FAILED = "entity_info_preflight_failed"
 
 
 class BrazosHistoricalCoverage(models.Model):
