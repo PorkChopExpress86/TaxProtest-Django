@@ -1,8 +1,9 @@
 """County-owned import of one Brazos detailed property snapshot.
 
-The module owns source-year checks, CAD preflight, the candidate load and its
-evidence; the shared Candidate lifecycle stages, qualifies, publishes and retains
-the candidate's sources. CAD and GIS source stages remain their own adapters.
+The module owns source-year checks, the candidate load and its evidence; the
+shared Candidate lifecycle stages, qualifies, publishes and retains the
+candidate's sources. CAD and GIS source stages remain their own adapters,
+including CAD inspection and preflight rules.
 """
 
 from __future__ import annotations
@@ -507,9 +508,6 @@ class BrazosPropertyImport:
 
     def _validate_cad(self, target_year: int, preparation: StagePreparation) -> None:
         self._validate_source_year(target_year, preparation, "CAD")
-        validate_preflight = getattr(self._cad, "validate_preflight", None)
-        if validate_preflight is not None:
-            validate_preflight(preparation)
 
     def _validate_gis(self, target_year: int, preparation: StagePreparation) -> None:
         self._validate_source_year(target_year, preparation, "GIS")

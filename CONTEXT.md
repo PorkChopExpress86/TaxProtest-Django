@@ -21,6 +21,12 @@ The database-neutral, typed result of interpreting one Harris HCAD source
 record. It includes an explicit loadable, skipped, or invalid status.
 _Avoid_: COPY row, transformed dictionary
 
+**Lossless read**:
+A source cell the Harris translator reads without truncating, defaulting,
+nulling or dropping it, and that fits its database column. Harris source
+validation fails an import with any non-blank cell that is not a lossless read.
+_Avoid_: valid numeric, parseable value
+
 **Persistence adapter**:
 The COPY or ORM implementation that writes translated rows and supplies
 database-owned metadata. It does not own HCAD source aliases or business rules.
@@ -188,9 +194,11 @@ _Avoid_: county config, county plugin, ETL registry
 The county-neutral database isolation mechanism that provisions a temporary
 PostgreSQL candidate schema, mirrors production table definitions, names, grants
 and sequences, and facilitates atomic publication cutover, which exchanges
-county-owned tables whole (ADR-0025). The schema lives only while its
-candidate can still be reviewed or published: the lifecycle drops it once the
-candidate is published, superseded, rejected, or blocked.
+county-owned tables whole (ADR-0025). A load that replaces every staged row
+writes before its secondary indexes exist and builds them last (ADR-0027). The
+schema lives only while its candidate can still be reviewed or published: the
+lifecycle drops it once the candidate is published, superseded, rejected, or
+blocked.
 _Avoid_: ETL framework, cross-county staging, table swap script
 
 **Brazos property import**:
@@ -207,8 +215,10 @@ _Avoid_: parseable archive, partial CAD archive, best-effort load
 
 **PACS file description**:
 The single statement of one certified PACS file: its name, fixed-width layout,
-required fields and identity key. Preflight, inspection and persistence all
-read it, and the descriptions together are the complete expected PACS file set.
+required fields and identity key. CAD inspection (which enforces preflight
+rules) and persistence both read it, as does the assessment-history import for
+the entity-information file, and the descriptions together are the complete
+expected PACS file set.
 _Avoid_: ingest spec, preflight spec, layout table
 
 **Partial property import**:

@@ -122,9 +122,8 @@ class StrayExtraFeatureFileTests(TestCase):
         self.assertNotIn("extra_features_old.txt", recorded)
         self.assertIn("extra_features.txt", validated)
         self.assertNotIn("extra_features_old.txt", validated)
-        self.assertEqual(
-            validation["translated"]["extra_features"], {"loaded": 1, "invalid": 0, "skipped": 0}
-        )
+        (extra,) = [file for file in validation["files"] if file["schema"] == "extra_features"]
+        self.assertEqual((extra["loaded"], extra["invalid"], extra["skipped"]), (1, 0, 0))
         with switch_search_path(ImportCandidate.objects.get(pk=result.candidate_id).storage_schema):
             feature_codes = list(ExtraFeature.objects.values_list("feature_code", flat=True))
         self.assertEqual(feature_codes, ["GAR"])

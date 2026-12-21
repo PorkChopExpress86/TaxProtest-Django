@@ -33,15 +33,27 @@ from counties.harris.source_catalog import HcadSourceId
 
 
 class HarrisValidatedPreviewTests(TestCase):
-    def test_conflicting_room_counts_validate_and_are_recorded_invalid(self):
-        # HCAD repeats a building's fixture type with different units; only the room
-        # types FixturesAggregator reads are canonical identities.
-        for fixtures_text, invalid in (
-            ("acct\tbld_num\ttype\tunits\nP100\t01\tRMB\t3\nP100\t1\tRMB\t4\n", 2),
-            ("acct\tbld_num\ttype\tunits\nP100\t1\tRMB\t3\nP100\t1\tRMB\t3\n", 0),
-            ("acct\tbld_num\ttype\tunits\nP100\t1\tWH\t8\nP100\t1\tWH\t10\n", 0),
+    def test_room_count_rows_record_single_pass_fixture_counts(self):
+        # FixturesTable is the single owner of room-count parsing and conflict detection;
+        # conflicting room rows still validate and leave the conflicting field unknown.
+        for fixtures_text, counts in (
+            (
+                "acct\tbld_num\ttype\tunits\nP100\t01\tRMB\t3\nP100\t1\tRMB\t4\n",
+                (2, 2, 0, 0),
+            ),
+            (
+                "acct\tbld_num\ttype\tunits\nP100\t1\tRMB\t3\nP100\t1\tRMB\t3\n",
+                (2, 2, 0, 0),
+            ),
+            (
+                "acct\tbld_num\ttype\tunits\nP100\t1\tWH\t8\nP100\t1\tWH\t10\n",
+                (2, 0, 0, 2),
+            ),
             # HCAD writes a few rows with no fixture type; nothing reads them.
-            ("acct\tbld_num\ttype\tunits\nP100\t1\tRMB\t3\nP100\t2\t    \t0.00\n", 1),
+            (
+                "acct\tbld_num\ttype\tunits\nP100\t1\tRMB\t3\nP100\t2\t    \t0.00\n",
+                (2, 1, 0, 1),
+            ),
         ):
             with (
                 self.subTest(fixtures=fixtures_text),
@@ -63,7 +75,10 @@ class HarrisValidatedPreviewTests(TestCase):
                     "validation"
                 ]
                 (source,) = [file for file in validation["files"] if file["schema"] == "fixtures"]
-                self.assertEqual(source["invalid"], invalid)
+                self.assertEqual(
+                    (source["records"], source["loaded"], source["invalid"], source["skipped"]),
+                    counts,
+                )
 
     def test_features_sharing_code_and_building_validate_as_separate_features(self):
         # HCAD has no feature sequence: two sheds on one lot share acct, cd and bld_num.
@@ -83,9 +98,10 @@ class HarrisValidatedPreviewTests(TestCase):
             )
             self.assertTrue(result.success, result.errors)
             validation = ImportOperation.objects.get(pk=result.operation_id).evidence["validation"]
+            (extra,) = [file for file in validation["files"] if file["schema"] == "extra_features"]
             self.assertEqual(
-                validation["translated"]["extra_features"],
-                {"loaded": 2, "invalid": 0, "skipped": 0},
+                (extra["loaded"], extra["invalid"], extra["skipped"]),
+                (2, 0, 0),
             )
 
     def test_gis_extracted_content_must_match_retained_archive(self):
@@ -175,7 +191,8 @@ class HarrisValidatedPreviewTests(TestCase):
             (gis,) = [file for file in validation["files"] if file["schema"] == "gis"]
             self.assertEqual(gis["merged_accounts"], ["P100"])
             self.assertEqual(
-                validation["translated"]["gis"], {"loaded": 2, "invalid": 0, "skipped": 1}
+                (gis["loaded"], gis["invalid"], gis["skipped"]),
+                (2, 0, 1),
             )
 
     def test_fetched_parcels_record_the_year_named_by_the_download_url(self):
@@ -327,10 +344,12 @@ class HarrisValidatedPreviewTests(TestCase):
                 self.assertEqual(result.success, valid)
                 if valid:
                     operation = ImportOperation.objects.get(pk=result.operation_id)
-                    self.assertEqual(
-                        operation.evidence["validation"]["translated"]["extra_features"]["loaded"],
-                        1,
-                    )
+                    (extra,) = [
+                        file
+                        for file in operation.evidence["validation"]["files"]
+                        if file["schema"] == "extra_features"
+                    ]
+                    self.assertEqual(extra["loaded"], 1)
 
     def test_features_hcad_has_not_valued_yet_validate_but_other_text_values_do_not(self):
         # HCAD writes "Pending" for asd_val until it has appraised the feature.
@@ -366,7 +385,7 @@ class HarrisValidatedPreviewTests(TestCase):
             validation = ImportOperation.objects.get(pk=result.operation_id).evidence["validation"]
             (source,) = validation["files"]
             self.assertEqual(source["invalid"], 1)
-            self.assertEqual(validation["translated"]["real_acct"]["loaded"], 1)
+            self.assertEqual(source["loaded"], 1)
 
     def test_a_source_in_which_no_row_matches_the_header_fails(self):
         with tempfile.TemporaryDirectory() as root, self.settings(**_runtime_settings(root)):
@@ -406,9 +425,77 @@ class HarrisValidatedPreviewTests(TestCase):
             ):
                 self.assertContains(detail, text)
             operation = ImportOperation.objects.get(pk=result.operation_id)
-            self.assertEqual(
-                operation.evidence["validation"]["translated"]["building_res"]["loaded"], 1
+            (building,) = [
+                file
+                for file in operation.evidence["validation"]["files"]
+                if file["schema"] == "building_res"
+            ]
+            self.assertEqual(building["loaded"], 1)
+
+    def test_translator_lossless_and_header_problems_fail_validation(self):
+        cases = (
+            (
+                "acct\tbld_num\tbed_rm\tdate_erected\tsty\nP100\t\t3\t1985\t1\n",
+                "building_res.txt:2: building_number is blank",
+            ),
+            (
+                "acct\tbld_num\tbed_rm\tdate_erected\tsty\nP100\t1\t3.7\t1985\t1\n",
+                "building_res.txt:2: bedrooms is not an integer",
+            ),
+            (
+                "acct\tbld_num\tbed_rm\tdate_erected\tsty\nP100\t1\t3\t1,985\t1\n",
+                "building_res.txt:2: invalid numeric year_built",
+            ),
+            (
+                "acct\tbld_num \tbed_rm\tdate_erected\tsty\nP100\t1\t3\t1985\t1\n",
+                "building_res.txt:1: invalid layout; missing building_number",
+            ),
+            (
+                "acct\tbld_num\tbed_rm\tdate_erected\tsty\nP100\t1\t3\t1985\t100\n",
+                "building_res.txt:2: stories does not fit the column",
+            ),
+        )
+        for text, expected in cases:
+            with (
+                self.subTest(expected=expected),
+                tempfile.TemporaryDirectory() as root,
+                self.settings(**_runtime_settings(root)),
+            ):
+                _write_property_source(root)
+                building_source = _write_building_sources(root, "P100")
+                building_source.write_text(text, encoding="latin-1")
+                result = run_harris_import(
+                    replace(
+                        self.request(),
+                        plan=HarrisImportPlan.from_legacy_scope("property-and-building"),
+                    )
+                )
+                self.assertFalse(result.success)
+                validation = ImportOperation.objects.get(pk=result.operation_id).evidence[
+                    "validation"
+                ]
+                self.assertIn(expected, validation["errors"])
+                self.assertNotIn("translated", validation)
+                # Failed imports still record Rust counts for readable files.
+                self.assertTrue(validation["files"])
+
+    def test_more_than_one_fixtures_file_fails_validation(self):
+        with tempfile.TemporaryDirectory() as root, self.settings(**_runtime_settings(root)):
+            _write_property_source(root)
+            building_source = _write_building_sources(root, "P100")
+            nested = building_source.parent / "nested"
+            nested.mkdir()
+            (nested / "fixtures.txt").write_text(
+                "acct\tbld_num\ttype\tunits\nP100\t1\tRMB\t3\n", encoding="latin-1"
             )
+            result = run_harris_import(
+                replace(
+                    self.request(),
+                    plan=HarrisImportPlan.from_legacy_scope("property-and-building"),
+                )
+            )
+            self.assertFalse(result.success)
+            self.assertIn("Real Building Land: more than one fixtures file", result.errors)
 
     def test_changed_retained_preview_content_cannot_be_reused_for_apply(self):
         with tempfile.TemporaryDirectory() as root, self.settings(**_runtime_settings(root)):

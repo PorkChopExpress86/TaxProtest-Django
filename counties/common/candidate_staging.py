@@ -421,6 +421,54 @@ def _exchangeable(
     return frozenset(oids[oid] for oid in exchanged)
 
 
+_SECONDARY_INDEXES = (
+    "SELECT c.relname, pg_get_indexdef(i.indexrelid) FROM pg_index i "
+    "JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = %s::regclass "
+    "AND NOT i.indisunique "
+    "AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid) ORDER BY 1"
+)
+
+
+class DeferredIndexes:
+    """Staged secondary indexes that a load writes its rows without (ADR-0027)."""
+
+    def __init__(self, definitions: Sequence[str]) -> None:
+        self._definitions = definitions
+
+    def build(self) -> None:
+        """Create each deferred index with the exact definition it was dropped with."""
+        with fenced_write(), connection.cursor() as cursor:
+            # A transaction that wrote staged rows cannot index their tables while its
+            # deferred foreign-key checks are pending, so run those checks now.
+            connection.check_constraints()
+            for definition in self._definitions:
+                cursor.execute(definition)
+
+
+def defer_secondary_indexes(
+    candidate: ImportCandidate, models_list: Sequence[type[models.Model]]
+) -> DeferredIndexes:
+    """Drop the staged indexes that neither enforce uniqueness nor back a constraint.
+
+    A load that replaces every staged row then maintains only its keys, and ``build``
+    gives the tables production's definitions again before anything reads them.
+    """
+    schema = candidate.storage_schema
+    validate_schema_name(schema, county=candidate.county)
+    with fenced_write(), connection.cursor() as cursor:
+        # Qualified definitions recreate each index on its staged table.
+        with _qualified_catalog(cursor):
+            indexes = []
+            for model in models_list:
+                cursor.execute(_SECONDARY_INDEXES, [_relation(schema, model)])
+                indexes.extend(cursor.fetchall())
+        for name, _ in indexes:
+            cursor.execute(
+                f"DROP INDEX {connection.ops.quote_name(schema)}.{connection.ops.quote_name(name)}"
+            )
+    return DeferredIndexes(tuple(definition for _, definition in indexes))
+
+
 def _unnamed_index(definition: str) -> str:
     return re.sub(r"^(CREATE (?:UNIQUE )?INDEX )\S+ ON ", r"\1ON ", definition)
 

@@ -26,6 +26,7 @@ from counties.common.candidate_lifecycle import (
     candidate_operation,
     prepare,
 )
+from counties.common.candidate_staging import DeferredIndexes, defer_secondary_indexes
 from counties.common.import_states import CandidateState, OperationStatus
 from counties.common.import_writers import fenced_write, working_source_root
 from counties.common.models import ImportCandidate, ImportOperation
@@ -360,8 +361,11 @@ class _HarrisImportExecution:
         self.errors: list[str] = []
         self.warnings: list[str] = []
 
-    def run(self) -> HarrisImportResult:
-        """Execute the request while keeping ordering and policy inside this module."""
+    def run(self, deferred_indexes: DeferredIndexes | None = None) -> HarrisImportResult:
+        """Execute the request while keeping ordering and policy inside this module.
+
+        ``deferred_indexes`` are built once the load and readiness have written their rows.
+        """
         started_at = datetime.now()
         plan = self.request.plan
         sources = self.sources
@@ -424,8 +428,8 @@ class _HarrisImportExecution:
         if not self._record_stage(load_result, strict=strict):
             return self._finish(started_at, HarrisImportStatus.FAILED, wrote_data=wrote_data)
 
+        apply = self.request.load
         if wrote_data:
-            apply = self.request.load
             assert isinstance(apply, HarrisApply)
             if apply.refresh_readiness:
                 try:
@@ -436,9 +440,12 @@ class _HarrisImportExecution:
                     ):
                         return self._finish(started_at, HarrisImportStatus.FAILED, wrote_data=True)
 
-            if apply.validate_completeness:
-                if not self._validate_completeness_contract(plan=plan, strict=strict):
-                    return self._finish(started_at, HarrisImportStatus.FAILED, wrote_data=True)
+        if deferred_indexes is not None:
+            deferred_indexes.build()
+
+        if wrote_data and isinstance(apply, HarrisApply) and apply.validate_completeness:
+            if not self._validate_completeness_contract(plan=plan, strict=strict):
+                return self._finish(started_at, HarrisImportStatus.FAILED, wrote_data=True)
 
         all_success = all(result.success for result in self.stages.values()) and not self.errors
         if all_success:
@@ -887,7 +894,11 @@ def harris_candidate_load(
         }
 
     def run(candidate: ImportCandidate, operation: ImportOperation) -> Loaded:
-        result = execution.run()
+        from .candidate import MODELS
+
+        # A load that replaces every staged row maintains only its keys while it writes.
+        deferred = None if carries_published else defer_secondary_indexes(candidate, MODELS)
+        result = execution.run(deferred)
         return Loaded(
             complete=result.status is HarrisImportStatus.COMPLETED,
             evidence={
