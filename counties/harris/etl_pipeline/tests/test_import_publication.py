@@ -23,6 +23,7 @@ from counties.common.import_audit import audited_operation
 from counties.common.import_writers import WriterConflict, county_writer
 from counties.common.models import ImportAuditEntry, ImportCandidate, ImportOperation
 from counties.common.tax_models import PropertyJurisdictionExemption, TaxUnitRate
+from counties.common.tests.test_candidate_staging import secondary_indexes
 from counties.harris.etl_pipeline import (
     HarrisAcquisitionMode,
     HarrisApply,
@@ -35,6 +36,7 @@ from counties.harris.etl_pipeline import (
     InvalidHarrisImportRequest,
     run_harris_import,
 )
+from counties.harris.etl_pipeline.completeness import CompletenessReport
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
 from counties.harris.etl_pipeline.orchestrator import harris_candidate_load
 from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_settings, extracted
@@ -43,6 +45,10 @@ from counties.harris.source_catalog import HcadSourceId
 
 
 def harris_request(root, key="P100", *, prepare=False):
+    """Write one-account sources for ``key`` under ``root`` and return a request for them.
+
+    It overwrites any source files already there, so write custom sources after calling it.
+    """
     import geopandas as gpd
     from shapely.geometry import Point
 
@@ -601,3 +607,62 @@ class FullLoadStagingTests(TransactionTestCase):
             ),
         )
         self.assertEqual(PropertyRecord.objects.get().address, "Old address")
+
+    def staged_secondary_indexes_during(self, request):
+        """The staged secondary indexes present as GIS, readiness and validation run."""
+        from counties.harris.etl_pipeline import gis_loader, readiness
+
+        seen = {}
+
+        def observing(step, real):
+            def observe(*args, **kwargs):
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT current_schema()")
+                    seen[step] = secondary_indexes(cursor.fetchone()[0])
+                return real(*args, **kwargs) if real else None
+
+            return observe
+
+        with (
+            patch.object(
+                gis_loader, "load_gis_parcels", observing("gis", gis_loader.load_gis_parcels)
+            ),
+            patch.object(
+                readiness,
+                "refresh_property_readiness",
+                observing("readiness", readiness.refresh_property_readiness),
+            ),
+            patch(
+                "counties.harris.etl_pipeline.orchestrator.check_harris_completeness",
+                observing("validation", lambda plan: CompletenessReport(lines=(), failures=())),
+            ),
+        ):
+            result = run_harris_import(request)
+        return result, seen
+
+    def test_a_full_load_builds_secondary_indexes_after_readiness_and_publishes(self):
+        publish_baseline()
+        production = secondary_indexes("public")
+        with tempfile.TemporaryDirectory() as root, self.settings(**_runtime_settings(root)):
+            request = harris_request(root)
+            request = replace(request, load=HarrisApply(validate_completeness=True))
+            result, seen = self.staged_secondary_indexes_during(request)
+        self.assertEqual(result.status, HarrisImportStatus.COMPLETED)
+        self.assertEqual(ImportCandidate.objects.get(pk=result.candidate_id).state, "published")
+        self.assertIn("data_property_owner_trgm_idx", production)
+        self.assertEqual(seen, {"gis": [], "readiness": [], "validation": production})
+        self.assertEqual(secondary_indexes("public"), production)
+
+    def test_a_load_that_keeps_published_rows_keeps_its_secondary_indexes(self):
+        publish_baseline()
+        production = secondary_indexes("public")
+        with tempfile.TemporaryDirectory() as root, self.settings(**_runtime_settings(root)):
+            request = harris_request(root)
+            request = replace(
+                request,
+                plan=HarrisImportPlan.from_legacy_scope("property-and-building"),
+                load=HarrisApply(validate_completeness=True),
+            )
+            result, seen = self.staged_secondary_indexes_during(request)
+        self.assertEqual(result.status, HarrisImportStatus.COMPLETED)
+        self.assertEqual(seen, {"readiness": production, "validation": production})

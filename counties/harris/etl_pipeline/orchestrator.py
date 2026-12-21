@@ -13,8 +13,6 @@ from types import MappingProxyType
 from typing import Any, Protocol
 from uuid import UUID
 
-from django.core.management import call_command
-from django.core.management.base import CommandError as DjangoCommandError
 from django.db import DatabaseError
 
 from counties.common.candidate_lifecycle import (
@@ -26,6 +24,7 @@ from counties.common.candidate_lifecycle import (
     candidate_operation,
     prepare,
 )
+from counties.common.candidate_staging import DeferredIndexes, defer_secondary_indexes
 from counties.common.import_states import CandidateState, OperationStatus
 from counties.common.import_writers import fenced_write, working_source_root
 from counties.common.models import ImportCandidate, ImportOperation
@@ -37,6 +36,7 @@ from counties.harris.source_catalog import (
     HarrisImportStage,
 )
 
+from .completeness import CompletenessLineLevel, check_harris_completeness
 from .config import DataSource, DataSourceType, ETLConfig
 from .download import DownloadManager
 from .extract import ExtractManager
@@ -359,9 +359,14 @@ class _HarrisImportExecution:
         self.stages: dict[HarrisImportPhase, HarrisImportStageResult] = {}
         self.errors: list[str] = []
         self.warnings: list[str] = []
+        # Every tiered completeness result, once the check has run (ADR-0024 evidence).
+        self.completeness: list[dict[str, Any]] | None = None
 
-    def run(self) -> HarrisImportResult:
-        """Execute the request while keeping ordering and policy inside this module."""
+    def run(self, deferred_indexes: DeferredIndexes | None = None) -> HarrisImportResult:
+        """Execute the request while keeping ordering and policy inside this module.
+
+        ``deferred_indexes`` are built once the load and readiness have written their rows.
+        """
         started_at = datetime.now()
         plan = self.request.plan
         sources = self.sources
@@ -424,8 +429,8 @@ class _HarrisImportExecution:
         if not self._record_stage(load_result, strict=strict):
             return self._finish(started_at, HarrisImportStatus.FAILED, wrote_data=wrote_data)
 
+        apply = self.request.load
         if wrote_data:
-            apply = self.request.load
             assert isinstance(apply, HarrisApply)
             if apply.refresh_readiness:
                 try:
@@ -436,9 +441,12 @@ class _HarrisImportExecution:
                     ):
                         return self._finish(started_at, HarrisImportStatus.FAILED, wrote_data=True)
 
-            if apply.validate_completeness:
-                if not self._validate_completeness_contract(plan=plan, strict=strict):
-                    return self._finish(started_at, HarrisImportStatus.FAILED, wrote_data=True)
+        if deferred_indexes is not None:
+            deferred_indexes.build()
+
+        if wrote_data and isinstance(apply, HarrisApply) and apply.validate_completeness:
+            if not self._judge_completeness(plan=plan, strict=strict):
+                return self._finish(started_at, HarrisImportStatus.FAILED, wrote_data=True)
 
         all_success = all(result.success for result in self.stages.values()) and not self.errors
         if all_success:
@@ -501,21 +509,24 @@ class _HarrisImportExecution:
         with fenced_write():
             refresh_property_readiness()
 
-    def _validate_completeness_contract(self, plan: HarrisImportPlan, strict: bool) -> bool:
-        """Run validate_data with scope-aware skip flags."""
-
-        try:
-            call_command(
-                "validate_data",
-                **plan.contract_validation_options(),
-            )
-        except DjangoCommandError as exc:
-            msg = f"Completeness validation failed: {exc}"
-            if strict:
-                self.errors.append(msg)
-                return False
-            self.errors.append(msg)
-            self.logger.warning(msg)
+    def _judge_completeness(self, plan: HarrisImportPlan, strict: bool) -> bool:
+        """Judge the loaded data with the Harris completeness check for this plan."""
+        report = check_harris_completeness(plan)
+        # Evidence, not warnings: a stored warning would reclassify the operation.
+        self.completeness = report.evidence()
+        if self.operation is not None:
+            self.operation.evidence["completeness"] = self.completeness
+        # Info, not warning: the operation wrapper stores warning records as evidence.
+        for line in report.lines:
+            if line.level in (CompletenessLineLevel.WARNING, CompletenessLineLevel.FAILURE):
+                self.logger.info(f"Completeness check: {line.text.strip()}")
+        if report.passed:
+            return True
+        msg = f"Completeness validation failed: {report.failure_text}"
+        self.errors.append(msg)
+        if strict:
+            return False
+        self.logger.warning(msg)
         return True
 
     def _execute_download(self, sources: list[DataSource]) -> _StageResult:
@@ -653,7 +664,6 @@ class _HarrisImportExecution:
                     continue
 
                 source_result = pipeline.process_tabular_source(source, strict=strict)
-                self.warnings.extend(source_result.warnings)
                 if source_result.errors:
                     source_errors.extend(source_result.errors)
                 total_loaded += source_result.loaded
@@ -888,19 +898,26 @@ def harris_candidate_load(
         }
 
     def run(candidate: ImportCandidate, operation: ImportOperation) -> Loaded:
-        result = execution.run()
+        from .candidate import MODELS
+
+        # A load that replaces every staged row maintains only its keys while it writes.
+        deferred = None if carries_published else defer_secondary_indexes(candidate, MODELS)
+        result = execution.run(deferred)
+        evidence: dict[str, Any] = {
+            "property_source_year": source_year,
+            "population": {
+                "properties": PropertyRecord.objects.count(),
+                "buildings": BuildingDetail.objects.count(),
+                "extra_features": ExtraFeature.objects.count(),
+                "ready": PropertyRecord.objects.queryable().count(),
+            },
+            "result": result.to_dict(),
+        }
+        if execution.completeness is not None:
+            evidence["completeness"] = execution.completeness
         return Loaded(
             complete=result.status is HarrisImportStatus.COMPLETED,
-            evidence={
-                "property_source_year": source_year,
-                "population": {
-                    "properties": PropertyRecord.objects.count(),
-                    "buildings": BuildingDetail.objects.count(),
-                    "extra_features": ExtraFeature.objects.count(),
-                    "ready": PropertyRecord.objects.queryable().count(),
-                },
-                "result": result.to_dict(),
-            },
+            evidence=evidence,
             audit={"data_year": data_year},
             errors=result.errors,
             result=result,

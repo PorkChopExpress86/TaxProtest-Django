@@ -88,7 +88,9 @@ EXTRA_FEATURES_DETAIL_1 = (
     "R002\t0\tCPA1\tPaving\tPending\n"
     "C001\t1\tGAR\tGarage\t5000\n"
     "X999\t1\tGAR\tGarage\t5000\n"
-    "R002\t\tCPA2\tPaving\t100\n"
+    # A missing account is excluded as invalid without failing lossless validation
+    # (a blank feature_number fails validation under #230/#231).
+    "X999\t0\tCPA2\tPaving\t100\n"
     "R002\t1\t\tUnknown\t100\n"
     "R002\t1\tGAR\t\tGarage\t100\n"
 )
@@ -244,10 +246,18 @@ class ValidatedEqualsLoadedTests(TestCase):
             sorted(name for name, loaded in loaded_files.items() if loaded),
         )
         # Each dataset's validated counts are what the load persisted and staged.
+        self.assertNotIn("translated", validation)
         self.assertEqual(
             {outcome.dataset for outcome in persisted}, set(PersistenceDataset), persisted
         )
         self.assertEqual(len(persisted), 3, persisted)
+        validated_by_schema = {
+            schema: {
+                key: sum(item[key] for item in validation["files"] if item["schema"] == schema)
+                for key in ("loaded", "invalid", "skipped")
+            }
+            for schema in _SCHEMA_DATASETS
+        }
         loaded = {
             schema: next(
                 {"loaded": outcome.loaded, "invalid": outcome.invalid, "skipped": outcome.skipped}
@@ -256,9 +266,9 @@ class ValidatedEqualsLoadedTests(TestCase):
             )
             for schema, dataset in _SCHEMA_DATASETS.items()
         }
-        self.assertEqual(validation["translated"], loaded)
+        self.assertEqual(validated_by_schema, loaded)
         self.assertEqual(
-            {schema: counts["loaded"] for schema, counts in validation["translated"].items()},
+            {schema: counts["loaded"] for schema, counts in validated_by_schema.items()},
             {schema: staged[dataset] for schema, dataset in _SCHEMA_DATASETS.items()},
         )
         load_metrics = result.stages[HarrisImportPhase.LOAD].metrics
@@ -269,12 +279,12 @@ class ValidatedEqualsLoadedTests(TestCase):
         ):
             self.assertEqual(
                 load_metrics[metric],
-                sum(counts[count] for counts in validation["translated"].values()),
+                sum(counts[count] for counts in validated_by_schema.values()),
                 metric,
             )
         # Worked by hand from the extract's rows, so equal zeros cannot pass.
         self.assertEqual(
-            validation["translated"],
+            validated_by_schema,
             {
                 "real_acct": {"loaded": 2, "invalid": 1, "skipped": 2},
                 "building_res": {"loaded": 2, "invalid": 3, "skipped": 2},
@@ -332,6 +342,17 @@ class ValidatedImportPreviewTests(TestCase):
         self.assertTrue(operation.evidence["validation"]["valid"])
         self.assertTrue(operation.evidence["validation"]["files"])
         self.assertEqual(pinned, PINNED_VALID)
+        # metrics() keeps the exact same values for PINNED_VALID as before #231.
+        self.assertEqual(
+            dict(result.stages[HarrisImportPhase.LOAD].metrics),
+            {
+                "records_loaded": 10,
+                "records_invalid": 10,
+                "records_skipped": 4,
+                "records_failed": 0,
+                "gis_coordinates_updated": 0,
+            },
+        )
         self.assertFalse(ImportCandidate.objects.exists())
         self.assertFalse(PropertyRecord.objects.exists())
         self.assertFalse(BuildingDetail.objects.exists())
@@ -358,7 +379,7 @@ PINNED_VALID = """{
   {
    "path": "{root}/downloads/.imports/{operation}/Real_building_land.zip",
    "requested_year": 2026,
-   "sha256": "afdbb77faa2031631daa59f5b4b7c979d7258c2ff74d5e84ac3dfc179a476b74",
+   "sha256": "f71500f2decdee8c4d0bc8c2198480501706c5bb9f1e244e4586c0fe3ca2de41",
    "source_id": "real-building-land",
    "source_url": null,
    "source_year": null
@@ -373,7 +394,7 @@ PINNED_VALID = """{
   {
    "path": "{root}/extracted/.imports/{operation}/Real_building_land/extra_features_detail1.txt",
    "requested_year": 2026,
-   "sha256": "6f200427fd1e2cb6705738b40a7e81235ae0cd0dd434af3e151b26e60f069f9a",
+   "sha256": "78344cf359e4fcb1ed0ed20a90be077224a1ee5137c5252dfde65b6c58aa5580",
    "source_id": "real-building-land",
    "source_year": null
   },
@@ -398,59 +419,52 @@ PINNED_VALID = """{
   "files": [
    {
     "invalid": 1,
+    "loaded": 2,
     "observed_source_years": [
      2026
     ],
     "path": "{root}/extracted/.imports/{operation}/Real_acct_owner/real_acct.txt",
     "records": 5,
-    "schema": "real_acct"
+    "schema": "real_acct",
+    "skipped": 2
    },
    {
-    "invalid": 1,
+    "invalid": 3,
+    "loaded": 2,
     "observed_source_years": [],
     "path": "{root}/extracted/.imports/{operation}/Real_building_land/building_res.txt",
-    "records": 6,
-    "schema": "building_res"
+    "records": 7,
+    "schema": "building_res",
+    "skipped": 2
    },
    {
-    "invalid": 1,
+    "invalid": 5,
+    "loaded": 4,
     "observed_source_years": [],
     "path": "{root}/extracted/.imports/{operation}/Real_building_land/extra_features_detail1.txt",
     "records": 9,
-    "schema": "extra_features"
+    "schema": "extra_features",
+    "skipped": 0
    },
    {
     "invalid": 1,
+    "loaded": 2,
     "observed_source_years": [],
     "path": "{root}/extracted/.imports/{operation}/Real_building_land/extra_features_detail2.txt",
     "records": 3,
-    "schema": "extra_features"
+    "schema": "extra_features",
+    "skipped": 0
    },
    {
-    "invalid": 4,
+    "invalid": 1,
+    "loaded": 5,
     "observed_source_years": [],
     "path": "{root}/extracted/.imports/{operation}/Real_building_land/fixtures.txt",
     "records": 8,
-    "schema": "fixtures"
+    "schema": "fixtures",
+    "skipped": 2
    }
   ],
-  "translated": {
-   "building_res": {
-    "invalid": 3,
-    "loaded": 2,
-    "skipped": 2
-   },
-   "extra_features": {
-    "invalid": 6,
-    "loaded": 6,
-    "skipped": 0
-   },
-   "real_acct": {
-    "invalid": 1,
-    "loaded": 2,
-    "skipped": 2
-   }
-  },
   "valid": true
  }
 }"""
@@ -474,7 +488,7 @@ PINNED_LAYOUT_FAILURE = """{
   {
    "path": "{root}/downloads/.imports/{operation}/Real_building_land.zip",
    "requested_year": 2026,
-   "sha256": "4f793fcf0e19a41453638bd65b6ae323f7c26984b3d2e289905e2d6121ae5ad2",
+   "sha256": "78ac6212228e6012d54225582d0f5cd75c017511af79810dee6da1dd604af2f2",
    "source_id": "real-building-land",
    "source_url": null,
    "source_year": null
@@ -489,7 +503,7 @@ PINNED_LAYOUT_FAILURE = """{
   {
    "path": "{root}/extracted/.imports/{operation}/Real_building_land/extra_features_detail1.txt",
    "requested_year": 2026,
-   "sha256": "6f200427fd1e2cb6705738b40a7e81235ae0cd0dd434af3e151b26e60f069f9a",
+   "sha256": "78344cf359e4fcb1ed0ed20a90be077224a1ee5137c5252dfde65b6c58aa5580",
    "source_id": "real-building-land",
    "source_year": null
   },
@@ -504,42 +518,49 @@ PINNED_LAYOUT_FAILURE = """{
  "validation": {
   "database_publication": "Database publication untested",
   "errors": [
-   "real_acct.txt:7: invalid numeric value",
-   "Real Building Land: required files missing: fixtures.txt"
+   "Real Building Land: required files missing: fixtures.txt",
+   "real_acct.txt:7: invalid numeric value"
   ],
   "files": [
    {
-    "invalid": 2,
+    "invalid": 1,
+    "loaded": 3,
     "observed_source_years": [
      2026
     ],
     "path": "{root}/extracted/.imports/{operation}/Real_acct_owner/real_acct.txt",
     "records": 6,
-    "schema": "real_acct"
+    "schema": "real_acct",
+    "skipped": 2
    },
    {
-    "invalid": 1,
+    "invalid": 3,
+    "loaded": 2,
     "observed_source_years": [],
     "path": "{root}/extracted/.imports/{operation}/Real_building_land/building_res.txt",
-    "records": 6,
-    "schema": "building_res"
+    "records": 7,
+    "schema": "building_res",
+    "skipped": 2
    },
    {
-    "invalid": 1,
+    "invalid": 5,
+    "loaded": 4,
     "observed_source_years": [],
     "path": "{root}/extracted/.imports/{operation}/Real_building_land/extra_features_detail1.txt",
     "records": 9,
-    "schema": "extra_features"
+    "schema": "extra_features",
+    "skipped": 0
    },
    {
     "invalid": 1,
+    "loaded": 2,
     "observed_source_years": [],
     "path": "{root}/extracted/.imports/{operation}/Real_building_land/extra_features_detail2.txt",
     "records": 3,
-    "schema": "extra_features"
+    "schema": "extra_features",
+    "skipped": 0
    }
   ],
-  "translated": {},
   "valid": false
  }
 }"""
@@ -563,7 +584,7 @@ PINNED_CONFLICT = """{
   {
    "path": "{root}/downloads/.imports/{operation}/Real_building_land.zip",
    "requested_year": 2026,
-   "sha256": "afdbb77faa2031631daa59f5b4b7c979d7258c2ff74d5e84ac3dfc179a476b74",
+   "sha256": "f71500f2decdee8c4d0bc8c2198480501706c5bb9f1e244e4586c0fe3ca2de41",
    "source_id": "real-building-land",
    "source_url": null,
    "source_year": null
@@ -578,7 +599,7 @@ PINNED_CONFLICT = """{
   {
    "path": "{root}/extracted/.imports/{operation}/Real_building_land/extra_features_detail1.txt",
    "requested_year": 2026,
-   "sha256": "6f200427fd1e2cb6705738b40a7e81235ae0cd0dd434af3e151b26e60f069f9a",
+   "sha256": "78344cf359e4fcb1ed0ed20a90be077224a1ee5137c5252dfde65b6c58aa5580",
    "source_id": "real-building-land",
    "source_year": null
   },
@@ -605,59 +626,52 @@ PINNED_CONFLICT = """{
   "files": [
    {
     "invalid": 1,
+    "loaded": 2,
     "observed_source_years": [
      2026
     ],
     "path": "{root}/extracted/.imports/{operation}/Real_acct_owner/real_acct.txt",
     "records": 6,
-    "schema": "real_acct"
+    "schema": "real_acct",
+    "skipped": 3
    },
    {
-    "invalid": 1,
+    "invalid": 3,
+    "loaded": 2,
     "observed_source_years": [],
     "path": "{root}/extracted/.imports/{operation}/Real_building_land/building_res.txt",
-    "records": 6,
-    "schema": "building_res"
+    "records": 7,
+    "schema": "building_res",
+    "skipped": 2
    },
    {
-    "invalid": 1,
+    "invalid": 5,
+    "loaded": 4,
     "observed_source_years": [],
     "path": "{root}/extracted/.imports/{operation}/Real_building_land/extra_features_detail1.txt",
     "records": 9,
-    "schema": "extra_features"
+    "schema": "extra_features",
+    "skipped": 0
    },
    {
     "invalid": 1,
+    "loaded": 2,
     "observed_source_years": [],
     "path": "{root}/extracted/.imports/{operation}/Real_building_land/extra_features_detail2.txt",
     "records": 3,
-    "schema": "extra_features"
+    "schema": "extra_features",
+    "skipped": 0
    },
    {
-    "invalid": 4,
+    "invalid": 1,
+    "loaded": 5,
     "observed_source_years": [],
     "path": "{root}/extracted/.imports/{operation}/Real_building_land/fixtures.txt",
     "records": 8,
-    "schema": "fixtures"
+    "schema": "fixtures",
+    "skipped": 2
    }
   ],
-  "translated": {
-   "building_res": {
-    "invalid": 3,
-    "loaded": 2,
-    "skipped": 2
-   },
-   "extra_features": {
-    "invalid": 6,
-    "loaded": 6,
-    "skipped": 0
-   },
-   "real_acct": {
-    "invalid": 1,
-    "loaded": 2,
-    "skipped": 3
-   }
-  },
   "valid": false
  }
 }"""

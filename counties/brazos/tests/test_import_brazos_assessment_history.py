@@ -18,7 +18,6 @@ from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, TestCase
 
 from counties.brazos.management.commands.import_brazos_assessment_history import (
-    ENTITY_INFO_FILENAME,
     Command,
     YearRollup,
 )
@@ -27,8 +26,20 @@ from counties.brazos.models import (
     HistoricalCoverageStatus,
     PropertyAccount,
 )
+from counties.brazos.parsers.pacs import ENTITY_INFO_DESCRIPTION
+from counties.brazos.portal import BCAD_PORTAL_URL, certified_archive_name
 from counties.common.models import ImportOperation
 from counties.common.tax_models import AssessmentHistory
+
+ENTITY_INFO_FILENAME = ENTITY_INFO_DESCRIPTION.filename
+
+
+def _stage_year(download_dir: Path, extract_root: Path, year: int, lines: list[str]) -> None:
+    """Retain a placeholder archive and an extracted entity file for ``year``."""
+    (download_dir / certified_archive_name(year)).write_bytes(b"placeholder")
+    year_dir = extract_root / str(year)
+    year_dir.mkdir(parents=True)
+    (year_dir / ENTITY_INFO_FILENAME).write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
 
 
 def _line(length: int, fields: dict[tuple[int, int], str]) -> str:
@@ -123,7 +134,7 @@ class ListArchivesTests(SimpleTestCase):
             "counties.brazos.management.commands.import_brazos_assessment_history.requests.get",
             return_value=self._mock_response(self.PORTAL_FIXTURE_HTML),
         ):
-            archives = Command()._list_archives("https://brazoscad.org/certified-data-downloads/")
+            archives = Command()._list_archives(BCAD_PORTAL_URL)
 
         self.assertEqual(set(archives), {2025, 2024, 2022})
         self.assertTrue(archives[2025].endswith("2025-CERTIFIED-EXPORT.zip"))
@@ -134,7 +145,7 @@ class ListArchivesTests(SimpleTestCase):
             return_value=self._mock_response("<html><body>nothing here</body></html>"),
         ):
             with self.assertRaises(CommandError):
-                Command()._list_archives("https://brazoscad.org/certified-data-downloads/")
+                Command()._list_archives(BCAD_PORTAL_URL)
 
 
 class RollUpYearTests(TestCase):
@@ -146,7 +157,7 @@ class RollUpYearTests(TestCase):
     def test_rolls_up_the_real_2025_row_correctly(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = self._write(tmp, [REAL_2025_ROW])
-            rollups = Command()._roll_up_year(path, 2025, accounts=None)
+            rollups = Command()._roll_up_year(path, 2025, accounts=None).rollups
 
         [rollup] = rollups
         self.assertEqual(rollup.account_number, "000000010013")
@@ -168,17 +179,10 @@ class RollUpYearTests(TestCase):
                     ),
                 ],
             )
-            rollups = Command()._roll_up_year(path, 2025, accounts=None)
+            rollups = Command()._roll_up_year(path, 2025, accounts=None).rollups
 
         [rollup] = rollups
         self.assertEqual(rollup.assessed_value, Decimal("242613"))
-
-    def test_mismatched_in_record_tax_year_is_skipped(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = self._write(tmp, [_entity_info_line("000000010013", "02024", "G1")])
-            rollups = Command()._roll_up_year(path, 2025, accounts=None)
-
-        self.assertEqual(rollups, [])
 
     def test_scoped_accounts_excludes_unlisted_properties(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -189,7 +193,7 @@ class RollUpYearTests(TestCase):
                     _entity_info_line("000000099999", "02025", "G1"),
                 ],
             )
-            rollups = Command()._roll_up_year(path, 2025, accounts={"000000010013"})
+            rollups = Command()._roll_up_year(path, 2025, accounts={"000000010013"}).rollups
 
         self.assertEqual([r.account_number for r in rollups], ["000000010013"])
 
@@ -325,10 +329,7 @@ class ImportCommandTests(TestCase):
         )
 
     def _stage_year(self, year: int, lines: list[str]) -> None:
-        (self.download_dir / f"bcad_certified_{year}.zip").write_bytes(b"placeholder")
-        year_dir = self.extract_root / str(year)
-        year_dir.mkdir(parents=True)
-        (year_dir / ENTITY_INFO_FILENAME).write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+        _stage_year(self.download_dir, self.extract_root, year, lines)
 
     def test_loads_a_single_staged_year(self):
         self._stage_year(2025, [REAL_2025_ROW])
@@ -685,7 +686,7 @@ class EvaluateCapStatusIntegrationTests(TestCase):
                 (2025, "000000000242613", "000000000676378", "000000000243298"),
             ]:
                 (download_dir).mkdir(parents=True, exist_ok=True)
-                (download_dir / f"bcad_certified_{year}.zip").write_bytes(b"x")
+                (download_dir / certified_archive_name(year)).write_bytes(b"x")
                 year_dir = extract_root / str(year)
                 year_dir.mkdir(parents=True)
                 (year_dir / ENTITY_INFO_FILENAME).write_text(
@@ -735,7 +736,7 @@ class MalformedHistoryValueTests(TestCase):
         year_dir = self.root / "extracted" / "2025"
         year_dir.mkdir(parents=True)
         (self.root / "downloads").mkdir()
-        (self.root / "downloads" / "bcad_certified_2025.zip").write_bytes(b"placeholder")
+        (self.root / "downloads" / certified_archive_name(2025)).write_bytes(b"placeholder")
         (year_dir / ENTITY_INFO_FILENAME).write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
         with self.settings(
             BCAD_DOWNLOAD_DIR=str(self.root / "downloads"),
@@ -822,7 +823,7 @@ class MalformedHistoryValueTests(TestCase):
 
         downloads = self.root / "downloads"
         downloads.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(downloads / "bcad_certified_2025.zip", "w") as zf:
+        with zipfile.ZipFile(downloads / certified_archive_name(2025), "w") as zf:
             zf.writestr(ENTITY_INFO_FILENAME, REAL_2025_ROW + "\r\n")
 
         with (
@@ -854,7 +855,135 @@ class MalformedHistoryValueTests(TestCase):
             operation.warnings,
         )
 
-    def test_truncated_lines_are_skipped_without_crashing_rollup(self):
-        operation = self._run([REAL_2025_ROW, "000000099999SHORT"])
-        self.assertEqual(operation.status, "completed")
+
+class EntityInfoRejectionTests(TestCase):
+    """A wrong-year or truncated entity row makes its whole year unavailable (#188)."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        (self.root / "downloads").mkdir()
+
+    def _stage_year(self, year: int, lines: list[str]) -> None:
+        _stage_year(self.root / "downloads", self.root / "extracted", year, lines)
+
+    def _run(self, start_year: int, end_year: int) -> ImportOperation:
+        with self.settings(
+            BCAD_DOWNLOAD_DIR=str(self.root / "downloads"),
+            BCAD_EXTRACT_DIR=str(self.root / "extracted"),
+        ):
+            call_command(
+                "import_brazos_assessment_history",
+                "--start-year",
+                str(start_year),
+                "--end-year",
+                str(end_year),
+                "--skip-download",
+                "--skip-extract",
+                "--all-accounts",
+                stdout=StringIO(),
+            )
+        return ImportOperation.objects.get(county="brazos", intent="assessment_history")
+
+    def _assert_year_unavailable(
+        self, operation: ImportOperation, year: int, category: str
+    ) -> None:
+        coverage = BrazosHistoricalCoverage.objects.get(tax_year=year)
+        self.assertEqual(coverage.status, HistoricalCoverageStatus.UNAVAILABLE)
+        self.assertEqual(coverage.failure_category, category)
+        self.assertFalse(AssessmentHistory.objects.filter(county="brazos", tax_year=year).exists())
+        self.assertIn(f"History {year}: {category}", operation.warnings)
+
+    def test_one_prior_year_row_makes_the_year_unavailable(self):
+        self._stage_year(2025, [REAL_2025_ROW, _entity_info_line("000000010013", "02024", "S1")])
+
+        operation = self._run(2025, 2025)
+
+        self._assert_year_unavailable(operation, 2025, "entity_info_year_mismatch")
+        self.assertEqual(
+            operation.evidence["entity_info_rejections_by_year"]["2025"],
+            {"year_mismatch": 1, "truncated": 0},
+        )
+
+    def test_one_zero_year_row_makes_the_year_unavailable(self):
+        self._stage_year(2025, [REAL_2025_ROW, _entity_info_line("000000010013", "00000", "S1")])
+
+        operation = self._run(2025, 2025)
+
+        self._assert_year_unavailable(operation, 2025, "entity_info_year_mismatch")
+        self.assertEqual(
+            operation.evidence["entity_info_rejections_by_year"]["2025"],
+            {"year_mismatch": 1, "truncated": 0},
+        )
+
+    def test_one_blank_year_row_makes_the_year_unavailable(self):
+        self._stage_year(2025, [REAL_2025_ROW, _entity_info_line("000000010013", "     ", "S1")])
+
+        operation = self._run(2025, 2025)
+
+        self._assert_year_unavailable(operation, 2025, "entity_info_year_mismatch")
+        self.assertEqual(
+            operation.evidence["entity_info_rejections_by_year"]["2025"],
+            {"year_mismatch": 1, "truncated": 0},
+        )
+
+    def test_one_truncated_line_makes_the_year_unavailable(self):
+        self._stage_year(2025, [REAL_2025_ROW, "000000099999SHORT"])
+
+        operation = self._run(2025, 2025)
+
+        self._assert_year_unavailable(operation, 2025, "entity_info_truncated")
+        self.assertEqual(
+            operation.evidence["entity_info_rejections_by_year"]["2025"],
+            {"year_mismatch": 0, "truncated": 1},
+        )
+
+    def test_a_year_mismatch_outranks_truncation(self):
+        self._stage_year(
+            2025,
+            [
+                REAL_2025_ROW,
+                "000000099999SHORT",
+                _entity_info_line("000000010013", "02024", "S1"),
+            ],
+        )
+
+        operation = self._run(2025, 2025)
+
+        self._assert_year_unavailable(operation, 2025, "entity_info_year_mismatch")
+        self.assertEqual(
+            operation.evidence["entity_info_rejections_by_year"]["2025"],
+            {"year_mismatch": 1, "truncated": 1},
+        )
+
+    def test_a_clean_year_still_loads_next_to_a_mismatched_year(self):
+        self._stage_year(
+            2024,
+            [
+                _entity_info_line(
+                    "000000010013",
+                    "02024",
+                    "G1",
+                    assessed_raw="000000000220000",
+                    market_raw="000000000650000",
+                    appraised_raw="000000000220000",
+                ),
+                _entity_info_line("000000010013", "02023", "S1"),
+            ],
+        )
+        self._stage_year(2025, [REAL_2025_ROW])
+
+        operation = self._run(2024, 2025)
+
+        self._assert_year_unavailable(operation, 2024, "entity_info_year_mismatch")
+        coverage = BrazosHistoricalCoverage.objects.get(tax_year=2025)
+        self.assertEqual(coverage.status, HistoricalCoverageStatus.AVAILABLE)
         self.assertEqual(operation.evidence["rows_by_year"], {"2025": 1})
+        self.assertEqual(
+            operation.evidence["entity_info_rejections_by_year"],
+            {
+                "2024": {"year_mismatch": 1, "truncated": 0},
+                "2025": {"year_mismatch": 0, "truncated": 0},
+            },
+        )

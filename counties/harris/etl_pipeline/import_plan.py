@@ -18,8 +18,9 @@ ALL_IMPORT_STAGES = frozenset(HarrisImportStage)
 class HarrisImportPlan:
     """Describe which Harris stages a caller intends to refresh.
 
-    The plan owns source selection and validation skips, so command flags and
-    Celery callers cannot independently encode a contradictory execution scope.
+    The plan owns source selection, and its stages decide what the Harris completeness
+    check expects, so command flags and Celery callers cannot independently encode a
+    contradictory execution scope.
     """
 
     stages: frozenset[HarrisImportStage]
@@ -77,13 +78,6 @@ class HarrisImportPlan:
             elif self.is_full and not source_stages:
                 selected.append(source)
         return selected
-
-    def contract_validation_options(self) -> dict[str, bool]:
-        """Return validate_data skip flags consistent with the requested stages."""
-        return {
-            "skip_building_checks": HarrisImportStage.BUILDING not in self.stages,
-            "skip_gis_checks": HarrisImportStage.GIS not in self.stages,
-        }
 
 
 _STAGES_BY_LEGACY_SCOPE: dict[str, frozenset[HarrisImportStage]] = {

@@ -1,11 +1,8 @@
 """County-owned inspection of the exact selected Harris property inputs."""
 
-import csv
 import hashlib
-import math
 import zipfile
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -20,84 +17,57 @@ from counties.harris.source_catalog import DataSource, DataSourceType
 
 from .config import ETLConfig
 from .extract import ExtractManager
-from .fixtures_aggregator import FixturesAggregator
 from .gis_loader import inspect_gis_parcels, select_preferred_gis_shapefile
-from .row_reader import BUILDING_RES_SOURCES, EXTRA_FEATURES_SOURCES, REAL_ACCT_SOURCES
 from .source_reading import HcadDataset, HcadSourceReading
+
+_MAX_ERRORS = 50
 
 
 @dataclass
 class HarrisSourceValidation:
     errors: list[str] = field(default_factory=list)
-    translated: dict[str, dict[str, int]] = field(default_factory=dict)
     # Populated only on the DB-fallback branch when real_acct is absent; when real_acct is
     # validated through hcad_fast, the map stays inside rust_account_map to avoid eagerly
     # materializing ~1.17M Python dict entries.
     account_map: dict[str, int] = field(default_factory=dict)
     files: list[dict[str, Any]] = field(default_factory=list)
-    # Room-count units and row counts per (acct, bld_num, type), for conflict accounting.
-    fixture_units: dict[tuple[str, int, str], tuple[Decimal, int]] = field(default_factory=dict)
-    conflicting_fixtures: set[tuple[str, int, str]] = field(default_factory=set)
 
-    def evidence(self):
+    def evidence(self) -> dict[str, Any]:
         return {
             "valid": not self.errors,
             "errors": self.errors,
             "files": self.files,
-            "translated": self.translated,
             "database_publication": "Database publication untested",
         }
 
-    def metrics(self):
+    def metrics(self) -> dict[str, Any]:
+        # Fixtures supply room counts for building_res rather than persisted rows.
+        counted = [item for item in self.files if item["schema"] != "fixtures"]
         return {
-            "records_loaded": sum(
-                counts["loaded"] for schema, counts in self.translated.items() if schema != "gis"
-            ),
-            "records_invalid": sum(counts["invalid"] for counts in self.translated.values()),
-            "records_skipped": sum(counts["skipped"] for counts in self.translated.values()),
+            "records_loaded": sum(item["loaded"] for item in counted if item["schema"] != "gis"),
+            "records_invalid": sum(item["invalid"] for item in counted),
+            "records_skipped": sum(item["skipped"] for item in counted),
             "records_failed": 0,
-            "gis_coordinates_updated": self.translated.get("gis", {}).get("loaded", 0),
+            "gis_coordinates_updated": sum(
+                item["loaded"] for item in counted if item["schema"] == "gis"
+            ),
             "_sources_succeeded": 1 if not self.errors else 0,
             "_wrote_data": False,
         }
 
 
-_LAYOUTS = {
-    "real_acct": (REAL_ACCT_SOURCES, ("account_number", "state_class")),
-    "building_res": (BUILDING_RES_SOURCES, ("account_number", "building_number")),
-    "extra_features": (
-        EXTRA_FEATURES_SOURCES,
-        ("account_number", "feature_number", "feature_code"),
-    ),
-    "fixtures": (
-        {name: [name] for name in ("acct", "bld_num", "type", "units")},
-        ("acct", "bld_num", "type", "units"),
-    ),
-}
-_TEXT_FIELDS = {
-    "account_number",
-    "owner_name",
-    "street_number",
-    "street_name",
-    "street_suffix",
-    "site_addr_1",
-    "city",
-    "zipcode",
-    "state_class",
-    "building_type",
-    "building_style",
-    "building_class",
-    "quality_code",
-    "condition_code",
-    "foundation_type",
-    "exterior_wall",
-    "roof_cover",
-    "roof_type",
-    "feature_code",
-    "feature_description",
-    "acct",
-    "type",
-}
+def _append_problems(
+    result: HarrisSourceValidation,
+    file_name: str,
+    problems: list[tuple[int, str, str]],
+) -> None:
+    by_line: dict[int, list[str]] = {}
+    for line, _field, reason in problems:
+        by_line.setdefault(line, []).append(reason)
+    for line, reasons in by_line.items():
+        if len(result.errors) >= _MAX_ERRORS:
+            break
+        result.errors.append(f"{file_name}:{line}: {'; '.join(reasons)}")
 
 
 def _check_archive_inputs(
@@ -145,129 +115,6 @@ def _check_archive_inputs(
         result.errors.append(f"{archive.name}: extracted-source attribution unavailable: {exc}")
 
 
-def _inspect_layout(path: Path, schema: str, year: int, result: HarrisSourceValidation) -> None:
-    aliases, required = _LAYOUTS[schema]
-    count = invalid = 0
-    years: set[int] = set()
-    # Rows read by position are unreadable once a stray tab or line break shifts their
-    # fields; they are left out of the load and counted as invalid rather than failing
-    # the source.
-    misaligned = 0
-    with path.open(encoding="latin-1", newline="") as stream:
-        reader = csv.reader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
-        header = next(reader, [])
-        columns = [name.strip().lower() for name in header]
-        indices = {
-            field: next(
-                (columns.index(name.lower()) for name in candidates if name.lower() in columns),
-                None,
-            )
-            for field, candidates in aliases.items()
-        }
-        missing = [field for field in required if indices[field] is None]
-        if missing or len(set(columns)) != len(columns):
-            result.errors.append(
-                f"{path.name}: invalid layout; missing {', '.join(missing)} or duplicate columns"
-            )
-        year_index = next(
-            (columns.index(name) for name in ("yr", "tax_year") if name in columns), None
-        )
-        for number, row in enumerate(reader, 2):
-            if not row or not any(value.strip() for value in row):
-                continue
-            count += 1
-            problems = []
-            if len(row) != len(header):
-                invalid += 1
-                misaligned += 1
-                continue
-            # HCAD writes a few fixture rows with no type; no room count reads them.
-            type_index = indices.get("type") if schema == "fixtures" else None
-            if type_index is not None and not row[type_index].strip():
-                invalid += 1
-                continue
-            account_field = "acct" if schema == "fixtures" else "account_number"
-            account_index = indices.get(account_field)
-            account = row[account_index].strip() if account_index is not None else ""
-            if not account or len(account) > 20:
-                problems.append("missing or overlong canonical account identity")
-            if schema == "fixtures" and any(
-                indices[field] is not None and not row[indices[field]].strip() for field in required
-            ):
-                problems.append("missing canonical fixture fields")
-            for field_name, index in indices.items():
-                if index is None or field_name in _TEXT_FIELDS or not row[index].strip():
-                    continue
-                # HCAD writes "Pending" for a feature it has not appraised yet.
-                if schema == "extra_features" and field_name == "value":
-                    if row[index].strip() == "Pending":
-                        continue
-                try:
-                    raw_value = row[index].strip()
-                    value = Decimal(
-                        raw_value
-                        if field_name in ("building_number", "feature_number", "bld_num")
-                        else raw_value.replace("$", "").replace(",", "")
-                    )
-                    if not value.is_finite() or not math.isfinite(float(value)):
-                        raise InvalidOperation
-                    # HCAD numbers features that belong to no building as bld_num 0.
-                    lowest = 0 if field_name == "feature_number" else 1
-                    if field_name in ("building_number", "feature_number", "bld_num") and (
-                        value != value.to_integral_value() or value < lowest
-                    ):
-                        raise InvalidOperation
-                    if field_name == "bld_num":
-                        int(raw_value)  # FixturesAggregator uses integer lexical parsing.
-                except (InvalidOperation, ValueError):
-                    problems.append(f"invalid numeric {field_name}")
-            if year_index is not None:
-                try:
-                    actual_year = int(row[year_index].strip())
-                    years.add(actual_year)
-                    if actual_year != year:
-                        problems.append(f"source year {actual_year} differs from requested {year}")
-                except ValueError:
-                    problems.append("invalid source year")
-            fixture_type = (
-                row[indices["type"]].strip() if schema == "fixtures" and not missing else ""
-            )
-            if fixture_type in FixturesAggregator.ROOM_CODES and not problems:
-                # A room type HCAD repeats with different units has no knowable count:
-                # FixturesAggregator leaves it unknown, and every row of it is invalid.
-                key = (account, int(Decimal(row[indices["bld_num"]])), fixture_type)
-                try:
-                    # The fixtures load drops room units it cannot read as written.
-                    units = Decimal(row[indices["units"]])
-                except InvalidOperation:
-                    problems.append("invalid numeric units")
-                else:
-                    previous, rows_seen = result.fixture_units.get(key, (units, 0))
-                    result.fixture_units[key] = (previous, rows_seen + 1)
-                    if key in result.conflicting_fixtures:
-                        invalid += 1
-                    elif previous != units:
-                        result.conflicting_fixtures.add(key)
-                        invalid += rows_seen + 1
-            if problems:
-                invalid += 1
-                if len(result.errors) < 50:
-                    result.errors.append(f"{path.name}:{number}: {'; '.join(problems)}")
-        if count == 0 and schema in ("real_acct", "building_res"):
-            result.errors.append(f"{path.name}: required source contains no records")
-        elif count and misaligned == count:
-            result.errors.append(f"{path.name}: no row matches the header layout")
-    result.files.append(
-        {
-            "path": str(path),
-            "schema": schema,
-            "records": count,
-            "invalid": invalid,
-            "observed_source_years": sorted(years),
-        }
-    )
-
-
 def validate_harris_sources(
     config: ETLConfig,
     sources: list[DataSource],
@@ -281,6 +128,7 @@ def validate_harris_sources(
     manager = ExtractManager(config)
     gis_paths = []
     unconfirmed_years: set[Path] = set()
+    multi_fixtures_sources: list[tuple[DataSource, tuple[Path, ...]]] = []
     for source in sources:
         root = manager.get_extract_path(source)
         archive = manager.get_archive_path(source)
@@ -338,8 +186,12 @@ def validate_harris_sources(
         missing = source_reading.missing_required_members
         if missing:
             result.errors.append(f"{source.name}: required files missing: {', '.join(missing)}")
+        fixtures_files = source_reading.files(HcadDataset.ROOM_COUNTS)
+        if len(fixtures_files) > 1:
+            result.errors.append(f"{source.name}: more than one fixtures file")
+            multi_fixtures_sources.append((source, fixtures_files))
         for member in source_reading.members:
-            path, schema = member.path, member.dataset.value
+            path = member.path
             record_sources(
                 operation,
                 [path],
@@ -347,54 +199,121 @@ def validate_harris_sources(
                 requested_year=year,
                 source_year=None,
             )
-            _inspect_layout(path, schema, year, result)
             _check_archive_inputs(archive, [path], operation, result)
-    if result.errors:
-        operation.evidence["validation"] = result.evidence()
-        return result
-    reading.read_room_counts()
+
+    # Always run the Rust pass on readable sources so even failed imports record counts.
+    # Read each source's fixtures once; single-file sources reuse source_reading.room_counts()
+    # so the load shares the same FixturesTable, while multi-fixtures sources load each file
+    # once for its counts and pass an empty table to building_res validation.
+    multi_source_ids = {source.source_id for source, _ in multi_fixtures_sources}
+    fixtures_by_source: dict[Any, hcad_fast.FixturesTable] = {}
+    fixtures_results: list[tuple[Path, hcad_fast.FixturesTable]] = []
+    for source_reading in reading.sources:
+        fixtures_files = source_reading.files(HcadDataset.ROOM_COUNTS)
+        source_id = source_reading.source.source_id
+        if not fixtures_files:
+            fixtures_by_source[source_id] = hcad_fast.FixturesTable.empty()
+        elif source_id in multi_source_ids:
+            fixtures_by_source[source_id] = hcad_fast.FixturesTable.empty()
+            for path in fixtures_files:
+                try:
+                    fixtures_results.append((path, hcad_fast.load_fixtures_file(str(path))))
+                except OSError as exc:
+                    result.errors.append(f"{path.name}: unreadable source: {exc}")
+        else:
+            try:
+                table = source_reading.room_counts().table
+            except OSError as exc:
+                result.errors.append(f"{fixtures_files[0].name}: unreadable source: {exc}")
+                fixtures_by_source[source_id] = hcad_fast.FixturesTable.empty()
+            else:
+                fixtures_by_source[source_id] = table
+                fixtures_results.append((fixtures_files[0], table))
+
     rust_account_map: hcad_fast.AccountMap | None = None
     if not reading.files(HcadDataset.PROPERTY):
         result.account_map = dict(
             PropertyRecord.objects.filter(is_residential=True).values_list("account_number", "pk")
         )
         rust_account_map = hcad_fast.AccountMap.from_dict(result.account_map)
+
     for dataset in (HcadDataset.PROPERTY, HcadDataset.BUILDING, HcadDataset.EXTRA_FEATURE):
         schema = dataset.value
         dataset_paths = [str(path) for path in reading.files(dataset)]
         fixtures_tables = (
-            reading.fixtures_tables(dataset) if dataset is HcadDataset.BUILDING else None
+            [
+                fixtures_by_source[source_reading.source.source_id]
+                for source_reading in reading.sources
+                for _ in source_reading.files(dataset)
+            ]
+            if dataset is HcadDataset.BUILDING
+            else None
         )
-        summary = hcad_fast.validate_dataset(
-            schema,
-            dataset_paths,
-            account_map=None if dataset is HcadDataset.PROPERTY else rust_account_map,
-            fixtures=fixtures_tables,
-        )
+        if dataset is not HcadDataset.PROPERTY and rust_account_map is None:
+            continue
+        try:
+            summary = hcad_fast.validate_dataset(
+                schema,
+                dataset_paths,
+                account_map=None if dataset is HcadDataset.PROPERTY else rust_account_map,
+                fixtures=fixtures_tables,
+                expected_year=year,
+            )
+        except OSError as exc:
+            result.errors.append(f"{schema}: unreadable source: {exc}")
+            continue
+        for file_result in summary.files:
+            path = Path(file_result.path)
+            result.files.append(
+                {
+                    "path": file_result.path,
+                    "schema": schema,
+                    "records": file_result.records,
+                    "loaded": file_result.loaded,
+                    "invalid": file_result.invalid,
+                    "skipped": file_result.skipped,
+                    "observed_source_years": list(file_result.observed_source_years),
+                }
+            )
+            _append_problems(result, path.name, file_result.problems)
+            non_blank = file_result.records - file_result.blank
+            if non_blank == 0 and schema in ("real_acct", "building_res"):
+                result.errors.append(f"{path.name}: required source contains no records")
+            elif non_blank and file_result.misaligned == non_blank:
+                result.errors.append(f"{path.name}: no row matches the header layout")
         for file_name, identity in summary.conflicts:
             result.errors.append(f"{file_name}: conflicting canonical {schema} identity {identity}")
         if dataset is HcadDataset.PROPERTY and summary.account_map is not None:
             # Keep the map in Rust; result.account_map intentionally stays empty here.
             rust_account_map = summary.account_map
-        result.translated[schema] = {
-            "loaded": summary.loaded,
-            "invalid": summary.invalid,
-            "skipped": summary.skipped,
-        }
+
+    for path, table in fixtures_results:
+        result.files.append(
+            {
+                "path": str(path),
+                "schema": "fixtures",
+                "records": table.total_fixture_records,
+                "loaded": table.room_records_found,
+                "invalid": table.invalid,
+                "skipped": table.skipped,
+                "observed_source_years": [],
+            }
+        )
+        if table.missing_required_columns:
+            result.errors.append(f"{path.name}: invalid layout; missing required columns")
+        _append_problems(result, path.name, table.problems)
+
     for path in gis_paths:
         try:
             inspection = inspect_gis_parcels(str(path), expected_source_year=year)
             coordinates = inspection.coordinates
-            result.translated["gis"] = {
-                "loaded": len(coordinates),
-                "invalid": inspection.invalid,
-                "skipped": inspection.skipped,
-            }
             gis_file: dict[str, Any] = {
                 "path": str(path),
                 "schema": "gis",
                 "records": len(coordinates) + inspection.invalid + inspection.skipped,
+                "loaded": len(coordinates),
                 "invalid": inspection.invalid,
+                "skipped": inspection.skipped,
                 "observed_source_years": list(inspection.source_years),
             }
             # Present only when parcels were merged, so evidence without merges keeps
