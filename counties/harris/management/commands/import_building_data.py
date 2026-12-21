@@ -57,7 +57,7 @@ class Command(BaseCommand):
         )
         skip_download = options["skip_download"]
         refresh_readiness = not options["no_refresh_readiness"]
-        validate_contract = not options["skip_contract_validation"]
+        validate_completeness = not options["skip_contract_validation"]
 
         if options["async"]:
             self.stdout.write(self.style.SUCCESS("Sending authoritative import to Celery..."))
@@ -67,7 +67,7 @@ class Command(BaseCommand):
                 scope=plan.legacy_scope,
                 strict=True,
                 refresh_readiness=refresh_readiness,
-                validate_contract=validate_contract,
+                validate_contract=validate_completeness,
             )
             self.stdout.write(self.style.SUCCESS("Task queued successfully!"))
             self.stdout.write(self.style.SUCCESS(f"Task ID: {task.id}"))
@@ -84,7 +84,7 @@ class Command(BaseCommand):
             strict=True,
             plan=plan,
             refresh_readiness=refresh_readiness,
-            validate_contract=validate_contract,
+            validate_contract=validate_completeness,
         )
         if disposition.kind is ImportDispositionKind.HELD:
             self.stdout.write(self.style.WARNING(disposition.notice))
