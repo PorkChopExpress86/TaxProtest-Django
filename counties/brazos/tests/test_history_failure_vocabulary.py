@@ -8,6 +8,7 @@ from pathlib import Path
 from django.test import SimpleTestCase
 
 from counties.brazos.models import HistoricalCoverageFailure
+from counties.brazos.readiness import COVERAGE_REASONS
 
 COMMAND = (
     Path(__file__).resolve().parents[1]
@@ -33,15 +34,18 @@ STORED_CATEGORIES = {
 
 class HistoricalCoverageFailureTests(SimpleTestCase):
     def test_the_stored_categories_are_exactly_the_vocabulary(self):
-        self.assertEqual(set(HistoricalCoverageFailure.values), STORED_CATEGORIES)
+        self.assertEqual(
+            {category.value for category in HistoricalCoverageFailure}, STORED_CATEGORIES
+        )
 
     def test_every_category_has_a_reason_that_does_not_repeat_it(self):
-        for category in HistoricalCoverageFailure:
+        self.assertEqual(set(COVERAGE_REASONS), set(HistoricalCoverageFailure))
+        for category, reason in COVERAGE_REASONS.items():
             with self.subTest(category=category.value):
-                self.assertTrue(category.label.strip())
-                self.assertNotIn(category.value, category.label)
+                self.assertTrue(reason.strip())
+                self.assertNotIn(category.value, reason)
 
-    def test_the_history_import_spells_no_category_outside_the_vocabulary(self):
+    def test_the_history_import_spells_no_stored_category_as_a_bare_literal(self):
         literals = [
             node.value
             for node in ast.walk(ast.parse(COMMAND.read_text(encoding="utf-8")))
