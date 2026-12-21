@@ -21,6 +21,12 @@ The database-neutral, typed result of interpreting one Harris HCAD source
 record. It includes an explicit loadable, skipped, or invalid status.
 _Avoid_: COPY row, transformed dictionary
 
+**Lossless read**:
+A source cell the Harris translator reads without truncating, defaulting,
+nulling or dropping it, and that fits its database column. Harris source
+validation fails an import with any non-blank cell that is not a lossless read.
+_Avoid_: valid numeric, parseable value
+
 **Persistence adapter**:
 The COPY or ORM implementation that writes translated rows and supplies
 database-owned metadata. It does not own HCAD source aliases or business rules.

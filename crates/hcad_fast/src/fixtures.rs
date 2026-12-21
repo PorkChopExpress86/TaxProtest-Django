@@ -257,6 +257,8 @@ pub struct FixturesTable {
     entries: HashMap<BuildingKey, RoomCounts, FxBuildHasher>,
     total_fixture_records: u64,
     room_records_found: u64,
+    invalid_records: u64,
+    skipped_records: u64,
     missing_required_columns: bool,
     conflict_buildings: usize,
     conflict_fields: usize,
@@ -316,6 +318,16 @@ impl FixturesTable {
     }
 
     #[inline]
+    pub fn invalid_records(&self) -> u64 {
+        self.invalid_records
+    }
+
+    #[inline]
+    pub fn skipped_records(&self) -> u64 {
+        self.skipped_records
+    }
+
+    #[inline]
     pub fn building_count(&self) -> usize {
         self.entries.len()
     }
@@ -358,6 +370,8 @@ struct Parser {
     entries: HashMap<BuildingKey, RoomCounts, FxBuildHasher>,
     total_fixture_records: u64,
     room_records_found: u64,
+    invalid_records: u64,
+    skipped_records: u64,
     scratch: String,
     problems: ProblemLog,
 }
@@ -375,14 +389,17 @@ impl Parser {
         self.total_fixture_records += 1;
 
         if line.is_empty() {
+            self.skipped_records += 1;
             return;
         }
 
         let Some(fields) = extract_fields(line, layout) else {
+            self.invalid_records += 1;
             return;
         };
 
         let Some(bit) = room_bit(trim_py_latin1(fields.fixture_type)) else {
+            self.skipped_records += 1;
             return;
         };
 
@@ -406,6 +423,7 @@ impl Parser {
                 ProblemKind::InvalidNumeric
             };
             self.problems.record(line_number, "bld_num", kind);
+            self.invalid_records += 1;
             return;
         };
         if building_num < MIN_BUILDING_NUMBER {
@@ -419,6 +437,9 @@ impl Parser {
             if !units_raw.is_empty() {
                 self.problems
                     .record(line_number, "units", ProblemKind::InvalidNumeric);
+                self.invalid_records += 1;
+            } else {
+                self.skipped_records += 1;
             }
             return;
         };
@@ -508,6 +529,8 @@ impl Parser {
             entries: self.entries,
             total_fixture_records: self.total_fixture_records,
             room_records_found: self.room_records_found,
+            invalid_records: self.invalid_records,
+            skipped_records: self.skipped_records,
             missing_required_columns: false,
             conflict_buildings,
             conflict_fields,
@@ -701,7 +724,7 @@ pub(crate) fn trim_py_latin1(mut bytes: &[u8]) -> &[u8] {
 
 /// Parses an already-trimmed Python `int(s)` literal in base 10 into `i64`.
 #[inline]
-fn parse_py_int_i64(bytes: &[u8]) -> Option<i64> {
+pub(crate) fn parse_py_int_i64(bytes: &[u8]) -> Option<i64> {
     if bytes.is_empty() {
         return None;
     }

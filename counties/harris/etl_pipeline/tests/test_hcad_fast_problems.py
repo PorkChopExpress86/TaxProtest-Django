@@ -94,3 +94,31 @@ class ValidateDatasetProblemsTests(SimpleTestCase):
             table.problem_counts,
             {"invalid numeric units": 1, "invalid numeric bld_num": 1},
         )
+        self.assertEqual(
+            (table.total_fixture_records, table.room_records_found, table.invalid, table.skipped),
+            (3, 1, 2, 0),
+        )
+
+    def test_expected_year_and_row_shape_counters(self) -> None:
+        path = self._write(
+            "real_acct.txt",
+            "acct\tstate_class\tyr\n"
+            "P1\tA1\t2026\n"
+            "P2\tF1\t2025\n"
+            "P3\tA1\t\n"
+            "P4\t\tA1\t2026\n"
+            "\t\t\n",
+        )
+
+        summary = hcad_fast.validate_dataset("real_acct", [path], expected_year=2026)
+
+        (file,) = summary.files
+        self.assertEqual((file.records, file.misaligned, file.blank), (5, 1, 1))
+        self.assertEqual(file.observed_source_years, [2025, 2026])
+        self.assertEqual(
+            file.problems,
+            [
+                (3, "source_year", "source year 2025 differs from requested 2026"),
+                (4, "source_year", "invalid source year"),
+            ],
+        )

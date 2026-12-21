@@ -51,6 +51,16 @@ impl PyFixturesTable {
     }
 
     #[getter]
+    fn invalid(&self) -> u64 {
+        self.inner.invalid_records()
+    }
+
+    #[getter]
+    fn skipped(&self) -> u64 {
+        self.inner.skipped_records()
+    }
+
+    #[getter]
     fn building_count(&self) -> usize {
         self.inner.building_count()
     }
@@ -302,6 +312,12 @@ pub struct PyFileValidation {
     #[pyo3(get)]
     skipped: u64,
     #[pyo3(get)]
+    misaligned: u64,
+    #[pyo3(get)]
+    blank: u64,
+    #[pyo3(get)]
+    observed_source_years: Vec<i64>,
+    #[pyo3(get)]
     problems: Py<PyList>,
     #[pyo3(get)]
     problem_counts: Py<PyDict>,
@@ -429,13 +445,14 @@ fn open_extra_feature_copy_stream(
 }
 
 #[pyfunction]
-#[pyo3(signature = (dataset, paths, account_map = None, fixtures = None))]
+#[pyo3(signature = (dataset, paths, account_map = None, fixtures = None, expected_year = None))]
 fn validate_dataset(
     py: Python<'_>,
     dataset: &str,
     paths: Vec<String>,
     account_map: Option<&Bound<'_, PyAny>>,
     fixtures: Option<Vec<Py<PyFixturesTable>>>,
+    expected_year: Option<i64>,
 ) -> PyResult<PyValidationSummary> {
     let kind = DatasetKind::from_schema_name(dataset)
         .ok_or_else(|| PyValueError::new_err(format!("unknown HCAD dataset: {dataset}")))?;
@@ -467,7 +484,7 @@ fn validate_dataset(
         )));
     }
 
-    let result = py.detach(|| validate_files(kind, &path_bufs, map_ref, fx_slice))?;
+    let result = py.detach(|| validate_files(kind, &path_bufs, map_ref, fx_slice, expected_year))?;
 
     let conflicts = PyList::empty(py);
     for conflict in result.conflicts {
@@ -508,6 +525,9 @@ fn validate_dataset(
             loaded: file.loaded,
             invalid: file.invalid,
             skipped: file.skipped,
+            misaligned: file.misaligned,
+            blank: file.blank,
+            observed_source_years: file.observed_source_years.clone(),
             problems: listed_problems(py, &file.problems)?,
             problem_counts: problem_counts(py, &file.problems)?,
         })?;
