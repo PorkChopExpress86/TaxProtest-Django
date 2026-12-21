@@ -148,7 +148,8 @@ def check_harris_completeness(plan: HarrisImportPlan) -> CompletenessReport:
     """Judge the dataset the connection points at against what ``plan`` selected.
 
     A plan without the building stage skips the active-building, room-count and
-    building-field checks; a plan without the GIS stage skips the coordinate checks.
+    building-field checks, and only reports readiness; a plan without the GIS stage skips
+    the coordinate coverage check.
     """
     skip_building_checks = HarrisImportStage.BUILDING not in plan.stages
     skip_gis_checks = HarrisImportStage.GIS not in plan.stages
@@ -242,8 +243,14 @@ def check_harris_completeness(plan: HarrisImportPlan) -> CompletenessReport:
                 metric="residential properties are missing bedroom/bathroom data",
             )
 
-        if skip_building_checks or skip_gis_checks:
-            readiness_msg = f"{ready_prop_count:,}/{residential_prop_count:,} residential properties are currently marked data-ready"
+        # Only the building stage writes what readiness depends on, so a plan without it
+        # cannot fail on readiness (ADR-0029).
+        if skip_building_checks:
+            residential_ready = residential_prop_count - not_ready
+            readiness_msg = (
+                f"{residential_ready:,}/{residential_prop_count:,} residential properties "
+                "are currently marked data-ready"
+            )
             if not_ready == 0:
                 out.passing(readiness_msg)
             else:

@@ -20,6 +20,13 @@ from counties.harris.models import BuildingDetail, PropertyRecord
 
 FULL = HarrisImportPlan.from_legacy_scope("full")
 WITHOUT_GIS = HarrisImportPlan.from_legacy_scope("property-and-building")
+PLANS_WITH_THE_BUILDING_STAGE = (
+    "building-only",
+    "property-and-building",
+    "building-and-gis",
+    "full",
+)
+PLANS_WITHOUT_THE_BUILDING_STAGE = ("property-only", "gis-only", "property-and-gis")
 NOT_READY_PAST_TOLERANCE = CompletenessFailure(
     "READINESS",
     "1 residential properties are not data-ready (2.00%) — exceeds 1.0% tolerance",
@@ -202,4 +209,46 @@ class HarrisCompletenessCheckTests(TestCase):
                     "DUPLICATE", "1 (account, building_number) pairs have duplicates"
                 ),
             ),
+        )
+
+    def readiness_lines(self, report):
+        return [line.text for line in report.lines if "data-ready" in line.text]
+
+    def test_a_plan_with_the_building_stage_fails_on_readiness_past_tolerance(self):
+        self.two_percent_not_ready()
+
+        for scope in PLANS_WITH_THE_BUILDING_STAGE:
+            with self.subTest(scope):
+                report = check_harris_completeness(HarrisImportPlan.from_legacy_scope(scope))
+
+                self.assertEqual(report.failures, (NOT_READY_PAST_TOLERANCE,))
+
+    def test_a_plan_without_the_building_stage_only_reports_readiness(self):
+        self.two_percent_not_ready()
+
+        for scope in PLANS_WITHOUT_THE_BUILDING_STAGE:
+            with self.subTest(scope):
+                report = check_harris_completeness(HarrisImportPlan.from_legacy_scope(scope))
+
+                self.assertTrue(report.passed)
+                self.assertEqual(
+                    self.readiness_lines(report),
+                    ["    ⚠ 49/50 residential properties are currently marked data-ready"],
+                )
+
+    def test_the_warning_only_readiness_line_counts_residential_properties_only(self):
+        self.two_percent_not_ready()
+        PropertyRecord.objects.create(
+            address="200 COMMERCIAL ST",
+            account_number="NONRES001",
+            state_class="F1",
+            is_residential=False,
+            is_data_ready=True,
+        )
+
+        report = check_harris_completeness(HarrisImportPlan.from_legacy_scope("property-only"))
+
+        self.assertEqual(
+            self.readiness_lines(report),
+            ["    ⚠ 49/50 residential properties are currently marked data-ready"],
         )

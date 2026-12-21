@@ -35,12 +35,15 @@ class Command(BaseCommand):
         parser.add_argument(
             "--skip-building-checks",
             action="store_true",
-            help="Skip active-building and room-count completeness checks.",
+            help=(
+                "Skip active-building, room-count and building-field completeness checks; "
+                "readiness is then reported but not enforced."
+            ),
         )
         parser.add_argument(
             "--skip-gis-checks",
             action="store_true",
-            help="Skip GIS coordinate completeness checks.",
+            help="Skip the GIS coordinate coverage check.",
         )
 
     def handle(self, *args, **options) -> None:  # type: ignore[override]

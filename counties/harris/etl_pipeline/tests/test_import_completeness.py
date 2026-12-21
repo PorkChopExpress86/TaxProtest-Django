@@ -16,8 +16,10 @@ from counties.harris.etl_pipeline import (
     HarrisImportStatus,
     run_harris_import,
 )
+from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
 from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_settings, extracted
 from counties.harris.etl_pipeline.tests.test_import_publication import harris_request
+from counties.harris.models import PropertyRecord
 from counties.harris.source_catalog import HcadSourceId
 
 IMPORT_LOG = "etl_orchestrator"
@@ -78,6 +80,31 @@ def write_sources_with_a_coordinate_gap(root):
     gpd.GeoDataFrame(
         {"ACCT": ["P100"]}, geometry=[Point(3100000, 13800000)], crs="EPSG:2278"
     ).to_file(parcels / "parcels.shp")
+
+
+def write_building_sources_without_rooms_for_one_of_two(root):
+    """Buildings for two accounts, room fixtures for only the first: P200 is not data-ready."""
+    buildings = extracted(root, HcadSourceId.REAL_BUILDING_LAND)
+    buildings.mkdir(parents=True, exist_ok=True)
+    (buildings / "building_res.txt").write_text(
+        "acct\tbld_num\tqa_cd\theat_ar\nP100\t1\tC\t1800\nP200\t1\tC\t1900\n"
+    )
+    (buildings / "fixtures.txt").write_text(
+        "acct\tbld_num\ttype\tunits\nP100\t1\tRMB\t3\nP100\t1\tRMF\t2\n"
+    )
+    (buildings / "extra_features.txt").write_text("acct\tbld_num\tcd\nP100\t1\tGAR\n")
+
+
+def publish_two_located_residential_properties():
+    for account_number in ("P100", "P200"):
+        PropertyRecord.objects.create(
+            account_number=account_number,
+            address=f"{account_number} MAIN ST",
+            state_class="A1",
+            is_residential=True,
+            latitude=29.7,
+            longitude=-95.4,
+        )
 
 
 class HarrisImportCompletenessTests(TransactionTestCase):
@@ -160,3 +187,26 @@ class HarrisImportCompletenessTests(TransactionTestCase):
                 "have coordinates (below 99.0% floor)"
             ],
         )
+
+    def test_a_building_only_import_fails_on_readiness_and_blocks_its_candidate(self):
+        publish_two_located_residential_properties()
+        request = replace(
+            self.request_judged_for_completeness(),
+            plan=HarrisImportPlan.from_legacy_scope("building-only"),
+        )
+        write_building_sources_without_rooms_for_one_of_two(self.root)
+
+        result = run_harris_import(request)
+
+        self.assertEqual(result.status, HarrisImportStatus.FAILED)
+        self.assertEqual(
+            ImportOperation.objects.get().errors,
+            [
+                "Completeness validation failed: "
+                "1 residential properties are missing bedroom/bathroom data (50.00%) "
+                "— exceeds 1.0% tolerance; "
+                "1 residential properties are not data-ready (50.00%) "
+                "— exceeds 1.0% tolerance"
+            ],
+        )
+        self.assertEqual(ImportCandidate.objects.get().state, "blocked")
