@@ -1,6 +1,6 @@
 """Compatibility command for building imports through the Harris ETL pipeline."""
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from counties.common.import_disposition import ImportDispositionKind
 from counties.harris.etl_pipeline import HarrisImportPlan
@@ -29,10 +29,27 @@ class Command(BaseCommand):
         parser.add_argument(
             "--no-refresh-readiness",
             action="store_true",
-            help="Skip readiness recomputation during building/GIS stages",
+            help=(
+                "Skip recomputing data-ready flags after the building and GIS stages. Stale "
+                "flags fail the completeness check, so this requires --skip-contract-validation."
+            ),
+        )
+        parser.add_argument(
+            "--skip-contract-validation",
+            action="store_true",
+            help=(
+                "Skip the Harris completeness check, so the import publishes without the "
+                "completeness gate. Replays and recovery of the candidate also skip it."
+            ),
         )
 
     def handle(self, *args, **options):
+        if options["no_refresh_readiness"] and not options["skip_contract_validation"]:
+            raise CommandError(
+                "--no-refresh-readiness leaves data-ready flags stale, and stale flags fail the "
+                "Harris completeness check's readiness rule. To run without the check, also pass "
+                "--skip-contract-validation."
+            )
         plan = HarrisImportPlan.from_stage_flags(
             include_property=False,
             include_building=True,
@@ -40,6 +57,7 @@ class Command(BaseCommand):
         )
         skip_download = options["skip_download"]
         refresh_readiness = not options["no_refresh_readiness"]
+        validate_contract = not options["skip_contract_validation"]
 
         if options["async"]:
             self.stdout.write(self.style.SUCCESS("Sending authoritative import to Celery..."))
@@ -49,7 +67,7 @@ class Command(BaseCommand):
                 scope=plan.legacy_scope,
                 strict=True,
                 refresh_readiness=refresh_readiness,
-                validate_contract=refresh_readiness,
+                validate_contract=validate_contract,
             )
             self.stdout.write(self.style.SUCCESS("Task queued successfully!"))
             self.stdout.write(self.style.SUCCESS(f"Task ID: {task.id}"))
@@ -66,7 +84,7 @@ class Command(BaseCommand):
             strict=True,
             plan=plan,
             refresh_readiness=refresh_readiness,
-            validate_contract=refresh_readiness,
+            validate_contract=validate_contract,
         )
         if disposition.kind is ImportDispositionKind.HELD:
             self.stdout.write(self.style.WARNING(disposition.notice))

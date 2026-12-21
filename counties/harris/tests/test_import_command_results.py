@@ -297,7 +297,12 @@ class ImportBuildingDataResultTests(HarrisImportResultTestCase):
         PropertyRecord.objects.create(account_number="P100", is_residential=True)
         self.write_full_sources()
 
-        lines = self.call("import_building_data", "--skip-download", "--no-refresh-readiness")
+        lines = self.call(
+            "import_building_data",
+            "--skip-download",
+            "--no-refresh-readiness",
+            "--skip-contract-validation",
+        )
 
         operation, candidate = self.finished("blocked", "blocked")
         self.assertEqual(lines, [self.START, warning(self.held("blocked", operation, candidate))])
@@ -320,7 +325,12 @@ class ImportBuildingDataResultTests(HarrisImportResultTestCase):
         self.publish_baseline("P100")
         self.write_full_sources()
 
-        lines = self.call("import_building_data", "--skip-download", "--no-refresh-readiness")
+        lines = self.call(
+            "import_building_data",
+            "--skip-download",
+            "--no-refresh-readiness",
+            "--skip-contract-validation",
+        )
 
         self.finished("published", "published")
         self.assertEqual(
