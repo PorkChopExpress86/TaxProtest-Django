@@ -342,7 +342,7 @@ def publish(
             # Authorization verified under this lock that the baseline is still live.
             operation.publication_before = candidate.baseline
 
-            def published_content(exchanged):
+            def content_made_live(exchanged):
                 # Exchanged tables keep their staged rows and ids, so when every table is
                 # exchanged the published digest is the staged one just authorized.
                 if exchanged.keys() == set(tables.models):
@@ -352,7 +352,7 @@ def publish(
             content = cutover_staged_tables(
                 candidate,
                 tables.models,
-                identity=published_content,
+                identity=content_made_live,
                 shared_models_scope=_county_rows(tables, county),
                 shared_models_county={model: county for model in tables.county_scoped},
             )
