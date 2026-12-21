@@ -25,11 +25,14 @@ from counties.brazos.management.commands.import_brazos_assessment_history import
 )
 from counties.brazos.models import (
     BrazosHistoricalCoverage,
+    BrazosPropertySnapshot,
     HistoricalCoverageStatus,
     PropertyAccount,
+    SnapshotOutcome,
 )
 from counties.brazos.parsers.pacs import ENTITY_INFO_DESCRIPTION
 from counties.brazos.portal import BCAD_PORTAL_URL, certified_archive_name
+from counties.brazos.readiness import BrazosActiveSnapshotReadiness
 from counties.common.models import ImportOperation
 from counties.common.tax_models import AssessmentHistory
 
@@ -1237,6 +1240,9 @@ class RerunOfALoadedYearTests(TestCase):
         self.assertEqual(operation.evidence["unavailable_years"], {str(year): category})
 
     def test_a_rerun_that_rejects_a_loaded_year_removes_its_rows(self):
+        BrazosPropertySnapshot.objects.create(
+            tax_year=2025, outcome=SnapshotOutcome.PARTIAL, cad_source_year=2025
+        )
         self._stage_year(2025, [REAL_2025_ROW])
         self._run(2025, 2025)
         self._stage_year(2025, [REAL_2025_ROW, _entity_info_line("000000010013", "02024", "S1")])
@@ -1244,6 +1250,12 @@ class RerunOfALoadedYearTests(TestCase):
         operation = self._run(2025, 2025)
 
         self._assert_year_unavailable(operation, 2025, "entity_info_year_mismatch")
+        latest = BrazosActiveSnapshotReadiness().history_view("000000010013")[0]
+        self.assertEqual(
+            (latest["tax_year"], latest["coverage_status"], latest["coverage_reason"]),
+            (2025, "unavailable", "entity_info_year_mismatch"),
+        )
+        self.assertIsNone(latest["assessed_value"])
 
     def test_a_rerun_with_a_truncated_line_removes_the_loaded_rows(self):
         self._stage_year(2025, [REAL_2025_ROW])

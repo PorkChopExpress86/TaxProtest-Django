@@ -427,9 +427,7 @@ class Command(BaseCommand):
                 "against this year's real export before retrying."
             )
 
-    def _record_unavailable_coverage(
-        self, tax_year: int, failure_category: str, *, dry_run: bool
-    ) -> None:
+    def _record_year_failure(self, tax_year: int, failure_category: str, *, dry_run: bool) -> None:
         if dry_run:
             # Reported only: a dry run writes no coverage and no evidence beyond its own.
             self._operation.warnings.append(f"History {tax_year}: {failure_category} (dry run)")
@@ -503,9 +501,7 @@ class Command(BaseCommand):
                         "--start-year must be less than or equal to --end-year"
                     ) from exc
                 for year in range(requested_start_year, requested_end_year + 1):
-                    self._record_unavailable_coverage(
-                        year, "source_listing_failed", dry_run=dry_run
-                    )
+                    self._record_year_failure(year, "source_listing_failed", dry_run=dry_run)
                 outcome = "could not verify" if dry_run else "recorded the failure for"
                 self.stdout.write(
                     self.style.WARNING(
@@ -555,7 +551,7 @@ class Command(BaseCommand):
             if not skip_download:
                 url = archives.get(year)
                 if url is None:
-                    self._record_unavailable_coverage(year, "source_unavailable", dry_run=dry_run)
+                    self._record_year_failure(year, "source_unavailable", dry_run=dry_run)
                     self.stdout.write(
                         self.style.WARNING(f"  source unavailable for {year}; continuing")
                     )
@@ -564,9 +560,7 @@ class Command(BaseCommand):
                     with fenced_write():
                         self._download(url, archive, force=force, dry_run=dry_run)
                 except (CommandError, OSError, requests.RequestException) as exc:
-                    self._record_unavailable_coverage(
-                        year, "source_download_failed", dry_run=dry_run
-                    )
+                    self._record_year_failure(year, "source_download_failed", dry_run=dry_run)
                     self.stdout.write(
                         self.style.WARNING(
                             f"  source download failed for {year}: {exc}; continuing"
@@ -574,7 +568,7 @@ class Command(BaseCommand):
                     )
                     continue
             elif not archive.exists() and not dry_run:
-                self._record_unavailable_coverage(year, "source_unavailable", dry_run=dry_run)
+                self._record_year_failure(year, "source_unavailable", dry_run=dry_run)
                 self.stdout.write(
                     self.style.WARNING(f"  source unavailable for {year}; continuing")
                 )
@@ -593,9 +587,7 @@ class Command(BaseCommand):
                         # working root, never the shared base root.
                         self._extract(archive, extract_dir, dry_run=False)
                 except (CommandError, OSError) as exc:
-                    self._record_unavailable_coverage(
-                        year, "source_extract_failed", dry_run=dry_run
-                    )
+                    self._record_year_failure(year, "source_extract_failed", dry_run=dry_run)
                     self.stdout.write(
                         self.style.WARNING(
                             f"  source extraction failed for {year}: {exc}; continuing"
@@ -606,7 +598,7 @@ class Command(BaseCommand):
             try:
                 entity_info_path = self._resolve_entity_info_file(extract_dir)
                 if entity_info_path is None:
-                    self._record_unavailable_coverage(year, "entity_info_missing", dry_run=dry_run)
+                    self._record_year_failure(year, "entity_info_missing", dry_run=dry_run)
                     self.stdout.write(
                         self.style.WARNING(
                             f"  entity information unavailable for {year}; continuing"
@@ -640,9 +632,7 @@ class Command(BaseCommand):
                         )
                     )
                 if rollup.rejection_category is not None:
-                    self._record_unavailable_coverage(
-                        year, rollup.rejection_category, dry_run=dry_run
-                    )
+                    self._record_year_failure(year, rollup.rejection_category, dry_run=dry_run)
                     self.stdout.write(
                         self.style.WARNING(
                             f"  entity information for {year} has "
@@ -653,7 +643,7 @@ class Command(BaseCommand):
                     continue
                 self._verify_sane_order(year, rollups)
             except (OSError, UnicodeError) as exc:
-                self._record_unavailable_coverage(year, "entity_info_read_failed", dry_run=dry_run)
+                self._record_year_failure(year, "entity_info_read_failed", dry_run=dry_run)
                 self.stdout.write(
                     self.style.WARNING(
                         f"  entity information could not be read for {year}: {exc}; continuing"
@@ -661,9 +651,7 @@ class Command(BaseCommand):
                 )
                 continue
             except CommandError:
-                self._record_unavailable_coverage(
-                    year, "entity_info_preflight_failed", dry_run=dry_run
-                )
+                self._record_year_failure(year, "entity_info_preflight_failed", dry_run=dry_run)
                 self.stdout.write(
                     self.style.WARNING(f"  entity preflight failed for {year}; continuing")
                 )
