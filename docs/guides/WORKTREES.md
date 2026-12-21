@@ -22,9 +22,11 @@ stack. `scripts/dc` gets around that:
   it works from any directory.
 - **Settings:** it reads the main checkout's `.env`; a worktree needs no copy.
 - **Own test database:** each `pytest` or `python -m pytest` run gets a database named
-  after the checkout plus the process id. Concurrent runs, even in one checkout, never
-  share a test database, and no stale one is reused. Other commands use the shared dev
-  database.
+  `taxprotest_<checkout>_<hash>_<pid>`: the checkout's directory name, cut short so the name
+  plus Django's `test_` prefix stays within PostgreSQL's 63-character limit, a hash of the
+  checkout's full path, and the process id. Any worktree name works, concurrent runs, even
+  in one checkout, never share a test database, and no stale one is reused. Other commands
+  use the shared dev database.
 
 Create a worktree from the main checkout:
 
