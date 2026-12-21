@@ -1523,6 +1523,16 @@ class DryRunLeavesNothingBehindTests(HistoryImportSequenceTestCase):
     def _assert_loaded(self, operation: ImportOperation) -> None:
         self.assertEqual(operation.evidence["rows_by_year"], {"2025": 1})
         self.assertEqual(operation.status, "completed")
+        coverage = BrazosHistoricalCoverage.objects.get(tax_year=2025)
+        self.assertEqual(coverage.status, HistoricalCoverageStatus.AVAILABLE)
+        self.assertEqual(
+            list(
+                AssessmentHistory.objects.filter(county="brazos", tax_year=2025).values_list(
+                    "account_number", "assessed_value"
+                )
+            ),
+            [("000000010013", Decimal("242613"))],
+        )
 
     def test_a_dry_run_does_not_cost_a_later_import_its_extracted_year(self):
         self._stage_archive(2025, [REAL_2025_ROW])
@@ -1618,3 +1628,20 @@ class DryRunLeavesNothingBehindTests(HistoryImportSequenceTestCase):
             extracted = roll_up.call_args.args[0]
             self.assertTrue(extracted.is_relative_to(self.root / "extracted" / ".imports"))
             self.assertEqual(self._files(), before)
+
+    def test_a_dry_run_whose_extraction_cannot_be_removed_warns_once_and_is_not_reused(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        loaded = self._run_with(2025, 2025)
+        with patch(
+            "counties.brazos.management.commands.import_brazos_assessment_history.shutil.rmtree",
+            side_effect=OSError("disk busy"),
+        ):
+            operation = self._run_with(2025, 2025, "--dry-run")
+
+        scratch = self.root / "extracted" / ".imports" / str(operation.pk)
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertEqual(
+            operation.warnings, [f"Dry-run extraction cleanup failed for {scratch}: disk busy"]
+        )
+        later = self._run_with(2025, 2025)
+        self.assertEqual(set(later.evidence["reused_from"].values()), {str(loaded.pk)})

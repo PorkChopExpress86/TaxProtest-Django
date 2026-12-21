@@ -203,11 +203,15 @@ class EntityInfoRollup:
 
 
 class SourceRoots(NamedTuple):
-    """Where one import reads its archives and extracted files, and where it extracts."""
+    """Where one import reads its archives, reads files already extracted, and extracts.
+
+    The last two are one working copy in a real import. A dry run must not change the
+    folder it reads, so it extracts elsewhere.
+    """
 
     downloads: Path
-    extracted: Path
-    extraction: Path
+    already_extracted: Path
+    extract_into: Path
 
 
 class Command(BaseCommand):
@@ -544,7 +548,7 @@ class Command(BaseCommand):
         all_accounts: bool = options["all_accounts"]
 
         download_dir = roots.downloads
-        extract_root = roots.extracted if skip_extract else roots.extraction
+        extract_root = roots.already_extracted if skip_extract else roots.extract_into
 
         archives: dict[int, str] = {}
         if not skip_download:
