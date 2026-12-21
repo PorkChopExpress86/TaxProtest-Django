@@ -6,9 +6,11 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyFrozenSet, PyList, PyString, PyTuple};
 
 pub mod fixtures;
+pub mod problems;
 pub mod rows;
 
 use fixtures::{BEDROOM_BIT, FULL_BATH_BIT, FixturesTable, HALF_BATH_BIT, RoomCounts};
+use problems::ProblemLog;
 use rows::{
     AccountMap, ConflictIdentity, CopyStream, DatasetKind, escape_copy_utf8, validate_files,
 };
@@ -66,6 +68,16 @@ impl PyFixturesTable {
     #[getter]
     fn missing_required_columns(&self) -> bool {
         self.inner.missing_required_columns()
+    }
+
+    #[getter]
+    fn problems(&self, py: Python<'_>) -> PyResult<Py<PyList>> {
+        listed_problems(py, self.inner.problems())
+    }
+
+    #[getter]
+    fn problem_counts(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
+        problem_counts(py, self.inner.problems())
     }
 
     fn get_bedroom_count(&self, account_number: &str, building_number: i64) -> i64 {
@@ -255,6 +267,7 @@ pub struct PyValidationSummary {
     skipped: u64,
     conflicts: Py<PyList>,
     account_map: Option<Py<PyAccountMap>>,
+    files: Py<PyList>,
 }
 
 #[pymethods]
@@ -265,9 +278,49 @@ impl PyValidationSummary {
     }
 
     #[getter]
+    fn files(&self, py: Python<'_>) -> Py<PyList> {
+        self.files.clone_ref(py)
+    }
+
+    #[getter]
     fn account_map(&self, py: Python<'_>) -> Option<Py<PyAccountMap>> {
         self.account_map.as_ref().map(|m| m.clone_ref(py))
     }
+}
+
+/// One validated file: its counts and the first problems as `(line, field, reason)`.
+#[pyclass(name = "FileValidation", frozen)]
+pub struct PyFileValidation {
+    #[pyo3(get)]
+    path: String,
+    #[pyo3(get)]
+    records: u64,
+    #[pyo3(get)]
+    loaded: u64,
+    #[pyo3(get)]
+    invalid: u64,
+    #[pyo3(get)]
+    skipped: u64,
+    #[pyo3(get)]
+    problems: Py<PyList>,
+    #[pyo3(get)]
+    problem_counts: Py<PyDict>,
+}
+
+fn listed_problems(py: Python<'_>, log: &ProblemLog) -> PyResult<Py<PyList>> {
+    let out = PyList::empty(py);
+    for problem in log.listed() {
+        out.append((problem.line, problem.field, problem.reason()))?;
+    }
+    Ok(out.unbind())
+}
+
+fn problem_counts(py: Python<'_>, log: &ProblemLog) -> PyResult<Py<PyDict>> {
+    let out = PyDict::new(py);
+    for (reason, count) in log.counts_by_reason() {
+        out.set_item(reason, count)?;
+    }
+    Ok(out.unbind())
 }
 
 fn room_counts_dict(py: Python<'_>, counts: RoomCounts) -> PyResult<Py<PyDict>> {
@@ -447,12 +500,26 @@ fn validate_dataset(
         None => None,
     };
 
+    let files = PyList::empty(py);
+    for file in &result.files {
+        files.append(PyFileValidation {
+            path: file.path.to_string_lossy().into_owned(),
+            records: file.records,
+            loaded: file.loaded,
+            invalid: file.invalid,
+            skipped: file.skipped,
+            problems: listed_problems(py, &file.problems)?,
+            problem_counts: problem_counts(py, &file.problems)?,
+        })?;
+    }
+
     Ok(PyValidationSummary {
         loaded: result.loaded,
         invalid: result.invalid,
         skipped: result.skipped,
         conflicts: conflicts.unbind(),
         account_map: out_map,
+        files: files.unbind(),
     })
 }
 
@@ -462,6 +529,8 @@ mod hcad_fast {
     use super::PyAccountMap;
     #[pymodule_export]
     use super::PyDatasetCopyReader;
+    #[pymodule_export]
+    use super::PyFileValidation;
     #[pymodule_export]
     use super::PyFixturesTable;
     #[pymodule_export]
