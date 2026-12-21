@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import shutil
 import tempfile
+import zipfile
 from decimal import Decimal
 from io import StringIO
 from pathlib import Path
@@ -600,8 +601,6 @@ class ImportCommandTests(TestCase):
         self._assert_wrote_nothing(operation)
 
     def test_dry_run_extracts_a_real_zip_into_its_own_working_root(self):
-        import zipfile
-
         with zipfile.ZipFile(self.download_dir / "bcad_certified_2025.zip", "w") as zf:
             zf.writestr(ENTITY_INFO_FILENAME, REAL_2025_ROW + "\r\n")
 
@@ -615,8 +614,6 @@ class ImportCommandTests(TestCase):
         self._assert_wrote_nothing(operation)
 
     def test_dry_run_cleans_up_its_extraction_like_a_real_run(self):
-        import zipfile
-
         with zipfile.ZipFile(self.download_dir / "bcad_certified_2025.zip", "w") as zf:
             zf.writestr(ENTITY_INFO_FILENAME, REAL_2025_ROW + "\r\n")
 
@@ -700,8 +697,6 @@ class ImportCommandTests(TestCase):
         self._assert_wrote_nothing(operation)
 
     def test_dry_run_cleanup_failure_is_not_called_post_commit(self):
-        import zipfile
-
         with zipfile.ZipFile(self.download_dir / "bcad_certified_2025.zip", "w") as zf:
             zf.writestr(ENTITY_INFO_FILENAME, REAL_2025_ROW + "\r\n")
 
@@ -1021,8 +1016,6 @@ class MalformedHistoryValueTests(TestCase):
                 )
 
     def test_post_commit_cleanup_oserror_records_warning_and_keeps_succeeded_status(self):
-        import zipfile
-
         downloads = self.root / "downloads"
         downloads.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(downloads / certified_archive_name(2025), "w") as zf:
@@ -1209,7 +1202,17 @@ class RerunOfALoadedYearTests(TestCase):
         shutil.rmtree(self.root / "extracted" / str(year), ignore_errors=True)
         _stage_year(self.root / "downloads", self.root / "extracted", year, lines)
 
+    def _stage_archive(self, year: int, lines: list[str]) -> None:
+        """Put a real archive for ``year`` on disk, with nothing extracted from it."""
+        (self.root / "extracted").mkdir(exist_ok=True)
+        with zipfile.ZipFile(self.root / "downloads" / certified_archive_name(year), "w") as zf:
+            zf.writestr(ENTITY_INFO_FILENAME, "\r\n".join(lines) + "\r\n")
+
     def _run(self, start_year: int, end_year: int) -> ImportOperation:
+        return self._run_with(start_year, end_year, "--skip-extract")
+
+    def _run_with(self, start_year: int, end_year: int, *flags: str) -> ImportOperation:
+        self.output = StringIO()
         with self.settings(
             BCAD_DOWNLOAD_DIR=str(self.root / "downloads"),
             BCAD_EXTRACT_DIR=str(self.root / "extracted"),
@@ -1221,9 +1224,9 @@ class RerunOfALoadedYearTests(TestCase):
                 "--end-year",
                 str(end_year),
                 "--skip-download",
-                "--skip-extract",
                 "--all-accounts",
-                stdout=StringIO(),
+                *flags,
+                stdout=self.output,
             )
         return ImportOperation.objects.filter(county="brazos", intent="assessment_history").latest(
             "started_at"
@@ -1299,10 +1302,10 @@ class RerunOfALoadedYearTests(TestCase):
         self.assertEqual(
             list(
                 AssessmentHistory.objects.filter(county="brazos", tax_year=year).values_list(
-                    "account_number", "assessed_value"
+                    "account_number", "assessed_value", "appraised_value", "market_value"
                 )
             ),
-            [("000000010013", Decimal("242613.00"))],
+            [("000000010013", Decimal("242613"), Decimal("243298"), Decimal("676378"))],
         )
         self.assertIn(f"History {year}: {category} (kept the earlier load)", operation.warnings)
         self.assertNotIn(str(year), operation.evidence.get("unavailable_years", {}))
@@ -1316,6 +1319,93 @@ class RerunOfALoadedYearTests(TestCase):
         operation = self._run(2025, 2025)
 
         self._assert_year_kept(operation, 2025, "source_unavailable")
+
+    def test_skip_extract_keeps_a_loaded_year_with_nothing_extracted(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        self._run_with(2025, 2025)  # removes its extracted files when it ends
+
+        operation = self._run(2025, 2025)
+
+        self._assert_year_kept(operation, 2025, "source_unavailable")
+        self.assertIn("no extracted files found for 2025", self.output.getvalue())
+
+    def test_skip_extract_after_a_failed_extraction_keeps_the_loaded_year(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        self._run_with(2025, 2025)
+        (self.root / "downloads" / certified_archive_name(2025)).write_bytes(b"not a zip")
+        failed = self._run_with(2025, 2025, "--keep-extracted")
+        self._assert_year_kept(failed, 2025, "source_extract_failed")
+
+        operation = self._run(2025, 2025)
+
+        self._assert_year_kept(operation, 2025, "source_unavailable")
+        self.assertFalse((self.root / "extracted" / ".imports" / str(failed.pk) / "2025").exists())
+
+    def test_a_failed_extraction_that_cannot_be_removed_is_a_warning(self):
+        self._stage_archive(2024, [REAL_2025_ROW])
+        (self.root / "downloads" / certified_archive_name(2024)).write_bytes(b"not a zip")
+        self._stage_archive(2025, [REAL_2025_ROW])
+
+        with patch(
+            "counties.brazos.management.commands.import_brazos_assessment_history.shutil.rmtree",
+            side_effect=OSError("disk busy"),
+        ):
+            operation = self._run_with(2024, 2025, "--keep-extracted")
+
+        self._assert_year_unavailable(operation, 2024, "source_extract_failed")
+        self.assertTrue(
+            any("Failed-extraction cleanup failed for" in w for w in operation.warnings),
+            operation.warnings,
+        )
+        self.assertEqual(operation.evidence["rows_by_year"], {"2025": 1})
+
+    def test_a_failed_extraction_that_cannot_be_removed_warns_once_by_default(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        (self.root / "downloads" / certified_archive_name(2025)).write_bytes(b"not a zip")
+
+        with patch(
+            "counties.brazos.management.commands.import_brazos_assessment_history.shutil.rmtree",
+            side_effect=OSError("disk busy"),
+        ):
+            operation = self._run_with(2025, 2025)
+
+        self.assertEqual(sum("disk busy" in w for w in operation.warnings), 1, operation.warnings)
+
+    def test_skip_extract_records_a_never_loaded_year_as_unavailable(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+
+        operation = self._run(2025, 2025)
+
+        self._assert_year_unavailable(operation, 2025, "source_unavailable")
+
+    def test_skip_extract_loads_the_extracted_year_and_keeps_the_other(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        self._run_with(2025, 2025)
+        row_2024 = _entity_info_line(
+            "000000010013",
+            "02024",
+            "G1",
+            assessed_raw="000000000220000",
+            market_raw="000000000650000",
+            appraised_raw="000000000220000",
+        )
+        self._stage_archive(2024, [row_2024])
+        self._run_with(2024, 2024, "--keep-extracted")
+
+        operation = self._run(2024, 2025)
+
+        self._assert_year_kept(operation, 2025, "source_unavailable")
+        self.assertEqual(operation.evidence["rows_by_year"], {"2024": 1})
+
+    def test_skip_extract_dry_run_reports_a_year_with_nothing_extracted(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+
+        operation = self._run_with(2025, 2025, "--skip-extract", "--dry-run")
+
+        self.assertEqual(operation.warnings, ["History 2025: source_unavailable (dry run)"])
+        self.assertFalse(BrazosHistoricalCoverage.objects.exists())
+        self.assertFalse(AssessmentHistory.objects.exists())
+        self.assertNotIn("unavailable_years", operation.evidence)
 
     def test_a_listing_failure_keeps_a_loaded_year_and_records_a_new_one(self):
         self._stage_year(2025, [REAL_2025_ROW])
