@@ -1,13 +1,16 @@
 ---
 name: verify
-description: Launch a throwaway, seeded instance of the TaxProtest-Django web app (Harris and Brazos property search, comparables, protest report, CSV/PDF exports) and drive it in a browser or over HTTP to prove a change works the way a user sees it. Use after changing views, templates, adapters, similarity, exports or anything a page renders, or when asked to verify, demo or screenshot the app.
+description: Launch a throwaway, seeded instance of the TaxProtest-Django web app (Harris and Brazos property search, comparables, protest report, CSV/PDF exports) and drive it in a browser or over HTTP to prove a change works the way a user sees it. Use after changing views, templates, adapters, similarity, exports or anything a page renders, after changing the Brazos history import command, or when asked to verify, demo or screenshot the app.
 ---
 
 # Verify TaxProtest-Django
 
 The user surface is the Django web site: one shared set of pages per county (Harris at `/`,
-Brazos at `/brazos/`), rendered from `templates/counties/`. There is no CLI surface for users;
-management commands are operator tools and stay out of this skill.
+Brazos at `/brazos/`), rendered from `templates/counties/`. Operators have a second surface, management commands. For a
+change to one, launch the instance the same way, then follow its recipe in
+[`commands/`](commands/) in place of the Drive section:
+
+- [`import_brazos_assessment_history`](commands/brazos-history-import.md)
 
 Everything runs through one helper, from the checkout root, in Bash (Git Bash on Windows):
 
@@ -17,6 +20,7 @@ Everything runs through one helper, from the checkout root, in Bash (Git Bash on
 .claude/skills/verify/scripts/verify.sh doctor    # read-only health check of that instance
 .claude/skills/verify/scripts/verify.sh evidence <name>   # creates and prints .scratch/verify/<UTC>-<name>/
 .claude/skills/verify/scripts/verify.sh logs [N]  # last N lines of seed + runserver output
+.claude/skills/verify/scripts/verify.sh exec <command...>   # runs a command in the app container
 .claude/skills/verify/scripts/verify.sh down      # removes the instance and its database
 ```
 
