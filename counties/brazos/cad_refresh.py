@@ -727,46 +727,6 @@ class CadRefreshStage:
             cleanup_paths=(extract_dir,),
         )
 
-    def validate_preflight(self, preparation: StagePreparation) -> None:
-        """Reject incomplete or untrusted PACS input before any model write.
-
-        Inspection runs preflight before counting or fingerprinting records, and
-        inspection runs when the candidate source prepares, before any database
-        write.
-        """
-        payload = preparation.payload
-        if not isinstance(payload, CadStagePayload):
-            raise TypeError("CAD stage received a preparation from another adapter")
-
-        expected_filenames = {description.filename for description in PACS_FILE_DESCRIPTIONS}
-        missing = sorted(expected_filenames - set(payload.text_files))
-        if missing:
-            raise CommandError("CAD preflight missing required PACS files: " + ", ".join(missing))
-
-        for description in PACS_FILE_DESCRIPTIONS:
-            valid_records = 0
-            invalid_records = 0
-            for line in self._iter_lines(payload.text_files[description.filename]):
-                if len(line) < description.minimum_length:
-                    invalid_records += 1
-                    continue
-                try:
-                    fields = description.parse_fn(line)
-                except (TypeError, ValueError):
-                    invalid_records += 1
-                    continue
-                if fields.get("tax_year") != preparation.target_year or any(
-                    not fields.get(key) for key in description.required_fields
-                ):
-                    invalid_records += 1
-                    continue
-                valid_records += 1
-
-            if invalid_records or not valid_records:
-                raise CommandError(
-                    f"CAD preflight failed PACS key/year integrity for {description.filename}."
-                )
-
     def inspect(self, preparation: StagePreparation, operation: ImportOperation) -> StageResult:
         """Inspect and record evidence for prepared CAD inputs without persisting."""
         return inspect_cad(operation, preparation)
@@ -788,7 +748,7 @@ class CadRefreshStage:
 
 
 def inspect_cad(operation: ImportOperation, preparation: StagePreparation) -> StageResult:
-    """Retain the selected CAD inputs and record their inspection without persisting."""
+    """Retain, preflight, and inspect the selected CAD inputs in one pass per file."""
     payload = preparation.payload
     if not isinstance(payload, CadStagePayload):
         raise CommandError("A validated CAD preview requires inspectable PACS files.")
@@ -802,7 +762,11 @@ def inspect_cad(operation: ImportOperation, preparation: StagePreparation) -> St
             if description.filename in payload.text_files
         ],
     )
-    CadRefreshStage().validate_preflight(preparation)
+    expected_filenames = {description.filename for description in PACS_FILE_DESCRIPTIONS}
+    missing = sorted(expected_filenames - set(payload.text_files))
+    if missing:
+        raise CommandError("CAD preflight missing required PACS files: " + ", ".join(missing))
+
     counts = {}
     duplicates = {}
     for description in PACS_FILE_DESCRIPTIONS:
@@ -810,7 +774,18 @@ def inspect_cad(operation: ImportOperation, preparation: StagePreparation) -> St
         seen = {}
         count = duplicate = 0
         for number, line in enumerate(iter_pacs_lines(payload.text_files[filename]), 1):
-            fields = pacs.parse_fixed_width(line, description.layout)
+            if len(line) < description.minimum_length:
+                raise CommandError(f"CAD preflight failed PACS key/year integrity for {filename}.")
+            try:
+                fields = description.parse_fn(line)
+            except (TypeError, ValueError) as exc:
+                raise CommandError(
+                    f"CAD preflight failed PACS key/year integrity for {filename}."
+                ) from exc
+            if fields.get("tax_year") != preparation.target_year or any(
+                not fields.get(key) for key in description.required_fields
+            ):
+                raise CommandError(f"CAD preflight failed PACS key/year integrity for {filename}.")
             prop_id = fields["prop_id"]
             if not prop_id.isdigit() or len(prop_id) != 12:
                 raise CommandError(f"Invalid canonical property key in {filename}, row {number}.")
@@ -826,6 +801,8 @@ def inspect_cad(operation: ImportOperation, preparation: StagePreparation) -> St
             else:
                 seen[key] = fingerprint
             count += 1
+        if not count:
+            raise CommandError(f"CAD preflight failed PACS key/year integrity for {filename}.")
         counts[filename] = count
         duplicates[filename] = duplicate
     operation.evidence["cad_inspection"] = {
