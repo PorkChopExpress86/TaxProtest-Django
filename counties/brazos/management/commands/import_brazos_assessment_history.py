@@ -227,7 +227,7 @@ class Command(BaseCommand):
             action="store_true",
             help="Use files already extracted; do not re-extract archives. A year with no "
             "extracted files is not loaded, and an earlier load of it is kept. Extracted "
-            "files exist only if the previous run used --keep-extracted or they were "
+            "files exist only if the previous import used --keep-extracted or they were "
             "placed by hand.",
         )
         parser.add_argument(
@@ -623,9 +623,11 @@ class Command(BaseCommand):
                             f"  source extraction failed for {year}: {exc}; continuing"
                         )
                     )
-                    # Kept, it would tell a later --skip-extract run that this year was
-                    # extracted without an entity file, which rejects a loaded year (#254).
-                    self._remove_extraction(extract_dir, "Failed-extraction cleanup failed")
+                    if options["keep_extracted"]:
+                        # Kept, it would tell a later --skip-extract import that this year
+                        # was extracted without an entity file, which rejects a loaded year
+                        # (#254). Otherwise the final cleanup removes it.
+                        self._remove_extraction(extract_dir, "Failed-extraction cleanup failed")
                     continue
 
             try:
@@ -749,12 +751,16 @@ class Command(BaseCommand):
             self._clean_up_extractions(years, extract_root, dry_run=False)
 
     def _clean_up_extractions(self, years: list[int], extract_root: Path, *, dry_run: bool) -> None:
-        failure = "Dry-run extraction cleanup failed" if dry_run else "Post-commit cleanup failed"
-        results = [self._remove_extraction(extract_root / str(year), failure) for year in years]
+        warning_prefix = (
+            "Dry-run extraction cleanup failed" if dry_run else "Post-commit cleanup failed"
+        )
+        results = [
+            self._remove_extraction(extract_root / str(year), warning_prefix) for year in years
+        ]
         if all(results):
             self.stdout.write(self.style.SUCCESS("Cleaned up uncompressed extracted files."))
 
-    def _remove_extraction(self, year_extract_dir: Path, failure: str) -> bool:
+    def _remove_extraction(self, year_extract_dir: Path, warning_prefix: str) -> bool:
         """Remove one year's extracted files, warning instead of failing if they stay."""
         if not year_extract_dir.exists():
             return True
@@ -762,7 +768,7 @@ class Command(BaseCommand):
             with fenced_write():
                 shutil.rmtree(year_extract_dir)
         except OSError as exc:
-            warning = f"{failure} for {year_extract_dir}: {exc}"
+            warning = f"{warning_prefix} for {year_extract_dir}: {exc}"
             self._operation.warnings.append(warning)
             self.stdout.write(self.style.WARNING(warning))
             return False

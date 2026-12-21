@@ -1212,6 +1212,7 @@ class RerunOfALoadedYearTests(TestCase):
         return self._run_with(start_year, end_year, "--skip-extract")
 
     def _run_with(self, start_year: int, end_year: int, *flags: str) -> ImportOperation:
+        self.output = StringIO()
         with self.settings(
             BCAD_DOWNLOAD_DIR=str(self.root / "downloads"),
             BCAD_EXTRACT_DIR=str(self.root / "extracted"),
@@ -1225,7 +1226,7 @@ class RerunOfALoadedYearTests(TestCase):
                 "--skip-download",
                 "--all-accounts",
                 *flags,
-                stdout=StringIO(),
+                stdout=self.output,
             )
         return ImportOperation.objects.filter(county="brazos", intent="assessment_history").latest(
             "started_at"
@@ -1301,10 +1302,10 @@ class RerunOfALoadedYearTests(TestCase):
         self.assertEqual(
             list(
                 AssessmentHistory.objects.filter(county="brazos", tax_year=year).values_list(
-                    "account_number", "assessed_value"
+                    "account_number", "assessed_value", "appraised_value", "market_value"
                 )
             ),
-            [("000000010013", Decimal("242613.00"))],
+            [("000000010013", Decimal("242613"), Decimal("243298"), Decimal("676378"))],
         )
         self.assertIn(f"History {year}: {category} (kept the earlier load)", operation.warnings)
         self.assertNotIn(str(year), operation.evidence.get("unavailable_years", {}))
@@ -1326,6 +1327,7 @@ class RerunOfALoadedYearTests(TestCase):
         operation = self._run(2025, 2025)
 
         self._assert_year_kept(operation, 2025, "source_unavailable")
+        self.assertIn("no extracted files found for 2025", self.output.getvalue())
 
     def test_skip_extract_after_a_failed_extraction_keeps_the_loaded_year(self):
         self._stage_archive(2025, [REAL_2025_ROW])
@@ -1356,6 +1358,18 @@ class RerunOfALoadedYearTests(TestCase):
             operation.warnings,
         )
         self.assertEqual(operation.evidence["rows_by_year"], {"2025": 1})
+
+    def test_a_failed_extraction_that_cannot_be_removed_warns_once_by_default(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        (self.root / "downloads" / certified_archive_name(2025)).write_bytes(b"not a zip")
+
+        with patch(
+            "counties.brazos.management.commands.import_brazos_assessment_history.shutil.rmtree",
+            side_effect=OSError("disk busy"),
+        ):
+            operation = self._run_with(2025, 2025)
+
+        self.assertEqual(sum("disk busy" in w for w in operation.warnings), 1, operation.warnings)
 
     def test_skip_extract_records_a_never_loaded_year_as_unavailable(self):
         self._stage_archive(2025, [REAL_2025_ROW])
