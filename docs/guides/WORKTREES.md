@@ -11,6 +11,7 @@ Run every dev-container command through the checkout's own wrapper:
 scripts/dc pytest counties/brazos/tests -q
 scripts/dc fmt     # ruff check --fix . && black .
 scripts/dc check   # ruff, black --check, mypy, makemigrations --check in one container
+scripts/dc guards  # the source-text guard tests, after a deletion, move, or rename
 ```
 
 `docker-compose.yml` fixes its container names, so a second checkout cannot start its own
@@ -21,6 +22,13 @@ stack. `scripts/dc` gets around that:
 - **This checkout's code:** the dev container mounts the checkout the script lives in, so
   it works from any directory.
 - **Settings:** it reads the main checkout's `.env`; a worktree needs no copy.
+- **Own dev image:** the image is tagged by a hash of what its build bakes outside the
+  `.:/app` bind mount: the `Dockerfile`, `requirements.txt` and the Rust workspace, whose
+  compiled `hcad_fast` wheel lives in `site-packages`. The first run with new inputs, such
+  as after a crate edit or after merging one, builds that image, which takes a few minutes.
+  Checkouts with the same inputs share it, and no checkout rebuilds another's. Old tags
+  pile up: list them with `docker images taxprotest-django-taxprotest-dev` and remove the
+  ones no checkout uses. `TAXPROTEST_DEV_IMAGE` overrides the choice.
 - **Own test database:** each `pytest` or `python -m pytest` run gets a database named
   `taxprotest_<checkout>_<hash>_<pid>`: the checkout's directory name, cut short so the name
   plus Django's `test_` prefix stays within PostgreSQL's 63-character limit, a hash of the

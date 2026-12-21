@@ -45,6 +45,10 @@ from counties.harris.source_catalog import HcadSourceId
 
 
 def harris_request(root, key="P100", *, prepare=False):
+    """Write one-account sources for ``key`` under ``root`` and return a request for them.
+
+    It overwrites any source files already there, so write custom sources after calling it.
+    """
     import geopandas as gpd
     from shapely.geometry import Point
 

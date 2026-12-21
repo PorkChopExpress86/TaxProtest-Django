@@ -4,12 +4,21 @@
 #   scripts/dc pytest counties/common/tests -q
 #   scripts/dc fmt
 #   scripts/dc check
+#   scripts/dc guards
 #   scripts/dc rust-check
 #   scripts/dc ruff check .
 #
 # ``fmt`` runs ruff --fix and black in one container; ``check`` runs ruff, black --check,
-# mypy, and makemigrations --check --dry-run in one container; ``rust-check`` runs
-# rustfmt, clippy, and cargo test on the host when Cargo is installed.
+# mypy, and makemigrations --check --dry-run in one container; ``guards`` runs the
+# source-text guard tests a deletion, move, or rename can break far from the edited
+# module; ``rust-check`` runs rustfmt, clippy, and cargo test on the host when Cargo is
+# installed.
+#
+# The dev image is tagged by a hash of what the build bakes outside the ``.:/app`` bind
+# mount (the Dockerfile, requirements.txt, and the Rust workspace, whose compiled
+# hcad_fast wheel lands in site-packages). A checkout whose inputs have no image yet
+# builds one, so a crate change never runs against another checkout's stale wheel and
+# never rebuilds an image other checkouts use. Set TAXPROTEST_DEV_IMAGE to override.
 #
 # Every checkout (the main one or a git worktree) shares the main checkout's
 # Compose project, so one postgres container serves them all. This checkout's
@@ -41,6 +50,15 @@ fi
 
 run_opts=(--rm)
 run_env=()
+
+# The source-text guard tests (AGENTS.md, "Running tests and quality gates").
+guard_tests=(
+  counties/harris/tests/test_import_state_vocabulary.py
+  counties/brazos/tests/test_import_state_vocabulary.py
+  counties/common/tests/test_shared_code_boundaries.py
+  counties/common/tests/test_similarity_boundary.py
+  taxprotest/tests/test_no_orphan_functions.py
+)
 case "${1:-}" in
   rust-check)
     if [ "$#" -eq 1 ]; then
@@ -65,7 +83,35 @@ case "${1:-}" in
       set -- sh -ec 'ruff check --fix . && black .'
     fi
     ;;
+  guards)
+    if [ "$#" -eq 1 ]; then
+      set -- pytest -q "${guard_tests[@]}"
+    fi
+    ;;
 esac
+
+image_inputs_hash() {
+  (
+    cd "$root"
+    local inputs=() input
+    for input in Dockerfile requirements.txt Cargo.toml Cargo.lock crates; do
+      if [ -e "$input" ]; then inputs+=("$input"); fi
+    done
+    if [ "${#inputs[@]}" -gt 0 ]; then
+      find "${inputs[@]}" -type f -not -path '*/target/*' -print0 | LC_ALL=C sort -z |
+        xargs -0 sha256sum
+    fi | sha256sum | cut -c 1-16
+  )
+}
+
+if [ -z "${TAXPROTEST_DEV_IMAGE:-}" ]; then
+  TAXPROTEST_DEV_IMAGE="taxprotest-django-taxprotest-dev:inputs-$(image_inputs_hash)"
+fi
+export TAXPROTEST_DEV_IMAGE
+if ! docker image inspect "$TAXPROTEST_DEV_IMAGE" >/dev/null 2>&1; then
+  echo "scripts/dc: building $TAXPROTEST_DEV_IMAGE for this checkout's image inputs" >&2
+  docker compose "${args[@]}" build taxprotest-dev >&2
+fi
 
 if [ "${1:-}" = "pytest" ] || { [ "${1:-}" = "python" ] && [ "${2:-}" = "-m" ] && [ "${3:-}" = "pytest" ]; }; then
   # PostgreSQL truncates identifiers past 63 bytes and Django refuses such a name,
