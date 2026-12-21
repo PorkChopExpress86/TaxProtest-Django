@@ -1253,7 +1253,7 @@ class RerunOfALoadedYearTests(TestCase):
         latest = BrazosActiveSnapshotReadiness().history_view("000000010013")[0]
         self.assertEqual(
             (latest["tax_year"], latest["coverage_status"], latest["coverage_reason"]),
-            (2025, "unavailable", "entity_info_year_mismatch"),
+            (2025, "unavailable", "BCAD's records for this year did not pass data checks."),
         )
         self.assertIsNone(latest["assessed_value"])
 

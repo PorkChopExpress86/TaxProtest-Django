@@ -143,6 +143,40 @@ class HistoricalCoverageStatus(models.TextChoices):
     UNAVAILABLE = "unavailable", "Unavailable"
 
 
+_NOT_RETRIEVED = "BCAD's certified records for this year could not be retrieved."
+_FAILED_CHECKS = "BCAD's records for this year did not pass data checks."
+
+
+class HistoricalCoverageFailure(models.TextChoices):
+    """Why a history year is unavailable: the stored category, and the reason users read.
+
+    The values are stored in ``BrazosHistoricalCoverage.failure_category`` and in the
+    import operation's warnings and evidence, so they never change (ADR-0024). The field
+    takes no ``choices``: a row written under another category still reads (#228).
+    """
+
+    SOURCE_LISTING_FAILED = "source_listing_failed", _NOT_RETRIEVED
+    SOURCE_UNAVAILABLE = "source_unavailable", _NOT_RETRIEVED
+    SOURCE_DOWNLOAD_FAILED = "source_download_failed", _NOT_RETRIEVED
+    SOURCE_EXTRACT_FAILED = "source_extract_failed", _NOT_RETRIEVED
+    ENTITY_INFO_MISSING = "entity_info_missing", _NOT_RETRIEVED
+    ENTITY_INFO_YEAR_MISMATCH = "entity_info_year_mismatch", _FAILED_CHECKS
+    ENTITY_INFO_TRUNCATED = "entity_info_truncated", _FAILED_CHECKS
+    ENTITY_INFO_READ_FAILED = "entity_info_read_failed", _FAILED_CHECKS
+    ENTITY_INFO_PREFLIGHT_FAILED = "entity_info_preflight_failed", _FAILED_CHECKS
+
+
+#: The coverage reason for an unavailable year whose category is not in the vocabulary.
+UNVERIFIED_COVERAGE_REASON = "Records for this year could not be verified."
+
+
+def coverage_reason(failure_category: str) -> str:
+    """The plain-language reason users read for an unavailable year, never the category."""
+    if failure_category in HistoricalCoverageFailure.values:
+        return str(HistoricalCoverageFailure(failure_category).label)
+    return UNVERIFIED_COVERAGE_REASON
+
+
 class BrazosHistoricalCoverage(models.Model):
     """County-owned availability record for one certified history source year."""
 

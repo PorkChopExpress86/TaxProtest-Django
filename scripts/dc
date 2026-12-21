@@ -55,6 +55,7 @@ run_env=()
 guard_tests=(
   counties/harris/tests/test_import_state_vocabulary.py
   counties/brazos/tests/test_import_state_vocabulary.py
+  counties/brazos/tests/test_history_failure_vocabulary.py
   counties/common/tests/test_shared_code_boundaries.py
   counties/common/tests/test_similarity_boundary.py
   taxprotest/tests/test_no_orphan_functions.py

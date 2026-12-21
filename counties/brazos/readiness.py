@@ -20,6 +20,7 @@ from counties.brazos.models import (
     PropertyExtraFeature,
     PropertyImprovement,
     PropertyLand,
+    coverage_reason,
 )
 from counties.brazos.tax_units import NON_LEVYING_UNITS
 from counties.common.analysis import MIN_COMPS_FOR_RECOMMENDATION, assessment_history_rows
@@ -308,7 +309,7 @@ class BrazosActiveSnapshotReadiness:
                         "tax_year": year,
                         "assessed_value": None,
                         "coverage_status": "unavailable",
-                        "coverage_reason": coverage.failure_category,
+                        "coverage_reason": coverage_reason(coverage.failure_category),
                     }
                 )
             elif entry is not None:

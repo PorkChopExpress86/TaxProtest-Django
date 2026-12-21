@@ -295,18 +295,21 @@ _Avoid_: zero-rate unit, unit whose rate is missing
 
 **Brazos historical coverage**:
 The durable county-owned record of assessment-history years that independently
-pass or fail entity-information preflight, with availability and a safe failure
-category per source year. An unavailable older year does not prevent qualified
-history or the active detailed snapshot. A year's assessment-history rows exist
-only while its coverage is available: a later run that rejects the year's
-source makes it unavailable and removes those rows, and a failure to obtain the
-source leaves an available year as it was.
+pass or fail entity-information preflight, with availability and a failure
+category per source year. The failure category is stored operator vocabulary;
+users read its coverage reason instead. An unavailable older year does not
+prevent qualified history or the active detailed snapshot. A year's
+assessment-history rows exist only while its coverage is available: a later run
+that rejects the year's source makes it unavailable and removes those rows, and
+a failure to obtain the source leaves an available year as it was.
 _Avoid_: all-or-nothing history batch, active property snapshot
 
 **Brazos history view**:
 A fixed five-year window ending with the active snapshot year, where every year
-is shown as available, unavailable with its safe coverage reason, or not yet
-assessed. It never silently substitutes a shorter run of latest records.
+is shown as available, unavailable with its coverage reason, or not yet
+assessed. A coverage reason is a plain-language sentence, never the stored
+failure category, and a category without a sentence reads as unverified. It
+never silently substitutes a shorter run of latest records.
 _Avoid_: latest five rows, collapsed history gap
 
 **Harris readiness**:

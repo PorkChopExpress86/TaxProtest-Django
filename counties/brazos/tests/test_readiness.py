@@ -38,6 +38,11 @@ from counties.common.tests.similarity_scenarios import build_brazos_residential_
 
 TARGET = "000000010013"
 
+# The coverage reasons a user reads for an unavailable history year (#228).
+NOT_RETRIEVED = "BCAD's certified records for this year could not be retrieved."
+FAILED_CHECKS = "BCAD's records for this year did not pass data checks."
+UNVERIFIED = "Records for this year could not be verified."
+
 
 class ActiveSnapshotReadTests(TestCase):
     def test_projection_uses_the_published_snapshot_not_the_latest_account_row(self):
@@ -146,9 +151,7 @@ class BrazosHistoryViewTests(TestCase):
         self._history(2025, "242613")
         self._coverage(2025, HistoricalCoverageStatus.UNAVAILABLE, "entity_info_year_mismatch")
 
-        self.assertEqual(
-            self._states()[0], (2025, "unavailable", "entity_info_year_mismatch", None)
-        )
+        self.assertEqual(self._states()[0], (2025, "unavailable", FAILED_CHECKS, None))
 
     def test_each_year_is_available_unavailable_or_not_yet_assessed(self):
         self._history(2025, "242613")
@@ -162,10 +165,26 @@ class BrazosHistoryViewTests(TestCase):
             [
                 (2025, "available", "", Decimal("242613.00")),
                 (2024, "available", "", Decimal("220000.00")),
-                (2023, "unavailable", "source_unavailable", None),
+                (2023, "unavailable", NOT_RETRIEVED, None),
                 (2022, "not_yet_assessed", "", None),
                 (2021, "not_yet_assessed", "", None),
             ],
+        )
+
+    def test_an_unavailable_year_shows_a_plain_language_reason_not_its_category(self):
+        cases = {
+            2025: ("source_listing_failed", NOT_RETRIEVED),
+            2024: ("entity_info_missing", NOT_RETRIEVED),
+            2023: ("entity_info_preflight_failed", FAILED_CHECKS),
+            2022: ("a_category_from_an_older_import", UNVERIFIED),
+            2021: ("", UNVERIFIED),
+        }
+        for year, (category, _reason) in cases.items():
+            self._coverage(year, HistoricalCoverageStatus.UNAVAILABLE, category)
+
+        self.assertEqual(
+            [(year, reason) for year, _status, reason, _value in self._states()],
+            [(year, reason) for year, (_category, reason) in cases.items()],
         )
 
 
