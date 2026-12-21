@@ -22,6 +22,7 @@ from unittest.mock import patch
 from django.test import TestCase, override_settings
 
 from counties.common.candidate_staging import switch_search_path
+from counties.common.import_states import CandidateState
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.harris.etl_pipeline import (
     HarrisAcquisitionMode,
@@ -154,9 +155,11 @@ def _settings(root: str) -> dict[str, str]:
     }
 
 
-def _request(load: HarrisPrepare | HarrisPreview) -> HarrisImportRequest:
+def _request(
+    load: HarrisPrepare | HarrisPreview, *, scope: str = "property-and-building"
+) -> HarrisImportRequest:
     return HarrisImportRequest(
-        plan=HarrisImportPlan.from_legacy_scope("property-and-building"),
+        plan=HarrisImportPlan.from_legacy_scope(scope),
         data_year=DATA_YEAR,
         acquisition=HarrisAcquisitionMode.REUSE_DOWNLOADED,
         extraction=HarrisExtractionMode.REUSE_EXTRACTED,
@@ -675,3 +678,153 @@ PINNED_CONFLICT = """{
   "valid": false
  }
 }"""
+
+
+BUILDING_ONLY_BUILDING_RES = (
+    "acct\tbld_num\timprv_type\theat_ar\tbed_rm\tfull_bath\thalf_bath\n"
+    "P100\t1\t1001\t1800\t3\t2\t0\n"
+)
+BUILDING_ONLY_FIXTURES = (
+    "acct\tbld_num\ttype\ttype_dscr\tunits\nP100\t1\tRMB\tRoom: Bedroom\t3.00\n"
+)
+BUILDING_ONLY_EXTRA_FEATURES = "acct\tbld_num\tcd\tdscr\tasd_val\nP100\t1\tPOOL\tPool\t25000\n"
+
+
+def _validated_by_schema(validation, schemas):
+    """Each schema's validated counts, summed over its files (ADR-0028)."""
+    return {
+        schema: {
+            key: sum(item[key] for item in validation["files"] if item["schema"] == schema)
+            for key in ("loaded", "invalid", "skipped")
+        }
+        for schema in schemas
+    }
+
+
+def _building_only_extract(building_res: str = BUILDING_ONLY_BUILDING_RES):
+    return {
+        HcadSourceId.REAL_BUILDING_LAND: {
+            "building_res.txt": building_res,
+            "extra_features.txt": BUILDING_ONLY_EXTRA_FEATURES,
+            "fixtures.txt": BUILDING_ONLY_FIXTURES,
+            "land.txt": "acct\tnum\tuse_cd\nP100\t1\t1001\n",
+        },
+    }
+
+
+class BuildingOnlyValidationTests(TestCase):
+    """A plan with no property files validates against the published account map (#226)."""
+
+    def setUp(self):
+        PropertyRecord.objects.create(
+            account_number="P100",
+            address="100 PINE ST",
+            street_number="100",
+            street_name="PINE ST",
+            is_residential=True,
+            is_data_ready=True,
+        )
+
+    def test_preview_translates_buildings_and_features_for_published_accounts(self):
+        with tempfile.TemporaryDirectory() as root, override_settings(**_settings(root)):
+            _write_extract(root, _building_only_extract())
+            result = run_harris_import(_request(HarrisPreview(), scope="building-only"))
+
+        validation = ImportOperation.objects.get(pk=result.operation_id).evidence["validation"]
+        self.assertIs(result.status, HarrisImportStatus.COMPLETED, result.errors)
+        self.assertTrue(validation["valid"], validation["errors"])
+        self.assertEqual(
+            _validated_by_schema(validation, _SCHEMA_DATASETS),
+            {
+                "real_acct": {"loaded": 0, "invalid": 0, "skipped": 0},
+                "building_res": {"loaded": 1, "invalid": 0, "skipped": 0},
+                "extra_features": {"loaded": 1, "invalid": 0, "skipped": 0},
+            },
+        )
+
+    # Keep the candidate's schema to read what the load staged.
+    @patch("counties.common.candidate_transitions.drop_candidate_schema")
+    def test_validated_counts_are_what_the_staged_load_loaded(self, _drop):
+        persisted = []
+        persist = HarrisPersistence.persist
+
+        def recording_persist(self, request):
+            result = persist(self, request)
+            persisted.append(result)
+            return result
+
+        with (
+            tempfile.TemporaryDirectory() as root,
+            override_settings(**_settings(root)),
+            patch.object(HarrisPersistence, "persist", recording_persist),
+        ):
+            _write_extract(root, _building_only_extract())
+            result = run_harris_import(_request(_prepare(), scope="building-only"))
+
+        validation = ImportOperation.objects.get(pk=result.operation_id).evidence["validation"]
+        self.assertTrue(validation["valid"], validation["errors"])
+        self.assertTrue(result.stages[HarrisImportPhase.LOAD].success, result.errors)
+        candidate = ImportCandidate.objects.get(pk=result.candidate_id)
+        with switch_search_path(candidate.storage_schema):
+            staged = {
+                PersistenceDataset.BUILDING: BuildingDetail.objects.count(),
+                PersistenceDataset.EXTRA_FEATURE: ExtraFeature.objects.count(),
+            }
+
+        self.assertEqual(
+            {outcome.dataset for outcome in persisted},
+            {PersistenceDataset.BUILDING, PersistenceDataset.EXTRA_FEATURE},
+            persisted,
+        )
+        self.assertEqual(len(persisted), 2, persisted)
+        loaded = {
+            schema: next(
+                {"loaded": outcome.loaded, "invalid": outcome.invalid, "skipped": outcome.skipped}
+                for outcome in persisted
+                if outcome.dataset is dataset
+            )
+            for schema, dataset in _SCHEMA_DATASETS.items()
+            if dataset is not PersistenceDataset.PROPERTY
+        }
+        validated_by_schema = _validated_by_schema(validation, loaded)
+        self.assertEqual(validated_by_schema, loaded)
+        self.assertEqual(
+            {schema: counts["loaded"] for schema, counts in loaded.items()},
+            {"building_res": 1, "extra_features": 1},
+        )
+        self.assertEqual(
+            staged, {PersistenceDataset.BUILDING: 1, PersistenceDataset.EXTRA_FEATURE: 1}
+        )
+        load_metrics = result.stages[HarrisImportPhase.LOAD].metrics
+        for metric, count in (
+            ("records_loaded", "loaded"),
+            ("records_invalid", "invalid"),
+            ("records_skipped", "skipped"),
+        ):
+            self.assertEqual(
+                load_metrics[metric],
+                sum(counts[count] for counts in validated_by_schema.values()),
+                metric,
+            )
+
+    @patch("counties.common.candidate_transitions.drop_candidate_schema")
+    def test_a_conflicting_building_identity_fails_validation(self, _drop):
+        building_res = BUILDING_ONLY_BUILDING_RES + "P100\t1\t1001\t2400\t4\t3\t1\n"
+        with tempfile.TemporaryDirectory() as root, override_settings(**_settings(root)):
+            _write_extract(root, _building_only_extract(building_res))
+            result = run_harris_import(_request(_prepare(), scope="building-only"))
+
+        validation = ImportOperation.objects.get(pk=result.operation_id).evidence["validation"]
+        self.assertFalse(validation["valid"])
+        self.assertEqual(
+            validation["errors"],
+            ["building_res.txt: conflicting canonical building_res identity ('P100', 1)"],
+        )
+        self.assertIs(result.status, HarrisImportStatus.FAILED)
+        self.assertNotIn(HarrisImportPhase.LOAD, result.stages)
+        self.assertFalse(result.wrote_data)
+        # The failed Prepare blocks its candidate; none reaches prepared.
+        self.assertEqual(
+            list(ImportCandidate.objects.values_list("state", flat=True)),
+            [CandidateState.BLOCKED],
+        )

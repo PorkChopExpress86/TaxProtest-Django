@@ -283,8 +283,9 @@ def validate_harris_sources(
                 result.errors.append(f"{path.name}: no row matches the header layout")
         for file_name, identity in summary.conflicts:
             result.errors.append(f"{file_name}: conflicting canonical {schema} identity {identity}")
-        if dataset is HcadDataset.PROPERTY and summary.account_map is not None:
+        if dataset is HcadDataset.PROPERTY and dataset_paths and summary.account_map is not None:
             # Keep the map in Rust; result.account_map intentionally stays empty here.
+            # With no property files the map stays the published one built above.
             rust_account_map = summary.account_map
 
     for path, table in fixtures_results:
