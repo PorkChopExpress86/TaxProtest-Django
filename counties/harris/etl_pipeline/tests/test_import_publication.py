@@ -36,6 +36,7 @@ from counties.harris.etl_pipeline import (
     InvalidHarrisImportRequest,
     run_harris_import,
 )
+from counties.harris.etl_pipeline.completeness import CompletenessReport
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
 from counties.harris.etl_pipeline.orchestrator import harris_candidate_load
 from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_settings, extracted
@@ -628,8 +629,8 @@ class FullLoadStagingTests(TransactionTestCase):
                 observing("readiness", readiness.refresh_property_readiness),
             ),
             patch(
-                "counties.harris.etl_pipeline.orchestrator.call_command",
-                observing("validation", None),
+                "counties.harris.etl_pipeline.orchestrator.check_harris_completeness",
+                observing("validation", lambda plan: CompletenessReport(lines=(), failures=())),
             ),
         ):
             result = run_harris_import(request)

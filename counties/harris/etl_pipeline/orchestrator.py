@@ -13,8 +13,6 @@ from types import MappingProxyType
 from typing import Any, Protocol
 from uuid import UUID
 
-from django.core.management import call_command
-from django.core.management.base import CommandError as DjangoCommandError
 from django.db import DatabaseError
 
 from counties.common.candidate_lifecycle import (
@@ -38,6 +36,7 @@ from counties.harris.source_catalog import (
     HarrisImportStage,
 )
 
+from .completeness import CompletenessLineLevel, check_harris_completeness
 from .config import DataSource, DataSourceType, ETLConfig
 from .download import DownloadManager
 from .extract import ExtractManager
@@ -444,7 +443,7 @@ class _HarrisImportExecution:
             deferred_indexes.build()
 
         if wrote_data and isinstance(apply, HarrisApply) and apply.validate_completeness:
-            if not self._validate_completeness_contract(plan=plan, strict=strict):
+            if not self._judge_completeness(plan=plan, strict=strict):
                 return self._finish(started_at, HarrisImportStatus.FAILED, wrote_data=True)
 
         all_success = all(result.success for result in self.stages.values()) and not self.errors
@@ -508,21 +507,20 @@ class _HarrisImportExecution:
         with fenced_write():
             refresh_property_readiness()
 
-    def _validate_completeness_contract(self, plan: HarrisImportPlan, strict: bool) -> bool:
-        """Run validate_data with scope-aware skip flags."""
-
-        try:
-            call_command(
-                "validate_data",
-                **plan.contract_validation_options(),
-            )
-        except DjangoCommandError as exc:
-            msg = f"Completeness validation failed: {exc}"
-            if strict:
-                self.errors.append(msg)
-                return False
-            self.errors.append(msg)
-            self.logger.warning(msg)
+    def _judge_completeness(self, plan: HarrisImportPlan, strict: bool) -> bool:
+        """Judge the loaded data with the Harris completeness check for this plan."""
+        report = check_harris_completeness(plan)
+        # Info, not warning: the operation wrapper stores warning records as evidence.
+        for line in report.lines:
+            if line.level in (CompletenessLineLevel.WARNING, CompletenessLineLevel.FAILURE):
+                self.logger.info(f"Completeness check: {line.text.strip()}")
+        if report.passed:
+            return True
+        msg = f"Completeness validation failed: {report.failure_text}"
+        self.errors.append(msg)
+        if strict:
+            return False
+        self.logger.warning(msg)
         return True
 
     def _execute_download(self, sources: list[DataSource]) -> _StageResult:
