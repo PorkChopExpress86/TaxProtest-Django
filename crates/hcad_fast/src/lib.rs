@@ -484,7 +484,8 @@ fn validate_dataset(
         )));
     }
 
-    let result = py.detach(|| validate_files(kind, &path_bufs, map_ref, fx_slice, expected_year))?;
+    let result =
+        py.detach(|| validate_files(kind, &path_bufs, map_ref, fx_slice, expected_year))?;
 
     let conflicts = PyList::empty(py);
     for conflict in result.conflicts {
