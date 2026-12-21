@@ -4,6 +4,11 @@ Runs entirely against a disposable ``harris_bench_<uuid>`` PostgreSQL schema (ne
 touching ``public`` tables, ``ImportCandidate`` rows, or any existing candidate schema)
 and drops the schema plus temporary TSV files unconditionally in ``finally`` blocks.
 
+Tabular rows are translated by the Rust COPY streams a real import loads through, opened
+from the same HCAD source reading. A real import feeds each stream straight into ``COPY``,
+so translating and copying overlap there. Here the stream is drained to a TSV file first so
+each can be timed alone: the sum of the two phases is an upper bound on the import's time.
+
 Usage:
     docker exec -i taxprotest-web python - < scripts/benchmark_harris_etl.py
     docker exec -i taxprotest-web python - --runs 3 --gis-runs 3 < scripts/benchmark_harris_etl.py
@@ -27,13 +32,14 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
 import django
+import hcad_fast
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "taxprotest.settings")
 django.setup()
@@ -41,19 +47,21 @@ django.setup()
 from django.db import connection, transaction  # noqa: E402
 
 from counties.common.candidate_staging import _SECONDARY_INDEXES  # noqa: E402
-from counties.harris.etl_pipeline.fixtures_aggregator import FixturesAggregator  # noqa: E402
 from counties.harris.etl_pipeline.gis_loader import _merged_coordinates  # noqa: E402
 from counties.harris.etl_pipeline.persistence import (  # noqa: E402
     _DATASET_CONTRACTS,
     CopyPersistenceAdapter,
     PersistenceDataset,
-    _ValidatedRows,
 )
-from counties.harris.etl_pipeline.row_reader import (  # noqa: E402
-    RowResult,
-    iter_building_rows,
-    iter_extra_feature_rows,
-    iter_property_rows,
+from counties.harris.etl_pipeline.source_reading import (  # noqa: E402
+    HcadDataset,
+    SourceReading,
+    open_extra_feature_copy_stream,
+    read_hcad_source,
+)
+from counties.harris.source_catalog import (  # noqa: E402
+    DEFAULT_HCAD_SOURCE_CATALOG,
+    HcadSourceId,
 )
 
 BENCH_SCHEMA_RE = re.compile(r"^harris_bench_[0-9a-f]{32}$")
@@ -72,17 +80,21 @@ CHUNK_SIZE = 1024 * 1024
 
 
 @dataclass(frozen=True)
-class SourcePaths:
-    extract_root: Path
-    real_acct: Path
-    fixtures: Path
-    building_res: Path
-    extra_features: tuple[Path, ...]
+class BenchSources:
+    """The source readings the tabular phases translate, and the GIS parcels."""
+
+    real_account: SourceReading
+    building_land: SourceReading
     parcels_gdb: Path
 
     @property
     def tabular_files(self) -> tuple[Path, ...]:
-        return (self.real_acct, self.fixtures, self.building_res, *self.extra_features)
+        return (
+            *self.real_account.files(HcadDataset.PROPERTY),
+            *self.building_land.files(HcadDataset.ROOM_COUNTS),
+            *self.building_land.files(HcadDataset.BUILDING),
+            *self.building_land.files(HcadDataset.EXTRA_FEATURE),
+        )
 
 
 @dataclass
@@ -134,33 +146,37 @@ def _public_snapshot() -> dict[str, Any]:
     return {"counts": counts, "bench_schemas": bench_schemas}
 
 
-def _resolve_sources(extract_root: Path) -> SourcePaths:
-    real_acct = extract_root / "Real_acct_owner" / "real_acct.txt"
-    fixtures = extract_root / "Real_building_land" / "fixtures.txt"
-    building_res = extract_root / "Real_building_land" / "building_res.txt"
-    extra_features = tuple(
-        sorted((extract_root / "Real_building_land").glob("extra_features_detail*.txt"))
+def _read_source(extract_root: Path, source_id: HcadSourceId) -> SourceReading:
+    catalog = DEFAULT_HCAD_SOURCE_CATALOG
+    return read_hcad_source(
+        catalog.source_for_id(source_id), extract_root / catalog.extract_dirname(source_id)
     )
+
+
+def _resolve_sources(extract_root: Path) -> BenchSources:
+    real_account = _read_source(extract_root, HcadSourceId.REAL_ACCOUNT_OWNER)
+    building_land = _read_source(extract_root, HcadSourceId.REAL_BUILDING_LAND)
     parcels_gdb = extract_root / "Parcels" / "Parcels" / "Parcels.gdb"
 
     missing: list[str] = []
-    for path in (real_acct, fixtures, building_res):
-        if not path.is_file():
-            missing.append(str(path))
-    if not extra_features:
-        missing.append(str(extract_root / "Real_building_land" / "extra_features_detail*.txt"))
+    for reading, dataset, name in (
+        (real_account, HcadDataset.PROPERTY, "real_acct.txt"),
+        (building_land, HcadDataset.ROOM_COUNTS, "fixtures.txt"),
+        (building_land, HcadDataset.BUILDING, "building_res.txt"),
+        (building_land, HcadDataset.EXTRA_FEATURE, "extra_features*.txt"),
+    ):
+        files = reading.files(dataset)
+        if not files:
+            missing.append(str(reading.extract_dir / name))
+        elif len(files) > 1 and dataset is not HcadDataset.EXTRA_FEATURE:
+            raise ValueError(f"More than one {name}: " + ", ".join(map(str, files)))
     if not parcels_gdb.is_dir():
         missing.append(str(parcels_gdb))
     if missing:
         raise FileNotFoundError("Missing required HCAD source(s): " + ", ".join(missing))
 
-    return SourcePaths(
-        extract_root=extract_root,
-        real_acct=real_acct,
-        fixtures=fixtures,
-        building_res=building_res,
-        extra_features=extra_features,
-        parcels_gdb=parcels_gdb,
+    return BenchSources(
+        real_account=real_account, building_land=building_land, parcels_gdb=parcels_gdb
     )
 
 
@@ -219,49 +235,30 @@ def _sha256_pass(paths: tuple[Path, ...]) -> tuple[int, dict[str, str]]:
     return total_bytes, digests
 
 
-def _count_rows(rows: Iterator[RowResult]) -> dict[str, int]:
-    loadable = invalid = skipped = 0
-    for row in rows:
-        if row.skip:
-            skipped += 1
-        elif row.invalid:
-            invalid += 1
-        else:
-            loadable += 1
-    return {"loadable": loadable, "invalid": invalid, "skipped": skipped}
-
-
-def _write_validated_tsv(
+def _drain_copy_stream(
     dataset: PersistenceDataset,
-    raw_rows: Iterator[RowResult],
+    open_stream: Callable[[tuple[str, ...]], hcad_fast.DatasetCopyReader],
     out_path: Path,
     *,
     timestamp_iso: str,
     batch_id: str,
 ) -> dict[str, int]:
-    validated = _ValidatedRows(dataset, raw_rows)
+    """Translate one dataset by draining its Rust COPY stream into ``out_path``."""
     metadata_values: tuple[str, ...]
     if dataset is PersistenceDataset.PROPERTY:
         metadata_values = (timestamp_iso, timestamp_iso)
     else:
         metadata_values = (timestamp_iso, batch_id, timestamp_iso, timestamp_iso)
 
-    copy_value = CopyPersistenceAdapter._copy_value
-    written = 0
+    stream = open_stream(metadata_values)
     bytes_written = 0
     with open(out_path, "wb") as out_fh:
-        for row in validated:
-            line = (
-                "\t".join(copy_value(value) for value in (*row.values, *metadata_values)) + "\n"
-            ).encode("utf-8")
-            out_fh.write(line)
-            bytes_written += len(line)
-            written += 1
+        while chunk := stream.read(CHUNK_SIZE):
+            bytes_written += out_fh.write(chunk)
     return {
-        "candidates": validated.candidates,
-        "invalid": validated.invalid,
-        "skipped": validated.skipped,
-        "written": written,
+        "candidates": stream.candidates,
+        "invalid": stream.invalid,
+        "skipped": stream.skipped,
         "bytes": bytes_written,
     }
 
@@ -339,14 +336,14 @@ def _copy_tsv_to_temp(
     return staging_table, quoted_columns
 
 
-def _load_account_map(schema: str) -> dict[str, int]:
+def _load_account_map(schema: str) -> hcad_fast.AccountMap:
     _validate_bench_schema(schema)
     with connection.cursor() as cursor:
         cursor.execute(
             f'SELECT account_number, id FROM "{schema}"."data_propertyrecord" '
             f"WHERE is_residential = true"
         )
-        return {str(acct): int(prop_id) for acct, prop_id in cursor.fetchall()}
+        return hcad_fast.AccountMap.from_dict(dict(cursor.fetchall()))
 
 
 def _table_for_dataset(dataset: PersistenceDataset) -> str:
@@ -619,7 +616,7 @@ def _timed(stats: PhaseStats, fn: Callable[[], Any]) -> Any:
 
 
 def _run_benchmark(
-    sources: SourcePaths,
+    sources: BenchSources,
     *,
     sha_runs: int,
     runs: int,
@@ -631,19 +628,10 @@ def _run_benchmark(
     start_iso = datetime.now(UTC).isoformat()
     phases: dict[str, PhaseStats] = {
         "sha256_all_tabular": PhaseStats("sha256_all_tabular", "Disk/Hash"),
-        "fixtures_load": PhaseStats("fixtures_load", "Python Parse"),
-        "parse_property_only": PhaseStats("parse_property_only", "Python Parse"),
-        "parse_building_only": PhaseStats("parse_building_only", "Python Parse"),
-        "parse_extra_features_only": PhaseStats("parse_extra_features_only", "Python Parse"),
-        "tsv_property_parse_and_format": PhaseStats(
-            "tsv_property_parse_and_format", "Python Parse+Format"
-        ),
-        "tsv_building_parse_and_format": PhaseStats(
-            "tsv_building_parse_and_format", "Python Parse+Format"
-        ),
-        "tsv_extra_features_parse_and_format": PhaseStats(
-            "tsv_extra_features_parse_and_format", "Python Parse+Format"
-        ),
+        "fixtures_load": PhaseStats("fixtures_load", "Rust Parse"),
+        "translate_property": PhaseStats("translate_property", "Rust Translate"),
+        "translate_building": PhaseStats("translate_building", "Rust Translate"),
+        "translate_extra_features": PhaseStats("translate_extra_features", "Rust Translate"),
         "schema_ddl_preindexed": PhaseStats("schema_ddl_preindexed", "Postgres DDL/Index"),
         "copy_property_temp": PhaseStats("copy_property_temp", "Postgres COPY"),
         "insert_property_indexed": PhaseStats("insert_property_indexed", "Postgres INSERT+Idx"),
@@ -674,7 +662,7 @@ def _run_benchmark(
         ef_tsv = tmpdir / "extra_features.tsv"
         gis_tsv = tmpdir / "gis.tsv"
 
-        # Close idle DB connection before long pure-Python phases.
+        # Close idle DB connection before the long file-only phases.
         connection.close()
 
         # 1. SHA-256 hashing pass
@@ -699,13 +687,13 @@ def _run_benchmark(
         fixtures_logger = logging.getLogger("counties.harris.etl_pipeline.fixtures_aggregator")
         prev_fixtures_level = fixtures_logger.level
         fixtures_logger.setLevel(logging.WARNING)
-        fixtures_agg: FixturesAggregator | None = None
+        building_land = sources.building_land
         try:
             for idx in range(runs):
-                agg = FixturesAggregator()
-                _timed(
-                    phases["fixtures_load"], lambda a=agg: a.load_fixtures_file(sources.fixtures)
-                )
+                # A reading reads its room counts once, so each run times a fresh copy; the
+                # building phase then translates with counts already read, as an import does.
+                building_land = replace(sources.building_land)
+                agg = _timed(phases["fixtures_load"], building_land.room_counts)
                 stats = agg.get_stats()
                 conflict_fields = sum(len(v) for v in agg.conflicting_fields.values())
                 fx_summary = {
@@ -719,33 +707,19 @@ def _run_benchmark(
                     counts["fixtures"] = fx_summary
                 elif fx_summary != counts["fixtures"]:
                     errors.append(f"fixtures mismatch on run {idx + 1}")
-                fixtures_agg = agg
                 print(
                     f"[fixtures {idx + 1}/{runs}] {phases['fixtures_load'].samples[-1]:.2f}s",
                     flush=True,
                 )
         finally:
             fixtures_logger.setLevel(prev_fixtures_level)
-        assert fixtures_agg is not None
 
-        # 3. Parse-only property rows
-        for idx in range(runs):
-            res = _timed(
-                phases["parse_property_only"],
-                lambda: _count_rows(iter_property_rows(sources.real_acct)),
-            )
-            if idx == 0:
-                counts["property_parse"] = res
-            elif res != counts["property_parse"]:
-                errors.append(f"property parse mismatch on run {idx + 1}")
-            print(
-                f"[parse_prop {idx + 1}/{runs}] {phases['parse_property_only'].samples[-1]:.2f}s",
-                flush=True,
-            )
+        (property_file,) = sources.real_account.translated_files(HcadDataset.PROPERTY)
+        (building_file,) = building_land.translated_files(HcadDataset.BUILDING)
+        extra_feature_files = building_land.translated_files(HcadDataset.EXTRA_FEATURE)
 
-        # 4. End-to-end tabular staging into disposable pre-indexed schemas (runs times)
+        # 3. End-to-end tabular staging into disposable pre-indexed schemas (runs times)
         now_iso = datetime.now(UTC).isoformat()
-        account_map_ref: dict[str, int] | None = None
         for idx in range(runs):
             with _disposable_schema() as schema:
                 _timed(
@@ -753,10 +727,10 @@ def _run_benchmark(
                 )
 
                 prop_tsv_stats = _timed(
-                    phases["tsv_property_parse_and_format"],
-                    lambda i=idx: _write_validated_tsv(
+                    phases["translate_property"],
+                    lambda i=idx: _drain_copy_stream(
                         PersistenceDataset.PROPERTY,
-                        iter_property_rows(sources.real_acct),
+                        lambda meta: property_file.copy_stream(metadata=meta),
                         prop_tsv,
                         timestamp_iso=now_iso,
                         batch_id=f"bench_{i}",
@@ -770,13 +744,12 @@ def _run_benchmark(
                 account_map = _timed(
                     phases["load_account_map"], lambda s=schema: _load_account_map(s)
                 )
-                account_map_ref = account_map
 
                 bldg_tsv_stats = _timed(
-                    phases["tsv_building_parse_and_format"],
-                    lambda m=account_map, i=idx: _write_validated_tsv(
+                    phases["translate_building"],
+                    lambda m=account_map, i=idx: _drain_copy_stream(
                         PersistenceDataset.BUILDING,
-                        iter_building_rows(sources.building_res, m, fixtures_agg),
+                        lambda meta: building_file.copy_stream(m, metadata=meta),
                         bldg_tsv,
                         timestamp_iso=now_iso,
                         batch_id=f"bench_{i}",
@@ -787,16 +760,13 @@ def _run_benchmark(
                 phases["insert_building_indexed"].add(float(bldg_db["insert_s"]))
                 bldg_skipped_conflict = bldg_tsv_stats["candidates"] - int(bldg_db["loaded"])
 
-                def _iter_ef(m: dict[str, int]) -> Iterator[RowResult]:
-                    ordinals: dict[tuple[str, str, int], int] = {}
-                    for ef_path in sources.extra_features:
-                        yield from iter_extra_feature_rows(ef_path, m, ordinals=ordinals)
-
                 ef_tsv_stats = _timed(
-                    phases["tsv_extra_features_parse_and_format"],
-                    lambda m=account_map, i=idx: _write_validated_tsv(
+                    phases["translate_extra_features"],
+                    lambda m=account_map, i=idx: _drain_copy_stream(
                         PersistenceDataset.EXTRA_FEATURE,
-                        _iter_ef(m),
+                        lambda meta: open_extra_feature_copy_stream(
+                            extra_feature_files, m, metadata=meta
+                        ),
                         ef_tsv,
                         timestamp_iso=now_iso,
                         batch_id=f"bench_{i}",
@@ -891,52 +861,20 @@ def _run_benchmark(
 
                 print(
                     f"[stage {idx + 1}/{runs}] "
-                    f"prop_tsv={phases['tsv_property_parse_and_format'].samples[-1]:.2f}s "
+                    f"prop_translate={phases['translate_property'].samples[-1]:.2f}s "
                     f"prop_copy={prop_db['copy_s']:.2f}s "
                     f"prop_ins={prop_db['insert_s']:.2f}s "
-                    f"bldg_tsv={phases['tsv_building_parse_and_format'].samples[-1]:.2f}s "
+                    f"bldg_translate={phases['translate_building'].samples[-1]:.2f}s "
                     f"bldg_copy={bldg_db['copy_s']:.2f}s "
                     f"bldg_ins={bldg_db['insert_s']:.2f}s "
-                    f"ef_tsv={phases['tsv_extra_features_parse_and_format'].samples[-1]:.2f}s "
+                    f"ef_translate={phases['translate_extra_features'].samples[-1]:.2f}s "
                     f"ef_copy={ef_db['copy_s']:.2f}s "
                     f"ef_ins={ef_db['insert_s']:.2f}s "
                     f"analyze={sum(analyze_timings.values()):.2f}s",
                     flush=True,
                 )
 
-        # 5. Parse-only building and extra_features using real account_map
-        connection.close()
-        assert account_map_ref is not None
-        for idx in range(runs):
-            b_res = _timed(
-                phases["parse_building_only"],
-                lambda: _count_rows(
-                    iter_building_rows(sources.building_res, account_map_ref, fixtures_agg)
-                ),
-            )
-            if idx == 0:
-                counts["building_parse"] = b_res
-            elif b_res != counts["building_parse"]:
-                errors.append(f"building parse mismatch on run {idx + 1}")
-
-            def _ef_all() -> Iterator[RowResult]:
-                ordinals: dict[tuple[str, str, int], int] = {}
-                for ef_path in sources.extra_features:
-                    yield from iter_extra_feature_rows(ef_path, account_map_ref, ordinals=ordinals)
-
-            ef_res = _timed(phases["parse_extra_features_only"], lambda: _count_rows(_ef_all()))
-            if idx == 0:
-                counts["extra_features_parse"] = ef_res
-            elif ef_res != counts["extra_features_parse"]:
-                errors.append(f"extra_features parse mismatch on run {idx + 1}")
-            print(
-                f"[parse_child {idx + 1}/{runs}] "
-                f"bldg={phases['parse_building_only'].samples[-1]:.2f}s "
-                f"ef={phases['parse_extra_features_only'].samples[-1]:.2f}s",
-                flush=True,
-            )
-
-        # 6. Optional deferred-index comparison: keys only through INSERT, GIS update and
+        # 4. Optional deferred-index comparison: keys only through INSERT, GIS update and
         # readiness refresh, then every deferred index built once per maintenance_work_mem.
         deferred_index_report: dict[str, Any] | None = None
         if run_deferred_index:
@@ -1063,50 +1001,7 @@ def _run_benchmark(
     if after["bench_schemas"]:
         errors.append(f"orphan bench schemas remain: {after['bench_schemas']}")
 
-    # Compute Amdahl's Law shares for the end-to-end production staging pipeline
-    # (excluding the parse-only micro-phases so nothing is double-counted!).
-    amdahl_keys = (
-        "sha256_all_tabular",
-        "fixtures_load",
-        "schema_ddl_preindexed",
-        "tsv_property_parse_and_format",
-        "copy_property_temp",
-        "insert_property_indexed",
-        "load_account_map",
-        "tsv_building_parse_and_format",
-        "copy_building_temp",
-        "insert_building_indexed",
-        "tsv_extra_features_parse_and_format",
-        "copy_extra_features_temp",
-        "insert_extra_features_indexed",
-        "analyze_all",
-        "gis_read_file",
-        "gis_centroid_to_crs",
-        "gis_python_loop",
-        "gis_merge_split",
-        "gis_tsv_format",
-        "gis_db_copy",
-        "gis_db_update",
-        "readiness_refresh",
-    )
-    total_median = sum(phases[k].median for k in amdahl_keys)
-
-    # Derived pure-format delta = tsv_parse_and_format - parse_only
-    format_deltas = {
-        "property_format_delta_s": round(
-            phases["tsv_property_parse_and_format"].median - phases["parse_property_only"].median,
-            3,
-        ),
-        "building_format_delta_s": round(
-            phases["tsv_building_parse_and_format"].median - phases["parse_building_only"].median,
-            3,
-        ),
-        "extra_features_format_delta_s": round(
-            phases["tsv_extra_features_parse_and_format"].median
-            - phases["parse_extra_features_only"].median,
-            3,
-        ),
-    }
+    total_median = sum(ps.median for ps in phases.values())
 
     report: dict[str, Any] = {
         "started_at": start_iso,
@@ -1133,16 +1028,11 @@ def _run_benchmark(
                 "median_s": round(ps.median, 3),
                 "min_s": round(ps.minimum, 3),
                 "max_s": round(ps.maximum, 3),
-                "share_pct": (
-                    round((ps.median / total_median) * 100.0, 2)
-                    if name in amdahl_keys and total_median > 0
-                    else None
-                ),
+                "share_pct": round((ps.median / total_median) * 100.0, 2) if total_median else 0.0,
                 "samples_s": [round(s, 3) for s in ps.samples],
             }
             for name, ps in phases.items()
         },
-        "format_deltas_s": format_deltas,
         "counts": counts,
         "deferred_index_comparison": deferred_index_report,
         "safety_check": {"before": before, "after": after},
@@ -1161,12 +1051,11 @@ def _print_report(report: dict[str, Any]) -> None:
     print("\n| Phase | Category | Runs | Median (s) | Min–Max (s) | Share (%) |")
     print("|---|---|---:|---:|---:|---:|")
     for name, data in report["phases"].items():
-        share = f"{data['share_pct']:.2f}%" if data["share_pct"] is not None else "micro"
         print(
             f"| `{name}` | {data['category']} | {data['runs']} | "
-            f"{data['median_s']:.3f} | {data['min_s']:.3f}–{data['max_s']:.3f} | {share} |"
+            f"{data['median_s']:.3f} | {data['min_s']:.3f}–{data['max_s']:.3f} | "
+            f"{data['share_pct']:.2f}% |"
         )
-    print("\nFormat deltas (tsv_parse_and_format - parse_only):", report["format_deltas_s"])
     if report["deferred_index_comparison"] is not None:
         print(
             "\nDeferred index comparison:",
