@@ -24,6 +24,10 @@ pub enum ProblemKind {
     MissingColumn,
     /// Two header columns resolve to the same field.
     DuplicateColumns,
+    /// A source-year cell (`yr` / `tax_year`) is blank or not an integer.
+    InvalidSourceYear,
+    /// A source-year cell does not equal the requested import year.
+    WrongSourceYear { actual: i64, expected: i64 },
 }
 
 impl ProblemKind {
@@ -36,6 +40,10 @@ impl ProblemKind {
             Self::DoesNotFit => format!("{field} does not fit the column"),
             Self::MissingColumn => format!("invalid layout; missing {field}"),
             Self::DuplicateColumns => format!("invalid layout; duplicate {field} columns"),
+            Self::InvalidSourceYear => "invalid source year".to_owned(),
+            Self::WrongSourceYear { actual, expected } => {
+                format!("source year {actual} differs from requested {expected}")
+            }
         }
     }
 }

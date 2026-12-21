@@ -17,13 +17,14 @@
 //! - Lossless-read, HCAD range and column-fit problems per file in `validate_files` (#230);
 //!   the translated values, counts and COPY bytes are unchanged
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use crate::fixtures::{
-    FixturesTable, FxBuildHasher, consume_py_digits, is_py_latin1_whitespace, trim_py_latin1,
+    FixturesTable, FxBuildHasher, consume_py_digits, is_py_latin1_whitespace, parse_py_int_i64,
+    trim_py_latin1,
 };
 use crate::problems::{ProblemKind, ProblemLog};
 
@@ -117,6 +118,12 @@ pub struct FileValidation {
     pub loaded: u64,
     pub invalid: u64,
     pub skipped: u64,
+    /// Rows whose field count did not match the header (excluding wholly blank lines).
+    pub misaligned: u64,
+    /// Wholly blank/whitespace lines after the header.
+    pub blank: u64,
+    /// Sorted unique years parsed from the `yr`/`tax_year` column during validation.
+    pub observed_source_years: Vec<i64>,
     pub problems: ProblemLog,
 }
 
@@ -209,6 +216,8 @@ const EXTRA_FEATURE_REQUIRED: &[usize] = &[0, 1, 2];
 struct HeaderLayout {
     field_count: usize,
     indices: [Option<usize>; MAX_LOGICAL_FIELDS],
+    /// Optional `yr` / `tax_year` column checked only when validation supplies `expected_year`.
+    year_index: Option<usize>,
     /// File-level problems: a required field with no column, or a field whose resolved
     /// name names two columns.
     problems: RowProblems,
@@ -257,9 +266,14 @@ impl HeaderLayout {
             }
         }
 
+        let year_index = [b"yr".as_slice(), b"tax_year".as_slice()]
+            .into_iter()
+            .find_map(|name| raw_cols.iter().position(|c| c.eq_ignore_ascii_case(name)));
+
         Self {
             field_count,
             indices,
+            year_index,
             problems,
         }
     }
@@ -803,6 +817,8 @@ struct TranslatorScratch {
     row_buf: Vec<u8>,
     /// Cell problems of the last translated row, in read order.
     problems: RowProblems,
+    /// Whether the last translated row failed `is_misaligned`.
+    misaligned: bool,
 }
 
 /// Translates one data row and writes its tab-separated COPY payload (no trailing newline
@@ -815,8 +831,10 @@ fn translate_property_row(
     capture_identity: bool,
 ) -> RowOutcome {
     scratch.problems.clear();
+    scratch.misaligned = false;
     scratch.splitter.split(line);
     if scratch.splitter.is_misaligned(line, layout.field_count) {
+        scratch.misaligned = true;
         return RowOutcome::Invalid;
     }
 
@@ -956,8 +974,10 @@ fn translate_building_row(
     capture_identity: bool,
 ) -> RowOutcome {
     scratch.problems.clear();
+    scratch.misaligned = false;
     scratch.splitter.split(line);
     if scratch.splitter.is_misaligned(line, layout.field_count) {
+        scratch.misaligned = true;
         return RowOutcome::Invalid;
     }
 
@@ -1210,8 +1230,10 @@ fn translate_extra_feature_row(
     capture_identity: bool,
 ) -> RowOutcome {
     scratch.problems.clear();
+    scratch.misaligned = false;
     scratch.splitter.split(line);
     if scratch.splitter.is_misaligned(line, layout.field_count) {
+        scratch.misaligned = true;
         return RowOutcome::Invalid;
     }
 
@@ -1702,6 +1724,7 @@ pub fn validate_files(
     paths: &[PathBuf],
     account_map: Option<&AccountMap>,
     fixtures_per_file: Option<&[&FixturesTable]>,
+    expected_year: Option<i64>,
 ) -> io::Result<ValidationResult> {
     let mut loaded = 0u64;
     let mut invalid = 0u64;
@@ -1739,6 +1762,7 @@ pub fn validate_files(
         };
         let before = (loaded, invalid, skipped);
         let mut line_number = 0u64;
+        let mut years: BTreeSet<i64> = BTreeSet::new();
 
         reader.drive(|line| {
             line_number += 1;
@@ -1773,9 +1797,39 @@ pub fn validate_files(
                 ),
             };
             // A wholly blank line keeps its current handling and is not a problem.
-            if !line.iter().all(|&b| is_py_latin1_whitespace(b)) {
+            let is_blank = line.iter().all(|&b| is_py_latin1_whitespace(b));
+            if is_blank {
+                file.blank += 1;
+            } else if scratch.misaligned {
+                file.misaligned += 1;
+            } else {
                 for &(field, kind) in &scratch.problems {
                     file.problems.record(line_number, field, kind);
+                }
+                if let (Some(yidx), Some(exp_year)) = (hdr.year_index, expected_year) {
+                    let raw = trim_py_latin1(scratch.splitter.get(line, Some(yidx)).unwrap_or(b""));
+                    match parse_py_int_i64(raw) {
+                        Some(actual) => {
+                            years.insert(actual);
+                            if actual != exp_year {
+                                file.problems.record(
+                                    line_number,
+                                    "source_year",
+                                    ProblemKind::WrongSourceYear {
+                                        actual,
+                                        expected: exp_year,
+                                    },
+                                );
+                            }
+                        }
+                        None => {
+                            file.problems.record(
+                                line_number,
+                                "source_year",
+                                ProblemKind::InvalidSourceYear,
+                            );
+                        }
+                    }
                 }
             }
             match outcome {
@@ -1853,6 +1907,7 @@ pub fn validate_files(
         file.loaded = loaded - before.0;
         file.invalid = invalid - before.1;
         file.skipped = skipped - before.2;
+        file.observed_source_years = years.into_iter().collect();
         files.push(file);
     }
 
@@ -2142,7 +2197,7 @@ P1\t1\tRMH\t1.00\n",
             DatasetKind::Building => (Some(&amap), Some(&fixtures_list[..])),
             DatasetKind::ExtraFeature => (Some(&amap), None),
         };
-        let result = validate_files(dataset, std::slice::from_ref(&path), map, fx).unwrap();
+        let result = validate_files(dataset, std::slice::from_ref(&path), map, fx, None).unwrap();
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
         assert_eq!(result.files.len(), 1);
         result.files[0]
@@ -2360,6 +2415,7 @@ P1\t1\tRMH\t1.00\n",
             std::slice::from_ref(&path),
             None,
             None,
+            None,
         )
         .unwrap();
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
@@ -2375,6 +2431,50 @@ P1\t1\tRMH\t1.00\n",
         assert_eq!(
             file.problems.counts_by_reason().collect::<Vec<_>>(),
             [("invalid numeric value".to_string(), 2)]
+        );
+    }
+
+    #[test]
+    fn file_validation_checks_source_year_misaligned_and_blank_rows() {
+        let path = temp_file(
+            "real_acct_year.txt",
+            b"acct\tstate_class\tyr\n\
+              P1\tA1\t2026\n\
+              P2\tF1\t2025\n\
+              P3\tA1\t\n\
+              P4\t\tA1\t2026\n\
+              \t\t\n",
+        );
+        let result = validate_files(
+            DatasetKind::Property,
+            std::slice::from_ref(&path),
+            None,
+            None,
+            Some(2026),
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        let file = &result.files[0];
+        assert_eq!(file.records, 5);
+        assert_eq!(file.misaligned, 1);
+        assert_eq!(file.blank, 1);
+        assert_eq!(file.observed_source_years, [2025, 2026]);
+        let listed: Vec<(u64, &str, String)> = file
+            .problems
+            .listed()
+            .iter()
+            .map(|p| (p.line, p.field, p.reason()))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (
+                    3,
+                    "source_year",
+                    "source year 2025 differs from requested 2026".to_string(),
+                ),
+                (4, "source_year", "invalid source year".to_string()),
+            ]
         );
     }
 
