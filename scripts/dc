@@ -68,8 +68,17 @@ case "${1:-}" in
 esac
 
 if [ "${1:-}" = "pytest" ] || { [ "${1:-}" = "python" ] && [ "${2:-}" = "-m" ] && [ "${3:-}" = "pytest" ]; }; then
+  # PostgreSQL truncates identifiers past 63 bytes and Django refuses such a name,
+  # counting the ``test_`` prefix it adds. Keep a readable, truncated checkout slug;
+  # a hash of the full checkout path keeps two checkouts whose slugs truncate alike
+  # apart, and the pid keeps concurrent runs in one checkout apart.
   checkout="$(basename "$root" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n' '_')"
-  database="taxprotest_${checkout}_$$"
+  root_hash="$(printf '%08x' "$(printf '%s' "$root" | cksum | cut -d ' ' -f 1)")"
+  django_prefix="test_"
+  prefix="taxprotest_"
+  suffix="_${root_hash}_$$"
+  slug_budget=$((63 - ${#django_prefix} - ${#prefix} - ${#suffix}))
+  database="${prefix}${checkout:0:slug_budget}${suffix}"
   run_env+=(-e "DATABASE_URL=postgresql://${POSTGRES_USER:-taxprotest}:${POSTGRES_PASSWORD:-taxprotest}@postgres:5432/${database}")
 fi
 
