@@ -27,8 +27,9 @@ brought three oddities with it (#206), which this record settles.
    against the GIS floor. The two row sets are exact complements, and the two thresholds
    defaulted to the same boundary, so a gap produced two failure messages in the stored
    failure text. Loosening the building tolerance also loosened the first GIS check. Only
-   the floor check remains. It prints coverage to two decimals, so the value shown is
-   never equal to the floor it is below.
+   the floor check remains. It prints coverage to two decimals, so a coverage just below
+   the floor, such as 98.96%, no longer reads as the floor itself ("Only 99.0% … below
+   99.0% floor").
 
 3. **Readiness is enforced exactly when the plan includes the building stage.** The check
    used to fail on the share of residential properties that are not data-ready only for

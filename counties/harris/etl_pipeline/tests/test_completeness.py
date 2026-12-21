@@ -11,6 +11,7 @@ from django.test import TestCase
 from counties.harris.etl_pipeline import completeness
 from counties.harris.etl_pipeline.completeness import (
     CompletenessFailure,
+    CompletenessLineLevel,
     check_harris_completeness,
 )
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
@@ -114,16 +115,25 @@ class HarrisCompletenessCheckTests(TestCase):
             report.failure_text, "1 non-residential properties remain in PropertyRecord"
         )
 
-    def test_a_plan_without_the_gis_stage_ignores_missing_coordinates(self):
+    def coordinate_lines(self, report):
+        """The report's coordinate results: every non-heading line about coordinates."""
+        return [
+            line.text
+            for line in report.lines
+            if line.level is not CompletenessLineLevel.PLAIN and "coordinate" in line.text
+        ]
+
+    def test_a_plan_without_the_gis_stage_runs_no_coordinate_check(self):
         self.without_coordinates(self.ready_property("NOGIS001"))
         refresh_property_readiness()
 
         report = check_harris_completeness(WITHOUT_GIS)
 
         self.assertTrue(report.passed)
+        self.assertEqual(self.coordinate_lines(report), [])
 
-    def test_a_coordinate_gap_within_tolerance_passes(self):
-        # 199 located + 1 unlocated = 99.5% coverage, inside the 1.0% tolerance and the floor.
+    def test_a_coordinate_gap_within_tolerance_passes_with_one_coverage_line(self):
+        # 199 located + 1 unlocated = 99.5% coverage, above the 99.0% floor.
         for i in range(199):
             self.ready_property(f"OK{i:04d}")
         self.without_coordinates(self.ready_property("NOGIS"))
@@ -131,11 +141,20 @@ class HarrisCompletenessCheckTests(TestCase):
         report = check_harris_completeness(FULL)
 
         self.assertTrue(report.passed)
+        self.assertEqual(
+            self.coordinate_lines(report),
+            [
+                "    ⚠ 99.50% of residential properties have coordinates (199/200) "
+                "— within tolerance (>= 99.0%)"
+            ],
+        )
 
-    def test_a_coordinate_gap_past_the_floor_fails(self):
-        # 1 located + 1 unlocated = 50% coverage, past the tolerance and the 99.0% floor.
-        self.ready_property("OK0001")
-        self.without_coordinates(self.ready_property("NOGIS"))
+    def test_a_coordinate_gap_past_the_floor_fails_once_at_the_floor(self):
+        # 197 located + 3 unlocated = 98.5% coverage, below the 99.0% floor.
+        for i in range(197):
+            self.ready_property(f"OK{i:04d}")
+        for i in range(3):
+            self.without_coordinates(self.ready_property(f"NOGIS{i}"))
 
         report = check_harris_completeness(FULL)
 
@@ -144,12 +163,7 @@ class HarrisCompletenessCheckTests(TestCase):
             (
                 CompletenessFailure(
                     "GIS",
-                    "1 residential properties are missing GIS coordinates (50.00%) "
-                    "— exceeds 1.0% tolerance",
-                ),
-                CompletenessFailure(
-                    "GIS",
-                    "Only 50.0% of residential properties have coordinates (below 99.0% floor)",
+                    "Only 98.50% of residential properties have coordinates (below 99.0% floor)",
                 ),
             ),
         )

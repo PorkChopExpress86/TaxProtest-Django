@@ -54,6 +54,32 @@ def write_sources_with_a_quality_gap_within_band(root):
     ).to_file(parcels / "parcels.shp")
 
 
+def write_sources_with_a_coordinate_gap(root):
+    """Two complete accounts, only one with a parcel: 50% coordinate coverage."""
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    owners = extracted(root, HcadSourceId.REAL_ACCOUNT_OWNER)
+    buildings = extracted(root, HcadSourceId.REAL_BUILDING_LAND)
+    parcels = extracted(root, HcadSourceId.GIS_PARCELS)
+    for directory in (owners, buildings, parcels):
+        directory.mkdir(parents=True, exist_ok=True)
+    (owners / "real_acct.txt").write_text(
+        "acct\tstate_class\ttot_appr_val\nP100\tA1\t250000\nP200\tA1\t260000\n"
+    )
+    (buildings / "building_res.txt").write_text(
+        "acct\tbld_num\tqa_cd\theat_ar\nP100\t1\tC\t1800\nP200\t1\tC\t1900\n"
+    )
+    (buildings / "fixtures.txt").write_text(
+        "acct\tbld_num\ttype\tunits\n"
+        "P100\t1\tRMB\t3\nP100\t1\tRMF\t2\nP200\t1\tRMB\t3\nP200\t1\tRMF\t2\n"
+    )
+    (buildings / "extra_features.txt").write_text("acct\tbld_num\tcd\nP100\t1\tGAR\n")
+    gpd.GeoDataFrame(
+        {"ACCT": ["P100"]}, geometry=[Point(3100000, 13800000)], crs="EPSG:2278"
+    ).to_file(parcels / "parcels.shp")
+
+
 class HarrisImportCompletenessTests(TransactionTestCase):
     def setUp(self):
         super().setUp()
@@ -119,3 +145,18 @@ class HarrisImportCompletenessTests(TransactionTestCase):
 
         self.assertEqual(result.errors, (VALIDATION_GAP,))
         self.assertEqual(stdout.getvalue(), "")
+
+    def test_a_coordinate_gap_stores_one_failure_at_the_gis_floor(self):
+        request = self.request_judged_for_completeness()
+        write_sources_with_a_coordinate_gap(self.root)
+
+        result = run_harris_import(request)
+
+        self.assertEqual(result.status, HarrisImportStatus.FAILED)
+        self.assertEqual(
+            ImportOperation.objects.get().errors,
+            [
+                "Completeness validation failed: Only 50.00% of residential properties "
+                "have coordinates (below 99.0% floor)"
+            ],
+        )

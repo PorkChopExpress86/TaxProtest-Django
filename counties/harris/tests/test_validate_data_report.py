@@ -1,8 +1,9 @@
 """Characterize what the Harris validation command prints and the failure text it raises.
 
 These pins hold today's printed report, line for line with its style, and the exact
-failure text before the completeness rule moves out of the command (#202, #203). They
-pin current behaviour; they do not endorse it.
+failure text, captured before the completeness rule moved out of the command (#202,
+#203). A pin changes only with a deliberate rule change: #221 removed the lines of checks
+that could not fire, and #222 the second coordinate check.
 """
 
 from decimal import Decimal
@@ -116,7 +117,6 @@ class ValidateDataReportTests(TestCase):
                 success("    ✓ PropertyRecord contains residential-only rows"),
                 success("    ✓ All residential properties have an active building record"),
                 success("    ✓ All residential properties have populated bedroom/bathroom counts"),
-                success("    ✓ All residential properties have GIS coordinates"),
                 success("    ✓ All residential properties are marked data-ready"),
                 "",
                 "  [Duplicate BuildingDetails (by account + building_number)]",
@@ -132,7 +132,7 @@ class ValidateDataReportTests(TestCase):
                 success("    ✓ Heat Area: 100.0% populated (0 missing)"),
                 "",
                 "  [GIS coordinate coverage]",
-                success("    ✓ 100.0% of residential properties have coordinates (1/1)"),
+                success("    ✓ 100.00% of residential properties have coordinates (1/1)"),
                 "",
                 RULE,
                 success("  ✅ ALL CHECKS PASSED"),
@@ -166,7 +166,6 @@ class ValidateDataReportTests(TestCase):
                 error("    ✗ 1 non-residential properties remain in PropertyRecord"),
                 success("    ✓ All residential properties have an active building record"),
                 success("    ✓ All residential properties have populated bedroom/bathroom counts"),
-                success("    ✓ All residential properties have GIS coordinates"),
                 success("    ✓ All residential properties are marked data-ready"),
                 "",
                 "  [Duplicate BuildingDetails (by account + building_number)]",
@@ -182,7 +181,7 @@ class ValidateDataReportTests(TestCase):
                 success("    ✓ Heat Area: 100.0% populated (0 missing)"),
                 "",
                 "  [GIS coordinate coverage]",
-                success("    ✓ 100.0% of residential properties have coordinates (2/2)"),
+                success("    ✓ 100.00% of residential properties have coordinates (2/2)"),
                 "",
                 RULE,
                 error("  VALIDATION FAILED — 1 issue(s)"),
@@ -191,25 +190,21 @@ class ValidateDataReportTests(TestCase):
             ],
         )
 
-    def test_coordinate_gap_past_the_floor_fails_under_both_thresholds_in_order(self):
-        # 1 located + 1 unlocated residential property = 50% coverage, past the 1.0% building
-        # tolerance and the 99.0% GIS floor.
+    def test_coordinate_gap_past_the_floor_fails_once_at_the_floor(self):
+        # 1 located + 1 unlocated residential property = 50% coverage, below the 99.0% GIS
+        # floor.
         self.ready_property("OK0001")
         self.without_coordinates(self.ready_property("NOGIS"))
-        tolerance = (
-            "1 residential properties are missing GIS coordinates (50.00%) — exceeds 1.0% tolerance"
-        )
-        floor = "Only 50.0% of residential properties have coordinates (below 99.0% floor)"
+        floor = "Only 50.00% of residential properties have coordinates (below 99.0% floor)"
 
         message, lines = self.call_failing()
 
-        self.assertEqual(message, f"{tolerance}; {floor}")
+        self.assertEqual(message, floor)
         self.assertEqual(
-            lines[-5:],
+            lines[-4:],
             [
                 RULE,
-                error("  VALIDATION FAILED — 2 issue(s)"),
-                error(f"    [GIS] {tolerance}"),
+                error("  VALIDATION FAILED — 1 issue(s)"),
                 error(f"    [GIS] {floor}"),
                 RULE,
             ],

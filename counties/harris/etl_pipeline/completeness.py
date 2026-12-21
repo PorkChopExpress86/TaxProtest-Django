@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from django.db.models import Count, Q
+from django.db.models import Count
 
 from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 from counties.harris.source_catalog import HarrisImportStage
@@ -207,14 +207,6 @@ def check_harris_completeness(plan: HarrisImportPlan) -> CompletenessReport:
             .distinct()
             .count()
         )
-        residential_missing_gis = (
-            PropertyRecord.objects.filter(
-                is_residential=True,
-            )
-            .filter(Q(latitude__isnull=True) | Q(longitude__isnull=True))
-            .count()
-        )
-
         if missing_state_class == 0:
             out.passing("All properties have an HCAD state class")
         else:
@@ -248,18 +240,6 @@ def check_harris_completeness(plan: HarrisImportPlan) -> CompletenessReport:
                 max_pct=MAX_MISSING_ROOM_PCT,
                 pass_msg="All residential properties have populated bedroom/bathroom counts",
                 metric="residential properties are missing bedroom/bathroom data",
-            )
-
-        if skip_gis_checks:
-            out.warn("Skipped GIS coordinate readiness checks")
-        else:
-            out.check_missing(
-                category="GIS",
-                missing=residential_missing_gis,
-                total=residential_prop_count,
-                max_pct=MAX_MISSING_BUILDING_PCT,  # share the building tolerance
-                pass_msg="All residential properties have GIS coordinates",
-                metric="residential properties are missing GIS coordinates",
             )
 
         if skip_building_checks or skip_gis_checks:
@@ -362,7 +342,7 @@ def check_harris_completeness(plan: HarrisImportPlan) -> CompletenessReport:
         ).count()
         coord_pct = with_coords / residential_prop_count * 100
         coverage_msg = (
-            f"{coord_pct:.1f}% of residential properties have coordinates "
+            f"{coord_pct:.2f}% of residential properties have coordinates "
             f"({with_coords:,}/{residential_prop_count:,})"
         )
 
@@ -373,7 +353,7 @@ def check_harris_completeness(plan: HarrisImportPlan) -> CompletenessReport:
         else:
             out.fail(
                 "GIS",
-                f"Only {coord_pct:.1f}% of residential properties have coordinates "
+                f"Only {coord_pct:.2f}% of residential properties have coordinates "
                 f"(below {MIN_GIS_COVERAGE_PCT:.1f}% floor)",
             )
 
