@@ -359,6 +359,8 @@ class _HarrisImportExecution:
         self.stages: dict[HarrisImportPhase, HarrisImportStageResult] = {}
         self.errors: list[str] = []
         self.warnings: list[str] = []
+        # Every tiered completeness result, once the check has run (ADR-0024 evidence).
+        self.completeness: list[dict[str, Any]] | None = None
 
     def run(self, deferred_indexes: DeferredIndexes | None = None) -> HarrisImportResult:
         """Execute the request while keeping ordering and policy inside this module.
@@ -510,6 +512,10 @@ class _HarrisImportExecution:
     def _judge_completeness(self, plan: HarrisImportPlan, strict: bool) -> bool:
         """Judge the loaded data with the Harris completeness check for this plan."""
         report = check_harris_completeness(plan)
+        # Evidence, not warnings: a stored warning would reclassify the operation.
+        self.completeness = report.evidence()
+        if self.operation is not None:
+            self.operation.evidence["completeness"] = self.completeness
         # Info, not warning: the operation wrapper stores warning records as evidence.
         for line in report.lines:
             if line.level in (CompletenessLineLevel.WARNING, CompletenessLineLevel.FAILURE):
@@ -897,18 +903,21 @@ def harris_candidate_load(
         # A load that replaces every staged row maintains only its keys while it writes.
         deferred = None if carries_published else defer_secondary_indexes(candidate, MODELS)
         result = execution.run(deferred)
+        evidence: dict[str, Any] = {
+            "property_source_year": source_year,
+            "population": {
+                "properties": PropertyRecord.objects.count(),
+                "buildings": BuildingDetail.objects.count(),
+                "extra_features": ExtraFeature.objects.count(),
+                "ready": PropertyRecord.objects.queryable().count(),
+            },
+            "result": result.to_dict(),
+        }
+        if execution.completeness is not None:
+            evidence["completeness"] = execution.completeness
         return Loaded(
             complete=result.status is HarrisImportStatus.COMPLETED,
-            evidence={
-                "property_source_year": source_year,
-                "population": {
-                    "properties": PropertyRecord.objects.count(),
-                    "buildings": BuildingDetail.objects.count(),
-                    "extra_features": ExtraFeature.objects.count(),
-                    "ready": PropertyRecord.objects.queryable().count(),
-                },
-                "result": result.to_dict(),
-            },
+            evidence=evidence,
             audit={"data_year": data_year},
             errors=result.errors,
             result=result,

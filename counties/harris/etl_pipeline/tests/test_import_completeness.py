@@ -9,6 +9,7 @@ from io import StringIO
 from django.db import connection
 from django.test import TransactionTestCase
 
+from counties.common.import_review import checked_binding
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.harris.etl_pipeline import (
     HarrisApply,
@@ -105,6 +106,49 @@ def publish_two_located_residential_properties():
             latitude=29.7,
             longitude=-95.4,
         )
+
+
+def write_sources_for_accounts(root, count, *, without_building=()):
+    """``count`` complete, located accounts; those in ``without_building`` have no building."""
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    accounts = [f"P{number:04d}" for number in range(count)]
+    built = [account for account in accounts if account not in without_building]
+    owners = extracted(root, HcadSourceId.REAL_ACCOUNT_OWNER)
+    buildings = extracted(root, HcadSourceId.REAL_BUILDING_LAND)
+    parcels = extracted(root, HcadSourceId.GIS_PARCELS)
+    for directory in (owners, buildings, parcels):
+        directory.mkdir(parents=True, exist_ok=True)
+    (owners / "real_acct.txt").write_text(
+        "acct\tstate_class\ttot_appr_val\n"
+        + "".join(f"{account}\tA1\t250000\n" for account in accounts)
+    )
+    (buildings / "building_res.txt").write_text(
+        "acct\tbld_num\tqa_cd\theat_ar\n" + "".join(f"{account}\t1\tC\t1800\n" for account in built)
+    )
+    (buildings / "fixtures.txt").write_text(
+        "acct\tbld_num\ttype\tunits\n"
+        + "".join(f"{account}\t1\tRMB\t3\n{account}\t1\tRMF\t2\n" for account in built)
+    )
+    (buildings / "extra_features.txt").write_text(f"acct\tbld_num\tcd\n{built[0]}\t1\tGAR\n")
+    gpd.GeoDataFrame(
+        {"ACCT": accounts},
+        geometry=[Point(3100000 + 10 * number, 13800000) for number in range(count)],
+        crs="EPSG:2278",
+    ).to_file(parcels / "parcels.shp")
+
+
+def completeness_record(category, metric, missing, total, shortfall, tolerance, outcome):
+    return {
+        "category": category,
+        "metric": metric,
+        "missing": missing,
+        "total": total,
+        "shortfall_pct": shortfall,
+        "tolerance_pct": tolerance,
+        "outcome": outcome,
+    }
 
 
 class HarrisImportCompletenessTests(TransactionTestCase):
@@ -209,4 +253,72 @@ class HarrisImportCompletenessTests(TransactionTestCase):
                 "— exceeds 1.0% tolerance"
             ],
         )
-        self.assertEqual(ImportCandidate.objects.get().state, "blocked")
+        candidate = ImportCandidate.objects.get()
+        self.assertEqual(candidate.state, "blocked")
+        self.assertIn(
+            completeness_record(
+                "READINESS",
+                "residential properties are not data-ready",
+                1,
+                2,
+                50.0,
+                1.0,
+                "fail",
+            ),
+            candidate.evidence["completeness"],
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT 1 FROM information_schema.schemata WHERE schema_name = %s",
+                [candidate.storage_schema],
+            )
+            self.assertIsNone(cursor.fetchone())
+
+    def import_accounts(self, count, *, without_building=()):
+        request = self.request_judged_for_completeness()
+        write_sources_for_accounts(self.root, count, without_building=without_building)
+        return run_harris_import(request)
+
+    def test_a_complete_import_stores_no_warnings_and_awaits_review(self):
+        result = self.import_accounts(200)
+
+        self.assertEqual(result.status, HarrisImportStatus.AWAITING_REVIEW)
+        self.assertEqual(ImportOperation.objects.get().warnings, [])
+
+    def test_a_within_tolerance_gap_is_recorded_as_evidence_and_changes_nothing_else(self):
+        gap = completeness_record(
+            "BUILDINGS",
+            "residential properties have no active building",
+            1,
+            200,
+            0.5,
+            1.0,
+            "within_tolerance",
+        )
+
+        result = self.import_accounts(200, without_building={"P0199"})
+
+        # The same status and warnings as the complete import above.
+        self.assertEqual(result.status, HarrisImportStatus.AWAITING_REVIEW)
+        operation = ImportOperation.objects.get()
+        self.assertEqual(operation.warnings, [])
+        candidate = ImportCandidate.objects.get()
+        self.assertIn(gap, candidate.evidence["completeness"])
+        self.assertIn(gap, operation.evidence["completeness"])
+        self.assertEqual(candidate.evidence["completeness"], operation.evidence["completeness"])
+
+    def test_an_import_without_completeness_validation_records_no_completeness(self):
+        run_harris_import(harris_request(self.root))
+
+        self.assertNotIn("completeness", ImportCandidate.objects.get().evidence)
+        self.assertNotIn("completeness", ImportOperation.objects.get().evidence)
+
+    def test_the_qualification_binding_ignores_the_completeness_records(self):
+        self.import_accounts(200, without_building={"P0199"})
+        candidate = ImportCandidate.objects.select_related("operation").get()
+        with_records = checked_binding(candidate)
+
+        del candidate.evidence["completeness"]
+        del candidate.operation.evidence["completeness"]
+
+        self.assertEqual(checked_binding(candidate), with_records)

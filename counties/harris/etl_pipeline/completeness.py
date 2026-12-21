@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import Any
 
 from django.db.models import Count
 
@@ -38,6 +39,8 @@ MAX_NOT_READY_PCT = 1.0
 # A building field passes at this share populated, and fails below the floor.
 BUILDING_FIELD_PASS_PCT = 90.0
 BUILDING_FIELD_FAIL_BELOW_PCT = 50.0
+
+NOT_READY_METRIC = "residential properties are not data-ready"
 
 _RULE = "=" * 70
 
@@ -66,12 +69,53 @@ class CompletenessFailure:
     message: str
 
 
+class CompletenessOutcome(StrEnum):
+    """How the check classified one tiered result."""
+
+    PASS = "pass"
+    WITHIN_TOLERANCE = "within_tolerance"
+    FAIL = "fail"
+
+
+@dataclass(frozen=True)
+class CompletenessResult:
+    """One tiered result: a shortfall, the tolerance it was judged against, and the outcome.
+
+    ``tolerance_pct`` is the largest shortfall that does not fail, or None for a result
+    that is only reported and cannot fail.
+    """
+
+    category: str
+    metric: str
+    missing: int
+    total: int
+    tolerance_pct: float | None
+    outcome: CompletenessOutcome
+
+    @property
+    def shortfall_pct(self) -> float:
+        return self.missing / self.total * 100 if self.total else 0.0
+
+    def evidence(self) -> dict[str, Any]:
+        """The stored record (ADR-0024): change its keys or rounding only as a release."""
+        return {
+            "category": self.category,
+            "metric": self.metric,
+            "missing": self.missing,
+            "total": self.total,
+            "shortfall_pct": round(self.shortfall_pct, 4),
+            "tolerance_pct": None if self.tolerance_pct is None else round(self.tolerance_pct, 4),
+            "outcome": self.outcome.value,
+        }
+
+
 @dataclass(frozen=True)
 class CompletenessReport:
     """What the check found, in the order it found it."""
 
     lines: tuple[CompletenessLine, ...]
     failures: tuple[CompletenessFailure, ...]
+    results: tuple[CompletenessResult, ...] = ()
 
     @property
     def passed(self) -> bool:
@@ -82,11 +126,16 @@ class CompletenessReport:
         """The failure messages joined as the command raises and the import stores them."""
         return "; ".join(failure.message for failure in self.failures)
 
+    def evidence(self) -> list[dict[str, Any]]:
+        """Every tiered result, in report order, as an import stores it."""
+        return [result.evidence() for result in self.results]
+
 
 @dataclass
 class _ReportWriter:
     lines: list[CompletenessLine] = field(default_factory=list)
     failures: list[CompletenessFailure] = field(default_factory=list)
+    results: list[CompletenessResult] = field(default_factory=list)
 
     def line(self, level: CompletenessLineLevel, text: str) -> None:
         self.lines.append(CompletenessLine(level, text))
@@ -127,21 +176,39 @@ class _ReportWriter:
         """
         if missing == 0:
             self.passing(pass_msg)
-            return
-
-        pct = (missing / total * 100) if total else 0.0
-        detail = f"{missing:,} {metric} ({pct:.2f}%)"
-        if pct <= max_pct:
-            self.warn(f"{detail} — within tolerance (<= {max_pct:.1f}%)")
+            outcome = CompletenessOutcome.PASS
         else:
-            self.fail(category, f"{detail} — exceeds {max_pct:.1f}% tolerance")
+            pct = (missing / total * 100) if total else 0.0
+            detail = f"{missing:,} {metric} ({pct:.2f}%)"
+            if pct <= max_pct:
+                self.warn(f"{detail} — within tolerance (<= {max_pct:.1f}%)")
+                outcome = CompletenessOutcome.WITHIN_TOLERANCE
+            else:
+                self.fail(category, f"{detail} — exceeds {max_pct:.1f}% tolerance")
+                outcome = CompletenessOutcome.FAIL
+        self.result(category, metric, missing, total, max_pct, outcome)
+
+    def result(
+        self,
+        category: str,
+        metric: str,
+        missing: int,
+        total: int,
+        tolerance_pct: float | None,
+        outcome: CompletenessOutcome,
+    ) -> None:
+        self.results.append(
+            CompletenessResult(category, metric, missing, total, tolerance_pct, outcome)
+        )
 
     def fail_without_line(self, category: str, msg: str) -> None:
         """Record a failure that has no report line of its own; it shows only in the summary."""
         self.failures.append(CompletenessFailure(category, msg))
 
     def report(self) -> CompletenessReport:
-        return CompletenessReport(lines=tuple(self.lines), failures=tuple(self.failures))
+        return CompletenessReport(
+            lines=tuple(self.lines), failures=tuple(self.failures), results=tuple(self.results)
+        )
 
 
 def check_harris_completeness(plan: HarrisImportPlan) -> CompletenessReport:
@@ -253,8 +320,13 @@ def check_harris_completeness(plan: HarrisImportPlan) -> CompletenessReport:
             )
             if not_ready == 0:
                 out.passing(readiness_msg)
+                outcome = CompletenessOutcome.PASS
             else:
                 out.warn(readiness_msg)
+                outcome = CompletenessOutcome.WITHIN_TOLERANCE
+            out.result(
+                "READINESS", NOT_READY_METRIC, not_ready, residential_prop_count, None, outcome
+            )
         else:
             out.check_missing(
                 category="READINESS",
@@ -262,7 +334,7 @@ def check_harris_completeness(plan: HarrisImportPlan) -> CompletenessReport:
                 total=residential_prop_count,
                 max_pct=MAX_NOT_READY_PCT,
                 pass_msg="All residential properties are marked data-ready",
-                metric="residential properties are not data-ready",
+                metric=NOT_READY_METRIC,
             )
 
     # ------------------------------------------------------------------
@@ -329,12 +401,23 @@ def check_harris_completeness(plan: HarrisImportPlan) -> CompletenessReport:
         ]:
             if pct >= BUILDING_FIELD_PASS_PCT:
                 out.passing(f"{label}: {pct:.1f}% populated ({missing:,} missing)")
+                outcome = CompletenessOutcome.PASS
             elif pct >= BUILDING_FIELD_FAIL_BELOW_PCT:
                 out.warn(f"{label}: {pct:.1f}% populated ({missing:,} missing)")
+                outcome = CompletenessOutcome.WITHIN_TOLERANCE
             else:
                 out.fail(
                     "COMPLETENESS", f"{label}: only {pct:.1f}% populated ({missing:,} missing)"
                 )
+                outcome = CompletenessOutcome.FAIL
+            out.result(
+                "COMPLETENESS",
+                label,
+                missing,
+                residential_building_count,
+                100.0 - BUILDING_FIELD_FAIL_BELOW_PCT,
+                outcome,
+            )
 
     # ------------------------------------------------------------------
     # 6. GIS coverage
@@ -355,14 +438,25 @@ def check_harris_completeness(plan: HarrisImportPlan) -> CompletenessReport:
 
         if coord_pct >= 100.0:
             out.passing(coverage_msg)
+            outcome = CompletenessOutcome.PASS
         elif coord_pct >= MIN_GIS_COVERAGE_PCT:
             out.warn(f"{coverage_msg} — within tolerance (>= {MIN_GIS_COVERAGE_PCT:.1f}%)")
+            outcome = CompletenessOutcome.WITHIN_TOLERANCE
         else:
             out.fail(
                 "GIS",
                 f"Only {coord_pct:.2f}% of residential properties have coordinates "
                 f"(below {MIN_GIS_COVERAGE_PCT:.1f}% floor)",
             )
+            outcome = CompletenessOutcome.FAIL
+        out.result(
+            "GIS",
+            "residential properties are missing GIS coordinates",
+            residential_prop_count - with_coords,
+            residential_prop_count,
+            100.0 - MIN_GIS_COVERAGE_PCT,
+            outcome,
+        )
 
     # ------------------------------------------------------------------
     # Summary
@@ -386,6 +480,8 @@ __all__ = [
     "CompletenessFailure",
     "CompletenessLine",
     "CompletenessLineLevel",
+    "CompletenessOutcome",
     "CompletenessReport",
+    "CompletenessResult",
     "check_harris_completeness",
 ]

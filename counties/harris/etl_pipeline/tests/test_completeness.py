@@ -252,3 +252,89 @@ class HarrisCompletenessCheckTests(TestCase):
             self.readiness_lines(report),
             ["    ⚠ 49/50 residential properties are currently marked data-ready"],
         )
+
+    def record(self, category, metric, missing, total, shortfall, tolerance, outcome):
+        return {
+            "category": category,
+            "metric": metric,
+            "missing": missing,
+            "total": total,
+            "shortfall_pct": shortfall,
+            "tolerance_pct": tolerance,
+            "outcome": outcome,
+        }
+
+    def test_the_report_records_every_tiered_result_in_report_order(self):
+        self.ready_property("OK0001")
+        self.ready_property("NOQUAL").buildings.update(quality_code="")
+
+        report = check_harris_completeness(FULL)
+
+        building, rooms = "residential properties have no active building", (
+            "residential properties are missing bedroom/bathroom data"
+        )
+        self.assertEqual(
+            report.evidence(),
+            [
+                self.record("BUILDINGS", building, 0, 2, 0.0, 1.0, "pass"),
+                self.record("ROOMS", rooms, 0, 2, 0.0, 1.0, "pass"),
+                self.record(
+                    "READINESS", "residential properties are not data-ready", 0, 2, 0.0, 1.0, "pass"
+                ),
+                self.record("COMPLETENESS", "Bedrooms", 0, 2, 0.0, 50.0, "pass"),
+                self.record("COMPLETENESS", "Bathrooms", 0, 2, 0.0, 50.0, "pass"),
+                self.record("COMPLETENESS", "Quality Code", 1, 2, 50.0, 50.0, "within_tolerance"),
+                self.record("COMPLETENESS", "Heat Area", 0, 2, 0.0, 50.0, "pass"),
+                self.record(
+                    "GIS",
+                    "residential properties are missing GIS coordinates",
+                    0,
+                    2,
+                    0.0,
+                    1.0,
+                    "pass",
+                ),
+            ],
+        )
+
+    def test_records_carry_the_outcome_the_check_classified(self):
+        for i in range(198):
+            self.ready_property(f"OK{i:04d}")
+        self.without_coordinates(self.ready_property("NOGIS0"))
+        self.without_coordinates(self.ready_property("NOGIS1"))
+        self.without_coordinates(self.ready_property("NOGIS2"))
+
+        report = check_harris_completeness(FULL)
+
+        self.assertEqual(
+            report.evidence()[-1],
+            self.record(
+                "GIS",
+                "residential properties are missing GIS coordinates",
+                3,
+                201,
+                1.4925,
+                1.0,
+                "fail",
+            ),
+        )
+
+    def test_a_plan_without_the_building_stage_records_readiness_without_a_tolerance(self):
+        self.two_percent_not_ready()
+
+        report = check_harris_completeness(HarrisImportPlan.from_legacy_scope("property-only"))
+
+        self.assertEqual(
+            report.evidence(),
+            [
+                self.record(
+                    "READINESS",
+                    "residential properties are not data-ready",
+                    1,
+                    50,
+                    2.0,
+                    None,
+                    "within_tolerance",
+                )
+            ],
+        )
