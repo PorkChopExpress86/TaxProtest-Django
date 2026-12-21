@@ -14,6 +14,7 @@ from counties.common.candidate_staging import (
     _CopiedRows,
     compute_dataset_hash,
     cutover_staged_tables,
+    defer_secondary_indexes,
     staged_candidate_schema,
     validate_schema_name,
 )
@@ -317,3 +318,69 @@ class UnseededStagingTests(TransactionTestCase):
             sum("FOREIGN KEY" in definition for _, _, definition in structure["constraints"]), 2
         )
         self.assertEqual(len(structure["sequences"]), len(self.tables.models))
+
+
+def secondary_indexes(schema, models_list=HarrisCandidatePort.tables.models):
+    """The indexes of ``schema``'s tables that are neither unique nor back a constraint."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+            "JOIN pg_class t ON t.oid = i.indrelid "
+            "WHERE c.relnamespace = %s::regnamespace AND t.relname = ANY(%s) "
+            "AND NOT i.indisunique "
+            "AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = i.indexrelid)",
+            [schema, [model._meta.db_table for model in models_list]],
+        )
+        return sorted(name for (name,) in cursor.fetchall())
+
+
+class DeferredSecondaryIndexTests(TransactionTestCase):
+    """A staged load can write rows before its secondary indexes exist."""
+
+    def setUp(self):
+        self.tables = HarrisCandidatePort.tables
+        self.operation = ImportOperation.objects.create(county="harris", intent="full")
+        self.candidate = ImportCandidate.objects.create(
+            county="harris",
+            operation=self.operation,
+            storage_schema=f"harris_candidate_{uuid4().hex}",
+        )
+
+    def tearDown(self):
+        with connection.cursor() as cursor:
+            for candidate in ImportCandidate.objects.filter(county="harris"):
+                cursor.execute(f'DROP SCHEMA IF EXISTS "{candidate.storage_schema}" CASCADE')
+        super().tearDown()
+
+    def test_deferred_indexes_keep_the_keys_and_are_built_with_production_definitions(self):
+        schema = self.candidate.storage_schema
+        with county_writer(self.operation):
+            with staged_candidate_schema(
+                "harris",
+                self.candidate,
+                self.tables.models,
+                foreign_keys=self.tables.deferred_keys,
+                seed=False,
+            ):
+                staged = staged_structure(schema)
+                deferred = defer_secondary_indexes(self.candidate, self.tables.models)
+                during = staged_structure(schema)
+                missing_during = secondary_indexes(schema)
+                prop = PropertyRecord.objects.create(account_number="STAGED")
+                BuildingDetail.objects.create(
+                    property=prop, account_number="STAGED", building_number=1
+                )
+                deferred.build()
+                built = staged_structure(schema)
+            self.assertEqual(missing_during, [])
+            self.assertIn("data_property_owner_trgm_idx", {row[1] for row in staged["indexes"]})
+            self.assertIn("prop_lat_lon_queryable_idx", {row[1] for row in staged["indexes"]})
+            # Primary keys, unique constraints and foreign keys stay through the load.
+            self.assertEqual(during["constraints"], staged["constraints"])
+            self.assertEqual(built, staged)
+            # Publication accepts the staged tables as production's definitions.
+            with transaction.atomic():
+                cutover_staged_tables(
+                    self.candidate, self.tables.models, identity=lambda schemas: {}
+                )
+        self.assertEqual(PropertyRecord.objects.get().account_number, "STAGED")
