@@ -515,6 +515,157 @@ class ImportCommandTests(TestCase):
 
         self.assertFalse(AssessmentHistory.objects.filter(county="brazos").exists())
 
+    def _dry_run(self, *extra: str) -> tuple[ImportOperation, str]:
+        out = StringIO()
+        with self._settings():
+            call_command(
+                "import_brazos_assessment_history",
+                "--start-year",
+                "2025",
+                "--end-year",
+                "2025",
+                "--skip-download",
+                "--all-accounts",
+                "--dry-run",
+                *extra,
+                stdout=out,
+            )
+        operation = ImportOperation.objects.get(county="brazos", intent="assessment_history")
+        return operation, out.getvalue()
+
+    def _assert_wrote_nothing(self, operation: ImportOperation) -> None:
+        self.assertFalse(AssessmentHistory.objects.filter(county="brazos").exists())
+        self.assertFalse(BrazosHistoricalCoverage.objects.exists())
+        for key in (
+            "sources",
+            "malformed_values_by_year",
+            "unavailable_years",
+            "rows_by_year",
+            "records_loaded",
+            "committed",
+        ):
+            self.assertNotIn(key, operation.evidence)
+
+    def test_dry_run_reports_a_wrong_layout_year_as_a_preflight_failure(self):
+        self._stage_year(
+            2025,
+            [
+                _entity_info_line(
+                    f"{i:012d}",
+                    "02025",
+                    "G1",
+                    assessed_raw="000000000300000",
+                    appraised_raw="000000000200000",
+                    market_raw="000000000100000",  # market < appraised < assessed: backwards
+                )
+                for i in range(20)
+            ],
+        )
+
+        operation, output = self._dry_run("--skip-extract")
+
+        self.assertIn("sanity check: 0/20 properties satisfy", output)
+        self.assertIn("entity preflight failed for 2025", output)
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertIn("History 2025: entity_info_preflight_failed (dry run)", operation.warnings)
+        self._assert_wrote_nothing(operation)
+
+    def test_dry_run_reports_a_missing_entity_file(self):
+        (self.download_dir / "bcad_certified_2025.zip").write_bytes(b"placeholder")
+        (self.extract_root / "2025").mkdir()
+
+        operation, output = self._dry_run("--skip-extract")
+
+        self.assertIn("entity information unavailable for 2025", output)
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertIn("History 2025: entity_info_missing (dry run)", operation.warnings)
+        self._assert_wrote_nothing(operation)
+
+    def test_dry_run_over_a_valid_year_verifies_it_and_completes(self):
+        self._stage_year(2025, [REAL_2025_ROW])
+
+        operation, output = self._dry_run("--skip-extract")
+
+        self.assertIn("sanity check: 1/1 properties satisfy", output)
+        self.assertEqual(operation.status, "completed")
+        self.assertEqual(operation.warnings, [])
+        self.assertEqual(operation.evidence["dry_run"], True)
+        self.assertEqual(operation.evidence["target_years"], [2025])
+        self._assert_wrote_nothing(operation)
+
+    def test_dry_run_extracts_a_real_zip_into_its_own_working_root(self):
+        import zipfile
+
+        with zipfile.ZipFile(self.download_dir / "bcad_certified_2025.zip", "w") as zf:
+            zf.writestr(ENTITY_INFO_FILENAME, REAL_2025_ROW + "\r\n")
+
+        operation, output = self._dry_run("--keep-extracted")
+
+        self.assertIn("sanity check: 1/1 properties satisfy", output)
+        self.assertEqual(operation.status, "completed")
+        working_extract = self.extract_root / ".imports" / str(operation.pk) / "2025"
+        self.assertTrue((working_extract / ENTITY_INFO_FILENAME).is_file())
+        self.assertEqual([p.name for p in self.extract_root.iterdir()], [".imports"])
+        self._assert_wrote_nothing(operation)
+
+    def test_dry_run_cleans_up_its_extraction_like_a_real_run(self):
+        import zipfile
+
+        with zipfile.ZipFile(self.download_dir / "bcad_certified_2025.zip", "w") as zf:
+            zf.writestr(ENTITY_INFO_FILENAME, REAL_2025_ROW + "\r\n")
+
+        operation, output = self._dry_run()
+
+        self.assertIn("sanity check: 1/1 properties satisfy", output)
+        self.assertFalse((self.extract_root / ".imports" / str(operation.pk) / "2025").exists())
+
+    def test_dry_run_without_an_archive_on_disk_cannot_verify_the_year(self):
+        operation, output = self._dry_run()
+
+        self.assertIn("cannot verify 2025: archive not downloaded", output)
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertIn("cannot verify 2025: archive not downloaded", operation.warnings)
+        self._assert_wrote_nothing(operation)
+
+    def test_dry_run_lists_the_portal_but_downloads_nothing(self):
+        portal = MagicMock(
+            text='<a href="/x/2025-CERTIFIED-EXPORT.zip">Download 2025 Certified Data</a>'
+        )
+        out = StringIO()
+        with (
+            self._settings(),
+            patch(
+                "counties.brazos.management.commands.import_brazos_assessment_history.requests.get",
+                return_value=portal,
+            ) as get,
+        ):
+            call_command(
+                "import_brazos_assessment_history",
+                "--end-year",
+                "2025",
+                "--years",
+                "1",
+                "--all-accounts",
+                "--dry-run",
+                stdout=out,
+            )
+
+        get.assert_called_once()  # the portal listing only
+        operation = ImportOperation.objects.get(county="brazos", intent="assessment_history")
+        self.assertIn("cannot verify 2025: archive not downloaded", out.getvalue())
+        self.assertIn("cannot verify 2025: archive not downloaded", operation.warnings)
+        self._assert_wrote_nothing(operation)
+
+    def test_dry_run_reports_an_extraction_failure(self):
+        (self.download_dir / "bcad_certified_2025.zip").write_bytes(b"not a zip")
+
+        operation, output = self._dry_run()
+
+        self.assertIn("source extraction failed for 2025", output)
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertIn("History 2025: source_extract_failed (dry run)", operation.warnings)
+        self._assert_wrote_nothing(operation)
+
     def test_missing_staged_archive_is_recorded_as_unavailable_coverage(self):
         with self._settings():
             call_command(
