@@ -46,7 +46,9 @@ Create a GitHub issue. A ticket an agent will implement is read cold, so it carr
 - **Checked premises**: every claim about today's code, read from the code before publishing:
   which message fires, which callers reach a branch, how a helper handles errors. A ticket that
   keeps a branch names a caller that reaches it. (#179 assumed a validation message that does not
-  exist, and kept a warning only its unit test reaches.)
+  exist, and kept a warning only its unit test reaches.) Operator advice, such as a workaround or a
+  release note, is a premise too: run its exact command sequence first. (A note drafted
+  for #232 called `--skip-extract` safe after one normal import; that sequence deleted rows, #254.)
 - **An observation point per criterion**: the real interface each acceptance criterion is read
   through. (#176 asked for per-dataset load counts at an entry point whose result reports totals.)
 - **A characterization net that can go red**: the fixture's required cases, or the breakages its
