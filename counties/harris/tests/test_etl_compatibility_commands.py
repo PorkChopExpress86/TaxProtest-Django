@@ -21,6 +21,12 @@ from counties.harris.etl_pipeline import (
 )
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
 
+NO_REFRESH_NEEDS_SKIP_VALIDATION = (
+    "--no-refresh-readiness leaves data-ready flags stale, and stale flags fail the Harris "
+    "completeness check's readiness rule. To run without the check, also pass "
+    "--skip-contract-validation."
+)
+
 
 class ImportBuildingDataCommandTests(TestCase):
     @patch("counties.harris.management.commands.import_building_data._run_authoritative_import")
@@ -38,6 +44,7 @@ class ImportBuildingDataCommandTests(TestCase):
             skip_download=True,
             with_gis=True,
             no_refresh_readiness=True,
+            skip_contract_validation=True,
         )
 
         mocked_run.assert_called_once()
@@ -69,6 +76,46 @@ class ImportBuildingDataCommandTests(TestCase):
             refresh_readiness=True,
             validate_contract=True,
         )
+
+    @patch("counties.harris.management.commands.import_building_data.run_etl_pipeline.delay")
+    @patch("counties.harris.management.commands.import_building_data._run_authoritative_import")
+    def test_skipping_readiness_alone_is_refused_before_any_work(self, mocked_run, mocked_delay):
+        for mode in ({}, {"async": True}):
+            with self.subTest(mode=mode):
+                with self.assertRaisesMessage(CommandError, NO_REFRESH_NEEDS_SKIP_VALIDATION):
+                    call_command("import_building_data", no_refresh_readiness=True, **mode)
+
+        mocked_run.assert_not_called()
+        mocked_delay.assert_not_called()
+
+    @patch("counties.harris.management.commands.import_building_data.run_etl_pipeline.delay")
+    @patch("counties.harris.management.commands.import_building_data._run_authoritative_import")
+    def test_each_flag_controls_only_its_own_setting_on_both_paths(self, mocked_run, mocked_delay):
+        operation = ImportOperation.objects.create(
+            county="harris", intent="building-only", status="published"
+        )
+        mocked_run.return_value = (
+            {"status": "completed", "operation_id": str(operation.pk)},
+            import_disposition(operation, subject="Harris import"),
+        )
+        mocked_delay.return_value = MagicMock(id="task-123")
+        cases = [
+            ({}, True, True),
+            ({"skip_contract_validation": True}, True, False),
+            ({"no_refresh_readiness": True, "skip_contract_validation": True}, False, False),
+        ]
+        for flags, refresh_readiness, validate_contract in cases:
+            for path, mocked in (("sync", mocked_run), ("async", mocked_delay)):
+                with self.subTest(flags=flags, path=path):
+                    mocked_run.reset_mock()
+                    mocked_delay.reset_mock()
+
+                    call_command("import_building_data", **flags, **{"async": path == "async"})
+
+                    mocked.assert_called_once()
+                    _, kwargs = mocked.call_args
+                    self.assertIs(kwargs["refresh_readiness"], refresh_readiness)
+                    self.assertIs(kwargs["validate_contract"], validate_contract)
 
 
 class ETLPipelineCommandTests(TestCase):

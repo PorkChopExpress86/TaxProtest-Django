@@ -79,7 +79,8 @@ run_stage "legacy_property" "bench_legacy_property" \
   python manage.py load_hcad_real_acct --no-refresh-readiness
 
 run_stage "legacy_building" "bench_legacy_building" \
-  python manage.py import_building_data --skip-download --no-refresh-readiness
+  python manage.py import_building_data --skip-download --no-refresh-readiness \
+    --skip-contract-validation
 
 run_stage "legacy_gis" "bench_legacy_gis" \
   python manage.py load_gis_data --skip-download --no-refresh-readiness
