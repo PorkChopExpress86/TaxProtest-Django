@@ -62,7 +62,7 @@ class PacsEncodingTests(TestCase):
 
     def test_history_reader_keeps_later_offsets_after_a_non_ascii_byte(self):
         with tempfile.TemporaryDirectory() as tmp:
-            [rollup] = Command()._roll_up_year(self._write(tmp), 2025, accounts=None)
+            [rollup] = Command()._roll_up_year(self._write(tmp), 2025, accounts=None).rollups
 
         self.assertEqual(rollup.assessed_value, Decimal("242613"))
         self.assertEqual(rollup.market_value, Decimal("676378"))
