@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Print every test file in an order fixed by a seed, to expose tests that pass only
+# because of what ran before them:
+#
+#   scripts/dc pytest -q $(scripts/shuffled-tests <seed>)
+#
+# .github/workflows/shuffled-tests.yml runs this weekly and prints the seed it used.
+set -euo pipefail
+
+seed="${1:?usage: scripts/shuffled-tests <seed>}"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# The names pytest.ini collects (python_files).
+git ls-files --cached --others --exclude-standard |
+  grep -E '(^|/)(tests|test_[^/]*|[^/]*_tests)\.py$' |
+  python3 -c '
+import random, sys
+files = sorted(sys.stdin.read().split())
+random.Random(sys.argv[1]).shuffle(files)
+print("\n".join(files))
+' "$seed"

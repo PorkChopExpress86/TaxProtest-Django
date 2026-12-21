@@ -66,16 +66,20 @@ takes about 4 minutes. CI runs on every branch push, so:
   the base commit (a `--detach` worktree there, with the new test files copied in) before it
   merges, so the pins describe the code they claim to describe.
 
-Follow a branch's latest CI run by id (`gh run watch` with no id needs a terminal):
+Wait for a commit's CI run and read each job's result:
 
 ```bash
-gh run list --workflow ci.yml --branch <branch> --limit 1 --json databaseId,headSha
-gh run watch <id> --exit-status
+scripts/ci-wait                    # HEAD, after a push
+scripts/ci-wait <commit> --deploy  # a merge commit on main, then its production deploy
 ```
 
-The run appears a few seconds after the push, so rerun the list until `headSha` is the
-commit you pushed. A newer push to a branch other than `main` cancels the in-progress
-run (a concurrency group in `ci.yml`), so the latest run is the one to read.
+It follows the exact commit and exits non-zero unless CI passed, so wait on the newest one: a
+newer push to a branch other than `main` cancels the run in progress (a concurrency group in
+`ci.yml`). With `--deploy` it also fails when the Deploy run skipped the deploy.
+
+CI runs the test files in one order. A weekly workflow, `shuffled-tests.yml`, runs them in a
+random one to catch tests that leak state into later ones, and prints its seed. Repeat it with
+`scripts/dc pytest -q $(scripts/shuffled-tests <seed>)`.
 
 CI is the only Linux run. Behaviour that depends on the filesystem, such as
 directory-listing order, can pass on Windows and fail there.

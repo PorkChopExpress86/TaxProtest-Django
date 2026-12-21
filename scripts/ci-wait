@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Wait for the CI run of one exact commit, then print each job's result.
+#
+#   scripts/ci-wait                      # the checkout's HEAD
+#   scripts/ci-wait <commit>
+#   scripts/ci-wait <commit> --deploy    # then wait for its production deploy too
+#
+# Exits 0 only when CI succeeded and, with --deploy, the commit was really deployed: a
+# Deploy run also ends "success" when it skipped the deploy. Matching the commit, not the
+# branch, keeps a newer push's run or a superseded one from being read as this commit's.
+#
+# CI_WAIT_FIND_SECONDS (default 180) bounds the wait for a run to appear and
+# CI_WAIT_RUN_SECONDS (default 2700) the wait for it to finish.
+set -euo pipefail
+
+find_seconds="${CI_WAIT_FIND_SECONDS:-180}"
+run_seconds="${CI_WAIT_RUN_SECONDS:-2700}"
+poll_seconds="${CI_WAIT_POLL_SECONDS:-10}"
+
+commit=HEAD
+deploy=""
+for argument in "$@"; do
+  case "$argument" in
+    --deploy) deploy=1 ;;
+    -*)
+      echo "usage: scripts/ci-wait [<commit>] [--deploy]" >&2
+      exit 2
+      ;;
+    *) commit="$argument" ;;
+  esac
+done
+sha="$(git rev-parse --verify --quiet "${commit}^{commit}")" || {
+  echo "scripts/ci-wait: no commit '$commit' here (git fetch first?)" >&2
+  exit 2
+}
+
+# Print the newest run id of workflow $1 for the commit, waiting for it to appear.
+find_run() {
+  local deadline=$((SECONDS + find_seconds)) id
+  while :; do
+    id="$(gh run list --workflow "$1" --commit "$sha" --limit 1 --json databaseId \
+      --jq '.[0].databaseId // empty' || true)"
+    if [ -n "$id" ]; then
+      echo "$id"
+      return
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then return 1; fi
+    sleep "$poll_seconds"
+  done
+}
+
+# Wait for run $1 to finish, then print its conclusion.
+conclusion_of() {
+  local deadline=$((SECONDS + run_seconds)) state
+  while :; do
+    state="$(gh run view "$1" --json status,conclusion --jq '"\(.status) \(.conclusion)"' || true)"
+    if [ "${state%% *}" = completed ]; then
+      echo "${state#* }"
+      return
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then return 1; fi
+    sleep "$poll_seconds"
+  done
+}
+
+# Wait for workflow $1's run and report it; sets run_id. Returns 1 unless it succeeded.
+wait_for() {
+  local conclusion
+  run_id="$(find_run "$1")" || {
+    echo "$1: no run for ${sha:0:12} after ${find_seconds}s (is the commit pushed?)"
+    return 1
+  }
+  conclusion="$(conclusion_of "$run_id")" || {
+    echo "$1: run $run_id was still going after ${run_seconds}s"
+    return 1
+  }
+  echo "$1: run $run_id for ${sha:0:12}: $conclusion"
+  gh run view "$run_id" --json jobs --jq '.jobs[] | "  \(.name): \(.conclusion)"' || true
+  if [ "$conclusion" = cancelled ]; then
+    echo "  A newer push to the branch cancels the run in progress; wait on the newer commit."
+  fi
+  [ "$conclusion" = success ]
+}
+
+run_id=""
+wait_for ci.yml || exit 1
+if [ -n "$deploy" ]; then
+  wait_for deploy.yml || exit 1
+  step="$(gh run view "$run_id" --json jobs \
+    --jq '.jobs[].steps[] | select(.name == "Run smart deploy on remote") | .conclusion' || true)"
+  if [ "$step" != success ]; then
+    echo "deploy.yml: ${sha:0:12} was NOT deployed (deploy step: ${step:-not found})"
+    exit 1
+  fi
+fi

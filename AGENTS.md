@@ -72,7 +72,7 @@ Python. Use `scripts/dc` so worktrees and parallel runs isolate their test datab
   in one container; `make check` covers single-checkout hosts). For `crates/hcad_fast/`
   (ADR-0026), run `scripts/dc rust-check`.
 - Full suite: push the branch and inspect the CI run (`ci.yml`) rather than blocking on local
-  full-suite Docker runs; run `git diff --check` before finishing.
+  full-suite Docker runs (`scripts/ci-wait` waits for it); run `git diff --check` before finishing.
 
 ## Presentation and delivery
 
