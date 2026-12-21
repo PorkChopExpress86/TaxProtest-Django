@@ -41,6 +41,7 @@ BUILDING_FIELD_PASS_PCT = 90.0
 BUILDING_FIELD_FAIL_BELOW_PCT = 50.0
 
 NOT_READY_METRIC = "residential properties are not data-ready"
+COORDINATE_COVERAGE_METRIC = "residential properties have coordinates"
 
 _RULE = "=" * 70
 
@@ -432,7 +433,7 @@ def check_harris_completeness(plan: HarrisImportPlan) -> CompletenessReport:
         ).count()
         coord_pct = with_coords / residential_prop_count * 100
         coverage_msg = (
-            f"{coord_pct:.2f}% of residential properties have coordinates "
+            f"{coord_pct:.2f}% of {COORDINATE_COVERAGE_METRIC} "
             f"({with_coords:,}/{residential_prop_count:,})"
         )
 
@@ -445,13 +446,13 @@ def check_harris_completeness(plan: HarrisImportPlan) -> CompletenessReport:
         else:
             out.fail(
                 "GIS",
-                f"Only {coord_pct:.2f}% of residential properties have coordinates "
+                f"Only {coord_pct:.2f}% of {COORDINATE_COVERAGE_METRIC} "
                 f"(below {MIN_GIS_COVERAGE_PCT:.1f}% floor)",
             )
             outcome = CompletenessOutcome.FAIL
         out.result(
             "GIS",
-            "residential properties are missing GIS coordinates",
+            COORDINATE_COVERAGE_METRIC,
             residential_prop_count - with_coords,
             residential_prop_count,
             100.0 - MIN_GIS_COVERAGE_PCT,

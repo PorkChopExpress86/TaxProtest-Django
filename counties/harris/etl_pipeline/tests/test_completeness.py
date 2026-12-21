@@ -33,6 +33,19 @@ NOT_READY_PAST_TOLERANCE = CompletenessFailure(
 )
 
 
+def completeness_record(category, metric, missing, total, shortfall, tolerance, outcome):
+    """One stored ``completeness`` evidence record, written out in full."""
+    return {
+        "category": category,
+        "metric": metric,
+        "missing": missing,
+        "total": total,
+        "shortfall_pct": shortfall,
+        "tolerance_pct": tolerance,
+        "outcome": outcome,
+    }
+
+
 def freshly_imported_check():
     """A new copy of the check module, imported now, under whatever environment is set."""
     name = "counties.harris.etl_pipeline._completeness_fresh_copy"
@@ -253,17 +266,6 @@ class HarrisCompletenessCheckTests(TestCase):
             ["    ⚠ 49/50 residential properties are currently marked data-ready"],
         )
 
-    def record(self, category, metric, missing, total, shortfall, tolerance, outcome):
-        return {
-            "category": category,
-            "metric": metric,
-            "missing": missing,
-            "total": total,
-            "shortfall_pct": shortfall,
-            "tolerance_pct": tolerance,
-            "outcome": outcome,
-        }
-
     def test_the_report_records_every_tiered_result_in_report_order(self):
         self.ready_property("OK0001")
         self.ready_property("NOQUAL").buildings.update(quality_code="")
@@ -276,18 +278,20 @@ class HarrisCompletenessCheckTests(TestCase):
         self.assertEqual(
             report.evidence(),
             [
-                self.record("BUILDINGS", building, 0, 2, 0.0, 1.0, "pass"),
-                self.record("ROOMS", rooms, 0, 2, 0.0, 1.0, "pass"),
-                self.record(
+                completeness_record("BUILDINGS", building, 0, 2, 0.0, 1.0, "pass"),
+                completeness_record("ROOMS", rooms, 0, 2, 0.0, 1.0, "pass"),
+                completeness_record(
                     "READINESS", "residential properties are not data-ready", 0, 2, 0.0, 1.0, "pass"
                 ),
-                self.record("COMPLETENESS", "Bedrooms", 0, 2, 0.0, 50.0, "pass"),
-                self.record("COMPLETENESS", "Bathrooms", 0, 2, 0.0, 50.0, "pass"),
-                self.record("COMPLETENESS", "Quality Code", 1, 2, 50.0, 50.0, "within_tolerance"),
-                self.record("COMPLETENESS", "Heat Area", 0, 2, 0.0, 50.0, "pass"),
-                self.record(
+                completeness_record("COMPLETENESS", "Bedrooms", 0, 2, 0.0, 50.0, "pass"),
+                completeness_record("COMPLETENESS", "Bathrooms", 0, 2, 0.0, 50.0, "pass"),
+                completeness_record(
+                    "COMPLETENESS", "Quality Code", 1, 2, 50.0, 50.0, "within_tolerance"
+                ),
+                completeness_record("COMPLETENESS", "Heat Area", 0, 2, 0.0, 50.0, "pass"),
+                completeness_record(
                     "GIS",
-                    "residential properties are missing GIS coordinates",
+                    "residential properties have coordinates",
                     0,
                     2,
                     0.0,
@@ -308,9 +312,9 @@ class HarrisCompletenessCheckTests(TestCase):
 
         self.assertEqual(
             report.evidence()[-1],
-            self.record(
+            completeness_record(
                 "GIS",
-                "residential properties are missing GIS coordinates",
+                "residential properties have coordinates",
                 3,
                 201,
                 1.4925,
@@ -327,7 +331,7 @@ class HarrisCompletenessCheckTests(TestCase):
         self.assertEqual(
             report.evidence(),
             [
-                self.record(
+                completeness_record(
                     "READINESS",
                     "residential properties are not data-ready",
                     1,

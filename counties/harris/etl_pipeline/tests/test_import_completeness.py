@@ -18,6 +18,7 @@ from counties.harris.etl_pipeline import (
     run_harris_import,
 )
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
+from counties.harris.etl_pipeline.tests.test_completeness import completeness_record
 from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_settings, extracted
 from counties.harris.etl_pipeline.tests.test_import_publication import harris_request
 from counties.harris.models import PropertyRecord
@@ -137,18 +138,6 @@ def write_sources_for_accounts(root, count, *, without_building=()):
         geometry=[Point(3100000 + 10 * number, 13800000) for number in range(count)],
         crs="EPSG:2278",
     ).to_file(parcels / "parcels.shp")
-
-
-def completeness_record(category, metric, missing, total, shortfall, tolerance, outcome):
-    return {
-        "category": category,
-        "metric": metric,
-        "missing": missing,
-        "total": total,
-        "shortfall_pct": shortfall,
-        "tolerance_pct": tolerance,
-        "outcome": outcome,
-    }
 
 
 class HarrisImportCompletenessTests(TransactionTestCase):
@@ -302,10 +291,36 @@ class HarrisImportCompletenessTests(TransactionTestCase):
         self.assertEqual(result.status, HarrisImportStatus.AWAITING_REVIEW)
         operation = ImportOperation.objects.get()
         self.assertEqual(operation.warnings, [])
-        candidate = ImportCandidate.objects.get()
-        self.assertIn(gap, candidate.evidence["completeness"])
-        self.assertIn(gap, operation.evidence["completeness"])
-        self.assertEqual(candidate.evidence["completeness"], operation.evidence["completeness"])
+        stored = [
+            gap,
+            completeness_record(
+                "ROOMS",
+                "residential properties are missing bedroom/bathroom data",
+                1,
+                200,
+                0.5,
+                1.0,
+                "within_tolerance",
+            ),
+            completeness_record(
+                "READINESS",
+                "residential properties are not data-ready",
+                1,
+                200,
+                0.5,
+                1.0,
+                "within_tolerance",
+            ),
+            completeness_record("COMPLETENESS", "Bedrooms", 0, 199, 0.0, 50.0, "pass"),
+            completeness_record("COMPLETENESS", "Bathrooms", 0, 199, 0.0, 50.0, "pass"),
+            completeness_record("COMPLETENESS", "Quality Code", 0, 199, 0.0, 50.0, "pass"),
+            completeness_record("COMPLETENESS", "Heat Area", 0, 199, 0.0, 50.0, "pass"),
+            completeness_record(
+                "GIS", "residential properties have coordinates", 0, 200, 0.0, 1.0, "pass"
+            ),
+        ]
+        self.assertEqual(ImportCandidate.objects.get().evidence["completeness"], stored)
+        self.assertEqual(operation.evidence["completeness"], stored)
 
     def test_an_import_without_completeness_validation_records_no_completeness(self):
         run_harris_import(harris_request(self.root))
