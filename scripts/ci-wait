@@ -34,11 +34,18 @@ sha="$(git rev-parse --verify --quiet "${commit}^{commit}")" || {
   exit 2
 }
 
+# gh repeats its usage hints on stderr at every poll. Keep only the last call's stderr, and
+# show it when waiting fails, where it can be the reason (not logged in, no network).
+gh_errors="$(mktemp)"
+trap 'rm -f "$gh_errors"' EXIT
+quiet_gh() { gh "$@" 2>"$gh_errors"; }
+show_gh_errors() { grep -v -e '^hint:' -e '^ ' "$gh_errors" >&2 || true; }
+
 # Print the newest run id of workflow $1 for the commit, waiting for it to appear.
 find_run() {
   local deadline=$((SECONDS + find_seconds)) id
   while :; do
-    id="$(gh run list --workflow "$1" --commit "$sha" --limit 1 --json databaseId \
+    id="$(quiet_gh run list --workflow "$1" --commit "$sha" --limit 1 --json databaseId \
       --jq '.[0].databaseId // empty' || true)"
     if [ -n "$id" ]; then
       echo "$id"
@@ -53,7 +60,7 @@ find_run() {
 conclusion_of() {
   local deadline=$((SECONDS + run_seconds)) state
   while :; do
-    state="$(gh run view "$1" --json status,conclusion --jq '"\(.status) \(.conclusion)"' || true)"
+    state="$(quiet_gh run view "$1" --json status,conclusion --jq '"\(.status) \(.conclusion)"' || true)"
     if [ "${state%% *}" = completed ]; then
       echo "${state#* }"
       return
@@ -68,14 +75,16 @@ wait_for() {
   local conclusion
   run_id="$(find_run "$1")" || {
     echo "$1: no run for ${sha:0:12} after ${find_seconds}s (is the commit pushed?)"
+    show_gh_errors
     return 1
   }
   conclusion="$(conclusion_of "$run_id")" || {
     echo "$1: run $run_id was still going after ${run_seconds}s"
+    show_gh_errors
     return 1
   }
   echo "$1: run $run_id for ${sha:0:12}: $conclusion"
-  gh run view "$run_id" --json jobs --jq '.jobs[] | "  \(.name): \(.conclusion)"' || true
+  quiet_gh run view "$run_id" --json jobs --jq '.jobs[] | "  \(.name): \(.conclusion)"' || true
   if [ "$conclusion" = cancelled ]; then
     echo "  A newer push to the branch cancels the run in progress; wait on the newer commit."
   fi
@@ -86,7 +95,7 @@ run_id=""
 wait_for ci.yml || exit 1
 if [ -n "$deploy" ]; then
   wait_for deploy.yml || exit 1
-  step="$(gh run view "$run_id" --json jobs \
+  step="$(quiet_gh run view "$run_id" --json jobs \
     --jq '.jobs[].steps[] | select(.name == "Run smart deploy on remote") | .conclusion' || true)"
   if [ "$step" != success ]; then
     echo "deploy.yml: ${sha:0:12} was NOT deployed (deploy step: ${step:-not found})"

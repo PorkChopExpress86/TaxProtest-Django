@@ -17,6 +17,7 @@ mkdir -p "$TEST_ROOT/bin"
 # commit in FAKE_SHA. Each run is still going the first time its state is read.
 cat >"$TEST_ROOT/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
+printf 'hint: use gh event listen\n  - indented detail\n%s' "${FAKE_ERROR:+$FAKE_ERROR$'\n'}" >&2
 case "$*" in
     "run list --workflow ci.yml --commit $FAKE_SHA "*) echo 11 ;;
     "run list --workflow deploy.yml --commit $FAKE_SHA "*) [ -z "${FAKE_NO_DEPLOY:-}" ] && echo 22 ;;
@@ -55,6 +56,7 @@ ci_wait
 [ "$status" = 0 ] || fail "a successful run exited $status: $output"
 [[ "$output" == *"ci.yml: run 11 for ${FAKE_SHA:0:12}: success"*"a job: reported"* ]] ||
     fail "the run was not reported: $output"
+[[ "$output" != *"hint:"* && "$output" != *"indented detail"* ]] || fail "gh hints shown: $output"
 [[ "$output" != *deploy.yml* ]] || fail "deploy was awaited without --deploy: $output"
 
 FAKE_CI=failure ci_wait HEAD --deploy
@@ -78,7 +80,8 @@ FAKE_NO_DEPLOY=1 FIND_SECONDS=0 ci_wait --deploy
 
 # A commit with no run of its own never reads another commit's run.
 git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m two
-FIND_SECONDS=0 ci_wait
+FAKE_ERROR="gh: not logged in" FIND_SECONDS=0 ci_wait
+[[ "$output" == *"not logged in"* && "$output" != *"hint:"* ]] || fail "gh's error was lost: $output"
 [ "$status" = 1 ] || fail "a commit without a run exited $status"
 [[ "$output" == *"no run for"* ]] || fail "the missing run was not reported: $output"
 
