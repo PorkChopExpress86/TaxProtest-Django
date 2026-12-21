@@ -600,18 +600,24 @@ class ImportCommandTests(TestCase):
         self.assertEqual(operation.evidence["target_years"], [2025])
         self._assert_wrote_nothing(operation)
 
-    def test_dry_run_extracts_a_real_zip_into_its_own_working_root(self):
+    def test_dry_run_verifies_a_real_zip_without_extracting_into_the_base_root(self):
         with zipfile.ZipFile(self.download_dir / "bcad_certified_2025.zip", "w") as zf:
             zf.writestr(ENTITY_INFO_FILENAME, REAL_2025_ROW + "\r\n")
 
-        operation, output = self._dry_run("--keep-extracted")
+        operation, output = self._dry_run()
 
+        self.assertIn("Extracted into", output)
         self.assertIn("sanity check: 1/1 properties satisfy", output)
         self.assertEqual(operation.status, "completed")
-        working_extract = self.extract_root / ".imports" / str(operation.pk) / "2025"
-        self.assertTrue((working_extract / ENTITY_INFO_FILENAME).is_file())
-        self.assertEqual([p.name for p in self.extract_root.iterdir()], [".imports"])
+        self.assertFalse((self.extract_root / "2025").exists())
         self._assert_wrote_nothing(operation)
+
+    def test_dry_run_cannot_keep_extracted_files(self):
+        with self.assertRaisesMessage(CommandError, "--keep-extracted") as caught:
+            self._dry_run("--keep-extracted")
+
+        self.assertIn("--dry-run", str(caught.exception))
+        self.assertFalse(ImportOperation.objects.exists())
 
     def test_dry_run_cleans_up_its_extraction_like_a_real_run(self):
         with zipfile.ZipFile(self.download_dir / "bcad_certified_2025.zip", "w") as zf:
@@ -1184,13 +1190,8 @@ class EntityInfoRejectionTests(TestCase):
         )
 
 
-class RerunOfALoadedYearTests(TestCase):
-    """A later run's outcome for a year that already loaded (#227).
-
-    A year keeps its history rows only while its coverage is available: a later
-    run that rejects the year's source removes them, and a later run that cannot
-    obtain the source leaves the loaded year as it was.
-    """
+class HistoryImportSequenceTestCase(TestCase):
+    """Runs one import after another over the same source roots."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -1231,6 +1232,15 @@ class RerunOfALoadedYearTests(TestCase):
         return ImportOperation.objects.filter(county="brazos", intent="assessment_history").latest(
             "started_at"
         )
+
+
+class RerunOfALoadedYearTests(HistoryImportSequenceTestCase):
+    """A later run's outcome for a year that already loaded (#227).
+
+    A year keeps its history rows only while its coverage is available: a later
+    run that rejects the year's source removes them, and a later run that cannot
+    obtain the source leaves the loaded year as it was.
+    """
 
     def _assert_year_unavailable(
         self, operation: ImportOperation, year: int, category: str
@@ -1475,3 +1485,163 @@ class RerunOfALoadedYearTests(TestCase):
             BrazosHistoricalCoverage.objects.get(tax_year=2023).status,
             HistoricalCoverageStatus.AVAILABLE,
         )
+
+
+class DryRunLeavesNothingBehindTests(HistoryImportSequenceTestCase):
+    """A dry run reads its sources in place, so no later import can start from it (#232)."""
+
+    def _files(self) -> dict[str, bytes]:
+        return {
+            str(path.relative_to(self.root)): path.read_bytes()
+            for path in self.root.rglob("*")
+            if path.is_file()
+        }
+
+    def test_a_dry_run_copies_no_source(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        (self.root / "downloads" / certified_archive_name(2016)).write_bytes(b"unrelated")
+        before = self._files()
+
+        operation = self._run_with(2025, 2025, "--dry-run")
+
+        self.assertIn("sanity check: 1/1 properties satisfy", self.output.getvalue())
+        self.assertEqual(self._files(), before)
+        self.assertEqual(
+            [p.name for p in (self.root / "extracted").iterdir() if p.name != ".imports"], []
+        )
+        self.assertNotIn("working_sources", operation.evidence)
+        self.assertEqual(operation.evidence["retained_source_digests"], {})
+        self.assertEqual(
+            set(operation.evidence["base_sources"]),
+            {str(self.root / "downloads"), str(self.root / "extracted")},
+        )
+
+    def _assert_verified(self, operation: ImportOperation) -> None:
+        self.assertIn("sanity check: 1/1 properties satisfy", self.output.getvalue())
+        self.assertEqual(operation.status, "completed")
+
+    def _assert_loaded(self, operation: ImportOperation) -> None:
+        self.assertEqual(operation.evidence["rows_by_year"], {"2025": 1})
+        self.assertEqual(operation.status, "completed")
+        coverage = BrazosHistoricalCoverage.objects.get(tax_year=2025)
+        self.assertEqual(coverage.status, HistoricalCoverageStatus.AVAILABLE)
+        self.assertEqual(
+            list(
+                AssessmentHistory.objects.filter(county="brazos", tax_year=2025).values_list(
+                    "account_number", "assessed_value"
+                )
+            ),
+            [("000000010013", Decimal("242613"))],
+        )
+
+    def test_a_dry_run_does_not_cost_a_later_import_its_extracted_year(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        loaded = self._run_with(2025, 2025, "--keep-extracted")
+        self._run_with(2025, 2025, "--dry-run")
+
+        operation = self._run(2025, 2025)
+
+        self._assert_loaded(operation)
+        self.assertEqual(
+            operation.evidence["reused_from"],
+            {str(self.root / kind): str(loaded.pk) for kind in ("downloads", "extracted")},
+        )
+
+    def test_a_dry_run_reads_an_earlier_import_s_retained_copy_and_leaves_it_as_it_was(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        loaded = self._run_with(2025, 2025, "--keep-extracted")
+        before = self._files()
+
+        for flags in ((), ("--skip-extract",)):
+            with self.subTest(flags=flags):
+                operation = self._run_with(2025, 2025, "--dry-run", *flags)
+
+                self._assert_verified(operation)
+                self.assertEqual(set(operation.evidence["reused_from"].values()), {str(loaded.pk)})
+                self.assertEqual(self._files(), before)
+
+    def test_a_dry_run_verifies_an_archive_only_an_earlier_import_retained(self):
+        (self.root / "extracted").mkdir()
+        listing = {2025: "https://example.test/2025.zip"}
+
+        def download(command, url, destination, *, force, dry_run):
+            with zipfile.ZipFile(destination, "w") as zf:
+                zf.writestr(ENTITY_INFO_FILENAME, REAL_2025_ROW + "\r\n")
+
+        with (
+            self.settings(
+                BCAD_DOWNLOAD_DIR=str(self.root / "downloads"),
+                BCAD_EXTRACT_DIR=str(self.root / "extracted"),
+            ),
+            patch.object(Command, "_list_archives", return_value=listing),
+            patch.object(Command, "_download", new=download),
+        ):
+            call_command(
+                "import_brazos_assessment_history",
+                "--end-year",
+                "2025",
+                "--years",
+                "1",
+                "--all-accounts",
+                stdout=StringIO(),
+            )
+        self.assertFalse((self.root / "downloads" / certified_archive_name(2025)).exists())
+
+        self._assert_verified(self._run_with(2025, 2025, "--dry-run"))
+        self._assert_loaded(self._run_with(2025, 2025))
+
+    def test_a_dry_run_without_the_retained_copy_reads_the_base_root(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        loaded = self._run_with(2025, 2025)
+        for working in loaded.evidence["working_sources"]:
+            shutil.rmtree(working)
+
+        operation = self._run_with(2025, 2025, "--dry-run")
+
+        self.assertIn("sanity check: 1/1 properties satisfy", self.output.getvalue())
+        self.assertEqual(
+            operation.warnings,
+            [f"Retained sources of {loaded.pk} are unavailable; read the base root"],
+        )
+
+    def test_a_dry_run_refuses_a_retained_copy_that_changed(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        loaded = self._run_with(2025, 2025)
+        (Path(loaded.evidence["working_sources"][0]) / "extra.zip").write_bytes(b"tampered")
+
+        with self.assertRaisesMessage(
+            RuntimeError, f"Retained source files changed or are unavailable: {loaded.pk}"
+        ):
+            self._run_with(2025, 2025, "--dry-run")
+
+    def test_an_interrupted_dry_run_removes_its_extraction(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        before = self._files()
+
+        for interruption in (RuntimeError("unexpected"), KeyboardInterrupt()):
+            with (
+                self.subTest(interruption=interruption),
+                patch.object(Command, "_roll_up_year", side_effect=interruption) as roll_up,
+                self.assertRaises(type(interruption)),
+            ):
+                self._run_with(2025, 2025, "--dry-run")
+            extracted = roll_up.call_args.args[0]
+            self.assertTrue(extracted.is_relative_to(self.root / "extracted" / ".imports"))
+            self.assertEqual(self._files(), before)
+
+    def test_a_dry_run_whose_extraction_cannot_be_removed_warns_once_and_is_not_reused(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        loaded = self._run_with(2025, 2025)
+        with patch(
+            "counties.brazos.management.commands.import_brazos_assessment_history.shutil.rmtree",
+            side_effect=OSError("disk busy"),
+        ):
+            operation = self._run_with(2025, 2025, "--dry-run")
+
+        scratch = self.root / "extracted" / ".imports" / str(operation.pk)
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertEqual(
+            operation.warnings, [f"Dry-run extraction cleanup failed for {scratch}: disk busy"]
+        )
+        later = self._run_with(2025, 2025)
+        self.assertEqual(set(later.evidence["reused_from"].values()), {str(loaded.pk)})

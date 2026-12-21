@@ -111,6 +111,71 @@ def reused_source(operation: ImportOperation, working: Path) -> ReusedSource | N
     return ReusedSource(base_root, ImportOperation.objects.get(pk=prior_id))
 
 
+def scratch_root(root: Path) -> Path:
+    """Name a folder under ``root`` for files the active operation makes and removes itself.
+
+    Nothing records it, so no later operation copies it and source cleanup never sees it.
+    It is where ``working_source_root`` would put its copy, so an operation uses one or the
+    other for a root, never both.
+
+    Requires an active ``county_writer(operation)`` reservation; raises ``FencedWriter`` otherwise.
+    """
+    return _working_root(root, _active_writer().pk)
+
+
+def _select_source_root(operation: ImportOperation, root: Path, *, fallback: str) -> Path:
+    """Choose the newest prior operation's retained copy of ``root``, or ``root`` itself.
+
+    Records the choice in ``operation``'s evidence. ``fallback`` ends the warning
+    given when that retained copy is unavailable, saying what the caller does instead.
+    """
+    base_digests = tree_digests(root)
+    source_root = root
+    for prior in (
+        ImportOperation.objects.filter(
+            county=operation.county,
+            status__in=(
+                OperationStatus.COMPLETED,
+                OperationStatus.COMPLETED_WITH_WARNINGS,
+                OperationStatus.PARTIAL,
+                OperationStatus.PUBLISHED,
+                LegacyOperationStatus.VALIDATED,
+                OperationStatus.PREPARED,
+                OperationStatus.AWAITING_REVIEW,
+            ),
+        )
+        .exclude(pk=operation.pk)
+        .exclude(candidate__state__in=(CandidateState.REJECTED, CandidateState.SUPERSEDED))
+    ):
+        retained = _working_root(root, prior.pk)
+        if str(retained) not in prior.evidence.get("working_sources", []):
+            continue
+        if prior.evidence.get("base_sources", {}).get(str(root)) != base_digests:
+            break  # Explicitly changed base inputs take precedence over cached outputs.
+        expected = prior.evidence.get("retained_source_digests", {}).get(str(retained))
+        if expected is None or not retained.exists():
+            operation.warnings.append(f"Retained sources of {prior.pk} are unavailable; {fallback}")
+            break
+        if tree_digests(retained) != expected:
+            raise RuntimeError(f"Retained source files changed or are unavailable: {prior.pk}")
+        source_root = retained
+        operation.evidence.setdefault("reused_from", {})[str(root)] = str(prior.pk)
+        break
+    operation.evidence.setdefault("base_sources", {})[str(root)] = base_digests
+    return source_root
+
+
+def read_only_source_root(root: Path) -> Path:
+    """Return the folder ``working_source_root`` would copy, without copying it.
+
+    It is the base root or another operation's retained copy, so the caller must not
+    change it. The operation records no working source, so no later operation reuses it.
+
+    Requires an active ``county_writer(operation)`` reservation; raises ``FencedWriter`` otherwise.
+    """
+    return _select_source_root(_active_writer(), root, fallback="read the base root")
+
+
 def working_source_root(root: Path, *, reuse: bool = True) -> Path:
     """Isolate attempt-owned files, so a lost worker cannot overwrite another attempt.
 
@@ -123,41 +188,7 @@ def working_source_root(root: Path, *, reuse: bool = True) -> Path:
         operation.evidence.setdefault("working_sources", []).append(str(working))
         return working
     if not working.exists():
-        base_digests = tree_digests(root)
-        source_root = root
-        for prior in (
-            ImportOperation.objects.filter(
-                county=operation.county,
-                status__in=(
-                    OperationStatus.COMPLETED,
-                    OperationStatus.COMPLETED_WITH_WARNINGS,
-                    OperationStatus.PARTIAL,
-                    OperationStatus.PUBLISHED,
-                    LegacyOperationStatus.VALIDATED,
-                    OperationStatus.PREPARED,
-                    OperationStatus.AWAITING_REVIEW,
-                ),
-            )
-            .exclude(pk=operation.pk)
-            .exclude(candidate__state__in=(CandidateState.REJECTED, CandidateState.SUPERSEDED))
-        ):
-            retained = _working_root(root, prior.pk)
-            if str(retained) not in prior.evidence.get("working_sources", []):
-                continue
-            if prior.evidence.get("base_sources", {}).get(str(root)) != base_digests:
-                break  # Explicitly changed base inputs take precedence over cached outputs.
-            expected = prior.evidence.get("retained_source_digests", {}).get(str(retained))
-            if expected is None or not retained.exists():
-                operation.warnings.append(
-                    f"Retained sources of {prior.pk} are unavailable; copied the base root"
-                )
-                break
-            if tree_digests(retained) != expected:
-                raise RuntimeError(f"Retained source files changed or are unavailable: {prior.pk}")
-            source_root = retained
-            operation.evidence.setdefault("reused_from", {})[str(root)] = str(prior.pk)
-            break
-        operation.evidence.setdefault("base_sources", {})[str(root)] = base_digests
+        source_root = _select_source_root(operation, root, fallback="copied the base root")
         working.mkdir(parents=True)
         try:
             for source in source_root.iterdir():

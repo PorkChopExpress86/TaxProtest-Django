@@ -76,9 +76,11 @@ Usage:
 
 import shutil
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
+from typing import NamedTuple
 
 import requests
 from bs4 import BeautifulSoup
@@ -107,7 +109,12 @@ from counties.brazos.portal import (
     resolve_timestamped_file,
 )
 from counties.common.import_audit import audited_operation, record_sources
-from counties.common.import_writers import fenced_write, working_source_root
+from counties.common.import_writers import (
+    fenced_write,
+    read_only_source_root,
+    scratch_root,
+    working_source_root,
+)
 from counties.common.tax_models import AssessmentHistory
 
 #: How many recent years to default to when --start-year/--end-year are
@@ -195,6 +202,18 @@ class EntityInfoRollup:
         return None
 
 
+class SourceRoots(NamedTuple):
+    """Where one import reads its archives, reads files already extracted, and extracts.
+
+    The last two are one working copy in a real import. A dry run must not change the
+    folder it reads, so it extracts elsewhere.
+    """
+
+    downloads: Path
+    already_extracted: Path
+    extract_into: Path
+
+
 class Command(BaseCommand):
     help = "Import multi-year Brazos assessed/appraised/market value history from BCAD."
 
@@ -241,13 +260,14 @@ class Command(BaseCommand):
             "--dry-run",
             action="store_true",
             help="Extract, parse and sanity-check every year whose archive is already on "
-            "disk, reporting failures as warnings. Downloads nothing and writes no "
-            "coverage or history.",
+            "disk, reporting failures as warnings. Downloads nothing, writes no coverage "
+            "or history, and keeps no copy or extracted files.",
         )
         parser.add_argument(
             "--keep-extracted",
             action="store_true",
-            help="Keep uncompressed extracted data files on disk after loading (default: false, cleans up)",
+            help="Keep uncompressed extracted data files on disk after loading (default: false, "
+            "cleans up). Cannot be combined with --dry-run.",
         )
 
     # ------------------------------------------------------------------ portal
@@ -472,6 +492,11 @@ class Command(BaseCommand):
     # ------------------------------------------------------------------ main
 
     def handle(self, *args, **options):
+        if options["dry_run"] and options["keep_extracted"]:
+            raise CommandError(
+                "--keep-extracted cannot be combined with --dry-run: a dry run keeps no "
+                "extracted files."
+            )
         with audited_operation(
             "brazos",
             "assessment_history",
@@ -479,18 +504,51 @@ class Command(BaseCommand):
             requested_year=options.get("end_year"),
         ) as operation:
             self._operation = operation
-            self._handle(*args, **options)
+            with self._source_roots(dry_run=options["dry_run"]) as roots:
+                self._handle(roots, **options)
 
-    def _handle(self, *args, **options):
+    @contextmanager
+    def _source_roots(self, *, dry_run: bool) -> Iterator[SourceRoots]:
+        download_root = Path(settings.BCAD_DOWNLOAD_DIR)
+        extract_root = Path(settings.BCAD_EXTRACT_DIR)
+        if not dry_run:
+            with fenced_write():
+                downloads = working_source_root(download_root)
+                extracted = working_source_root(extract_root)
+            yield SourceRoots(downloads, extracted, extracted)
+            return
+        with fenced_write():
+            downloads = read_only_source_root(download_root)
+            extracted = read_only_source_root(extract_root)
+        scratch = scratch_root(extract_root)
+        try:
+            yield SourceRoots(downloads, extracted, scratch)
+        finally:
+            self._remove_scratch(scratch)
+
+    def _remove_scratch(self, scratch: Path) -> None:
+        # Not fenced: only this operation uses its scratch folder, and it must go even
+        # when the import is ending because it lost the county writer.
+        if not scratch.exists():
+            return
+        try:
+            shutil.rmtree(scratch)
+        except OSError as exc:
+            self._warn(f"Dry-run extraction cleanup failed for {scratch}: {exc}")
+
+    def _warn(self, warning: str) -> None:
+        self._operation.warnings.append(warning)
+        self.stdout.write(self.style.WARNING(warning))
+
+    def _handle(self, roots: SourceRoots, **options):
         force: bool = options["force"]
         skip_download: bool = options["skip_download"]
         skip_extract: bool = options["skip_extract"]
         dry_run: bool = options["dry_run"]
         all_accounts: bool = options["all_accounts"]
 
-        with fenced_write():
-            download_dir = working_source_root(Path(settings.BCAD_DOWNLOAD_DIR))
-            extract_root = working_source_root(Path(settings.BCAD_EXTRACT_DIR))
+        download_dir = roots.downloads
+        extract_root = roots.already_extracted if skip_extract else roots.extract_into
 
         archives: dict[int, str] = {}
         if not skip_download:
@@ -611,8 +669,8 @@ class Command(BaseCommand):
             if not skip_extract:
                 try:
                     with fenced_write():
-                        # Real even in a dry run: extract_dir is this operation's own
-                        # working root, never the shared base root.
+                        # Real even in a dry run: extract_dir is then in its scratch
+                        # folder, never in the base root or a retained copy.
                         self._extract(archive, extract_dir, dry_run=False)
                 except (CommandError, OSError) as exc:
                     self._record_year_failure(
@@ -702,8 +760,6 @@ class Command(BaseCommand):
 
         if dry_run:
             self.stdout.write(self.style.WARNING("\n[dry-run] nothing written"))
-            if not skip_extract and not options["keep_extracted"]:
-                self._clean_up_extractions(years, extract_root, dry_run=True)
             return
 
         total_written = 0
@@ -748,14 +804,12 @@ class Command(BaseCommand):
         )
 
         if not skip_extract and not options["keep_extracted"]:
-            self._clean_up_extractions(years, extract_root, dry_run=False)
+            self._clean_up_extractions(years, extract_root)
 
-    def _clean_up_extractions(self, years: list[int], extract_root: Path, *, dry_run: bool) -> None:
-        warning_prefix = (
-            "Dry-run extraction cleanup failed" if dry_run else "Post-commit cleanup failed"
-        )
+    def _clean_up_extractions(self, years: list[int], extract_root: Path) -> None:
         results = [
-            self._remove_extraction(extract_root / str(year), warning_prefix) for year in years
+            self._remove_extraction(extract_root / str(year), "Post-commit cleanup failed")
+            for year in years
         ]
         if all(results):
             self.stdout.write(self.style.SUCCESS("Cleaned up uncompressed extracted files."))
@@ -768,8 +822,6 @@ class Command(BaseCommand):
             with fenced_write():
                 shutil.rmtree(year_extract_dir)
         except OSError as exc:
-            warning = f"{warning_prefix} for {year_extract_dir}: {exc}"
-            self._operation.warnings.append(warning)
-            self.stdout.write(self.style.WARNING(warning))
+            self._warn(f"{warning_prefix} for {year_extract_dir}: {exc}")
             return False
         return True

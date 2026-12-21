@@ -26,7 +26,9 @@ from counties.common.import_writers import (
     FencedWriter,
     WriterConflict,
     fenced_write,
+    read_only_source_root,
     reused_source,
+    scratch_root,
     working_source_root,
 )
 from counties.common.models import CountyWriter, ImportOperation
@@ -61,6 +63,11 @@ class ImportWriterTests(TransactionTestCase):
             with self.assertRaises(FencedWriter):
                 working_source_root(Path(root))
             self.assertFalse((Path(root) / ".imports").exists())
+
+    def test_reading_sources_in_place_requires_an_active_writer(self):
+        for resolve in (read_only_source_root, scratch_root):
+            with self.subTest(resolve=resolve.__name__), self.assertRaises(FencedWriter):
+                resolve(Path("unused"))
 
     def test_competing_acquisition_always_reports_a_durable_owner(self):
         acquired, release = Event(), Event()
