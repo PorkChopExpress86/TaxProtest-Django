@@ -206,7 +206,8 @@ class ValidateDataReportTests(TestCase):
         )
 
     def test_coordinate_gap_past_the_floor_fails_under_both_thresholds_in_order(self):
-        # 1 located + 1 unlocated residential property = 50% coverage, past both floors.
+        # 1 located + 1 unlocated residential property = 50% coverage, past the 1.0% building
+        # tolerance and the 99.0% GIS floor.
         self.ready_property("OK0001")
         self.without_coordinates(self.ready_property("NOGIS"))
         tolerance = (
