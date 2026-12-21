@@ -10,7 +10,12 @@ from django.db import connection
 from django.test import TransactionTestCase
 
 from counties.common.models import ImportCandidate, ImportOperation
-from counties.harris.etl_pipeline import HarrisApply, HarrisImportStatus, run_harris_import
+from counties.harris.etl_pipeline import (
+    HarrisApply,
+    HarrisFailurePolicy,
+    HarrisImportStatus,
+    run_harris_import,
+)
 from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_settings, extracted
 from counties.harris.etl_pipeline.tests.test_import_publication import harris_request
 from counties.harris.source_catalog import HcadSourceId
@@ -61,7 +66,7 @@ class HarrisImportCompletenessTests(TransactionTestCase):
                 cursor.execute(f'DROP SCHEMA IF EXISTS "{candidate.storage_schema}" CASCADE')
         super().tearDown()
 
-    def validated_request(self):
+    def request_judged_for_completeness(self):
         return replace(harris_request(self.root), load=HarrisApply(validate_completeness=True))
 
     def run_logged(self, request):
@@ -74,15 +79,29 @@ class HarrisImportCompletenessTests(TransactionTestCase):
         self.assertEqual(levels, {logging.INFO}, text)
 
     def test_a_failing_check_logs_its_failure_lines_at_info_and_stores_the_same_error(self):
-        result, records = self.run_logged(self.validated_request())
+        result, records = self.run_logged(self.request_judged_for_completeness())
 
         self.assertEqual(result.status, HarrisImportStatus.FAILED)
         self.assertEqual(result.errors, (VALIDATION_GAP,))
         self.assertLoggedAtInfoOnly(records, QUALITY_PAST_FLOOR)
         self.assertEqual(ImportOperation.objects.get().errors, [VALIDATION_GAP])
 
+    def test_a_best_effort_import_stores_the_failing_check_as_both_error_and_warning(self):
+        request = replace(
+            self.request_judged_for_completeness(), failure_policy=HarrisFailurePolicy.BEST_EFFORT
+        )
+
+        result, records = self.run_logged(request)
+
+        self.assertEqual(result.status, HarrisImportStatus.PARTIAL)
+        self.assertEqual(result.errors, (VALIDATION_GAP,))
+        operation = ImportOperation.objects.get()
+        self.assertEqual(operation.errors, [VALIDATION_GAP])
+        self.assertEqual(operation.warnings, [VALIDATION_GAP])
+        self.assertLoggedAtInfoOnly(records, QUALITY_PAST_FLOOR)
+
     def test_within_band_gaps_reach_the_import_log_at_info_and_add_no_stored_warnings(self):
-        request = self.validated_request()
+        request = self.request_judged_for_completeness()
         write_sources_with_a_quality_gap_within_band(self.root)
 
         result, records = self.run_logged(request)
@@ -96,7 +115,7 @@ class HarrisImportCompletenessTests(TransactionTestCase):
         stdout = StringIO()
 
         with redirect_stdout(stdout):
-            result = run_harris_import(self.validated_request())
+            result = run_harris_import(self.request_judged_for_completeness())
 
         self.assertEqual(result.errors, (VALIDATION_GAP,))
         self.assertEqual(stdout.getvalue(), "")

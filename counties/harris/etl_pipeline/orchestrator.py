@@ -443,7 +443,7 @@ class _HarrisImportExecution:
             deferred_indexes.build()
 
         if wrote_data and isinstance(apply, HarrisApply) and apply.validate_completeness:
-            if not self._validate_completeness_contract(plan=plan, strict=strict):
+            if not self._judge_completeness(plan=plan, strict=strict):
                 return self._finish(started_at, HarrisImportStatus.FAILED, wrote_data=True)
 
         all_success = all(result.success for result in self.stages.values()) and not self.errors
@@ -507,7 +507,7 @@ class _HarrisImportExecution:
         with fenced_write():
             refresh_property_readiness()
 
-    def _validate_completeness_contract(self, plan: HarrisImportPlan, strict: bool) -> bool:
+    def _judge_completeness(self, plan: HarrisImportPlan, strict: bool) -> bool:
         """Judge the loaded data with the Harris completeness check for this plan."""
         report = check_harris_completeness(plan)
         # Info, not warning: the operation wrapper stores warning records as evidence.
@@ -517,10 +517,9 @@ class _HarrisImportExecution:
         if report.passed:
             return True
         msg = f"Completeness validation failed: {report.failure_text}"
-        if strict:
-            self.errors.append(msg)
-            return False
         self.errors.append(msg)
+        if strict:
+            return False
         self.logger.warning(msg)
         return True
 

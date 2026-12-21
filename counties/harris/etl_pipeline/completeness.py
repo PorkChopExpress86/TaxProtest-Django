@@ -145,6 +145,10 @@ class _ReportWriter:
         else:
             self.fail(category, f"{detail} — exceeds {max_pct:.1f}% tolerance")
 
+    def fail_without_line(self, category: str, msg: str) -> None:
+        """Record a failure that has no report line of its own; it shows only in the summary."""
+        self.failures.append(CompletenessFailure(category, msg))
+
     def report(self) -> CompletenessReport:
         return CompletenessReport(lines=tuple(self.lines), failures=tuple(self.failures))
 
@@ -182,11 +186,10 @@ def check_harris_completeness(
     out.plain(f"  Buildings  : {building_count:>10,}")
     out.plain(f"  Features   : {feature_count:>10,}")
 
-    # These two failures are recorded without a report line of their own.
     if prop_count == 0:
-        out.failures.append(CompletenessFailure("EMPTY", "PropertyRecord table is empty"))
+        out.fail_without_line("EMPTY", "PropertyRecord table is empty")
     if building_count == 0 and not skip_building_checks:
-        out.failures.append(CompletenessFailure("EMPTY", "BuildingDetail table has no active rows"))
+        out.fail_without_line("EMPTY", "BuildingDetail table has no active rows")
 
     # ------------------------------------------------------------------
     # 2. Residential-only readiness contract
