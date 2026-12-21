@@ -80,6 +80,44 @@ class HarrisValidatedPreviewTests(TestCase):
                     counts,
                 )
 
+    def test_room_units_the_load_cannot_read_as_written_are_recorded_invalid(self):
+        # The fixtures load drops a room row whose units carry "$" or ","; validation
+        # records it rather than passing it or crashing.
+        for fixture_type, units, valid in (
+            ("RMB", "$2", False),
+            ("RMB", "1,000", False),
+            ("RMB", " 2 ", True),
+            ("RMB", "2.0", True),
+            # No room count reads a non-room row's units.
+            ("WH", "$8", True),
+        ):
+            with (
+                self.subTest(fixture_type=fixture_type, units=units),
+                tempfile.TemporaryDirectory() as root,
+                self.settings(**_runtime_settings(root)),
+            ):
+                _write_property_source(root)
+                _write_building_sources(root, "P100")
+                fixtures = extracted(root, HcadSourceId.REAL_BUILDING_LAND) / "fixtures.txt"
+                fixtures.write_text(
+                    f"acct\tbld_num\ttype\tunits\nP100\t1\t{fixture_type}\t{units}\n"
+                )
+                result = run_harris_import(
+                    replace(
+                        self.request(),
+                        plan=HarrisImportPlan.from_legacy_scope("property-and-building"),
+                    )
+                )
+                self.assertEqual(result.success, valid, result.errors)
+                validation = ImportOperation.objects.get(pk=result.operation_id).evidence[
+                    "validation"
+                ]
+                self.assertEqual(validation["valid"], valid)
+                (source,) = [file for file in validation["files"] if file["schema"] == "fixtures"]
+                self.assertEqual(source["invalid"], 0 if valid else 1)
+                if not valid:
+                    self.assertIn("fixtures.txt:2: invalid numeric units", result.errors)
+
     def test_features_sharing_code_and_building_validate_as_separate_features(self):
         # HCAD has no feature sequence: two sheds on one lot share acct, cd and bld_num.
         with tempfile.TemporaryDirectory() as root, self.settings(**_runtime_settings(root)):
