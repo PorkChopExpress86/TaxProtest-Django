@@ -397,8 +397,10 @@ class Command(BaseCommand):
                 "against this year's real export before retrying."
             )
 
-    def _record_unavailable_coverage(self, tax_year: int, failure_category: str) -> None:
-        if self._dry_run:
+    def _record_unavailable_coverage(
+        self, tax_year: int, failure_category: str, *, dry_run: bool
+    ) -> None:
+        if dry_run:
             # Reported only: a dry run writes no coverage and no evidence beyond its own.
             self._operation.warnings.append(f"History {tax_year}: {failure_category} (dry run)")
             return
@@ -432,7 +434,6 @@ class Command(BaseCommand):
         skip_download: bool = options["skip_download"]
         skip_extract: bool = options["skip_extract"]
         dry_run: bool = options["dry_run"]
-        self._dry_run = dry_run
         all_accounts: bool = options["all_accounts"]
 
         with fenced_write():
@@ -457,12 +458,14 @@ class Command(BaseCommand):
                     raise CommandError(
                         "--start-year must be less than or equal to --end-year"
                     ) from exc
-                if not dry_run:
-                    for year in range(requested_start_year, requested_end_year + 1):
-                        self._record_unavailable_coverage(year, "source_listing_failed")
+                for year in range(requested_start_year, requested_end_year + 1):
+                    self._record_unavailable_coverage(
+                        year, "source_listing_failed", dry_run=dry_run
+                    )
+                outcome = "could not verify" if dry_run else "recorded unavailable coverage for"
                 self.stdout.write(
                     self.style.WARNING(
-                        "BCAD source listing failed; recorded unavailable coverage for "
+                        f"BCAD source listing failed; {outcome} "
                         f"{requested_start_year}-{requested_end_year}: {exc}"
                     )
                 )
@@ -508,7 +511,7 @@ class Command(BaseCommand):
             if not skip_download:
                 url = archives.get(year)
                 if url is None:
-                    self._record_unavailable_coverage(year, "source_unavailable")
+                    self._record_unavailable_coverage(year, "source_unavailable", dry_run=dry_run)
                     self.stdout.write(
                         self.style.WARNING(f"  source unavailable for {year}; continuing")
                     )
@@ -517,7 +520,9 @@ class Command(BaseCommand):
                     with fenced_write():
                         self._download(url, archive, force=force, dry_run=dry_run)
                 except (CommandError, OSError, requests.RequestException) as exc:
-                    self._record_unavailable_coverage(year, "source_download_failed")
+                    self._record_unavailable_coverage(
+                        year, "source_download_failed", dry_run=dry_run
+                    )
                     self.stdout.write(
                         self.style.WARNING(
                             f"  source download failed for {year}: {exc}; continuing"
@@ -525,7 +530,7 @@ class Command(BaseCommand):
                     )
                     continue
             elif not archive.exists() and not dry_run:
-                self._record_unavailable_coverage(year, "source_unavailable")
+                self._record_unavailable_coverage(year, "source_unavailable", dry_run=dry_run)
                 self.stdout.write(
                     self.style.WARNING(f"  source unavailable for {year}; continuing")
                 )
@@ -544,7 +549,9 @@ class Command(BaseCommand):
                         # working root, never the shared base root.
                         self._extract(archive, extract_dir, dry_run=False)
                 except (CommandError, OSError) as exc:
-                    self._record_unavailable_coverage(year, "source_extract_failed")
+                    self._record_unavailable_coverage(
+                        year, "source_extract_failed", dry_run=dry_run
+                    )
                     self.stdout.write(
                         self.style.WARNING(
                             f"  source extraction failed for {year}: {exc}; continuing"
@@ -555,7 +562,7 @@ class Command(BaseCommand):
             try:
                 entity_info_path = self._resolve_entity_info_file(extract_dir)
                 if entity_info_path is None:
-                    self._record_unavailable_coverage(year, "entity_info_missing")
+                    self._record_unavailable_coverage(year, "entity_info_missing", dry_run=dry_run)
                     self.stdout.write(
                         self.style.WARNING(
                             f"  entity information unavailable for {year}; continuing"
@@ -585,7 +592,7 @@ class Command(BaseCommand):
                     )
                 self._verify_sane_order(year, rollups)
             except (OSError, UnicodeError) as exc:
-                self._record_unavailable_coverage(year, "entity_info_read_failed")
+                self._record_unavailable_coverage(year, "entity_info_read_failed", dry_run=dry_run)
                 self.stdout.write(
                     self.style.WARNING(
                         f"  entity information could not be read for {year}: {exc}; continuing"
@@ -593,7 +600,9 @@ class Command(BaseCommand):
                 )
                 continue
             except CommandError:
-                self._record_unavailable_coverage(year, "entity_info_preflight_failed")
+                self._record_unavailable_coverage(
+                    year, "entity_info_preflight_failed", dry_run=dry_run
+                )
                 self.stdout.write(
                     self.style.WARNING(f"  entity preflight failed for {year}; continuing")
                 )
@@ -604,7 +613,7 @@ class Command(BaseCommand):
         if dry_run:
             self.stdout.write(self.style.WARNING("\n[dry-run] nothing written"))
             if not skip_extract and not options["keep_extracted"]:
-                self._clean_up_extractions(years, extract_root)
+                self._clean_up_extractions(years, extract_root, dry_run=True)
             return
 
         total_written = 0
@@ -649,9 +658,10 @@ class Command(BaseCommand):
         )
 
         if not skip_extract and not options["keep_extracted"]:
-            self._clean_up_extractions(years, extract_root)
+            self._clean_up_extractions(years, extract_root, dry_run=False)
 
-    def _clean_up_extractions(self, years: list[int], extract_root: Path) -> None:
+    def _clean_up_extractions(self, years: list[int], extract_root: Path, *, dry_run: bool) -> None:
+        failure = "Dry-run extraction cleanup failed" if dry_run else "Post-commit cleanup failed"
         cleanup_warnings = 0
         for year in years:
             year_extract_dir = extract_root / str(year)
@@ -661,7 +671,7 @@ class Command(BaseCommand):
                         shutil.rmtree(year_extract_dir)
                 except OSError as exc:
                     cleanup_warnings += 1
-                    warning = f"Post-commit cleanup failed for {year_extract_dir}: {exc}"
+                    warning = f"{failure} for {year_extract_dir}: {exc}"
                     self._operation.warnings.append(warning)
                     self.stdout.write(self.style.WARNING(warning))
         if not cleanup_warnings:

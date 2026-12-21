@@ -14,6 +14,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import requests
 from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, TestCase
 
@@ -664,6 +665,52 @@ class ImportCommandTests(TestCase):
         self.assertIn("source extraction failed for 2025", output)
         self.assertEqual(operation.status, "completed_with_warnings")
         self.assertIn("History 2025: source_extract_failed (dry run)", operation.warnings)
+        self._assert_wrote_nothing(operation)
+
+    def test_dry_run_reports_a_portal_listing_failure(self):
+        out = StringIO()
+        with (
+            self._settings(),
+            patch(
+                "counties.brazos.management.commands.import_brazos_assessment_history.requests.get",
+                side_effect=requests.RequestException("portal down"),
+            ),
+        ):
+            call_command(
+                "import_brazos_assessment_history",
+                "--end-year",
+                "2025",
+                "--years",
+                "1",
+                "--all-accounts",
+                "--dry-run",
+                stdout=out,
+            )
+
+        operation = ImportOperation.objects.get(county="brazos", intent="assessment_history")
+        self.assertIn("could not verify 2025-2025", out.getvalue())
+        self.assertNotIn("recorded unavailable coverage", out.getvalue())
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertIn("History 2025: source_listing_failed (dry run)", operation.warnings)
+        self._assert_wrote_nothing(operation)
+
+    def test_dry_run_cleanup_failure_is_not_called_post_commit(self):
+        import zipfile
+
+        with zipfile.ZipFile(self.download_dir / "bcad_certified_2025.zip", "w") as zf:
+            zf.writestr(ENTITY_INFO_FILENAME, REAL_2025_ROW + "\r\n")
+
+        with patch(
+            "counties.brazos.management.commands.import_brazos_assessment_history.shutil.rmtree",
+            side_effect=OSError("disk busy"),
+        ):
+            operation, _ = self._dry_run()
+
+        self.assertTrue(
+            any("Dry-run extraction cleanup failed" in w for w in operation.warnings),
+            operation.warnings,
+        )
+        self.assertFalse(any("Post-commit" in w for w in operation.warnings), operation.warnings)
         self._assert_wrote_nothing(operation)
 
     def test_missing_staged_archive_is_recorded_as_unavailable_coverage(self):
