@@ -297,7 +297,10 @@ _Avoid_: zero-rate unit, unit whose rate is missing
 The durable county-owned record of assessment-history years that independently
 pass or fail entity-information preflight, with availability and a safe failure
 category per source year. An unavailable older year does not prevent qualified
-history or the active detailed snapshot.
+history or the active detailed snapshot. A year's assessment-history rows exist
+only while its coverage is available: a later run that rejects the year's
+source makes it unavailable and removes those rows, and a failure to obtain the
+source leaves an available year as it was.
 _Avoid_: all-or-nothing history batch, active property snapshot
 
 **Brazos history view**:

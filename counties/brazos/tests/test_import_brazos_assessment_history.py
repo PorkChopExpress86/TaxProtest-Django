@@ -8,6 +8,7 @@ parsers/pacs.py's ENTITY_INFO_LAYOUT docstring).
 
 from __future__ import annotations
 
+import shutil
 import tempfile
 from decimal import Decimal
 from io import StringIO
@@ -690,7 +691,7 @@ class ImportCommandTests(TestCase):
 
         operation = ImportOperation.objects.get(county="brazos", intent="assessment_history")
         self.assertIn("could not verify 2025-2025", out.getvalue())
-        self.assertNotIn("recorded unavailable coverage", out.getvalue())
+        self.assertNotIn("recorded the failure", out.getvalue())
         self.assertEqual(operation.status, "completed_with_warnings")
         self.assertIn("History 2025: source_listing_failed (dry run)", operation.warnings)
         self._assert_wrote_nothing(operation)
@@ -1184,4 +1185,191 @@ class EntityInfoRejectionTests(TestCase):
                 "2024": {"year_mismatch": 1, "truncated": 0},
                 "2025": {"year_mismatch": 0, "truncated": 0},
             },
+        )
+
+
+class RerunOfALoadedYearTests(TestCase):
+    """A later run's outcome for a year that already loaded (#227).
+
+    A year keeps its history rows only while its coverage is available: a later
+    run that rejects the year's source removes them, and a later run that cannot
+    obtain the source leaves the loaded year as it was.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        (self.root / "downloads").mkdir()
+
+    def _stage_year(self, year: int, lines: list[str]) -> None:
+        shutil.rmtree(self.root / "extracted" / str(year), ignore_errors=True)
+        _stage_year(self.root / "downloads", self.root / "extracted", year, lines)
+
+    def _run(self, start_year: int, end_year: int) -> ImportOperation:
+        with self.settings(
+            BCAD_DOWNLOAD_DIR=str(self.root / "downloads"),
+            BCAD_EXTRACT_DIR=str(self.root / "extracted"),
+        ):
+            call_command(
+                "import_brazos_assessment_history",
+                "--start-year",
+                str(start_year),
+                "--end-year",
+                str(end_year),
+                "--skip-download",
+                "--skip-extract",
+                "--all-accounts",
+                stdout=StringIO(),
+            )
+        return ImportOperation.objects.filter(county="brazos", intent="assessment_history").latest(
+            "started_at"
+        )
+
+    def _assert_year_unavailable(
+        self, operation: ImportOperation, year: int, category: str
+    ) -> None:
+        coverage = BrazosHistoricalCoverage.objects.get(tax_year=year)
+        self.assertEqual(coverage.status, HistoricalCoverageStatus.UNAVAILABLE)
+        self.assertEqual(coverage.failure_category, category)
+        self.assertFalse(AssessmentHistory.objects.filter(county="brazos", tax_year=year).exists())
+        self.assertIn(f"History {year}: {category}", operation.warnings)
+        self.assertEqual(operation.evidence["unavailable_years"], {str(year): category})
+
+    def test_a_rerun_that_rejects_a_loaded_year_removes_its_rows(self):
+        self._stage_year(2025, [REAL_2025_ROW])
+        self._run(2025, 2025)
+        self._stage_year(2025, [REAL_2025_ROW, _entity_info_line("000000010013", "02024", "S1")])
+
+        operation = self._run(2025, 2025)
+
+        self._assert_year_unavailable(operation, 2025, "entity_info_year_mismatch")
+
+    def test_a_rerun_with_a_truncated_line_removes_the_loaded_rows(self):
+        self._stage_year(2025, [REAL_2025_ROW])
+        self._run(2025, 2025)
+        self._stage_year(2025, [REAL_2025_ROW, "000000099999SHORT"])
+
+        operation = self._run(2025, 2025)
+
+        self._assert_year_unavailable(operation, 2025, "entity_info_truncated")
+
+    def test_a_rerun_that_fails_preflight_removes_the_loaded_rows(self):
+        self._stage_year(2025, [REAL_2025_ROW])
+        self._run(2025, 2025)
+        backwards = _entity_info_line(
+            "000000010013",
+            "02025",
+            "G1",
+            assessed_raw="000000000300000",
+            appraised_raw="000000000200000",
+            market_raw="000000000100000",
+        )
+        self._stage_year(2025, [backwards])
+
+        operation = self._run(2025, 2025)
+
+        self._assert_year_unavailable(operation, 2025, "entity_info_preflight_failed")
+
+    def test_a_rerun_without_an_entity_file_removes_the_loaded_rows(self):
+        self._stage_year(2025, [REAL_2025_ROW])
+        self._run(2025, 2025)
+        (self.root / "extracted" / "2025" / ENTITY_INFO_FILENAME).unlink()
+
+        operation = self._run(2025, 2025)
+
+        self._assert_year_unavailable(operation, 2025, "entity_info_missing")
+
+    def _assert_year_kept(self, operation: ImportOperation, year: int, category: str) -> None:
+        coverage = BrazosHistoricalCoverage.objects.get(tax_year=year)
+        self.assertEqual(coverage.status, HistoricalCoverageStatus.AVAILABLE)
+        self.assertEqual(coverage.failure_category, "")
+        self.assertEqual(
+            list(
+                AssessmentHistory.objects.filter(county="brazos", tax_year=year).values_list(
+                    "account_number", "assessed_value"
+                )
+            ),
+            [("000000010013", Decimal("242613.00"))],
+        )
+        self.assertIn(f"History {year}: {category} (kept the earlier load)", operation.warnings)
+        self.assertNotIn(str(year), operation.evidence.get("unavailable_years", {}))
+        self.assertEqual(operation.status, "completed_with_warnings")
+
+    def test_a_rerun_without_the_archive_keeps_the_loaded_year(self):
+        self._stage_year(2025, [REAL_2025_ROW])
+        self._run(2025, 2025)
+        (self.root / "downloads" / certified_archive_name(2025)).unlink()
+
+        operation = self._run(2025, 2025)
+
+        self._assert_year_kept(operation, 2025, "source_unavailable")
+
+    def test_a_listing_failure_keeps_a_loaded_year_and_records_a_new_one(self):
+        self._stage_year(2025, [REAL_2025_ROW])
+        self._run(2025, 2025)
+        out = StringIO()
+
+        with (
+            self.settings(
+                BCAD_DOWNLOAD_DIR=str(self.root / "downloads"),
+                BCAD_EXTRACT_DIR=str(self.root / "extracted"),
+            ),
+            patch(
+                "counties.brazos.management.commands.import_brazos_assessment_history.requests.get",
+                side_effect=requests.RequestException("portal down"),
+            ),
+        ):
+            call_command(
+                "import_brazos_assessment_history",
+                "--end-year",
+                "2025",
+                "--years",
+                "2",
+                "--all-accounts",
+                stdout=out,
+            )
+
+        operation = ImportOperation.objects.filter(
+            county="brazos", intent="assessment_history"
+        ).latest("started_at")
+        self._assert_year_kept(operation, 2025, "source_listing_failed")
+        self._assert_year_unavailable(operation, 2024, "source_listing_failed")
+        self.assertIn("recorded the failure for 2024-2025", out.getvalue())
+
+    def test_a_rejected_year_loses_only_its_own_brazos_rows(self):
+        def year_row(year: int) -> str:
+            return _entity_info_line(
+                "000000010013",
+                f"0{year}",
+                "G1",
+                assessed_raw="000000000220000",
+                market_raw="000000000650000",
+                appraised_raw="000000000220000",
+            )
+
+        for year in (2023, 2024):
+            self._stage_year(year, [year_row(year)])
+        self._stage_year(2025, [REAL_2025_ROW])
+        self._run(2023, 2025)
+        AssessmentHistory.objects.create(
+            account_number="000000010013", tax_year=2024, county="harris", assessed_value=1
+        )
+        self._stage_year(2024, [year_row(2024), _entity_info_line("000000010013", "02023", "S1")])
+
+        operation = self._run(2024, 2025)
+
+        self._assert_year_unavailable(operation, 2024, "entity_info_year_mismatch")
+        self.assertEqual(operation.evidence["rows_by_year"], {"2025": 1})
+        self.assertEqual(
+            sorted(AssessmentHistory.objects.values_list("county", "tax_year", "assessed_value")),
+            [
+                ("brazos", 2023, Decimal("220000.00")),
+                ("brazos", 2025, Decimal("242613.00")),
+                ("harris", 2024, Decimal("1.00")),
+            ],
+        )
+        self.assertEqual(
+            BrazosHistoricalCoverage.objects.get(tax_year=2023).status,
+            HistoricalCoverageStatus.AVAILABLE,
         )

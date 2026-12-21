@@ -12,7 +12,9 @@ from django.urls import reverse
 
 from counties.brazos.adapter import adapter
 from counties.brazos.models import (
+    BrazosHistoricalCoverage,
     BrazosPropertySnapshot,
+    HistoricalCoverageStatus,
     PropertyAccount,
     PropertyBuildingCharacteristic,
     PropertyExtraFeature,
@@ -114,6 +116,57 @@ class ActiveSnapshotReadTests(TestCase):
         snapshot_reads = [query for query in queries if table in query["sql"]]
         self.assertEqual(len(snapshot_reads), 1)
         self.assertEqual(projection.snapshot_id, snapshot.id)
+
+
+class BrazosHistoryViewTests(TestCase):
+    """The fixed five-year history view and its three year states (#227)."""
+
+    def setUp(self):
+        BrazosPropertySnapshot.objects.create(
+            tax_year=2025, outcome=SnapshotOutcome.PARTIAL, cad_source_year=2025
+        )
+
+    def _history(self, year: int, assessed: str) -> None:
+        AssessmentHistory.objects.create(
+            account_number=TARGET, tax_year=year, county="brazos", assessed_value=Decimal(assessed)
+        )
+
+    def _coverage(self, year: int, status: str, category: str = "") -> None:
+        BrazosHistoricalCoverage.objects.create(
+            tax_year=year, status=status, failure_category=category
+        )
+
+    def _states(self) -> list[tuple[int, str, str, Decimal | None]]:
+        return [
+            (row["tax_year"], row["coverage_status"], row["coverage_reason"], row["assessed_value"])
+            for row in BrazosActiveSnapshotReadiness().history_view(TARGET)
+        ]
+
+    def test_unavailable_coverage_outranks_rows_left_for_the_year(self):
+        self._history(2025, "242613")
+        self._coverage(2025, HistoricalCoverageStatus.UNAVAILABLE, "entity_info_year_mismatch")
+
+        self.assertEqual(
+            self._states()[0], (2025, "unavailable", "entity_info_year_mismatch", None)
+        )
+
+    def test_each_year_is_available_unavailable_or_not_yet_assessed(self):
+        self._history(2025, "242613")
+        self._coverage(2025, HistoricalCoverageStatus.AVAILABLE)
+        self._history(2024, "220000")  # rows from before coverage was recorded
+        self._coverage(2023, HistoricalCoverageStatus.UNAVAILABLE, "source_unavailable")
+        self._history(2020, "100000")  # outside the five-year window
+
+        self.assertEqual(
+            self._states(),
+            [
+                (2025, "available", "", Decimal("242613.00")),
+                (2024, "available", "", Decimal("220000.00")),
+                (2023, "unavailable", "source_unavailable", None),
+                (2022, "not_yet_assessed", "", None),
+                (2021, "not_yet_assessed", "", None),
+            ],
+        )
 
 
 class AdapterComparableReadingTests(TestCase):

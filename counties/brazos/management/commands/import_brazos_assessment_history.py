@@ -55,6 +55,10 @@ as is one with any line too short for the layout (``entity_info_truncated``);
 the year mismatch is the one recorded when a year has both. Nothing else about
 the file is held to the CAD stage's whole-file strictness: historical years use
 older layouts, and each year passes or fails on its own (ADR-0004, ADR-0012).
+A year that fails this way, or any other way once its source was read, loses
+its history rows, so a year that loaded earlier is not left showing old values
+(#227). A failure to obtain the source at all (``ACQUISITION_FAILURE_CATEGORIES``)
+leaves a year that is already available, and its rows, as they were.
 
 One more real-world wrinkle, confirmed while loading 2021-2025: BCAD's 2023
 certified export is DEFLATE64-compressed, which Python's zipfile has never
@@ -116,6 +120,20 @@ DEFAULT_YEAR_SPAN = 5
 MIN_SANE_ORDER_FRACTION = Decimal("0.90")
 
 COUNTY = "brazos"
+
+#: Failures where no source was obtained for the year: the portal listing,
+#: the archive, its download or its extraction. An already-available year keeps
+#: its earlier load through one of these. Every other failure means the year's
+#: source was read and refused, so the year becomes unavailable and loses its
+#: history rows whatever its coverage was (#227).
+ACQUISITION_FAILURE_CATEGORIES = frozenset(
+    {
+        "source_listing_failed",
+        "source_unavailable",
+        "source_download_failed",
+        "source_extract_failed",
+    }
+)
 
 #: The numeric ENTITY_INFO fields this import reads. A malformed one parses to
 #: None like a blank one would, so each is counted instead of trusted. Only the
@@ -416,18 +434,32 @@ class Command(BaseCommand):
             # Reported only: a dry run writes no coverage and no evidence beyond its own.
             self._operation.warnings.append(f"History {tax_year}: {failure_category} (dry run)")
             return
+        with fenced_write():
+            if failure_category in ACQUISITION_FAILURE_CATEGORIES:
+                kept = BrazosHistoricalCoverage.objects.filter(
+                    tax_year=tax_year, status=HistoricalCoverageStatus.AVAILABLE
+                ).exists()
+            else:
+                kept = False
+                AssessmentHistory.objects.filter(tax_year=tax_year, county=COUNTY).delete()
+            if not kept:
+                BrazosHistoricalCoverage.objects.update_or_create(
+                    tax_year=tax_year,
+                    defaults={
+                        "status": HistoricalCoverageStatus.UNAVAILABLE,
+                        "failure_category": failure_category,
+                    },
+                )
+        if kept:
+            # No newer source was read, so the year's earlier qualified load stands.
+            self._operation.warnings.append(
+                f"History {tax_year}: {failure_category} (kept the earlier load)"
+            )
+            return
         self._operation.warnings.append(f"History {tax_year}: {failure_category}")
         self._operation.evidence.setdefault("unavailable_years", {})[
             str(tax_year)
         ] = failure_category
-        with fenced_write():
-            BrazosHistoricalCoverage.objects.update_or_create(
-                tax_year=tax_year,
-                defaults={
-                    "status": HistoricalCoverageStatus.UNAVAILABLE,
-                    "failure_category": failure_category,
-                },
-            )
 
     # ------------------------------------------------------------------ main
 
@@ -474,7 +506,7 @@ class Command(BaseCommand):
                     self._record_unavailable_coverage(
                         year, "source_listing_failed", dry_run=dry_run
                     )
-                outcome = "could not verify" if dry_run else "recorded unavailable coverage for"
+                outcome = "could not verify" if dry_run else "recorded the failure for"
                 self.stdout.write(
                     self.style.WARNING(
                         f"BCAD source listing failed; {outcome} "
