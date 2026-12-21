@@ -7,6 +7,8 @@
 //! - Exact required columns: `acct`, `bld_num`, `type`, `units`
 //! - Malformed row skipping (wrong column count, non-integer `bld_num`, non-float/non-finite `units`)
 //! - Only `RMB` (`bedrooms`), `RMF` (`full_baths`), `RMH` (`half_baths`) aggregated
+//! - Room rows dropped for an unreadable `bld_num` or `units`, or kept with `bld_num` < 1,
+//!   are recorded as problems (#230); the table itself is unchanged
 //! - Duplicate `(acct, bld_num, room_field)` with different units marks the field conflicting,
 //!   resets its stored value to `0.0`, and removes it from `fixture_fields`
 
@@ -17,11 +19,16 @@ use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::io::{self, Read};
 use std::path::Path;
 
+use crate::problems::{ProblemKind, ProblemLog};
+
 pub const BEDROOM_BIT: u8 = 1 << 0;
 pub const FULL_BATH_BIT: u8 = 1 << 1;
 pub const HALF_BATH_BIT: u8 = 1 << 2;
 
 const READ_BUF_SIZE: usize = 1024 * 1024;
+
+/// HCAD numbers buildings from 1.
+const MIN_BUILDING_NUMBER: i64 = 1;
 
 #[derive(Default)]
 pub struct FxHasher {
@@ -255,6 +262,7 @@ pub struct FixturesTable {
     conflict_buildings: usize,
     conflict_fields: usize,
     stats: FixtureStats,
+    problems: ProblemLog,
 }
 
 impl FixturesTable {
@@ -333,6 +341,12 @@ impl FixturesTable {
         self.stats
     }
 
+    /// Room rows the parser ignores or stores out of range (#230).
+    #[inline]
+    pub fn problems(&self) -> &ProblemLog {
+        &self.problems
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (&BuildingKey, &RoomCounts)> {
         self.entries.iter()
     }
@@ -346,6 +360,7 @@ struct Parser {
     total_fixture_records: u64,
     room_records_found: u64,
     scratch: String,
+    problems: ProblemLog,
 }
 
 impl Parser {
@@ -372,11 +387,30 @@ impl Parser {
             return;
         };
 
-        let Some(building_num) = parse_py_int_i64(trim_py_latin1(fields.bld_num)) else {
+        // Every line after the header counts as a record, so this is its 1-based file line.
+        let line_number = self.total_fixture_records + 1;
+        let bld_num = trim_py_latin1(fields.bld_num);
+        let Some(building_num) = parse_py_int_i64(bld_num) else {
+            let kind = if bld_num.is_empty() {
+                ProblemKind::Blank
+            } else {
+                ProblemKind::InvalidNumeric
+            };
+            self.problems.record(line_number, "bld_num", kind);
             return;
         };
+        if building_num < MIN_BUILDING_NUMBER {
+            self.problems
+                .record(line_number, "bld_num", ProblemKind::OutOfRange);
+        }
 
-        let Some(units) = parse_py_finite_f64(trim_py_latin1(fields.units)) else {
+        // A blank units cell keeps its current handling; any other unreadable one drops the row.
+        let units_raw = trim_py_latin1(fields.units);
+        let Some(units) = parse_py_finite_f64(units_raw) else {
+            if !units_raw.is_empty() {
+                self.problems
+                    .record(line_number, "units", ProblemKind::InvalidNumeric);
+            }
             return;
         };
 
@@ -465,6 +499,7 @@ impl Parser {
             conflict_buildings,
             conflict_fields,
             stats,
+            problems: self.problems,
         }
     }
 }
@@ -817,6 +852,58 @@ P1\t1\tRMF\tFull\t2.00\r\n";
         assert_eq!(table.total_fixture_records(), 2);
         assert_eq!(table.get_bedroom_count("P1", 1), 3);
         assert_eq!(table.get_bathroom_count("P2", 1), 2.0);
+    }
+
+    fn fixture_problems(row: &str) -> Vec<(u64, &'static str, String)> {
+        let data = format!("acct\tbld_num\ttype\tunits\nP1\t1\tRMB\t3\n{row}\n");
+        FixturesTable::from_bytes(data.as_bytes())
+            .problems()
+            .listed()
+            .iter()
+            .map(|p| (p.line, p.field, p.reason()))
+            .collect()
+    }
+
+    #[test]
+    fn room_row_units_with_dollar_sign_is_a_problem() {
+        assert!(fixture_problems("P2\t1\tRMF\t2").is_empty());
+        assert_eq!(
+            fixture_problems("P2\t1\tRMF\t$2"),
+            [(3, "units", "invalid numeric units".to_string())]
+        );
+    }
+
+    #[test]
+    fn room_row_units_with_thousands_separator_is_a_problem() {
+        assert!(fixture_problems("P2\t1\tRMB\t1000").is_empty());
+        assert_eq!(
+            fixture_problems("P2\t1\tRMB\t1,000"),
+            [(3, "units", "invalid numeric units".to_string())]
+        );
+    }
+
+    #[test]
+    fn room_row_bld_num_must_be_an_integer_literal_from_one() {
+        assert_eq!(
+            fixture_problems("P2\t1.0\tRMH\t1"),
+            [(3, "bld_num", "invalid numeric bld_num".to_string())]
+        );
+        assert_eq!(
+            fixture_problems("P2\t0\tRMH\t1"),
+            [(3, "bld_num", "bld_num out of range".to_string())]
+        );
+        assert_eq!(
+            fixture_problems("P2\t\tRMH\t1"),
+            [(3, "bld_num", "bld_num is blank".to_string())]
+        );
+    }
+
+    #[test]
+    fn rows_no_room_count_reads_are_not_problems() {
+        assert!(fixture_problems("P2\t1.0\tRMX\t$2").is_empty());
+        assert!(fixture_problems("P2\t1.0\t\t$2").is_empty());
+        // A blank units cell keeps its current handling.
+        assert!(fixture_problems("P2\t1\tRMB\t").is_empty());
     }
 
     #[test]

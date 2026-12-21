@@ -14,6 +14,8 @@
 //! - Direct zero-round-trip Rust borrowing of `FixturesTable` for `building_res`
 //! - Cross-file `source_ordinal` continuity across multiple `extra_features*.txt` files
 //! - Shared translation engine backing both `DatasetCopyReader` and `validate_dataset`
+//! - Lossless-read, HCAD range and column-fit problems per file in `validate_files` (#230);
+//!   the translated values, counts and COPY bytes are unchanged
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -23,6 +25,7 @@ use std::path::{Path, PathBuf};
 use crate::fixtures::{
     FixturesTable, FxBuildHasher, consume_py_digits, is_py_latin1_whitespace, trim_py_latin1,
 };
+use crate::problems::{ProblemKind, ProblemLog};
 
 const READ_BUF_SIZE: usize = 1024 * 1024;
 const DEFAULT_COMPACT_THRESHOLD: usize = 64 * 1024;
@@ -105,6 +108,18 @@ pub struct IdentityConflict {
     pub identity: ConflictIdentity,
 }
 
+/// One source file's validation counts and cell problems.
+#[derive(Debug, Default)]
+pub struct FileValidation {
+    pub path: PathBuf,
+    /// Data rows read (every line after the header).
+    pub records: u64,
+    pub loaded: u64,
+    pub invalid: u64,
+    pub skipped: u64,
+    pub problems: ProblemLog,
+}
+
 /// Summary returned by `validate_dataset`, mirroring `source_validation.py` counters.
 #[derive(Debug)]
 pub struct ValidationResult {
@@ -113,83 +128,99 @@ pub struct ValidationResult {
     pub skipped: u64,
     pub conflicts: Vec<IdentityConflict>,
     pub account_map: Option<AccountMap>,
+    pub files: Vec<FileValidation>,
 }
 
 // ---------------------------------------------------------------------------
 // Source header alias layouts (exact match to row_reader.py *_SOURCES)
 // ---------------------------------------------------------------------------
 
-const REAL_ACCT_ALIAS_GROUPS: [&[&[u8]]; 13] = [
-    &[b"acct", b"account_num", b"account_number", b"account"], // 0 account_number
-    &[b"mailto", b"owner_name", b"owner"],                     // 1 owner_name
-    &[b"str_num", b"site_addr_num"],                           // 2 street_number
-    &[b"str", b"site_addr_street"],                            // 3 street_name
-    &[b"str_sfx"],                                             // 4 street_suffix
-    &[b"site_addr_1", b"site_addr"],                           // 5 site_addr_1
-    &[b"site_addr_2", b"situs_city", b"city"],                 // 6 city
-    &[b"site_addr_3", b"zip", b"zip_code"],                    // 7 zipcode
-    &[b"state_class"],                                         // 8 state_class
-    &[b"tot_appr_val", b"mkt_val"],                            // 9 value
-    &[b"assessed_val"],                                        // 10 assessed_value
-    &[b"bld_ar", b"bldg_ar"],                                  // 11 building_area
-    &[b"land_ar"],                                             // 12 land_area
+/// A logical field's name and its header aliases, in priority order.
+type AliasGroup = (&'static str, &'static [&'static [u8]]);
+
+const REAL_ACCT_ALIAS_GROUPS: [AliasGroup; 13] = [
+    (
+        "account_number",
+        &[b"acct", b"account_num", b"account_number", b"account"],
+    ), // 0
+    ("owner_name", &[b"mailto", b"owner_name", b"owner"]), // 1
+    ("street_number", &[b"str_num", b"site_addr_num"]),    // 2
+    ("street_name", &[b"str", b"site_addr_street"]),       // 3
+    ("street_suffix", &[b"str_sfx"]),                      // 4
+    ("site_addr_1", &[b"site_addr_1", b"site_addr"]),      // 5
+    ("city", &[b"site_addr_2", b"situs_city", b"city"]),   // 6
+    ("zipcode", &[b"site_addr_3", b"zip", b"zip_code"]),   // 7
+    ("state_class", &[b"state_class"]),                    // 8
+    ("value", &[b"tot_appr_val", b"mkt_val"]),             // 9
+    ("assessed_value", &[b"assessed_val"]),                // 10
+    ("building_area", &[b"bld_ar", b"bldg_ar"]),           // 11
+    ("land_area", &[b"land_ar"]),                          // 12
 ];
 
-const BUILDING_ALIAS_GROUPS: [&[&[u8]]; 22] = [
-    &[b"acct"],                // 0 account_number
-    &[b"bld_num"],             // 1 building_number
-    &[b"imprv_type"],          // 2 building_type
-    &[b"building_style_code"], // 3 building_style
-    &[b"bldg_class"],          // 4 building_class
-    &[b"qa_cd"],               // 5 quality_code
-    &[b"cndtn_cd"],            // 6 condition_code
-    &[b"date_erected"],        // 7 year_built
-    &[b"yr_remodel"],          // 8 year_remodeled
-    &[b"eff_yr"],              // 9 effective_year
-    &[b"heat_ar"],             // 10 heat_area
-    &[b"base_ar"],             // 11 base_area
-    &[b"gross_ar"],            // 12 gross_area
-    &[b"sty"],                 // 13 stories
-    &[b"foundation"],          // 14 foundation_type
-    &[b"exterior_wall"],       // 15 exterior_wall
-    &[b"roof_cover"],          // 16 roof_cover
-    &[b"roof_typ"],            // 17 roof_type
-    &[b"bed_rm"],              // 18 bedrooms
-    &[b"full_bath"],           // 19 full_baths
-    &[b"half_bath"],           // 20 half_baths
-    &[b"fireplace"],           // 21 fireplaces
+const BUILDING_ALIAS_GROUPS: [AliasGroup; 22] = [
+    ("account_number", &[b"acct"]),                // 0
+    ("building_number", &[b"bld_num"]),            // 1
+    ("building_type", &[b"imprv_type"]),           // 2
+    ("building_style", &[b"building_style_code"]), // 3
+    ("building_class", &[b"bldg_class"]),          // 4
+    ("quality_code", &[b"qa_cd"]),                 // 5
+    ("condition_code", &[b"cndtn_cd"]),            // 6
+    ("year_built", &[b"date_erected"]),            // 7
+    ("year_remodeled", &[b"yr_remodel"]),          // 8
+    ("effective_year", &[b"eff_yr"]),              // 9
+    ("heat_area", &[b"heat_ar"]),                  // 10
+    ("base_area", &[b"base_ar"]),                  // 11
+    ("gross_area", &[b"gross_ar"]),                // 12
+    ("stories", &[b"sty"]),                        // 13
+    ("foundation_type", &[b"foundation"]),         // 14
+    ("exterior_wall", &[b"exterior_wall"]),        // 15
+    ("roof_cover", &[b"roof_cover"]),              // 16
+    ("roof_type", &[b"roof_typ"]),                 // 17
+    ("bedrooms", &[b"bed_rm"]),                    // 18
+    ("full_baths", &[b"full_bath"]),               // 19
+    ("half_baths", &[b"half_bath"]),               // 20
+    ("fireplaces", &[b"fireplace"]),               // 21
 ];
 
-const EXTRA_FEATURE_ALIAS_GROUPS: [&[&[u8]]; 12] = [
-    &[b"acct"],            // 0 account_number
-    &[b"bld_num"],         // 1 feature_number
-    &[b"cd"],              // 2 feature_code
-    &[b"l_dscr", b"dscr"], // 3 feature_description
-    &[b"count", b"units"], // 4 quantity
-    &[b"length"],          // 5 length
-    &[b"width"],           // 6 width
-    &[b"grade"],           // 7 quality_code
-    &[b"cond_cd"],         // 8 condition_code
-    &[b"act_yr"],          // 9 year_built
-    &[b"uts", b"asd_val"], // 10 value
-    &[b"area"],            // 11 area
+const EXTRA_FEATURE_ALIAS_GROUPS: [AliasGroup; 12] = [
+    ("account_number", &[b"acct"]),                 // 0
+    ("feature_number", &[b"bld_num"]),              // 1
+    ("feature_code", &[b"cd"]),                     // 2
+    ("feature_description", &[b"l_dscr", b"dscr"]), // 3
+    ("quantity", &[b"count", b"units"]),            // 4
+    ("length", &[b"length"]),                       // 5
+    ("width", &[b"width"]),                         // 6
+    ("quality_code", &[b"grade"]),                  // 7
+    ("condition_code", &[b"cond_cd"]),              // 8
+    ("year_built", &[b"act_yr"]),                   // 9
+    ("value", &[b"uts", b"asd_val"]),               // 10
+    ("area", &[b"area"]),                           // 11
 ];
 
 const MAX_LOGICAL_FIELDS: usize = 22;
+
+/// Fields a file must have a column for, by index into its alias groups (matching
+/// `source_validation._LAYOUTS`).
+const REAL_ACCT_REQUIRED: &[usize] = &[0, 8];
+const BUILDING_REQUIRED: &[usize] = &[0, 1];
+const EXTRA_FEATURE_REQUIRED: &[usize] = &[0, 1, 2];
 
 #[derive(Clone, Debug)]
 struct HeaderLayout {
     field_count: usize,
     indices: [Option<usize>; MAX_LOGICAL_FIELDS],
+    /// File-level problems: a required field with no column, or a field whose resolved
+    /// name names two columns.
+    problems: RowProblems,
 }
 
 impl HeaderLayout {
     fn from_header(line: &[u8], dataset: DatasetKind) -> Self {
         let mut field_count = 0usize;
-        let groups: &[&[&[u8]]] = match dataset {
-            DatasetKind::Property => &REAL_ACCT_ALIAS_GROUPS,
-            DatasetKind::Building => &BUILDING_ALIAS_GROUPS,
-            DatasetKind::ExtraFeature => &EXTRA_FEATURE_ALIAS_GROUPS,
+        let (groups, required): (&[AliasGroup], &[usize]) = match dataset {
+            DatasetKind::Property => (&REAL_ACCT_ALIAS_GROUPS, REAL_ACCT_REQUIRED),
+            DatasetKind::Building => (&BUILDING_ALIAS_GROUPS, BUILDING_REQUIRED),
+            DatasetKind::ExtraFeature => (&EXTRA_FEATURE_ALIAS_GROUPS, EXTRA_FEATURE_REQUIRED),
         };
 
         // Match Python `row_reader._resolve_indices`:
@@ -205,20 +236,31 @@ impl HeaderLayout {
         }
 
         let mut indices = [None; MAX_LOGICAL_FIELDS];
-        for (field_idx, aliases) in groups.iter().enumerate() {
+        let mut problems = RowProblems::new();
+        for (field_idx, (field, aliases)) in groups.iter().enumerate() {
             'alias: for alias in *aliases {
                 for (col_idx, col) in raw_cols.iter().enumerate().rev() {
                     if col.eq_ignore_ascii_case(alias) {
                         indices[field_idx] = Some(col_idx);
+                        if raw_cols[..col_idx]
+                            .iter()
+                            .any(|c| c.eq_ignore_ascii_case(alias))
+                        {
+                            problems.push((field, ProblemKind::DuplicateColumns));
+                        }
                         break 'alias;
                     }
                 }
+            }
+            if indices[field_idx].is_none() && required.contains(&field_idx) {
+                problems.push((field, ProblemKind::MissingColumn));
             }
         }
 
         Self {
             field_count,
             indices,
+            problems,
         }
     }
 }
@@ -413,6 +455,127 @@ fn coerce_int(raw: Option<&[u8]>) -> Option<i64> {
         return None;
     }
     Some(trunc as i64)
+}
+
+// ---------------------------------------------------------------------------
+// Lossless read, HCAD range and column-fit rules (#230)
+// ---------------------------------------------------------------------------
+//
+// Each `read_*` returns exactly what its `coerce_*` returns, so the load does not change,
+// and notes a problem when a non-blank cell would be truncated, replaced by a default,
+// turned into NULL, or would drop its row. Blank cells are not problems, except in
+// identity fields. Money and decimal fields may still drop `$` and `,`: that loses no value.
+
+type RowProblems = Vec<(&'static str, ProblemKind)>;
+
+/// HCAD numbers buildings from 1.
+const MIN_BUILDING_NUMBER: i64 = 1;
+/// HCAD feature number 0 is a site feature that belongs to no building.
+const MIN_FEATURE_NUMBER: i64 = 0;
+/// `account_number` is `varchar(20)`.
+const MAX_ACCOUNT_LEN: usize = 20;
+
+/// Smallest magnitude a `Decimal(max_digits, 2)` column cannot store once PostgreSQL rounds
+/// the value to 2 places: `10^(max_digits - 2)` less half a cent.
+const DECIMAL_4_2: f64 = 100.0 - 0.005;
+const DECIMAL_10_2: f64 = 1e8 - 0.005;
+const DECIMAL_14_2: f64 = 1e12 - 0.005;
+
+#[inline]
+fn is_blank(raw: Option<&[u8]>) -> bool {
+    raw.is_none_or(|bytes| trim_py_latin1(bytes).is_empty())
+}
+
+/// The account must be non-blank and fit its column; the translator would truncate it.
+#[inline]
+fn check_account(raw: Option<&[u8]>, problems: &mut RowProblems) {
+    let account = raw.map_or(&b""[..], trim_py_latin1);
+    if account.is_empty() {
+        problems.push(("account_number", ProblemKind::Blank));
+    } else if account.len() > MAX_ACCOUNT_LEN {
+        problems.push(("account_number", ProblemKind::DoesNotFit));
+    }
+}
+
+/// Integer fields accept only an exact integer (`3.0`) that fits `int32`.
+#[inline]
+fn read_int(raw: Option<&[u8]>, field: &'static str, problems: &mut RowProblems) -> Option<i64> {
+    let value = coerce_int(raw);
+    let Some(bytes) = raw.map(trim_py_latin1).filter(|b| !b.is_empty()) else {
+        return value;
+    };
+    match value {
+        // Finite but beyond i64: a number, just not one any column holds.
+        None if parse_py_f64(bytes).is_some_and(f64::is_finite) => {
+            problems.push((field, ProblemKind::DoesNotFit));
+        }
+        None => problems.push((field, ProblemKind::InvalidNumeric)),
+        Some(_)
+            if !bytes.iter().all(u8::is_ascii_digit)
+                && parse_py_f64(bytes).is_some_and(|v| v.fract() != 0.0) =>
+        {
+            problems.push((field, ProblemKind::NotInteger));
+        }
+        Some(_) => check_int32_fit(value, field, problems),
+    }
+    value
+}
+
+/// Identity integers must be present and at least `min`.
+#[inline]
+fn read_identity_int(
+    raw: Option<&[u8]>,
+    field: &'static str,
+    min: i64,
+    problems: &mut RowProblems,
+) -> Option<i64> {
+    if is_blank(raw) {
+        problems.push((field, ProblemKind::Blank));
+    }
+    let value = read_int(raw, field, problems);
+    if value.is_some_and(|v| v < min) {
+        problems.push((field, ProblemKind::OutOfRange));
+    }
+    value
+}
+
+#[inline]
+fn check_int32_fit(value: Option<i64>, field: &'static str, problems: &mut RowProblems) {
+    if value.is_some_and(|v| i32::try_from(v).is_err()) {
+        problems.push((field, ProblemKind::DoesNotFit));
+    }
+}
+
+/// Decimal fields accept any finite number whose magnitude fits `limit`.
+#[inline]
+fn read_decimal(
+    raw: Option<&[u8]>,
+    field: &'static str,
+    limit: f64,
+    scratch: &mut Vec<u8>,
+    problems: &mut RowProblems,
+) -> Option<f64> {
+    let value = coerce_decimal(raw, scratch);
+    if is_blank(raw) {
+        return value;
+    }
+    match value {
+        Some(v) if v.is_finite() => check_decimal_fit(Some(v), field, limit, problems),
+        _ => problems.push((field, ProblemKind::InvalidNumeric)),
+    }
+    value
+}
+
+#[inline]
+fn check_decimal_fit(
+    value: Option<f64>,
+    field: &'static str,
+    limit: f64,
+    problems: &mut RowProblems,
+) {
+    if value.is_some_and(|v| v.abs() >= limit) {
+        problems.push((field, ProblemKind::DoesNotFit));
+    }
 }
 
 /// Writes `value` into `out` formatted identically to Python 3 `str(float)`.
@@ -637,6 +800,8 @@ struct TranslatorScratch {
     combined_buf: Vec<u8>,
     street_buf: Vec<u8>,
     row_buf: Vec<u8>,
+    /// Cell problems of the last translated row, in read order.
+    problems: RowProblems,
 }
 
 /// Translates one data row and writes its tab-separated COPY payload (no trailing newline
@@ -648,12 +813,15 @@ fn translate_property_row(
     scratch: &mut TranslatorScratch,
     capture_identity: bool,
 ) -> RowOutcome {
+    scratch.problems.clear();
     scratch.splitter.split(line);
     if scratch.splitter.is_misaligned(line, layout.field_count) {
         return RowOutcome::Invalid;
     }
 
-    let acct = coerce_str_bytes(scratch.splitter.get(line, layout.indices[0]), Some(20));
+    let acct_cell = scratch.splitter.get(line, layout.indices[0]);
+    check_account(acct_cell, &mut scratch.problems);
+    let acct = coerce_str_bytes(acct_cell, Some(MAX_ACCOUNT_LEN));
     if acct.is_empty() {
         return RowOutcome::Skipped;
     }
@@ -699,21 +867,33 @@ fn translate_property_row(
     let city = coerce_str_bytes(scratch.splitter.get(line, layout.indices[6]), Some(100));
     let zipcode = coerce_str_bytes(scratch.splitter.get(line, layout.indices[7]), Some(20));
     let owner_name = coerce_str_bytes(scratch.splitter.get(line, layout.indices[1]), Some(255));
-    let value = coerce_decimal(
+    let value = read_decimal(
         scratch.splitter.get(line, layout.indices[9]),
+        "value",
+        DECIMAL_14_2,
         &mut scratch.decimal_buf,
+        &mut scratch.problems,
     );
-    let assessed_value = coerce_decimal(
+    let assessed_value = read_decimal(
         scratch.splitter.get(line, layout.indices[10]),
+        "assessed_value",
+        DECIMAL_14_2,
         &mut scratch.decimal_buf,
+        &mut scratch.problems,
     );
-    let building_area = coerce_decimal(
+    let building_area = read_decimal(
         scratch.splitter.get(line, layout.indices[11]),
+        "building_area",
+        DECIMAL_14_2,
         &mut scratch.decimal_buf,
+        &mut scratch.problems,
     );
-    let land_area = coerce_decimal(
+    let land_area = read_decimal(
         scratch.splitter.get(line, layout.indices[12]),
+        "land_area",
+        DECIMAL_14_2,
         &mut scratch.decimal_buf,
+        &mut scratch.problems,
     );
 
     let out = &mut scratch.row_buf;
@@ -773,12 +953,15 @@ fn translate_building_row(
     scratch: &mut TranslatorScratch,
     capture_identity: bool,
 ) -> RowOutcome {
+    scratch.problems.clear();
     scratch.splitter.split(line);
     if scratch.splitter.is_misaligned(line, layout.field_count) {
         return RowOutcome::Invalid;
     }
 
-    let acct = coerce_str_bytes(scratch.splitter.get(line, layout.indices[0]), Some(20));
+    let acct_cell = scratch.splitter.get(line, layout.indices[0]);
+    check_account(acct_cell, &mut scratch.problems);
+    let acct = coerce_str_bytes(acct_cell, Some(MAX_ACCOUNT_LEN));
     if acct.is_empty() {
         return RowOutcome::Skipped;
     }
@@ -788,7 +971,13 @@ fn translate_building_row(
         return RowOutcome::Invalid;
     };
 
-    let bnum = coerce_int(scratch.splitter.get(line, layout.indices[1])).unwrap_or(1);
+    let bnum = read_identity_int(
+        scratch.splitter.get(line, layout.indices[1]),
+        "building_number",
+        MIN_BUILDING_NUMBER,
+        &mut scratch.problems,
+    )
+    .unwrap_or(1);
 
     // Zero-round-trip Rust fixtures lookup reusing RoomCounts::bathroom_count()
     let counts = fixtures
@@ -797,30 +986,56 @@ fn translate_building_row(
 
     let bedroom_count = counts.bedrooms as i64;
     let bedrooms_val = if bedroom_count > 0 {
+        check_int32_fit(Some(bedroom_count), "bedrooms", &mut scratch.problems);
         Some(bedroom_count)
     } else {
-        coerce_int(scratch.splitter.get(line, layout.indices[18]))
+        read_int(
+            scratch.splitter.get(line, layout.indices[18]),
+            "bedrooms",
+            &mut scratch.problems,
+        )
     };
 
+    // `half_bath` feeds both the bathroom total and `half_baths`; read it (and note its
+    // problems) once when either needs it.
     let bathroom_count = counts.bathroom_count();
+    let half_bath_count = counts.half_baths as i64;
+    let half_bath_cell = if bathroom_count > 0.0 && half_bath_count > 0 {
+        None
+    } else {
+        read_int(
+            scratch.splitter.get(line, layout.indices[20]),
+            "half_baths",
+            &mut scratch.problems,
+        )
+    };
     let bathrooms_val = if bathroom_count > 0.0 {
         Some(bathroom_count)
     } else {
-        let full = coerce_decimal(
+        let full = read_decimal(
             scratch.splitter.get(line, layout.indices[19]),
+            "full_baths",
+            // Only the bathroom total is stored; its fit is checked below.
+            f64::INFINITY,
             &mut scratch.decimal_buf,
+            &mut scratch.problems,
         )
         .unwrap_or(0.0);
-        let half = coerce_int(scratch.splitter.get(line, layout.indices[20])).unwrap_or(0) as f64;
+        let half = half_bath_cell.unwrap_or(0) as f64;
         let total = full + half * 0.5;
         if total > 0.0 { Some(total) } else { None }
     };
-
-    let half_bath_count = counts.half_baths as i64;
+    check_decimal_fit(
+        bathrooms_val,
+        "bathrooms",
+        DECIMAL_4_2,
+        &mut scratch.problems,
+    );
     let half_baths_val = if half_bath_count > 0 {
+        check_int32_fit(Some(half_bath_count), "half_baths", &mut scratch.problems);
         Some(half_bath_count)
     } else {
-        coerce_int(scratch.splitter.get(line, layout.indices[20]))
+        half_bath_cell
     };
 
     let out = &mut scratch.row_buf;
@@ -859,48 +1074,72 @@ fn translate_building_row(
     );
     out.push(b'\t');
     write_opt_i64(
-        coerce_int(scratch.splitter.get(line, layout.indices[7])),
+        read_int(
+            scratch.splitter.get(line, layout.indices[7]),
+            "year_built",
+            &mut scratch.problems,
+        ),
         out,
     );
     out.push(b'\t');
     write_opt_i64(
-        coerce_int(scratch.splitter.get(line, layout.indices[8])),
+        read_int(
+            scratch.splitter.get(line, layout.indices[8]),
+            "year_remodeled",
+            &mut scratch.problems,
+        ),
         out,
     );
     out.push(b'\t');
     write_opt_i64(
-        coerce_int(scratch.splitter.get(line, layout.indices[9])),
+        read_int(
+            scratch.splitter.get(line, layout.indices[9]),
+            "effective_year",
+            &mut scratch.problems,
+        ),
         out,
     );
     out.push(b'\t');
     write_opt_f64(
-        coerce_decimal(
+        read_decimal(
             scratch.splitter.get(line, layout.indices[10]),
+            "heat_area",
+            DECIMAL_10_2,
             &mut scratch.decimal_buf,
+            &mut scratch.problems,
         ),
         out,
     );
     out.push(b'\t');
     write_opt_f64(
-        coerce_decimal(
+        read_decimal(
             scratch.splitter.get(line, layout.indices[11]),
+            "base_area",
+            DECIMAL_10_2,
             &mut scratch.decimal_buf,
+            &mut scratch.problems,
         ),
         out,
     );
     out.push(b'\t');
     write_opt_f64(
-        coerce_decimal(
+        read_decimal(
             scratch.splitter.get(line, layout.indices[12]),
+            "gross_area",
+            DECIMAL_10_2,
             &mut scratch.decimal_buf,
+            &mut scratch.problems,
         ),
         out,
     );
     out.push(b'\t');
     write_opt_f64(
-        coerce_decimal(
+        read_decimal(
             scratch.splitter.get(line, layout.indices[13]),
+            "stories",
+            DECIMAL_4_2,
             &mut scratch.decimal_buf,
+            &mut scratch.problems,
         ),
         out,
     );
@@ -932,7 +1171,11 @@ fn translate_building_row(
     write_opt_i64(half_baths_val, out);
     out.push(b'\t');
     write_opt_i64(
-        coerce_int(scratch.splitter.get(line, layout.indices[21])),
+        read_int(
+            scratch.splitter.get(line, layout.indices[21]),
+            "fireplaces",
+            &mut scratch.problems,
+        ),
         out,
     );
     out.extend_from_slice(b"\tt");
@@ -963,12 +1206,15 @@ fn translate_extra_feature_row(
     scratch: &mut TranslatorScratch,
     capture_identity: bool,
 ) -> RowOutcome {
+    scratch.problems.clear();
     scratch.splitter.split(line);
     if scratch.splitter.is_misaligned(line, layout.field_count) {
         return RowOutcome::Invalid;
     }
 
-    let acct = coerce_str_bytes(scratch.splitter.get(line, layout.indices[0]), Some(20));
+    let acct_cell = scratch.splitter.get(line, layout.indices[0]);
+    check_account(acct_cell, &mut scratch.problems);
+    let acct = coerce_str_bytes(acct_cell, Some(MAX_ACCOUNT_LEN));
     if acct.is_empty() {
         return RowOutcome::Invalid;
     }
@@ -978,7 +1224,12 @@ fn translate_extra_feature_row(
         return RowOutcome::Invalid;
     };
 
-    let Some(feature_number) = coerce_int(scratch.splitter.get(line, layout.indices[1])) else {
+    let Some(feature_number) = read_identity_int(
+        scratch.splitter.get(line, layout.indices[1]),
+        "feature_number",
+        MIN_FEATURE_NUMBER,
+        &mut scratch.problems,
+    ) else {
         return RowOutcome::Invalid;
     };
     let feature_code = coerce_str_bytes(scratch.splitter.get(line, layout.indices[2]), Some(10));
@@ -996,6 +1247,20 @@ fn translate_extra_feature_row(
         let entry = ordinals.entry(key).or_insert(0);
         *entry += 1;
         *entry
+    };
+
+    // HCAD writes `Pending` for a feature it has not appraised yet: NULL, and not a problem.
+    let value_cell = scratch.splitter.get(line, layout.indices[10]);
+    let value = if value_cell.is_some_and(|cell| trim_py_latin1(cell) == b"Pending") {
+        coerce_decimal(value_cell, &mut scratch.decimal_buf)
+    } else {
+        read_decimal(
+            value_cell,
+            "value",
+            DECIMAL_14_2,
+            &mut scratch.decimal_buf,
+            &mut scratch.problems,
+        )
     };
 
     let out = &mut scratch.row_buf;
@@ -1016,33 +1281,45 @@ fn translate_extra_feature_row(
     );
     out.push(b'\t');
     write_opt_f64(
-        coerce_decimal(
+        read_decimal(
             scratch.splitter.get(line, layout.indices[4]),
+            "quantity",
+            DECIMAL_10_2,
             &mut scratch.decimal_buf,
+            &mut scratch.problems,
         ),
         out,
     );
     out.push(b'\t');
     write_opt_f64(
-        coerce_decimal(
+        read_decimal(
             scratch.splitter.get(line, layout.indices[11]),
+            "area",
+            DECIMAL_10_2,
             &mut scratch.decimal_buf,
+            &mut scratch.problems,
         ),
         out,
     );
     out.push(b'\t');
     write_opt_f64(
-        coerce_decimal(
+        read_decimal(
             scratch.splitter.get(line, layout.indices[5]),
+            "length",
+            DECIMAL_10_2,
             &mut scratch.decimal_buf,
+            &mut scratch.problems,
         ),
         out,
     );
     out.push(b'\t');
     write_opt_f64(
-        coerce_decimal(
+        read_decimal(
             scratch.splitter.get(line, layout.indices[6]),
+            "width",
+            DECIMAL_10_2,
             &mut scratch.decimal_buf,
+            &mut scratch.problems,
         ),
         out,
     );
@@ -1058,17 +1335,15 @@ fn translate_extra_feature_row(
     );
     out.push(b'\t');
     write_opt_i64(
-        coerce_int(scratch.splitter.get(line, layout.indices[9])),
-        out,
-    );
-    out.push(b'\t');
-    write_opt_f64(
-        coerce_decimal(
-            scratch.splitter.get(line, layout.indices[10]),
-            &mut scratch.decimal_buf,
+        read_int(
+            scratch.splitter.get(line, layout.indices[9]),
+            "year_built",
+            &mut scratch.problems,
         ),
         out,
     );
+    out.push(b'\t');
+    write_opt_f64(value, out);
     out.extend_from_slice(b"\tt\t");
     write_i64(ordinal, out);
 
@@ -1443,6 +1718,7 @@ pub fn validate_files(
     } else {
         None
     };
+    let mut files: Vec<FileValidation> = Vec::with_capacity(paths.len());
 
     for (idx, path) in paths.iter().enumerate() {
         let file_name = path
@@ -1453,13 +1729,25 @@ pub fn validate_files(
         let mut reader = ChunkLineReader::open(path)?;
         let mut header_seen = false;
         let mut layout: Option<HeaderLayout> = None;
+        let mut file = FileValidation {
+            path: path.clone(),
+            ..FileValidation::default()
+        };
+        let before = (loaded, invalid, skipped);
+        let mut line_number = 0u64;
 
         reader.drive(|line| {
+            line_number += 1;
             if !header_seen {
                 header_seen = true;
-                layout = Some(HeaderLayout::from_header(line, dataset));
+                let hdr = HeaderLayout::from_header(line, dataset);
+                for &(field, kind) in &hdr.problems {
+                    file.problems.record(line_number, field, kind);
+                }
+                layout = Some(hdr);
                 return true;
             }
+            file.records += 1;
             let hdr = layout.as_ref().expect("header set");
             let outcome = match dataset {
                 DatasetKind::Property => translate_property_row(line, hdr, &mut scratch, true),
@@ -1480,6 +1768,12 @@ pub fn validate_files(
                     true,
                 ),
             };
+            // A wholly blank line keeps its current handling and is not a problem.
+            if !line.iter().all(|&b| is_py_latin1_whitespace(b)) {
+                for &(field, kind) in &scratch.problems {
+                    file.problems.record(line_number, field, kind);
+                }
+            }
             match outcome {
                 RowOutcome::Skipped => skipped += 1,
                 RowOutcome::Invalid => invalid += 1,
@@ -1552,6 +1846,10 @@ pub fn validate_files(
             }
             true
         })?;
+        file.loaded = loaded - before.0;
+        file.invalid = invalid - before.1;
+        file.skipped = skipped - before.2;
+        files.push(file);
     }
 
     Ok(ValidationResult {
@@ -1560,6 +1858,7 @@ pub fn validate_files(
         skipped,
         conflicts,
         account_map: built_account_map,
+        files,
     })
 }
 
@@ -1802,6 +2101,263 @@ P1\t1\tRMH\t1.00\n",
         assert_eq!(cols[20], "2.5");
         assert_eq!(cols[21], "1");
         assert_eq!(cols[23], "t");
+    }
+
+    fn temp_file(name: &str, contents: &[u8]) -> PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "hcad_fast_problems_{}_{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, contents).unwrap();
+        path
+    }
+
+    /// Validates `header` + `rows` as one file and returns its `(line, field, reason)` problems.
+    fn file_problems(
+        dataset: DatasetKind,
+        header: &str,
+        rows: &[&str],
+    ) -> Vec<(u64, &'static str, String)> {
+        let mut contents = format!("{header}\n");
+        for row in rows {
+            contents.push_str(row);
+            contents.push('\n');
+        }
+        let path = temp_file("source.txt", contents.as_bytes());
+        let mut amap = AccountMap::default();
+        amap.insert("P1".into(), 1);
+        let fixtures = FixturesTable::empty();
+        let fixtures_list = [&fixtures];
+        let (map, fx) = match dataset {
+            DatasetKind::Property => (None, None),
+            DatasetKind::Building => (Some(&amap), Some(&fixtures_list[..])),
+            DatasetKind::ExtraFeature => (Some(&amap), None),
+        };
+        let result = validate_files(dataset, std::slice::from_ref(&path), map, fx).unwrap();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        assert_eq!(result.files.len(), 1);
+        result.files[0]
+            .problems
+            .listed()
+            .iter()
+            .map(|p| (p.line, p.field, p.reason()))
+            .collect()
+    }
+
+    const BUILDING_HEADER: &str = "acct\tbld_num\tdate_erected\tsty\theat_ar";
+
+    #[test]
+    fn integer_field_accepts_exact_integer_and_rejects_fraction() {
+        assert!(
+            file_problems(
+                DatasetKind::Building,
+                BUILDING_HEADER,
+                &["P1\t1\t1985.0\t\t"]
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            file_problems(
+                DatasetKind::Building,
+                BUILDING_HEADER,
+                &["P1\t1\t1985.7\t\t"]
+            ),
+            vec![(2, "year_built", "year_built is not an integer".to_string())]
+        );
+    }
+
+    fn reasons(problems: Vec<(u64, &'static str, String)>) -> Vec<String> {
+        problems.into_iter().map(|(_, _, reason)| reason).collect()
+    }
+
+    fn building_reasons(row: &str) -> Vec<String> {
+        reasons(file_problems(
+            DatasetKind::Building,
+            BUILDING_HEADER,
+            &[row],
+        ))
+    }
+
+    #[test]
+    fn integer_field_rejects_thousands_separator() {
+        assert!(building_reasons("P1\t1\t1985\t\t").is_empty());
+        assert_eq!(
+            building_reasons("P1\t1\t1,985\t\t"),
+            ["invalid numeric year_built"]
+        );
+    }
+
+    #[test]
+    fn blank_building_number_is_a_problem() {
+        assert_eq!(
+            building_reasons("P1\t \t\t\t"),
+            ["building_number is blank"]
+        );
+    }
+
+    #[test]
+    fn building_number_starts_at_one() {
+        assert!(building_reasons("P1\t1\t\t\t").is_empty());
+        assert_eq!(
+            building_reasons("P1\t0\t\t\t"),
+            ["building_number out of range"]
+        );
+    }
+
+    const EXTRA_FEATURE_HEADER: &str = "acct\tbld_num\tcd\tasd_val";
+
+    fn extra_feature_reasons(row: &str) -> Vec<String> {
+        reasons(file_problems(
+            DatasetKind::ExtraFeature,
+            EXTRA_FEATURE_HEADER,
+            &[row],
+        ))
+    }
+
+    #[test]
+    fn feature_number_zero_is_a_site_feature_and_negative_is_out_of_range() {
+        assert!(extra_feature_reasons("P1\t0\tRRS1\t100").is_empty());
+        assert_eq!(
+            extra_feature_reasons("P1\t-1\tRRS1\t100"),
+            ["feature_number out of range"]
+        );
+    }
+
+    #[test]
+    fn pending_feature_value_is_exempt() {
+        assert!(extra_feature_reasons("P1\t0\tRRS1\tPending").is_empty());
+        assert_eq!(
+            extra_feature_reasons("P1\t0\tRRS1\tPend"),
+            ["invalid numeric value"]
+        );
+    }
+
+    const PROPERTY_HEADER: &str = "acct\tstate_class\ttot_appr_val";
+
+    fn property_reasons(row: &str) -> Vec<String> {
+        reasons(file_problems(
+            DatasetKind::Property,
+            PROPERTY_HEADER,
+            &[row],
+        ))
+    }
+
+    #[test]
+    fn account_must_fit_twenty_characters() {
+        assert!(property_reasons("12345678901234567890\tA1\t1").is_empty());
+        assert_eq!(
+            property_reasons("123456789012345678901\tA1\t1"),
+            ["account_number does not fit the column"]
+        );
+    }
+
+    #[test]
+    fn money_rejects_nan_and_inf_but_drops_dollar_and_comma() {
+        assert!(property_reasons("P1\tA1\t$250,000.50").is_empty());
+        assert_eq!(property_reasons("P1\tA1\tnan"), ["invalid numeric value"]);
+        assert_eq!(property_reasons("P1\tA1\t-inf"), ["invalid numeric value"]);
+    }
+
+    #[test]
+    fn stories_must_fit_decimal_4_2() {
+        assert!(building_reasons("P1\t1\t\t99.99\t").is_empty());
+        assert_eq!(
+            building_reasons("P1\t1\t\t100\t"),
+            ["stories does not fit the column"]
+        );
+        // PostgreSQL rounds to 2 places before checking the precision.
+        assert_eq!(
+            building_reasons("P1\t1\t\t99.995\t"),
+            ["stories does not fit the column"]
+        );
+        assert!(building_reasons("P1\t1\t\t\t99999999.99").is_empty());
+        assert_eq!(
+            building_reasons("P1\t1\t\t\t100000000"),
+            ["heat_area does not fit the column"]
+        );
+    }
+
+    #[test]
+    fn integers_must_fit_int32() {
+        assert!(building_reasons("P1\t1\t2147483647\t\t").is_empty());
+        assert_eq!(
+            building_reasons("P1\t1\t2147483648\t\t"),
+            ["year_built does not fit the column"]
+        );
+        assert_eq!(
+            building_reasons("P1\t2147483648\t\t\t"),
+            ["building_number does not fit the column"]
+        );
+    }
+
+    #[test]
+    fn header_with_trailing_space_is_a_missing_column() {
+        let problems = file_problems(
+            DatasetKind::Building,
+            "acct\tbld_num \tdate_erected",
+            &["P1\t1\t1985"],
+        );
+        assert_eq!(
+            problems[0],
+            (
+                1,
+                "building_number",
+                "invalid layout; missing building_number".to_string()
+            )
+        );
+        assert!(file_problems(DatasetKind::Building, "acct\tbld_num", &["P1\t1"]).is_empty());
+    }
+
+    #[test]
+    fn header_naming_one_field_twice_is_a_layout_problem() {
+        assert_eq!(
+            reasons(file_problems(
+                DatasetKind::Property,
+                "acct\tstate_class\tACCT",
+                &[]
+            )),
+            ["invalid layout; duplicate account_number columns"]
+        );
+    }
+
+    #[test]
+    fn blank_account_is_a_problem_but_a_blank_line_is_not() {
+        assert_eq!(property_reasons(" \tA1\t1"), ["account_number is blank"]);
+        assert!(property_reasons("\t\t").is_empty());
+    }
+
+    #[test]
+    fn file_validation_counts_rows_and_problems_by_reason() {
+        let path = temp_file(
+            "real_acct.txt",
+            b"acct\tstate_class\ttot_appr_val\nP1\tA1\tnan\nP2\tF1\tnan\nP3\tA1\tinf\n",
+        );
+        let result = validate_files(
+            DatasetKind::Property,
+            std::slice::from_ref(&path),
+            None,
+            None,
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        let file = &result.files[0];
+        assert_eq!(file.path, path);
+        assert_eq!(
+            (file.records, file.loaded, file.invalid, file.skipped),
+            (3, 2, 0, 1)
+        );
+        // The non-residential P2 row is not read past its account.
+        let lines: Vec<u64> = file.problems.listed().iter().map(|p| p.line).collect();
+        assert_eq!(lines, [2, 4]);
+        assert_eq!(
+            file.problems.counts_by_reason().collect::<Vec<_>>(),
+            [("invalid numeric value".to_string(), 2)]
+        );
     }
 
     #[test]
