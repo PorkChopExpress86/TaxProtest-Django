@@ -301,9 +301,8 @@ class BrazosActiveSnapshotReadiness:
         for year in range(snapshot.tax_year, snapshot.tax_year - 5, -1):
             entry = history_by_year.get(year)
             coverage = coverage_by_year.get(year)
-            if entry is not None:
-                rows.append({**entry, "coverage_status": "available", "coverage_reason": ""})
-            elif coverage and coverage.status == HistoricalCoverageStatus.UNAVAILABLE:
+            # Unavailable coverage outranks any rows still stored for the year (#227).
+            if coverage and coverage.status == HistoricalCoverageStatus.UNAVAILABLE:
                 rows.append(
                     {
                         "tax_year": year,
@@ -312,6 +311,8 @@ class BrazosActiveSnapshotReadiness:
                         "coverage_reason": coverage.failure_category,
                     }
                 )
+            elif entry is not None:
+                rows.append({**entry, "coverage_status": "available", "coverage_reason": ""})
             else:
                 rows.append(
                     {
