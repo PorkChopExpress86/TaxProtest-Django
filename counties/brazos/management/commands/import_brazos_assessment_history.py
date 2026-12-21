@@ -58,7 +58,8 @@ older layouts, and each year passes or fails on its own (ADR-0004, ADR-0012).
 A year that fails this way, or any other way once its source was read, loses
 its history rows, so a year that loaded earlier is not left showing old values
 (#227). A failure to obtain the source at all (``ACQUISITION_FAILURE_CATEGORIES``)
-leaves a year that is already available, and its rows, as they were.
+leaves a year that is already available, and its rows, as they were. That
+includes ``--skip-extract`` for a year with no extracted files (#254).
 
 One more real-world wrinkle, confirmed while loading 2021-2025: BCAD's 2023
 certified export is DEFLATE64-compressed, which Python's zipfile has never
@@ -123,10 +124,11 @@ MIN_SANE_ORDER_FRACTION = Decimal("0.90")
 COUNTY = "brazos"
 
 #: Failures where no source was obtained for the year: the portal listing,
-#: the archive, its download or its extraction. An already-available year keeps
-#: its earlier load through one of these. Every other failure means the year's
-#: source was read and refused, so the year becomes unavailable and loses its
-#: history rows whatever its coverage was (#227).
+#: the archive, its download, or its extraction (which failed or was never
+#: done). An already-available year keeps its earlier load through one of
+#: these. Every other failure means the year's source was read and refused, so
+#: the year becomes unavailable and loses its history rows whatever its
+#: coverage was (#227).
 ACQUISITION_FAILURE_CATEGORIES = frozenset(
     {
         HistoricalCoverageFailure.SOURCE_LISTING_FAILED,
@@ -223,7 +225,10 @@ class Command(BaseCommand):
         parser.add_argument(
             "--skip-extract",
             action="store_true",
-            help="Use files already extracted; do not re-extract archives.",
+            help="Use files already extracted; do not re-extract archives. A year with no "
+            "extracted files is not loaded, and an earlier load of it is kept. Extracted "
+            "files exist only if the previous run used --keep-extracted or they were "
+            "placed by hand.",
         )
         parser.add_argument(
             "--all-accounts",
@@ -593,6 +598,16 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.WARNING(f"  {message}"))
                 continue
 
+            if skip_extract and not extract_dir.is_dir():
+                # Never extracted, so no source was read and none was refused (#254).
+                self._record_year_failure(
+                    year, HistoricalCoverageFailure.SOURCE_UNAVAILABLE, dry_run=dry_run
+                )
+                self.stdout.write(
+                    self.style.WARNING(f"  no extracted files found for {year}; continuing")
+                )
+                continue
+
             if not skip_extract:
                 try:
                     with fenced_write():
@@ -608,6 +623,9 @@ class Command(BaseCommand):
                             f"  source extraction failed for {year}: {exc}; continuing"
                         )
                     )
+                    # Kept, it would tell a later --skip-extract run that this year was
+                    # extracted without an entity file, which rejects a loaded year (#254).
+                    self._remove_extraction(extract_dir, "Failed-extraction cleanup failed")
                     continue
 
             try:
@@ -732,17 +750,20 @@ class Command(BaseCommand):
 
     def _clean_up_extractions(self, years: list[int], extract_root: Path, *, dry_run: bool) -> None:
         failure = "Dry-run extraction cleanup failed" if dry_run else "Post-commit cleanup failed"
-        cleanup_warnings = 0
-        for year in years:
-            year_extract_dir = extract_root / str(year)
-            if year_extract_dir.exists():
-                try:
-                    with fenced_write():
-                        shutil.rmtree(year_extract_dir)
-                except OSError as exc:
-                    cleanup_warnings += 1
-                    warning = f"{failure} for {year_extract_dir}: {exc}"
-                    self._operation.warnings.append(warning)
-                    self.stdout.write(self.style.WARNING(warning))
-        if not cleanup_warnings:
+        results = [self._remove_extraction(extract_root / str(year), failure) for year in years]
+        if all(results):
             self.stdout.write(self.style.SUCCESS("Cleaned up uncompressed extracted files."))
+
+    def _remove_extraction(self, year_extract_dir: Path, failure: str) -> bool:
+        """Remove one year's extracted files, warning instead of failing if they stay."""
+        if not year_extract_dir.exists():
+            return True
+        try:
+            with fenced_write():
+                shutil.rmtree(year_extract_dir)
+        except OSError as exc:
+            warning = f"{failure} for {year_extract_dir}: {exc}"
+            self._operation.warnings.append(warning)
+            self.stdout.write(self.style.WARNING(warning))
+            return False
+        return True
