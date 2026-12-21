@@ -69,3 +69,7 @@ class ValidateDataSkipFlagTests(TestCase):
             self.validate()
 
         self.validate(skip_building_checks=True)
+
+    def test_verbose_is_an_unknown_option(self):
+        with self.assertRaisesMessage(CommandError, "unrecognized arguments: --verbose"):
+            call_command("validate_data", "--verbose", stdout=StringIO())

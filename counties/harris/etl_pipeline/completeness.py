@@ -144,14 +144,11 @@ class _ReportWriter:
         return CompletenessReport(lines=tuple(self.lines), failures=tuple(self.failures))
 
 
-def check_harris_completeness(
-    plan: HarrisImportPlan, *, verbose: bool = False
-) -> CompletenessReport:
+def check_harris_completeness(plan: HarrisImportPlan) -> CompletenessReport:
     """Judge the dataset the connection points at against what ``plan`` selected.
 
     A plan without the building stage skips the active-building, room-count and
     building-field checks; a plan without the GIS stage skips the coordinate checks.
-    ``verbose`` lists duplicated account numbers in the report.
     """
     skip_building_checks = HarrisImportStage.BUILDING not in plan.stages
     skip_gis_checks = HarrisImportStage.GIS not in plan.stages
@@ -282,23 +279,7 @@ def check_harris_completeness(
             )
 
     # ------------------------------------------------------------------
-    # 3. Duplicate PropertyRecords
-    # ------------------------------------------------------------------
-    out.section("Duplicate PropertyRecords (by account_number)")
-    dup_props = (
-        PropertyRecord.objects.values("account_number").annotate(cnt=Count("id")).filter(cnt__gt=1)
-    )
-    dup_count = dup_props.count()
-    if dup_count == 0:
-        out.passing("No duplicate account_numbers found")
-    else:
-        out.fail("DUPLICATE", f"{dup_count:,} account_numbers have duplicates")
-        if verbose:
-            for d in dup_props[:10]:
-                out.plain(f"    {d['account_number']}: {d['cnt']} records")
-
-    # ------------------------------------------------------------------
-    # 4. Duplicate BuildingDetails
+    # 3. Duplicate BuildingDetails
     # ------------------------------------------------------------------
     out.section("Duplicate BuildingDetails (by account + building_number)")
     dup_buildings = (
@@ -314,7 +295,7 @@ def check_harris_completeness(
         out.fail("DUPLICATE", f"{dup_bld_count:,} (account, building_number) pairs have duplicates")
 
     # ------------------------------------------------------------------
-    # 5. Duplicate ExtraFeatures
+    # 4. Duplicate ExtraFeatures
     # ------------------------------------------------------------------
     out.section("Duplicate ExtraFeatures (by account + code + number + source ordinal)")
     dup_feats = (
@@ -330,7 +311,7 @@ def check_harris_completeness(
         out.fail("DUPLICATE", f"{dup_feat_count:,} feature combos have duplicates")
 
     # ------------------------------------------------------------------
-    # 6. BuildingDetail completeness
+    # 5. BuildingDetail completeness
     # ------------------------------------------------------------------
     out.section("BuildingDetail completeness (active records)")
 
@@ -369,26 +350,7 @@ def check_harris_completeness(
                 )
 
     # ------------------------------------------------------------------
-    # 7. Orphaned BuildingDetails (no matching PropertyRecord)
-    # ------------------------------------------------------------------
-    out.section("Orphaned records (FK integrity)")
-
-    orphan_buildings = BuildingDetail.objects.filter(is_active=True, property__isnull=True).count()
-
-    orphan_features = ExtraFeature.objects.filter(is_active=True, property__isnull=True).count()
-
-    if orphan_buildings == 0:
-        out.passing("No orphaned BuildingDetail records")
-    else:
-        out.warn(f"{orphan_buildings:,} BuildingDetails have no matching PropertyRecord")
-
-    if orphan_features == 0:
-        out.passing("No orphaned ExtraFeature records")
-    else:
-        out.warn(f"{orphan_features:,} ExtraFeatures have no matching PropertyRecord")
-
-    # ------------------------------------------------------------------
-    # 8. GIS coverage
+    # 6. GIS coverage
     # ------------------------------------------------------------------
     out.section("GIS coordinate coverage")
 

@@ -164,3 +164,28 @@ class HarrisCompletenessCheckTests(TestCase):
             [(failure.category, failure.message) for failure in report.failures],
             [(NOT_READY_PAST_TOLERANCE.category, NOT_READY_PAST_TOLERANCE.message)],
         )
+
+    def test_two_active_buildings_with_one_account_and_no_building_number_fail(self):
+        prop = self.ready_property("DUP0001")
+        for _ in range(2):
+            BuildingDetail.objects.create(
+                property=prop,
+                account_number="DUP0001",
+                building_number=None,
+                quality_code="C",
+                heat_area=Decimal("2000"),
+                bedrooms=3,
+                bathrooms=Decimal("2.0"),
+                is_active=True,
+            )
+
+        report = check_harris_completeness(FULL)
+
+        self.assertEqual(
+            report.failures,
+            (
+                CompletenessFailure(
+                    "DUPLICATE", "1 (account, building_number) pairs have duplicates"
+                ),
+            ),
+        )
