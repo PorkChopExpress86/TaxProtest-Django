@@ -252,8 +252,9 @@ class HarrisSourcePipeline:
     ) -> TabularSourceResult:
         """Persist one tabular source's translated rows.
 
-        Source validation has already failed the import for any selected source whose
-        extract directory or required members are missing.
+        Every source an import selects is a required catalog source, and source validation
+        has already failed the import for any selected source whose extract directory or
+        required members are missing.
         """
         reading = self.reading.source_reading(source)
         schema_loaded: dict[HcadDataset, bool] = {}
