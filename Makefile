@@ -33,21 +33,20 @@ down:
 	docker compose down
 
 test:
-	docker compose run --rm taxprotest-dev pytest -q
+	scripts/dc pytest -q
 
 lint:
-	docker compose run --rm taxprotest-dev ruff check .
-	docker compose run --rm taxprotest-dev black --check .
+	scripts/dc ruff check .
+	scripts/dc black --check .
 
 fmt:
-	docker compose run --rm taxprotest-dev ruff check --fix .
-	docker compose run --rm taxprotest-dev black .
+	scripts/dc fmt
 
 type:
-	docker compose run --rm taxprotest-dev mypy taxprotest counties
+	scripts/dc mypy taxprotest counties
 
 migrations-check:
-	docker compose run --rm taxprotest-dev python manage.py makemigrations --check --dry-run
+	scripts/dc python manage.py makemigrations --check --dry-run
 
 check: lint type migrations-check
 
@@ -59,7 +58,7 @@ refresh:
 	docker compose run --rm refresh
 
 shell:
-	docker compose run --rm taxprotest-dev bash
+	scripts/dc bash
 
 logs:
 	docker compose logs -f taxprotest-dev

@@ -15,13 +15,19 @@ scripts/dc guards  # the source-text guard tests, after a deletion, move, or ren
 ```
 
 `docker-compose.yml` fixes its container names, so a second checkout cannot start its own
-stack. `scripts/dc` gets around that:
+stack, and on the deployment host the main stack is production. `scripts/dc` stays away from
+that stack:
 
-- **Shared stack:** every checkout joins the main checkout's Compose project and its
-  postgres container.
+- **Development Postgres:** every checkout shares one Postgres container that is separate from
+  the main stack, with its own network and volume and no published port. Nothing run through
+  `scripts/dc` reaches the live database. The first run starts it. It has the same image,
+  `work_mem` and `shm_size` as the main stack's.
+- **Never recreated under a run:** its Compose project is named
+  `taxprotest-dc-<hash of the postgres definition>`. A checkout that changes the definition
+  gets a new Postgres, and runs using the old one carry on.
 - **This checkout's code:** the dev container mounts the checkout the script lives in, so
   it works from any directory.
-- **Settings:** it reads the main checkout's `.env`; a worktree needs no copy.
+- **Settings:** it uses fixed throwaway credentials and reads no `.env`.
 - **Own dev image:** the image is tagged by a hash of what its build bakes outside the
   `.:/app` bind mount: the `Dockerfile`, `requirements.txt` and the Rust workspace, whose
   compiled `hcad_fast` wheel lives in `site-packages`. The first run with new inputs, such
@@ -33,8 +39,41 @@ stack. `scripts/dc` gets around that:
   `taxprotest_<checkout>_<hash>_<pid>`: the checkout's directory name, cut short so the name
   plus Django's `test_` prefix stays within PostgreSQL's 63-character limit, a hash of the
   checkout's full path, and the process id. Any worktree name works, concurrent runs, even
-  in one checkout, never share a test database, and no stale one is reused. Other commands
-  use the shared dev database.
+  in one checkout, never share a test database, and no stale one is reused. Other commands,
+  such as `scripts/dc python manage.py ...`, use the development database.
+
+The development database starts empty and is shared by every checkout. Create its tables when a
+command needs them:
+
+```bash
+scripts/dc python manage.py migrate
+```
+
+To work with live data, run the command in the running stack on purpose, for example
+`docker compose exec web python manage.py ...`.
+
+To remove a development Postgres and its data, for example after a definition change or when
+branches have left it with mismatched migrations, find its project and check that nothing is
+using it:
+
+```bash
+docker ps -a --filter name=taxprotest-dc-
+docker compose -p taxprotest-dc-<hash> down -v
+```
+
+### Harris ETL benchmark
+
+`scripts/benchmark_harris_etl.py` copies its table definitions from the development database, so
+run `migrate` first. `TAXPROTEST_HCAD_EXTRACT` mounts a directory of extracted HCAD sources
+read-only at `/hcad`:
+
+```bash
+TAXPROTEST_HCAD_EXTRACT=/path/to/extracted \
+  scripts/dc python - --extract-dir /hcad < scripts/benchmark_harris_etl.py
+```
+
+The live database is not involved, but the machine's CPU and disk still are: on the deployment
+host a full-size run can slow the site.
 
 Create a worktree from the main checkout:
 

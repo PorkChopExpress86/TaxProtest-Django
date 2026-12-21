@@ -41,11 +41,8 @@ body:
       description: Docker Compose validation commands used.
       value: |
         docker compose build
-        docker compose up -d postgres
-        docker compose run --rm taxprotest-dev ruff check .
-        docker compose run --rm taxprotest-dev black --check .
-        docker compose run --rm taxprotest-dev mypy taxprotest data
-        docker compose run --rm taxprotest-dev pytest -q
+        scripts/dc check
+        scripts/dc pytest -q
         docker compose run --rm ingest
         docker compose run --rm refresh
   - type: textarea

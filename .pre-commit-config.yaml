@@ -1,5 +1,5 @@
 # Note: The authoritative quality gates run inside Docker Compose (via `make check`
-# or `docker compose run --rm taxprotest-dev ...`). These pre-commit hooks provide
+# or `scripts/dc ...`). These pre-commit hooks provide
 # optional lightweight host-level git commit checks when pre-commit is installed.
 # Keep the black and ruff revs equal to the versions installed in the dev image.
 repos:
