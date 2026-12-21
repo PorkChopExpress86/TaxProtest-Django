@@ -41,3 +41,6 @@ unchanged (ADR-0024). Publication reads the published identity from the exact re
 it makes live before the exchange takes its locks, so shared reads wait only for the
 exchange itself and the end of its transaction. Publication still runs under the county writer reservation
 (ADR-0011), and preparation's own staging cost is unchanged.
+
+Refined by ADR-0027: a full Harris load builds its staged secondary indexes after writing
+its rows, so staged definitions match production's once the load ends.
