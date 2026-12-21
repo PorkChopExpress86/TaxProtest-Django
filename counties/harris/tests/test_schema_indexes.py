@@ -33,6 +33,12 @@ def _index_columns(model: type[models.Model], *, unique: bool) -> list[list[str]
 
 
 def _query_plan(sql: str, params: list[object]) -> str:
+    """EXPLAIN ``sql`` with sequential scans off.
+
+    On a table without representative statistics every index costs the same, and the
+    planner's pick then follows whatever statistics earlier tests or autovacuum left. A
+    test that asserts which index wins seeds its own rows and ANALYZEs them first.
+    """
     with connection.cursor() as cursor:
         cursor.execute("SET LOCAL enable_seqscan = off")
         cursor.execute(f"EXPLAIN {sql}", params)
@@ -110,7 +116,35 @@ class PropertyRecordSpatialIndexTests(TestCase):
         self.assertIn(["latitude"], plain_columns)
         self.assertIn(["longitude"], plain_columns)
 
+    def _seed_harris_extent_rows(self, count: int = 5000) -> None:
+        """Rows scattered over Harris County's extent, half of them data-ready, then ANALYZE.
+
+        Positions span production's range (about 0.67 degrees of latitude by 1.04 of
+        longitude), in an order unrelated to either. With real statistics, one scan of the
+        partial index applies both coordinate ranges and the readiness predicate, where the
+        best alternative ANDs bitmaps from the plain latitude and longitude indexes; the
+        partial index costs about half as much. ANALYZE samples every row of a table this
+        small, so the column statistics do not depend on earlier tests. Index bloat that
+        earlier tests' rolled-back inserts leave behind narrows the margin, but does not
+        close it.
+        """
+        PropertyRecord.objects.bulk_create(
+            PropertyRecord(
+                account_number=f"BBOX{number:06d}",
+                is_residential=True,
+                is_data_ready=number % 2 == 1,
+                latitude=Decimal("29.5")
+                + Decimal((number * 7919) % count) * Decimal("0.67") / count,
+                longitude=Decimal("-95.96")
+                + Decimal((number * 104729) % count) * Decimal("1.04") / count,
+            )
+            for number in range(count)
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(f"ANALYZE {PropertyRecord._meta.db_table}")
+
     def test_bounding_box_query_uses_partial_index(self) -> None:
+        self._seed_harris_extent_rows()
         table = PropertyRecord._meta.db_table
         sql = (
             f"SELECT id FROM {table} "
