@@ -37,6 +37,10 @@ The explicit selection of property, building, and GIS stages for one Harris
 refresh, including the completeness expectations appropriate to that selection.
 _Avoid_: scope string, flag combination
 
+**Harris completeness check**:
+The Harris rule that judges whether a property dataset is complete enough for the stages a Harris import plan selected: residential-only rows, active buildings, room counts, coordinates and readiness, each within its tolerance. It judges whichever dataset it is pointed at, a candidate during an import or the published data when an operator runs it. A failure blocks the candidate and cannot be approved in review.
+_Avoid_: data validation, integrity check, contract validation
+
 **HCAD source catalog**:
 The authoritative identity, acquisition and extracted-layout facts for HCAD
 source archives used by build-time and runtime Harris imports: each source's
