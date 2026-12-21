@@ -690,6 +690,17 @@ BUILDING_ONLY_FIXTURES = (
 BUILDING_ONLY_EXTRA_FEATURES = "acct\tbld_num\tcd\tdscr\tasd_val\nP100\t1\tPOOL\tPool\t25000\n"
 
 
+def _validated_by_schema(validation, schemas):
+    """Each schema's validated counts, summed over its files (ADR-0028)."""
+    return {
+        schema: {
+            key: sum(item[key] for item in validation["files"] if item["schema"] == schema)
+            for key in ("loaded", "invalid", "skipped")
+        }
+        for schema in schemas
+    }
+
+
 def _building_only_extract(building_res: str = BUILDING_ONLY_BUILDING_RES):
     return {
         HcadSourceId.REAL_BUILDING_LAND: {
@@ -723,7 +734,7 @@ class BuildingOnlyValidationTests(TestCase):
         self.assertIs(result.status, HarrisImportStatus.COMPLETED, result.errors)
         self.assertTrue(validation["valid"], validation["errors"])
         self.assertEqual(
-            validation["translated"],
+            _validated_by_schema(validation, _SCHEMA_DATASETS),
             {
                 "real_acct": {"loaded": 0, "invalid": 0, "skipped": 0},
                 "building_res": {"loaded": 1, "invalid": 0, "skipped": 0},
@@ -775,10 +786,8 @@ class BuildingOnlyValidationTests(TestCase):
             for schema, dataset in _SCHEMA_DATASETS.items()
             if dataset is not PersistenceDataset.PROPERTY
         }
-        self.assertEqual(
-            {schema: validation["translated"][schema] for schema in loaded},
-            loaded,
-        )
+        validated_by_schema = _validated_by_schema(validation, loaded)
+        self.assertEqual(validated_by_schema, loaded)
         self.assertEqual(
             {schema: counts["loaded"] for schema, counts in loaded.items()},
             {"building_res": 1, "extra_features": 1},
@@ -794,7 +803,7 @@ class BuildingOnlyValidationTests(TestCase):
         ):
             self.assertEqual(
                 load_metrics[metric],
-                sum(counts[count] for counts in validation["translated"].values()),
+                sum(counts[count] for counts in validated_by_schema.values()),
                 metric,
             )
 
