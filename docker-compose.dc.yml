@@ -1,0 +1,13 @@
+# Overlay on docker-compose.yml for scripts/dc: the development Postgres.
+# scripts/dc passes it with a project name of its own, so this container, its network and
+# its volume are never the main stack's. The image, command and shm_size stay those of
+# docker-compose.yml, so tests and benchmarks run under the server settings production has.
+services:
+  postgres:
+    container_name: !reset null
+    ports: !reset []
+    # scripts/dc starts it when needed; a retired one must not return with every reboot.
+    restart: "no"
+    # Over TCP: the image's first-start setup server answers on the socket only, then restarts.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER"]

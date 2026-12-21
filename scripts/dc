@@ -20,36 +20,31 @@
 # builds one, so a crate change never runs against another checkout's stale wheel and
 # never rebuilds an image other checkouts use. Set TAXPROTEST_DEV_IMAGE to override.
 #
-# Every checkout (the main one or a git worktree) shares the main checkout's
-# Compose project, so one postgres container serves them all. This checkout's
-# own source is mounted at /app. Each pytest run (``pytest`` or ``python -m
-# pytest``) gets its own database name, so concurrent runs never collide and no
-# stale test database is reused. Other commands use the shared dev database.
+# Every command runs against the development Postgres, never the main stack's: on the
+# deployment host that stack is production (#260). docker-compose.dc.yml gives it a
+# container, network and volume of its own, under a Compose project named by a hash of the
+# postgres definition. All checkouts with one definition share one server, which is started
+# when needed and never recreated; a changed definition gets a new server and leaves the old
+# one to the runs using it. The credentials are fixed here, so a run never gets the ones in .env.
+#
+# This checkout's own source is mounted at /app. Each pytest run (``pytest`` or ``python -m
+# pytest``) gets its own database name, so concurrent runs never collide and no stale test
+# database is reused. Other commands use the development database, which starts empty:
+# ``scripts/dc python manage.py migrate`` creates its tables.
+#
+# Set TAXPROTEST_HCAD_EXTRACT to a directory of extracted HCAD sources to mount it read-only
+# at /hcad, for scripts/benchmark_harris_etl.py.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-common_dir="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)"
-main_root="$(dirname "$common_dir")"
-project="$(basename "$main_root" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n-' '-')"
+# Fixed throwaway credentials. Shell values win over any .env Compose finds by itself.
+export POSTGRES_USER=taxprotest POSTGRES_PASSWORD=dc-only POSTGRES_DB=taxprotest
+export DJANGO_SECRET_KEY=dc-only-not-a-secret
 
-env_file="$main_root/.env"
-[ -f "$root/.env" ] && env_file="$root/.env"
-if [ -f "$env_file" ]; then
-  set -a
-  # shellcheck disable=SC1090
-  . "$env_file"
-  set +a
-fi
-
-args=(-p "$project" -f "$root/docker-compose.yml" --project-directory "$root")
-main_args=(-p "$project" -f "$main_root/docker-compose.yml" --project-directory "$main_root")
-if [ -f "$env_file" ]; then
-  args+=(--env-file "$env_file")
-  main_args+=(--env-file "$env_file")
-fi
-
-run_opts=(--rm)
-run_env=()
+compose_files=(
+  -f "$root/docker-compose.yml" -f "$root/docker-compose.dc.yml" --project-directory "$root"
+)
+run_opts=(--rm --no-deps)
 
 # The source-text guard tests (AGENTS.md, "Running tests and quality gates").
 guard_tests=(
@@ -111,7 +106,7 @@ fi
 export TAXPROTEST_DEV_IMAGE
 if ! docker image inspect "$TAXPROTEST_DEV_IMAGE" >/dev/null 2>&1; then
   echo "scripts/dc: building $TAXPROTEST_DEV_IMAGE for this checkout's image inputs" >&2
-  docker compose "${args[@]}" build taxprotest-dev >&2
+  docker compose -p taxprotest-dc "${compose_files[@]}" build taxprotest-dev >&2
 fi
 
 if [ "${1:-}" = "pytest" ] || { [ "${1:-}" = "python" ] && [ "${2:-}" = "-m" ] && [ "${3:-}" = "pytest" ]; }; then
@@ -126,16 +121,31 @@ if [ "${1:-}" = "pytest" ] || { [ "${1:-}" = "python" ] && [ "${2:-}" = "-m" ] &
   suffix="_${root_hash}_$$"
   slug_budget=$((63 - ${#django_prefix} - ${#prefix} - ${#suffix}))
   database="${prefix}${checkout:0:slug_budget}${suffix}"
-  run_env+=(-e "DATABASE_URL=postgresql://${POSTGRES_USER:-taxprotest}:${POSTGRES_PASSWORD:-taxprotest}@postgres:5432/${database}")
+  run_opts+=(-e "DATABASE_URL=postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@postgres:5432/$database")
 fi
 
-if [ "$root" != "$main_root" ]; then
-  # Keep the shared postgres container owned by the main checkout so a worktree's
-  # --project-directory label never triggers Compose to recreate it.
-  if [ -z "$(docker compose "${main_args[@]}" ps --status running -q postgres 2>/dev/null || true)" ]; then
-    docker compose "${main_args[@]}" up -d --wait postgres
+if [ -n "${TAXPROTEST_HCAD_EXTRACT:-}" ]; then
+  run_opts+=(-v "$TAXPROTEST_HCAD_EXTRACT:/hcad:ro")
+fi
+
+postgres_hash="$(
+  docker compose -p taxprotest-dc "${compose_files[@]}" config --hash postgres | cut -d ' ' -f 2
+)"
+if [ -z "$postgres_hash" ]; then
+  echo "ERROR: Compose reported no hash for the postgres definition." >&2
+  exit 1
+fi
+project="taxprotest-dc-${postgres_hash:0:12}"
+
+# Two first runs would race to create the same network and container, so they take turns
+# where flock exists. --no-recreate leaves a server that other runs are using alone.
+(
+  if command -v flock >/dev/null 2>&1; then
+    # Not under TMPDIR, which can differ between shells that must share the lock.
+    exec 9>"/tmp/$project-$(id -u).lock"
+    flock 9
   fi
-  run_opts+=(--no-deps)
-fi
+  docker compose -p "$project" "${compose_files[@]}" up -d --wait --no-recreate postgres >&2 9>&-
+)
 
-exec docker compose "${args[@]}" run "${run_opts[@]}" "${run_env[@]}" taxprotest-dev "$@"
+exec docker compose -p "$project" "${compose_files[@]}" run "${run_opts[@]}" taxprotest-dev "$@"

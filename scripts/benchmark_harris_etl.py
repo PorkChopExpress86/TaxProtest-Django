@@ -11,10 +11,14 @@ each can be timed alone: the sum of a dataset's translate and copy phases is an 
 on the time an import spends on those two steps.
 
 Usage:
-    docker exec -i taxprotest-web python - < scripts/benchmark_harris_etl.py
-    docker exec -i taxprotest-web python - --runs 3 --gis-runs 3 < scripts/benchmark_harris_etl.py
-    docker exec -i taxprotest-web python - --sha-runs 1 --runs 1 --gis-runs 1 \
+    scripts/dc python manage.py migrate
+    export TAXPROTEST_HCAD_EXTRACT=/path/to/extracted    # mounted read-only at /hcad
+    scripts/dc python - --extract-dir /hcad < scripts/benchmark_harris_etl.py
+    scripts/dc python - --extract-dir /hcad --sha-runs 1 --runs 1 --gis-runs 1 \
         --maintenance-work-mem 64MB,256MB,1GB < scripts/benchmark_harris_etl.py
+
+It needs a migrated database for the table definitions, not a populated one. A full-size run
+loads the machine's CPU and disk, so on the deployment host it can slow the live site.
 """
 
 from __future__ import annotations

@@ -2,7 +2,7 @@
 
 This project is **Docker-first** for development and validation.
 
-Do not assume host Python tooling is installed. Use Docker Compose for linting, tests, ingestion, refresh, and app workflows.
+Do not assume host Python tooling is installed. Use `scripts/dc` for linting and tests, and Docker Compose for ingestion, refresh, and app workflows.
 
 ## Recommended Agent Roles
 
@@ -32,10 +32,10 @@ pre-commit run --all-files
 mypy
 
 # Full Django test suite
-docker compose run --rm taxprotest-dev pytest -q
+scripts/dc pytest -q
 
 # Targeted county test suites
-docker compose run --rm taxprotest-dev pytest counties/harris/tests -q
-docker compose run --rm taxprotest-dev pytest counties/brazos/tests -q
-docker compose run --rm taxprotest-dev pytest counties/common/tests -q
+scripts/dc pytest counties/harris/tests -q
+scripts/dc pytest counties/brazos/tests -q
+scripts/dc pytest counties/common/tests -q
 ```

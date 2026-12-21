@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Focused behavior checks for scripts/dc: the pytest database name it chooses, the dev
-# image it names for the checkout's image inputs, and the commands it expands. Runs with
-# Bash, git, and a fake docker executable; it never contacts a Docker daemon.
+# Focused behavior checks for scripts/dc: the development Postgres it uses instead of the
+# production stack, the pytest database name it chooses, the dev image it names for the
+# checkout's image inputs, and the commands it expands. Runs with Bash, git, and a fake
+# docker executable; it never contacts a Docker daemon.
 
 set -euo pipefail
 
@@ -13,6 +14,8 @@ readonly DJANGO_TEST_PREFIX="test_"
 
 cleanup() {
     rm -rf "$TEST_ROOT"
+    # scripts/dc locks under /tmp; these are the two fake definitions' lock files.
+    rm -f "/tmp/taxprotest-dc-0123456789ab-$(id -u).lock" "/tmp/taxprotest-dc-fedcba987654-$(id -u).lock"
 }
 trap cleanup EXIT
 
@@ -23,10 +26,16 @@ fail() {
 
 mkdir -p "$TEST_ROOT/bin"
 # The fake docker prints the pytest database name, logs every call with the image
-# scripts/dc exported to FAKE_LOG, and reports an image present unless FAKE_NO_IMAGE is set.
+# and Postgres password scripts/dc exported to FAKE_LOG, and reports an image present unless
+# FAKE_NO_IMAGE is set. It reports FAKE_POSTGRES_HASH as the hash of the postgres definition,
+# and fails to start postgres when FAKE_POSTGRES_DOWN is set.
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
-echo "image=${TAXPROTEST_DEV_IMAGE:-} $*" >>"${FAKE_LOG:-/dev/null}"
+echo "image=${TAXPROTEST_DEV_IMAGE:-} password=${POSTGRES_PASSWORD:-} $*" >>"${FAKE_LOG:-/dev/null}"
+case " $* " in
+    *" config --hash postgres "*) echo "postgres ${FAKE_POSTGRES_HASH:-0123456789abcdef}"; exit ;;
+    *" up "*) [ -z "${FAKE_POSTGRES_DOWN:-}" ] || { echo "postgres is unhealthy" >&2; exit 7; } ;;
+esac
 if [ "${1:-}" = "image" ] && [ "${2:-}" = "inspect" ]; then
     [ -z "${FAKE_NO_IMAGE:-}" ]
     exit
@@ -37,7 +46,11 @@ for argument in "$@"; do
     esac
 done
 FAKE
-chmod +x "$TEST_ROOT/bin/docker"
+cat >"$TEST_ROOT/bin/flock" <<'FAKE'
+#!/usr/bin/env bash
+echo "flock $*" >>"${FAKE_LOG:-/dev/null}"
+FAKE
+chmod +x "$TEST_ROOT/bin/docker" "$TEST_ROOT/bin/flock"
 
 # Make a standalone checkout at $1 holding a copy of scripts/dc.
 make_checkout() {
@@ -121,7 +134,8 @@ build_log="$TEST_ROOT/build.log"
 : >"$build_log"
 FAKE_NO_IMAGE=1 FAKE_LOG="$build_log" PATH="$TEST_ROOT/bin:$PATH" \
     bash "$image_checkout/scripts/dc" ruff check . >/dev/null 2>&1
-grep -q " compose .* build taxprotest-dev" "$build_log" || fail "a missing dev image was not built"
+grep -q " compose -p taxprotest-dc .* build taxprotest-dev" "$build_log" ||
+    fail "a missing dev image was not built in the development project"
 : >"$build_log"
 FAKE_LOG="$build_log" PATH="$TEST_ROOT/bin:$PATH" bash "$image_checkout/scripts/dc" ruff check . >/dev/null
 if grep -q " build " "$build_log"; then fail "a present dev image was rebuilt"; fi
@@ -133,5 +147,75 @@ guards_database="$(FAKE_LOG="$guards_log" PATH="$TEST_ROOT/bin:$PATH" bash "$ima
 assert_within_limit "$guards_database"
 grep -q " run .* pytest -q counties/harris/tests/test_import_state_vocabulary.py" "$guards_log" ||
     fail "guards did not run the guard tests under pytest"
+
+# Every command runs in the development project, from a main checkout and from a worktree.
+# The main checkout has the production stack's directory name and .env.
+production="$TEST_ROOT/production/TaxProtest-Django"
+make_checkout "$production"
+echo "POSTGRES_PASSWORD=production-secret" >"$production/.env"
+git -C "$production" add Dockerfile requirements.txt crates scripts
+git -C "$production" -c user.name=test -c user.email=test@example.com commit -qm base
+worktree="$TEST_ROOT/worktrees/ticket"
+git -C "$production" worktree add -q --detach "$worktree"
+
+compose_project() {
+    grep -v " config --hash postgres$" "$1" | sed -n 's/^.* compose -p \([^ ]*\) .*/\1/p' | sort -u
+}
+
+dc_log="$TEST_ROOT/dc.log"
+run_dc() {
+    local checkout="$1"
+    shift
+    : >"$dc_log"
+    FAKE_LOG="$dc_log" PATH="$TEST_ROOT/bin:$PATH" bash "$checkout/scripts/dc" "$@" >/dev/null
+}
+
+project=""
+for checkout in "$production" "$worktree"; do
+    for command in "pytest -q" "guards" "check" "fmt" "python manage.py shell"; do
+        # shellcheck disable=SC2086
+        run_dc "$checkout" $command
+        where="'$command' from $(basename "$checkout")"
+        if grep " compose " "$dc_log" | grep -qv " compose -p taxprotest-dc"; then
+            fail "$where ran Compose outside the development project: $(cat "$dc_log")"
+        fi
+        if grep " compose " "$dc_log" | grep -qv " -f $checkout/docker-compose.dc.yml "; then
+            fail "$where left out the overlay that renames the postgres container"
+        fi
+        if grep " compose " "$dc_log" | grep -qv " password=dc-only "; then
+            fail "$where did not fix the throwaway credentials, so Compose would read .env"
+        fi
+        grep " run " "$dc_log" | grep -q " --no-deps " || fail "$where lets Compose recreate postgres"
+        grep -q " up .*--wait .*--no-recreate .*postgres$" "$dc_log" || fail "$where did not start postgres safely"
+        grep -B1 " up " "$dc_log" | head -1 | grep -q "^flock " || fail "$where started postgres unlocked"
+        started="$(grep -n " up " "$dc_log" | head -1 | cut -d: -f1)"
+        ran="$(grep -n " run " "$dc_log" | head -1 | cut -d: -f1)"
+        [ "$started" -lt "$ran" ] || fail "$where ran before postgres was up"
+        project="${project:-$(compose_project "$dc_log")}"
+        [ "$(compose_project "$dc_log")" = "$project" ] || fail "$where used another development Postgres"
+    done
+done
+
+# The overlay drops what would tie the development Postgres to the main stack.
+overlay="$SCRIPT_DIRECTORY/../../docker-compose.dc.yml"
+grep -q "container_name: !reset null" "$overlay" || fail "the overlay keeps the main container name"
+grep -q "ports: !reset \[\]" "$overlay" || fail "the overlay publishes the main stack's port"
+
+# A changed postgres definition gets a Postgres of its own; the old one is left alone.
+FAKE_POSTGRES_HASH=fedcba9876543210 run_dc "$worktree" pytest -q
+[ "$(compose_project "$dc_log")" != "$project" ] || fail "a changed postgres definition kept '$project'"
+if grep -q " $project " "$dc_log"; then fail "a changed postgres definition touched '$project'"; fi
+
+# Extracted HCAD sources are mounted only when asked for, and read-only.
+TAXPROTEST_HCAD_EXTRACT=/data/hcad run_dc "$worktree" python -
+grep -q " run .*-v /data/hcad:/hcad:ro .*taxprotest-dev python -$" "$dc_log" ||
+    fail "TAXPROTEST_HCAD_EXTRACT was not mounted read-only"
+
+# Without a development Postgres nothing runs, and the failure reaches the caller.
+if FAKE_POSTGRES_DOWN=1 run_dc "$production" pytest -q 2>"$TEST_ROOT/down.err"; then
+    fail "pytest succeeded without a Postgres"
+fi
+grep -q "postgres is unhealthy" "$TEST_ROOT/down.err" || fail "Compose's error was hidden"
+if grep -q " run " "$dc_log"; then fail "a command ran without a Postgres"; fi
 
 echo "scripts/dc checks passed"

@@ -60,8 +60,13 @@ Check `git status` first and preserve unrelated work, runtime data, databases, a
 ## Running tests and quality gates
 
 Run all Django, pytest, lint, type, migration, and Celery commands inside Docker rather than host
-Python. Use `scripts/dc` so worktrees and parallel runs isolate their test databases (see
-`docs/guides/WORKTREES.md` and `Makefile`):
+Python. Use `scripts/dc`: it runs them against a development Postgres of its own and gives each
+test run its own database (see `docs/guides/WORKTREES.md`).
+
+The deployment host's main checkout is production: its `taxprotest-*` containers serve the live
+site. There, a `docker compose up` or `run` that leaves out `docker-compose.prod.yml` recreates the
+live database container. Use `scripts/dc` instead, and preview any other Compose command with
+`docker compose --dry-run`.
 
 - Focused tests: `scripts/dc pytest path/to/test_module.py -q` (nearest suites live under
   `counties/common/tests/`, `counties/<slug>/tests/`, and `taxprotest/tests/`)
@@ -69,8 +74,7 @@ Python. Use `scripts/dc` so worktrees and parallel runs isolate their test datab
   module: after such a change also run `scripts/dc guards`. It finishes in seconds.
 - Quality gates: run `scripts/dc fmt`, then `scripts/dc check` (runs `ruff check .`,
   `black --check .`, `mypy taxprotest counties`, and `python manage.py makemigrations --check --dry-run`
-  in one container; `make check` covers single-checkout hosts). For `crates/hcad_fast/`
-  (ADR-0026), run `scripts/dc rust-check`.
+  in one container). For `crates/hcad_fast/` (ADR-0026), run `scripts/dc rust-check`.
 - Full suite: push the branch and inspect the CI run (`ci.yml`) rather than blocking on local
   full-suite Docker runs; run `git diff --check` before finishing.
 

@@ -182,8 +182,12 @@ mypy
 ### Tests
 
 ```bash
-docker compose run --rm taxprotest-dev pytest -q
+scripts/dc pytest -q
+scripts/dc check   # ruff, black, mypy, migrations
 ```
+
+These run against a development Postgres of their own, never the running stack's. See
+`docs/guides/WORKTREES.md`.
 
 ## Documentation
 
