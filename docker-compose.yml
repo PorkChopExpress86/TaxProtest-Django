@@ -4,6 +4,10 @@ services:
     image: postgres:15
     restart: unless-stopped
     command: ["postgres", "-c", "work_mem=32MB"]
+    # Parallel hash joins keep their tables in /dev/shm, which Docker caps at 64 MB.
+    # One join may use work_mem x hash_mem_multiplier (2) x 3 participants, about 192 MB;
+    # taxprotest/tests/test_postgres_shared_memory.py keeps room for four at once.
+    shm_size: 1gb
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-taxprotest}
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
