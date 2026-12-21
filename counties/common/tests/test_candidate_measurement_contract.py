@@ -24,6 +24,10 @@ CANDIDATE_OUTCOMES = ("outcomes", "candidate")
 class MeasurementContract:
     """Expensive measurements every county port gets from the shared lifecycle."""
 
+    # The digests publication reads during the cutover: none when every table is
+    # exchanged whole, because authorization already verified the staged digest (ADR-0025).
+    during_cutover: list[tuple[str, str]]
+
     @contextmanager
     def measurements(self):
         """Log each content digest, outcome survey and cutover, in the order they run."""
@@ -76,11 +80,10 @@ class MeasurementContract:
                 CANDIDATE_OUTCOMES,
                 ("identity", candidate.storage_schema),
                 "cutover",
-                PUBLISHED,
+                *self.during_cutover,
             ],
         )
         operation.refresh_from_db()
-        # The after-cutover identity was read again, inside the cutover transaction.
         self.assertNotEqual(operation.publication_after, operation.publication_before)
         self.assertEqual(
             operation.publication_after,
@@ -96,7 +99,14 @@ class MeasurementContract:
             self.publish_reviewed()
         self.assertEqual(
             log,
-            [PUBLISHED, staged, PUBLISHED_OUTCOMES, CANDIDATE_OUTCOMES, "cutover", PUBLISHED],
+            [
+                PUBLISHED,
+                staged,
+                PUBLISHED_OUTCOMES,
+                CANDIDATE_OUTCOMES,
+                "cutover",
+                *self.during_cutover,
+            ],
         )
 
     def test_published_data_changed_after_review_is_measured_again(self):
@@ -146,10 +156,11 @@ class MeasurementContract:
 class HarrisMeasurementContractTests(
     MeasurementContract, HarrisCandidateContract, TransactionTestCase
 ):
-    pass
+    during_cutover = []
 
 
 class BrazosMeasurementContractTests(
     MeasurementContract, BrazosCandidateContract, TransactionTestCase
 ):
-    pass
+    # Some Brazos tables have their rows replaced, so their published rows are read.
+    during_cutover = [PUBLISHED]
