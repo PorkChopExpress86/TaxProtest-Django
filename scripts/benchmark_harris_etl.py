@@ -7,7 +7,8 @@ and drops the schema plus temporary TSV files unconditionally in ``finally`` blo
 Tabular rows are translated by the Rust COPY streams a real import loads through, opened
 from the same HCAD source reading. A real import feeds each stream straight into ``COPY``,
 so translating and copying overlap there. Here the stream is drained to a TSV file first so
-each can be timed alone: the sum of the two phases is an upper bound on the import's time.
+each can be timed alone: the sum of a dataset's translate and copy phases is an upper bound
+on the time an import spends on those two steps.
 
 Usage:
     docker exec -i taxprotest-web python - < scripts/benchmark_harris_etl.py
@@ -158,22 +159,23 @@ def _resolve_sources(extract_root: Path) -> BenchSources:
     building_land = _read_source(extract_root, HcadSourceId.REAL_BUILDING_LAND)
     parcels_gdb = extract_root / "Parcels" / "Parcels" / "Parcels.gdb"
 
-    missing: list[str] = []
-    for reading, dataset, name in (
-        (real_account, HcadDataset.PROPERTY, "real_acct.txt"),
-        (building_land, HcadDataset.ROOM_COUNTS, "fixtures.txt"),
-        (building_land, HcadDataset.BUILDING, "building_res.txt"),
-        (building_land, HcadDataset.EXTRA_FEATURE, "extra_features*.txt"),
-    ):
-        files = reading.files(dataset)
-        if not files:
-            missing.append(str(reading.extract_dir / name))
-        elif len(files) > 1 and dataset is not HcadDataset.EXTRA_FEATURE:
-            raise ValueError(f"More than one {name}: " + ", ".join(map(str, files)))
+    missing = [
+        str(reading.extract_dir / label)
+        for reading in (real_account, building_land)
+        for label in reading.missing_required_members
+    ]
     if not parcels_gdb.is_dir():
         missing.append(str(parcels_gdb))
     if missing:
         raise FileNotFoundError("Missing required HCAD source(s): " + ", ".join(missing))
+    for reading, dataset in (
+        (real_account, HcadDataset.PROPERTY),
+        (building_land, HcadDataset.ROOM_COUNTS),
+        (building_land, HcadDataset.BUILDING),
+    ):
+        files = reading.files(dataset)
+        if len(files) > 1:
+            raise ValueError(f"More than one {dataset} file: " + ", ".join(map(str, files)))
 
     return BenchSources(
         real_account=real_account, building_land=building_land, parcels_gdb=parcels_gdb
@@ -635,7 +637,7 @@ def _run_benchmark(
         "schema_ddl_preindexed": PhaseStats("schema_ddl_preindexed", "Postgres DDL/Index"),
         "copy_property_temp": PhaseStats("copy_property_temp", "Postgres COPY"),
         "insert_property_indexed": PhaseStats("insert_property_indexed", "Postgres INSERT+Idx"),
-        "load_account_map": PhaseStats("load_account_map", "Postgres Read"),
+        "load_account_map": PhaseStats("load_account_map", "Postgres Read+Rust Map"),
         "copy_building_temp": PhaseStats("copy_building_temp", "Postgres COPY"),
         "insert_building_indexed": PhaseStats("insert_building_indexed", "Postgres INSERT+Idx"),
         "copy_extra_features_temp": PhaseStats("copy_extra_features_temp", "Postgres COPY"),
