@@ -44,3 +44,5 @@ and recovery; the crate owns only pure file parsing, fixture aggregation, and
   ADR-0024 evidence digests.
 - Finalizing the crate layout is gated on an isolated end-to-end staging benchmark
   comparing parse, `COPY`, index build, and GIS inspection times.
+- Refined by ADR-0028: `hcad_fast` now also owns Harris source validation's lossless-read,
+  range, column-fit, and source-year rules, replacing Python `_inspect_layout`.

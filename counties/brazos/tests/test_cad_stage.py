@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import tempfile
+from collections import Counter
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 
 from django.core.management.base import CommandError
 from django.db import transaction
@@ -22,6 +24,7 @@ from counties.brazos.models import (
     PropertyImprovementDetail,
     PropertyLand,
 )
+from counties.brazos.parsers.pacs import iter_pacs_lines
 from counties.brazos.stage_contract import RefreshOptions
 from counties.common.import_recovery import ReplayRejected
 from counties.common.import_writers import county_writer
@@ -41,7 +44,13 @@ def _fixed_line(length: int, fields: dict[tuple[int, int], str]) -> str:
     return "".join(chars)
 
 
-def _info_line(prop_id: str = PROP_ID, year: int = YEAR, owner: str = "DOE JANE") -> str:
+def _info_line(
+    prop_id: str = PROP_ID,
+    year: int = YEAR,
+    owner: str = "DOE JANE",
+    mailing_zip5: str = "77801",
+    mailing_zip4: str = "1234",
+) -> str:
     return _fixed_line(
         987,
         {
@@ -51,8 +60,8 @@ def _info_line(prop_id: str = PROP_ID, year: int = YEAR, owner: str = "DOE JANE"
             (753, 873): "123 OAK ST",
             (873, 923): "BRYAN",
             (923, 925): "TX",
-            (978, 983): "77801",
-            (983, 987): "1234",
+            (978, 983): mailing_zip5,
+            (983, 987): mailing_zip4,
         },
     )
 
@@ -434,6 +443,193 @@ class CadStageTests(TestCase):
 
                 self.assertIn(filename, str(exc_info.exception))
                 self.assertFalse(PropertyAccount.objects.exists())
+
+    def test_inspect_reads_each_pacs_file_once(self):
+        stage = CadRefreshStage()
+        reads: list[str] = []
+
+        def recording_iter_pacs_lines(path: Path):
+            reads.append(path.name)
+            return iter_pacs_lines(path)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_qualifying_six_file_source(root)
+            operation = self._operation()
+
+            with (
+                county_writer(operation),
+                self.settings(
+                    BCAD_DOWNLOAD_DIR=str(root / "downloads"),
+                    BCAD_EXTRACT_DIR=str(root / "extracted"),
+                ),
+                patch(
+                    "counties.brazos.cad_refresh.iter_pacs_lines",
+                    side_effect=recording_iter_pacs_lines,
+                ),
+            ):
+                preparation = stage.prepare(self._options())
+                inspection = stage.inspect(preparation, operation)
+
+        expected_counts = {
+            "APPRAISAL_INFO.TXT": 1,
+            "APPRAISAL_LAND_DETAIL.TXT": 1,
+            "APPRAISAL_IMPROVEMENT_INFO.TXT": 1,
+            "APPRAISAL_IMPROVEMENT_DETAIL.TXT": 2,
+            "APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT": 4,
+            "APPRAISAL_ENTITY_INFO.TXT": 1,
+        }
+        self.assertEqual(Counter(reads), dict.fromkeys(expected_counts, 1))
+        self.assertEqual(dict(inspection.metrics), expected_counts)
+        self.assertEqual(
+            operation.evidence["cad_inspection"],
+            {
+                "records_by_file": expected_counts,
+                "duplicates_by_file": {
+                    "APPRAISAL_INFO.TXT": 0,
+                    "APPRAISAL_LAND_DETAIL.TXT": 0,
+                    "APPRAISAL_IMPROVEMENT_INFO.TXT": 0,
+                    "APPRAISAL_IMPROVEMENT_DETAIL.TXT": 0,
+                    "APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT": 1,
+                    "APPRAISAL_ENTITY_INFO.TXT": 0,
+                },
+            },
+        )
+
+    def test_inspect_rejects_empty_and_whitespace_only_pacs_file(self):
+        stage = CadRefreshStage()
+
+        for kind, contents in (("empty", ""), ("blank only", "   \r\n\r\n")):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                paths = _write_qualifying_six_file_source(root)
+                paths["APPRAISAL_INFO.TXT"].write_text(contents, encoding="latin-1")
+                operation = self._operation()
+
+                with (
+                    county_writer(operation),
+                    self.settings(
+                        BCAD_DOWNLOAD_DIR=str(root / "downloads"),
+                        BCAD_EXTRACT_DIR=str(root / "extracted"),
+                    ),
+                    self.assertRaises(CommandError) as exc_info,
+                ):
+                    preparation = stage.prepare(self._options())
+                    stage.inspect(preparation, operation)
+
+                self.assertEqual(
+                    str(exc_info.exception),
+                    "CAD preflight failed PACS key/year integrity for APPRAISAL_INFO.TXT.",
+                )
+                self.assertNotIn("cad_inspection", operation.evidence)
+
+    def test_inspect_multi_error_precedence(self):
+        stage = CadRefreshStage()
+        cases = (
+            (
+                "earlier file inspection beats later file preflight",
+                "Invalid canonical property key in APPRAISAL_INFO.TXT, row 1.",
+            ),
+            (
+                "earlier row inspection beats later row preflight",
+                "Malformed numeric land_value in APPRAISAL_LAND_DETAIL.TXT, row 1.",
+            ),
+            (
+                "same row short line beats invalid property key",
+                "CAD preflight failed PACS key/year integrity for APPRAISAL_INFO.TXT.",
+            ),
+            (
+                "same row wrong year beats malformed numeric",
+                "CAD preflight failed PACS key/year integrity for APPRAISAL_LAND_DETAIL.TXT.",
+            ),
+            (
+                "same row blank required field beats invalid property key",
+                "CAD preflight failed PACS key/year integrity for APPRAISAL_INFO.TXT.",
+            ),
+        )
+
+        for kind, expected_message in cases:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                paths = _write_qualifying_six_file_source(root)
+                if kind == "earlier file inspection beats later file preflight":
+                    paths["APPRAISAL_INFO.TXT"].write_text(
+                        _info_line(prop_id="ABC") + "\r\n", encoding="latin-1"
+                    )
+                    paths["APPRAISAL_LAND_DETAIL.TXT"].write_text(
+                        _land_detail_line(year=YEAR - 1) + "\r\n", encoding="latin-1"
+                    )
+                elif kind == "earlier row inspection beats later row preflight":
+                    paths["APPRAISAL_LAND_DETAIL.TXT"].write_text(
+                        _land_detail_line(land_value_raw="BAD")
+                        + "\r\n"
+                        + _land_detail_line(year=YEAR - 1)
+                        + "\r\n",
+                        encoding="latin-1",
+                    )
+                elif kind == "same row short line beats invalid property key":
+                    paths["APPRAISAL_INFO.TXT"].write_text(
+                        _info_line(prop_id="ABC")[:50] + "\r\n", encoding="latin-1"
+                    )
+                elif kind == "same row wrong year beats malformed numeric":
+                    paths["APPRAISAL_LAND_DETAIL.TXT"].write_text(
+                        _land_detail_line(year=YEAR - 1, land_value_raw="BAD") + "\r\n",
+                        encoding="latin-1",
+                    )
+                elif kind == "same row blank required field beats invalid property key":
+                    paths["APPRAISAL_INFO.TXT"].write_text(
+                        _info_line(prop_id="") + "\r\n", encoding="latin-1"
+                    )
+
+                operation = self._operation()
+                with (
+                    county_writer(operation),
+                    self.settings(
+                        BCAD_DOWNLOAD_DIR=str(root / "downloads"),
+                        BCAD_EXTRACT_DIR=str(root / "extracted"),
+                    ),
+                    self.assertRaises(CommandError) as exc_info,
+                ):
+                    preparation = stage.prepare(self._options())
+                    stage.inspect(preparation, operation)
+
+                self.assertEqual(str(exc_info.exception), expected_message)
+                self.assertNotIn("cad_inspection", operation.evidence)
+
+    def test_inspect_fingerprints_using_parse_fn_matching_persist(self):
+        stage = CadRefreshStage()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = _write_qualifying_six_file_source(root)
+            paths["APPRAISAL_INFO.TXT"].write_text(
+                _info_line(mailing_zip5="", mailing_zip4="")
+                + "\r\n"
+                + _info_line(mailing_zip5="", mailing_zip4="1234")
+                + "\r\n",
+                encoding="latin-1",
+            )
+            operation = self._operation()
+
+            with (
+                county_writer(operation),
+                self.settings(
+                    BCAD_DOWNLOAD_DIR=str(root / "downloads"),
+                    BCAD_EXTRACT_DIR=str(root / "extracted"),
+                ),
+            ):
+                preparation = stage.prepare(self._options())
+                stage.inspect(preparation, operation)
+                persisted = stage.persist(preparation)
+
+        self.assertEqual(
+            operation.evidence["cad_inspection"]["records_by_file"]["APPRAISAL_INFO.TXT"], 2
+        )
+        self.assertEqual(
+            operation.evidence["cad_inspection"]["duplicates_by_file"]["APPRAISAL_INFO.TXT"], 1
+        )
+        self.assertEqual(persisted.metrics["APPRAISAL_INFO.TXT"], 1)
+        self.assertEqual(PropertyAccount.objects.filter(tax_year=YEAR).count(), 1)
 
 
 class CadFileOrderTests(TestCase):

@@ -1,10 +1,11 @@
 """Load multi-year assessed-value history for Brazos County from BCAD's
 certified-data-downloads archive (issue #13).
 
-BCAD keeps roughly a decade of past certified exports available at
-``https://brazoscad.org/certified-data-downloads/`` (2016-2025 confirmed live
-as of 2026-08), each a standalone ``bcad_certified_<year>.zip`` in the same
-17-file PACS format ``load_brazos_cad`` already parses for the current year.
+BCAD keeps roughly a decade of past certified exports available at its
+certified-data-downloads portal (``portal.BCAD_PORTAL_URL``; 2016-2025 confirmed
+live as of 2026-08), each a standalone archive (``portal.certified_archive_name``)
+in the same 17-file PACS format ``load_brazos_cad`` already parses for the current
+year.
 Unlike HCAD's ``real_acct.txt``, no file in this export carries a prior-year
 value column -- there is no "diff two years" step here. Each year's own
 ``APPRAISAL_ENTITY_INFO.TXT`` already has that year's assessed/appraised/
@@ -15,11 +16,13 @@ multiple years' rows exist in the table: it walks consecutive tax_year rows
 itself (see ``counties.common.analysis.assessment_history_rows``), the same
 way it already does for Harris.
 
-Field mapping, all from ``APPRAISAL_ENTITY_INFO.TXT`` (``parsers/pacs.py``'s
-``ENTITY_INFO_LAYOUT``) -- verified against two real exports of different
-record lengths (2022: 2,614 bytes/line; 2025: 2,750 bytes/line, cross-checked
-against the live-verified ``PropertyAccount.assessed_value``; see that
-layout's docstring for the full evidence):
+Field mapping, all from ``APPRAISAL_ENTITY_INFO.TXT``, read through
+``parsers/pacs.py``'s ``ENTITY_INFO_DESCRIPTION`` (its file name, parser and
+minimum line length; the field offsets are ``ENTITY_INFO_LAYOUT``) -- verified
+against two real exports of different record lengths (2022: 2,614 bytes/line;
+2025: 2,750 bytes/line, cross-checked against the live-verified
+``PropertyAccount.assessed_value``; see that layout's docstring for the full
+evidence):
 
   AssessmentHistory.assessed_value  <- assessed_value   (same field already
                                         used for PropertyAccount's rollup)
@@ -43,8 +46,15 @@ APPRAISAL_ENTITY_INFO.TXT is a property-times-taxing-entity file (roughly
 five to ten rows per property); ~99% of rows agree on
 market_value/appraised_value/assessed_value across every entity for the same
 property, so this command rolls up to one row per property by keeping the
-first entity row seen per prop_id, mirroring ``load_brazos_cad``'s existing
-``assessed_value_by_prop`` rollup for ``PropertyAccount``.
+first entity row seen per prop_id, whatever its values. All three values come
+from that one row, so the sanity check compares values from a single record.
+
+A year whose file has any row for another tax year (a blank or all-zero year
+included) is recorded as unavailable coverage (``entity_info_year_mismatch``),
+as is one with any line too short for the layout (``entity_info_truncated``);
+the year mismatch is the one recorded when a year has both. Nothing else about
+the file is held to the CAD stage's whole-file strictness: historical years use
+older layouts, and each year passes or fails on its own (ADR-0004, ADR-0012).
 
 One more real-world wrinkle, confirmed while loading 2021-2025: BCAD's 2023
 certified export is DEFLATE64-compressed, which Python's zipfile has never
@@ -59,7 +69,6 @@ Usage:
     python manage.py import_brazos_assessment_history --years 3 --all-accounts
 """
 
-import logging
 import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -78,15 +87,15 @@ from counties.brazos.models import (
 )
 from counties.brazos.parsers.pacs import (
     ENTITY_INFO_DESCRIPTION,
-    ENTITY_INFO_LAYOUT,
     iter_pacs_lines,
     malformed_numeric_fields,
-    parse_entity_info_line,
 )
 from counties.brazos.portal import (
+    BCAD_PORTAL_URL,
     USER_AGENT,
     YEAR_RE,
     ZIP_RE,
+    certified_archive_name,
     download_archive,
     extract_zip,
     resolve_timestamped_file,
@@ -94,12 +103,6 @@ from counties.brazos.portal import (
 from counties.common.import_audit import audited_operation, record_sources
 from counties.common.import_writers import fenced_write, working_source_root
 from counties.common.tax_models import AssessmentHistory
-
-logger = logging.getLogger("brazos_cad")
-
-PORTAL_URL = "https://brazoscad.org/certified-data-downloads/"
-
-ENTITY_INFO_FILENAME = "APPRAISAL_ENTITY_INFO.TXT"
 
 #: How many recent years to default to when --start-year/--end-year are
 #: omitted, matching Harris's import_assessment_history default window.
@@ -125,6 +128,9 @@ HISTORY_NUMERIC_FIELDS = frozenset(
 
 @dataclass(frozen=True)
 class YearRollup:
+    """One property's history values for a year, taken from the first entity
+    row seen for it in the file, whatever that row's values."""
+
     account_number: str
     assessed_value: Decimal | None
     appraised_value: Decimal | None
@@ -146,6 +152,26 @@ class YearRollup:
         if market is None or appraised is None or assessed is None:
             return True
         return market >= appraised >= assessed
+
+
+@dataclass(frozen=True)
+class EntityInfoRollup:
+    """One year's rollup and the entity rows it had to reject."""
+
+    rollups: list[YearRollup]
+    #: Rows whose tax year is not the requested year, a blank or all-zero year included.
+    year_mismatch: int
+    #: Lines shorter than ``ENTITY_INFO_DESCRIPTION.minimum_length``.
+    truncated: int
+
+    @property
+    def rejection_category(self) -> str | None:
+        """The unavailable-coverage category a rejected row earns its year, if any."""
+        if self.year_mismatch:
+            return "entity_info_year_mismatch"
+        if self.truncated:
+            return "entity_info_truncated"
+        return None
 
 
 class Command(BaseCommand):
@@ -302,7 +328,9 @@ class Command(BaseCommand):
         ``resolve_timestamped_file`` for the timestamp-prefix/newest-match
         rationale). ``warn_on_missing=False`` because ``handle()`` already
         raises a ``CommandError`` when this returns ``None``."""
-        return resolve_timestamped_file(extract_dir, ENTITY_INFO_FILENAME, warn_on_missing=False)
+        return resolve_timestamped_file(
+            extract_dir, ENTITY_INFO_DESCRIPTION.filename, warn_on_missing=False
+        )
 
     # ------------------------------------------------------------------ parse
 
@@ -312,7 +340,7 @@ class Command(BaseCommand):
 
     def _roll_up_year(
         self, entity_info_path: Path, tax_year: int, accounts: set[str] | None
-    ) -> list[YearRollup]:
+    ) -> EntityInfoRollup:
         seen: dict[str, YearRollup] = {}
         mismatched = 0
         truncated = 0
@@ -322,9 +350,9 @@ class Command(BaseCommand):
             if len(line) < ENTITY_INFO_DESCRIPTION.minimum_length:
                 truncated += 1
                 continue
-            fields = parse_entity_info_line(line)
-            record_year = fields.get("tax_year")
-            if record_year is not None and record_year != tax_year:
+            fields = ENTITY_INFO_DESCRIPTION.parse_fn(line)
+            # A blank or all-zero year parses to None, which is not the requested year either.
+            if fields.get("tax_year") != tax_year:
                 mismatched += 1
                 continue
 
@@ -342,33 +370,17 @@ class Command(BaseCommand):
                 market_value=fields.get("market_value"),
                 malformed_values=sum(
                     1
-                    for name in malformed_numeric_fields(line, ENTITY_INFO_LAYOUT)
+                    for name in malformed_numeric_fields(line, ENTITY_INFO_DESCRIPTION.layout)
                     if name in HISTORY_NUMERIC_FIELDS
                 ),
             )
 
-        if truncated:
-            logger.warning(
-                "%s (%s): skipped %d truncated line(s) shorter than %d chars",
-                ENTITY_INFO_FILENAME,
-                tax_year,
-                truncated,
-                ENTITY_INFO_DESCRIPTION.minimum_length,
-            )
-        if mismatched:
-            logger.warning(
-                "%s (%s): skipped %d rows whose in-record tax_year didn't match requested %d",
-                ENTITY_INFO_FILENAME,
-                tax_year,
-                mismatched,
-                tax_year,
-            )
         if accounts is not None:
             self.stdout.write(
                 f"  scoped to already-ingested accounts: kept {len(seen):,}, "
                 f"skipped {skipped_unscoped:,} not in PropertyAccount"
             )
-        return list(seen.values())
+        return EntityInfoRollup(list(seen.values()), year_mismatch=mismatched, truncated=truncated)
 
     def _verify_sane_order(self, tax_year: int, rollups: list[YearRollup]) -> None:
         # A row with a malformed value is checkable and fails: otherwise a year
@@ -443,7 +455,7 @@ class Command(BaseCommand):
         archives: dict[int, str] = {}
         if not skip_download:
             try:
-                archives = self._list_archives(PORTAL_URL)
+                archives = self._list_archives(BCAD_PORTAL_URL)
             except (CommandError, OSError, requests.RequestException) as exc:
                 requested_end_year = options.get("end_year")
                 if requested_end_year is None:
@@ -505,7 +517,7 @@ class Command(BaseCommand):
 
         for year in years:
             self.stdout.write(f"\n== {year} ==")
-            archive = download_dir / f"bcad_certified_{year}.zip"
+            archive = download_dir / certified_archive_name(year)
             extract_dir = extract_root / str(year)
 
             if not skip_download:
@@ -578,7 +590,12 @@ class Command(BaseCommand):
                         target_year=year,
                         source_url=archives.get(year),
                     )
-                rollups = self._roll_up_year(entity_info_path, year, accounts)
+                rollup = self._roll_up_year(entity_info_path, year, accounts)
+                rollups = rollup.rollups
+                if not dry_run:
+                    self._operation.evidence.setdefault("entity_info_rejections_by_year", {})[
+                        str(year)
+                    ] = {"year_mismatch": rollup.year_mismatch, "truncated": rollup.truncated}
                 malformed = sum(r.malformed_values for r in rollups)
                 if not dry_run:
                     self._operation.evidence.setdefault("malformed_values_by_year", {})[
@@ -590,6 +607,18 @@ class Command(BaseCommand):
                             f"  {malformed:,} malformed numeric values read as empty"
                         )
                     )
+                if rollup.rejection_category is not None:
+                    self._record_unavailable_coverage(
+                        year, rollup.rejection_category, dry_run=dry_run
+                    )
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"  entity information for {year} has "
+                            f"{rollup.year_mismatch:,} wrong-year row(s) and "
+                            f"{rollup.truncated:,} truncated line(s); continuing"
+                        )
+                    )
+                    continue
                 self._verify_sane_order(year, rollups)
             except (OSError, UnicodeError) as exc:
                 self._record_unavailable_coverage(year, "entity_info_read_failed", dry_run=dry_run)

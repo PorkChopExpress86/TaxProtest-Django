@@ -28,10 +28,6 @@ class HarrisImportPlanTests(SimpleTestCase):
             [HcadSourceId.REAL_ACCOUNT_OWNER, HcadSourceId.REAL_BUILDING_LAND],
         )
         self.assertEqual(plan.legacy_scope, "property-and-building")
-        self.assertEqual(
-            plan.contract_validation_options(),
-            {"skip_building_checks": False, "skip_gis_checks": True},
-        )
 
     def test_legacy_scope_adapter_covers_every_stage_combination(self):
         expected_stages = {
