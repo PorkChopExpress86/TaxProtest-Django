@@ -153,9 +153,11 @@ def _settings(root: str) -> dict[str, str]:
     }
 
 
-def _request(load: HarrisPrepare | HarrisPreview) -> HarrisImportRequest:
+def _request(
+    load: HarrisPrepare | HarrisPreview, *, scope: str = "property-and-building"
+) -> HarrisImportRequest:
     return HarrisImportRequest(
-        plan=HarrisImportPlan.from_legacy_scope("property-and-building"),
+        plan=HarrisImportPlan.from_legacy_scope(scope),
         data_year=DATA_YEAR,
         acquisition=HarrisAcquisitionMode.REUSE_DOWNLOADED,
         extraction=HarrisExtractionMode.REUSE_EXTRACTED,
@@ -685,16 +687,6 @@ def _building_only_extract(building_res: str = BUILDING_ONLY_BUILDING_RES):
     }
 
 
-def _building_only_request(load: HarrisPrepare | HarrisPreview) -> HarrisImportRequest:
-    return HarrisImportRequest(
-        plan=HarrisImportPlan.from_legacy_scope("building-only"),
-        data_year=DATA_YEAR,
-        acquisition=HarrisAcquisitionMode.REUSE_DOWNLOADED,
-        extraction=HarrisExtractionMode.REUSE_EXTRACTED,
-        load=load,
-    )
-
-
 class BuildingOnlyValidationTests(TestCase):
     """A plan with no property files validates against the published account map (#226)."""
 
@@ -711,7 +703,7 @@ class BuildingOnlyValidationTests(TestCase):
     def test_preview_translates_buildings_and_features_for_published_accounts(self):
         with tempfile.TemporaryDirectory() as root, override_settings(**_settings(root)):
             _write_extract(root, _building_only_extract())
-            result = run_harris_import(_building_only_request(HarrisPreview()))
+            result = run_harris_import(_request(HarrisPreview(), scope="building-only"))
 
         validation = ImportOperation.objects.get(pk=result.operation_id).evidence["validation"]
         self.assertIs(result.status, HarrisImportStatus.COMPLETED, result.errors)
@@ -742,7 +734,7 @@ class BuildingOnlyValidationTests(TestCase):
             patch.object(HarrisPersistence, "persist", recording_persist),
         ):
             _write_extract(root, _building_only_extract())
-            result = run_harris_import(_building_only_request(_prepare()))
+            result = run_harris_import(_request(_prepare(), scope="building-only"))
 
         validation = ImportOperation.objects.get(pk=result.operation_id).evidence["validation"]
         self.assertTrue(validation["valid"], validation["errors"])
@@ -754,17 +746,21 @@ class BuildingOnlyValidationTests(TestCase):
                 PersistenceDataset.EXTRA_FEATURE: ExtraFeature.objects.count(),
             }
 
+        self.assertEqual(
+            {outcome.dataset for outcome in persisted},
+            {PersistenceDataset.BUILDING, PersistenceDataset.EXTRA_FEATURE},
+            persisted,
+        )
+        self.assertEqual(len(persisted), 2, persisted)
         loaded = {
-            schema: {
-                "loaded": outcome.loaded,
-                "invalid": outcome.invalid,
-                "skipped": outcome.skipped,
-            }
+            schema: next(
+                {"loaded": outcome.loaded, "invalid": outcome.invalid, "skipped": outcome.skipped}
+                for outcome in persisted
+                if outcome.dataset is dataset
+            )
             for schema, dataset in _SCHEMA_DATASETS.items()
-            for outcome in persisted
-            if outcome.dataset is dataset
+            if dataset is not PersistenceDataset.PROPERTY
         }
-        self.assertEqual(set(loaded), {"building_res", "extra_features"}, persisted)
         self.assertEqual(
             {schema: validation["translated"][schema] for schema in loaded},
             loaded,
@@ -777,20 +773,23 @@ class BuildingOnlyValidationTests(TestCase):
             staged, {PersistenceDataset.BUILDING: 1, PersistenceDataset.EXTRA_FEATURE: 1}
         )
         load_metrics = result.stages[HarrisImportPhase.LOAD].metrics
-        self.assertEqual(
-            (load_metrics["records_loaded"], load_metrics["records_invalid"]),
-            (
-                sum(counts["loaded"] for counts in validation["translated"].values()),
-                sum(counts["invalid"] for counts in validation["translated"].values()),
-            ),
-        )
+        for metric, count in (
+            ("records_loaded", "loaded"),
+            ("records_invalid", "invalid"),
+            ("records_skipped", "skipped"),
+        ):
+            self.assertEqual(
+                load_metrics[metric],
+                sum(counts[count] for counts in validation["translated"].values()),
+                metric,
+            )
 
     @patch("counties.common.candidate_transitions.drop_candidate_schema")
     def test_a_conflicting_building_identity_fails_validation(self, _drop):
         building_res = BUILDING_ONLY_BUILDING_RES + "P100\t1\t1001\t2400\t4\t3\t1\n"
         with tempfile.TemporaryDirectory() as root, override_settings(**_settings(root)):
             _write_extract(root, _building_only_extract(building_res))
-            result = run_harris_import(_building_only_request(_prepare()))
+            result = run_harris_import(_request(_prepare(), scope="building-only"))
 
         validation = ImportOperation.objects.get(pk=result.operation_id).evidence["validation"]
         self.assertFalse(validation["valid"])
