@@ -236,14 +236,19 @@ def _inspect_layout(path: Path, schema: str, year: int, result: HarrisSourceVali
                 # A room type HCAD repeats with different units has no knowable count:
                 # FixturesAggregator leaves it unknown, and every row of it is invalid.
                 key = (account, int(Decimal(row[indices["bld_num"]])), fixture_type)
-                units = Decimal(row[indices["units"]])
-                previous, rows_seen = result.fixture_units.get(key, (units, 0))
-                result.fixture_units[key] = (previous, rows_seen + 1)
-                if key in result.conflicting_fixtures:
-                    invalid += 1
-                elif previous != units:
-                    result.conflicting_fixtures.add(key)
-                    invalid += rows_seen + 1
+                try:
+                    # The fixtures load drops room units it cannot read as written.
+                    units = Decimal(row[indices["units"]])
+                except InvalidOperation:
+                    problems.append("invalid numeric units")
+                else:
+                    previous, rows_seen = result.fixture_units.get(key, (units, 0))
+                    result.fixture_units[key] = (previous, rows_seen + 1)
+                    if key in result.conflicting_fixtures:
+                        invalid += 1
+                    elif previous != units:
+                        result.conflicting_fixtures.add(key)
+                        invalid += rows_seen + 1
             if problems:
                 invalid += 1
                 if len(result.errors) < 50:
