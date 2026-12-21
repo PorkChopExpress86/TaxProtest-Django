@@ -37,10 +37,12 @@ definitions no longer match production's, as when a migration ran after preparat
 and statistics are gathered on staged tables before the exchange.
 
 The exchange preserves the staged rows and their ids, so dataset identities are
-unchanged (ADR-0024). Publication reads the published identity from the exact relations
-it makes live before the exchange takes its locks, so shared reads wait only for the
-exchange itself and the end of its transaction. Publication still runs under the county writer reservation
-(ADR-0011), and preparation's own staging cost is unchanged.
+unchanged (ADR-0024). When every table is exchanged whole, publication therefore reuses
+the staged content digest it already verified under the writer reservation (#234). When
+any table has its rows replaced, publication reads the digest from the exact relations it
+makes live, before the exchange takes its locks. Either way shared reads wait only for
+the exchange itself and the end of its transaction. Publication still runs under the
+county writer reservation (ADR-0011), and preparation's own staging cost is unchanged.
 
 Refined by ADR-0027: a full Harris load builds its staged secondary indexes after writing
 its rows, so staged definitions match production's once the load ends.

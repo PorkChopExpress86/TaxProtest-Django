@@ -313,9 +313,12 @@ def publish(
 
     Only the preparation that just measured the candidate in this operation passes
     ``measured``; publication then reads the published county facts live but takes the
-    content identities and outcome populations from it. The published identity is always
-    read again, from the exact relations the cutover makes live, before the exchange
-    locks out shared reads.
+    content identities and outcome populations from it.
+
+    When every table is exchanged whole, which keeps its rows and ids, the new published
+    identity takes the staged content digest that authorization just verified. When any
+    table has its rows replaced, that digest is read from the exact relations the cutover
+    makes live, before the exchange locks out shared reads.
     """
     county = operation.county
     tables = registration_for(county).port.tables
@@ -338,10 +341,18 @@ def publish(
             review = authorize_publication(candidate, user=user, measured=measured)
             # Authorization verified under this lock that the baseline is still live.
             operation.publication_before = candidate.baseline
+
+            def published_content(exchanged):
+                # Exchanged tables keep their staged rows and ids, so when every table is
+                # exchanged the published digest is the staged one just authorized.
+                if exchanged.keys() == set(tables.models):
+                    return candidate.evidence["content_identity"]
+                return dataset_identity(county, schemas=exchanged)
+
             content = cutover_staged_tables(
                 candidate,
                 tables.models,
-                identity=lambda schemas: dataset_identity(county, schemas=schemas),
+                identity=published_content,
                 shared_models_scope=_county_rows(tables, county),
                 shared_models_county={model: county for model in tables.county_scoped},
             )

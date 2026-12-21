@@ -190,9 +190,10 @@ def cutover_staged_tables(
     that something outside the exchanged set depends on, has its rows replaced. A
     candidate whose staged definitions differ from production's is refused.
 
-    Returns ``identity`` of the dataset this publication makes live, read before the
+    Returns ``identity`` of the dataset this publication makes live, taken before the
     exchange takes its locks: it is called with the staged schema of each exchanged
-    table, whose relation becomes the published one unchanged.
+    table, whose relation becomes the published one unchanged. A table missing from that
+    mapping has had its rows replaced in ``public``.
     """
     if not connection.in_atomic_block:
         raise RuntimeError("Publication cuts over only inside the caller's transaction")
