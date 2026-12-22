@@ -80,7 +80,7 @@
               </div>
               {% endif %}
               {% for row in subject.detail_rows %}
-              <div><span class="font-semibold">{{ row.label }}:</span> {{ row.value|default:"–" }}</div>
+              <div><span class="font-semibold">{{ row.label }}:</span> {% if row.format == "currency" %}{{ row.value|currency|default:"–" }}{% else %}{{ row.value|default:"–" }}{% endif %}</div>
               {% endfor %}
               {% if subject.features %}<div><span class="font-semibold">Features:</span> {{ subject.features }}</div>{% endif %}
             </div>

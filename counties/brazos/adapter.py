@@ -111,6 +111,24 @@ def _format_feature_list(features: Sequence[PropertyExtraFeature], max_features:
     return ", ".join(items) if items else "None"
 
 
+def _certified_value_rows(account: PropertyAccount) -> list[DetailRow]:
+    """Market value, then each cap that held this tax year's value down, in dollars.
+
+    Market value is before the agricultural deduction and assessed value is after it, so on
+    agricultural land the cap amounts do not account for the whole difference.
+    """
+    rows = []
+    if account.total_value is not None:
+        rows.append(DetailRow("Market Value", account.total_value, format="currency"))
+    for label, amount in (
+        ("Homestead Cap Reduction", account.homestead_cap_amount),
+        ("Circuit Breaker Cap Reduction", account.circuit_breaker_cap_amount),
+    ):
+        if amount is not None and amount > 0:
+            rows.append(DetailRow(label, amount, format="currency"))
+    return rows
+
+
 class BrazosAdapter(CountyAdapter):
     profile = BRAZOS_PROFILE
 
@@ -228,6 +246,7 @@ class BrazosAdapter(CountyAdapter):
         detail_rows = []
         if account.class_code:
             detail_rows.append(DetailRow("Class Code", account.class_code))
+        detail_rows.extend(_certified_value_rows(account))
 
         locality = ", ".join(part for part in [account.situs_city, "TX"] if part)
         if account.situs_zip:

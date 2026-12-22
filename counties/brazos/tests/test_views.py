@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
-from django.utils.html import escape
+from django.utils.html import escape, strip_tags
 
 from counties.brazos.models import (
     BrazosHistoricalCoverage,
@@ -255,6 +256,84 @@ def make_report_ready_subject() -> None:
         county="brazos",
         assessed_value=Decimal("300000"),
     )
+
+
+class CertifiedValueDetailTests(TestCase):
+    """Both property pages list market value and the current year's cap amounts (#300)."""
+
+    KEY = "000000010010"
+
+    def setUp(self):
+        make_report_ready_subject()
+
+    def _property_details(self, route: str, **values: Decimal | None) -> list[tuple[str, str]]:
+        """The value rows of the property details that ``route`` shows, as label and text."""
+        PropertyAccount.objects.filter(prop_id=self.KEY).update(**values)
+        response = self.client.get(reverse(route, args=[self.KEY]))
+        self.assertEqual(response.status_code, 200)
+        text = re.sub(r"\s+", " ", strip_tags(response.content.decode()))
+        return re.findall(
+            r"(Market Value|\w+(?: \w+)? Cap Reduction):? (\$[\d,]+|\N{EN DASH})", text
+        )
+
+    def _assert_both_pages_list(
+        self, expected: list[tuple[str, str]], **values: Decimal | None
+    ) -> None:
+        for route in ("brazos_similar_properties", "brazos_protest_analysis"):
+            with self.subTest(route=route):
+                self.assertEqual(self._property_details(route, **values), expected)
+
+    def test_market_value_and_homestead_cap_reduction(self):
+        self._assert_both_pages_list(
+            [("Market Value", "$676,378"), ("Homestead Cap Reduction", "$685")],
+            total_value=Decimal("676378"),
+            homestead_cap_amount=Decimal("685"),
+            circuit_breaker_cap_amount=Decimal("0"),
+        )
+
+    def test_market_value_and_circuit_breaker_cap_reduction(self):
+        self._assert_both_pages_list(
+            [("Market Value", "$1,625,000"), ("Circuit Breaker Cap Reduction", "$616,669")],
+            total_value=Decimal("1625000"),
+            homestead_cap_amount=Decimal("0"),
+            circuit_breaker_cap_amount=Decimal("616669"),
+        )
+
+    def test_a_property_held_by_both_caps_lists_both(self):
+        # Real 2026 amounts of property 000000079622, the one row that has both.
+        self._assert_both_pages_list(
+            [
+                ("Market Value", "$261,639"),
+                ("Homestead Cap Reduction", "$142,541"),
+                ("Circuit Breaker Cap Reduction", "$55,573"),
+            ],
+            total_value=Decimal("261639"),
+            homestead_cap_amount=Decimal("142541"),
+            circuit_breaker_cap_amount=Decimal("55573"),
+        )
+
+    def test_a_property_with_no_cap_lists_only_market_value(self):
+        self._assert_both_pages_list(
+            [("Market Value", "$2,237,952")],
+            total_value=Decimal("2237952"),
+            homestead_cap_amount=Decimal("0"),
+            circuit_breaker_cap_amount=Decimal("0"),
+        )
+
+    def test_a_property_loaded_without_these_values_lists_none_of_them(self):
+        self._assert_both_pages_list([], total_value=None)
+
+    def test_cap_amounts_do_not_name_the_cap_in_the_history_table(self):
+        PropertyAccount.objects.filter(prop_id=self.KEY).update(
+            total_value=Decimal("400000"), homestead_cap_amount=Decimal("100000")
+        )
+        AssessmentHistory.objects.filter(account_number=self.KEY).update(
+            appraised_value=Decimal("400000"), cap_account="Y"
+        )
+        response = self.client.get(reverse("brazos_protest_analysis", args=[self.KEY]))
+
+        statuses = {row[0]: row[-1] for row in page_history_rows(response)}
+        self.assertEqual(statuses["2025"], "Needs review")
 
 
 class HistoryCoverageReasonPageTests(TestCase):
