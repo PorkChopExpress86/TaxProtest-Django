@@ -8,7 +8,6 @@ for use with Celery Beat scheduling and manual triggering.
 import logging
 import os
 import shutil
-import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -23,6 +22,7 @@ from counties.common.import_disposition import (
     disposition_for,
 )
 
+from .etl_pipeline.extract import ZIP_READ_ERRORS, replace_extract
 from .etl_pipeline.import_plan import HarrisImportPlan
 from .models import DownloadRecord
 from .source_catalog import DEFAULT_HCAD_SOURCE_CATALOG
@@ -107,7 +107,9 @@ def ensure_extract_dir() -> str:
 def download_and_extract_hcad(self):
     """Download a set of HCAD ZIP files and extract them into the configured runtime dirs.
 
-    Records a DownloadRecord per file.
+    Records a DownloadRecord per file. Each downloaded archive's folder then holds exactly
+    that archive's files, or does not exist because the archive could not be extracted: a
+    required archive raises, and an optional one is reported as neither extracted nor skipped.
     """
     download_dir = ensure_download_dir()
     extract_root = ensure_extract_dir()
@@ -138,21 +140,18 @@ def download_and_extract_hcad(self):
         # create DB record
         rec = DownloadRecord.objects.create(url=downloaded_url, filename=local_name)
 
-        # try to extract if zip
         try:
-            if zipfile.is_zipfile(local_path):
-                with zipfile.ZipFile(local_path, "r") as z:
-                    extract_to = os.path.join(extract_root, local_name.replace(".zip", ""))
-                    os.makedirs(extract_to, exist_ok=True)
-                    z.extractall(extract_to)
-                rec.extracted = True
-                rec.save()
-        except Exception as ex:
+            replace_extract(Path(local_path), Path(extract_root) / local_name.replace(".zip", ""))
+        except ZIP_READ_ERRORS as ex:
             if source.get("required", True):
+                logger.error("Could not extract required archive %s: %s", local_name, ex)
                 raise
             logger.warning(
                 "Skipping optional archive %s after extraction error: %s", local_name, ex
             )
+        else:
+            rec.extracted = True
+            rec.save()
 
         results.append(
             {

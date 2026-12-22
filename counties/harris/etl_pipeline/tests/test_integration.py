@@ -9,6 +9,7 @@ import os
 import shutil
 import tempfile
 import zipfile
+from copy import copy
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -31,7 +32,11 @@ from counties.harris.etl_pipeline.row_reader import (
     iter_property_rows,
 )
 from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
-from counties.harris.source_catalog import HcadSourceId, SourceMember
+from counties.harris.source_catalog import (
+    DEFAULT_HCAD_SOURCE_CATALOG,
+    HcadSourceId,
+    SourceMember,
+)
 
 
 def _persist_replacement(dataset: PersistenceDataset, rows):
@@ -207,6 +212,22 @@ class TestExtractManagerIntegration(TestCase):
 
         manager = ExtractManager(self.config)
         assert not manager.verify_archive(corrupt_zip)
+
+    def test_a_member_that_runs_past_the_end_of_its_archive_fails_the_extraction(self):
+        """``zipfile`` reports such a member as ``EOFError``."""
+        source = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(HcadSourceId.REAL_ACCOUNT_OWNER)
+        archive = self.config.download_dir / source.filename
+        with zipfile.ZipFile(archive, "w") as contents:
+            contents.writestr("real_acct.txt", "acct\n1\n")
+            overlong = copy(contents.filelist[0])
+            overlong.file_size = overlong.compress_size = 1_000_000
+            contents.filelist.insert(0, overlong)
+
+        with self.assertWarnsRegex(UserWarning, "Overlapped entries"):
+            result = ExtractManager(self.config).extract_archive(source, validate=False)
+
+        assert not result.success
+        assert not (self.config.extract_dir / "Real_acct_owner").exists()
 
 
 class TestPersistenceExtraFeatures(TestCase):

@@ -17,6 +17,7 @@ from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
+from typing import BinaryIO
 
 from compression.zstd import ZstdError
 
@@ -27,13 +28,40 @@ from .config import DataSource, ETLConfig
 from .logging import ETLLogger
 
 # What ``zipfile`` raises for damage it does not report as ``BadZipFile``: compressed data that
-# does not decompress, a member name that does not decode, and, as ``RuntimeError``, an encrypted
-# member or (``NotImplementedError``) unsupported compression.
-_DAMAGE_ERRORS = (zlib.error, lzma.LZMAError, ZstdError, UnicodeDecodeError, RuntimeError)
+# does not decompress or ends too early, a member name that does not decode, and, as
+# ``RuntimeError``, an encrypted member or (``NotImplementedError``) unsupported compression.
+_DAMAGE_ERRORS = (
+    zlib.error,
+    lzma.LZMAError,
+    ZstdError,
+    EOFError,
+    UnicodeDecodeError,
+    RuntimeError,
+)
 
 #: What ``zipfile`` raises for an archive or member it cannot read. Catch these only around
 #: reading the archive, because a programming error must propagate (ADR-0002).
 ZIP_READ_ERRORS = (zipfile.BadZipFile, OSError, *_DAMAGE_ERRORS)
+
+
+def replace_extract(archive: Path | BinaryIO, folder: Path) -> None:
+    """Make ``folder`` hold exactly the zip's files; if that fails, remove it and raise.
+
+    The earlier folder goes before extraction starts, so a process killed part way leaves
+    neither older files nor an incomplete set under the folder's name.
+    """
+    partial = folder.with_name(f"{folder.name}.partial")
+    for stale in (folder, partial):
+        if stale.exists():
+            shutil.rmtree(stale)
+    partial.mkdir(parents=True)
+    try:
+        with zipfile.ZipFile(archive) as contents:
+            contents.extractall(partial)
+        partial.rename(folder)
+    except BaseException:
+        shutil.rmtree(partial, ignore_errors=True)
+        raise
 
 
 @dataclass
