@@ -159,7 +159,9 @@ docker compose exec web python manage.py load_gis_data --skip-download
 # Load building specs, room counts, and extra features
 docker compose exec web python manage.py import_building_data
 
-# Ingest tax jurisdictions and exemption rates
+# Ingest tax jurisdictions and exemption rates from the downloaded Real_jur_exempt.zip.
+# An extracted Real_jur_exempt folder is used only when that archive is absent;
+# --path <folder> loads any other folder.
 docker compose exec web python manage.py import_hcad_jur_exempt --tax-year 2025
 
 # Ingest multi-year historical assessment data

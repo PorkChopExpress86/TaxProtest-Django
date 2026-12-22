@@ -56,6 +56,10 @@ Row shape written per (account, taxing unit):
     that pair (``RES``, ``HIS+RES``, ...) or ``EXEMPT`` when it itemises
     nothing.
 
+Without ``--path``, ``Real_jur_exempt.zip`` in ``HCAD_DOWNLOAD_DIR`` is extracted and loaded.
+The ``Real_jur_exempt`` folder in ``HCAD_EXTRACT_DIR`` is loaded only when that archive is
+absent, because a folder does not say which archive it came from.
+
 Usage:
     python manage.py import_hcad_jur_exempt --tax-year 2025
     python manage.py import_hcad_jur_exempt --tax-year 2025 --all-accounts
@@ -63,9 +67,9 @@ Usage:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import shutil
-import zipfile
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -79,6 +83,7 @@ from django.db import connection, transaction
 from counties.common.import_audit import audited_operation, record_sources
 from counties.common.import_writers import fenced_write, working_source_root
 from counties.common.tax_models import TaxUnitRate
+from counties.harris.etl_pipeline.extract import ZIP_READ_ERRORS, replace_extract
 from counties.harris.etl_pipeline.row_reader import iter_dict_rows
 from counties.harris.models import PropertyRecord
 from counties.harris.replacement_guard import check_replacement
@@ -161,7 +166,12 @@ def _read_rows(path: Path, *extra_required: str) -> Iterator[dict[str, str]]:
 
 
 class Command(BaseCommand):
-    help = f"Import Harris jurisdiction/exemption rows and tax unit rates from {EXTRACT_DIRNAME}."
+    help = (
+        "Import Harris jurisdiction/exemption rows and tax unit rates. "
+        f"Without --path, extracts and loads {ARCHIVE_FILENAME} from HCAD_DOWNLOAD_DIR; "
+        f"only when there is no such archive, loads the {EXTRACT_DIRNAME} folder in "
+        "HCAD_EXTRACT_DIR."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument("--actor", default="")
@@ -173,8 +183,8 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             "--path",
-            help="Directory holding the extracted jur_*.txt files "
-            f"(default: <HCAD_EXTRACT_DIR>/{EXTRACT_DIRNAME}).",
+            help="Directory holding the extracted jur_*.txt files to load instead, "
+            "for example files edited by hand.",
         )
         parser.add_argument(
             "--rate-column",
@@ -201,18 +211,44 @@ class Command(BaseCommand):
 
     # ------------------------------------------------------------------ setup
 
+    def _working_extract(self) -> Path:
+        """Fill this operation's working copy from the current archive, or else folder.
+
+        The working copy can start from an earlier operation's, so any extract that came with
+        it is replaced or removed. The returned folder is absent when there is no source.
+        """
+        extract_root = Path(settings.HCAD_EXTRACT_DIR)
+        archive = Path(settings.HCAD_DOWNLOAD_DIR) / ARCHIVE_FILENAME
+        directory = working_source_root(extract_root) / EXTRACT_DIRNAME
+        if archive.exists():
+            self._extract(archive, directory)
+            return directory
+        if directory.is_dir():
+            shutil.rmtree(directory)
+        if (extract_root / EXTRACT_DIRNAME).is_dir():
+            shutil.copytree(extract_root / EXTRACT_DIRNAME, directory)
+        return directory
+
+    def _extract(self, archive: Path, directory: Path) -> None:
+        self.stdout.write(f"Extracting {archive} -> {directory} ...")
+        try:
+            # One open file, so the digest is of the bytes extracted even if a download
+            # replaces the archive meanwhile.
+            with archive.open("rb") as stream:
+                sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+                replace_extract(stream, directory)
+        except ZIP_READ_ERRORS as exc:
+            raise CommandError(
+                f"Could not extract {archive}: {exc}. "
+                "Replace it with a readable copy, then import again."
+            ) from exc
+        self._operation.evidence["source_archive"] = {"path": str(archive), "sha256": sha256}
+
     def _resolve_dir(self, option: str | None) -> Path:
         if option:
             directory = Path(option)
         else:
-            directory = working_source_root(Path(settings.HCAD_EXTRACT_DIR)) / EXTRACT_DIRNAME
-            if not directory.is_dir():
-                zip_path = working_source_root(Path(settings.HCAD_DOWNLOAD_DIR)) / ARCHIVE_FILENAME
-                if zip_path.exists():
-                    self.stdout.write(f"Extracting {zip_path} -> {directory} ...")
-                    directory.mkdir(parents=True, exist_ok=True)
-                    with zipfile.ZipFile(zip_path) as zf:
-                        zf.extractall(directory)
+            directory = self._working_extract()
         if not directory.is_dir():
             raise CommandError(
                 f"Extract directory not found: {directory}. "

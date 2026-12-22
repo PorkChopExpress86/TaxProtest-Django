@@ -227,7 +227,7 @@ class DownloadHcadTests(TestCase):
                 write_folder(self.extracted / FOLDER, "older")
                 self._download_failing(failure)
 
-                with self.assertRaises((CommandError, *ZIP_READ_ERRORS)):
+                with self.assertRaisesMessage(CommandError, ARCHIVE):
                     self._import()
 
                 self.assertEqual(stored(), whole("loaded"))
