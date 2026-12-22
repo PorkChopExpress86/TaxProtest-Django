@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 import re
 import zipfile
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlparse
@@ -41,6 +42,8 @@ USER_AGENT = "TaxProtest-Django/1.0 (+brazos_cad loader)"
 DOWNLOAD_TIMEOUT = 300  # seconds
 YEAR_RE = re.compile(r"(19|20)\d{2}")
 ZIP_RE = re.compile(r"\.zip$", re.IGNORECASE)
+#: Bit 0 of a zip member's general-purpose flags.
+ZIP_ENCRYPTED_FLAG = 0x1
 
 #: BCAD's certified-data-downloads page: one certified PACS archive per tax year.
 BCAD_PORTAL_URL = "https://brazoscad.org/certified-data-downloads/"
@@ -132,7 +135,7 @@ def extract_zip(
 ) -> None:
     """Extract a zip archive into ``extract_dir``.
 
-    Raises ``CommandError`` for a missing or corrupt archive. Raises the bare
+    Raises ``CommandError`` for a missing, corrupt or encrypted archive. Raises the bare
     ``zipfile`` ``NotImplementedError`` for a compression method it can't
     handle (e.g. DEFLATE64) -- callers old enough to hit that (today: just
     ``import_brazos_assessment_history``) catch it themselves and fall back
@@ -149,6 +152,8 @@ def extract_zip(
         with zipfile.ZipFile(archive) as zf:
             infos = zf.infolist()
             for info in infos:
+                if info.flag_bits & ZIP_ENCRYPTED_FLAG:
+                    raise CommandError(f"Archive is encrypted: {archive} ({info.filename})")
                 normalized = info.filename.replace("\\", "/")
                 if normalized.startswith("/") or (len(normalized) >= 2 and normalized[1] == ":"):
                     raise CommandError(f"Unsafe zip member path in {archive}: {info.filename}")
@@ -161,6 +166,8 @@ def extract_zip(
             zf.extractall(extract_dir)
     except zipfile.BadZipFile as exc:
         raise CommandError(f"Archive is not a valid zip: {archive} ({exc})") from exc
+    except zlib.error as exc:
+        raise CommandError(f"Archive has corrupt compressed data: {archive} ({exc})") from exc
 
     log(f"Extracted into {extract_dir}")
 

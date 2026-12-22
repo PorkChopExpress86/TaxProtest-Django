@@ -12,6 +12,11 @@ from django.core.management import CommandError
 from django.test import SimpleTestCase
 
 from counties.brazos.portal import download_archive, extract_zip
+from counties.brazos.tests.damaged_archives import (
+    write_corrupt_compressed_archive,
+    write_encrypted_archive,
+    write_unsupported_compression_archive,
+)
 
 FULL_ARCHIVE = b"complete archive bytes"
 
@@ -170,6 +175,34 @@ class ExtractZipTests(SimpleTestCase):
             corrupt.write_bytes(b"not-a-zip")
             with self.assertRaises(CommandError):
                 extract_zip(corrupt, root / "out", dry_run=False, log=lambda _: None)
+
+    def test_corrupt_compressed_data_raises_command_error_naming_the_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "corrupt.zip"
+            write_corrupt_compressed_archive(archive, "data.txt")
+
+            with self.assertRaises(CommandError) as ctx:
+                extract_zip(archive, Path(tmp) / "out", dry_run=False, log=lambda _: None)
+
+        self.assertIn(str(archive), str(ctx.exception))
+
+    def test_encrypted_archive_raises_command_error_naming_the_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "encrypted.zip"
+            write_encrypted_archive(archive, "data.txt")
+
+            with self.assertRaises(CommandError) as ctx:
+                extract_zip(archive, Path(tmp) / "out", dry_run=False, log=lambda _: None)
+
+        self.assertIn(str(archive), str(ctx.exception))
+
+    def test_unsupported_compression_raises_not_implemented_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "deflate64.zip"
+            write_unsupported_compression_archive(archive, "data.txt")
+
+            with self.assertRaises(NotImplementedError):
+                extract_zip(archive, Path(tmp) / "out", dry_run=False, log=lambda _: None)
 
     def test_zip_slip_traversal_raises_command_error_without_writing(self):
         with tempfile.TemporaryDirectory() as tmp:
