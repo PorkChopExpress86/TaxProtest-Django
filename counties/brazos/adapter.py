@@ -247,6 +247,7 @@ class BrazosAdapter(CountyAdapter):
             features=_format_feature_list(features),
             has_location=readiness.comparable_ready,
             tax_year=year,
+            taxed_value=account.assessed_value,
             detail_rows=detail_rows,
         )
 

@@ -223,6 +223,9 @@ class HarrisAdapter(CountyAdapter):
             features=format_feature_list(features),
             has_location=bool(prop.latitude and prop.longitude),
             tax_year=self.published_year(),
+            market_value=prop.assessed_value,
+            taxed_value=prop.value,
+            target_on_market_basis=True,
         )
 
     def find_comps(

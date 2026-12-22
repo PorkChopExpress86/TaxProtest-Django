@@ -127,6 +127,13 @@ class Subject:
     features: str = ""
     has_location: bool = True
     tax_year: int | None = None
+    #: The property's market value, when the county records one beside the taxed value.
+    market_value: Decimal | float | None = None
+    #: The value the property is taxed on, after any cap and before exemptions.
+    taxed_value: Decimal | float | None = None
+    #: Whether ``assessed_value`` here and on the comparables is market value, which puts the
+    #: comparable median on a market basis. Otherwise both are values after any cap.
+    target_on_market_basis: bool = False
     #: Extra labelled values for the subject card, in display order.
     detail_rows: list[DetailRow] = field(default_factory=list)
 
