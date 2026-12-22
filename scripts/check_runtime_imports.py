@@ -52,8 +52,9 @@ def main(root: Path = ROOT) -> int:
         print(f"No third-party import found under {root}; the check would prove nothing.")
         return 1
 
+    needed = {**dict.fromkeys(USED_BY_NAME, "used by name"), **named}
     failed = 0
-    for module, place in {**dict.fromkeys(USED_BY_NAME, "used by name"), **named}.items():
+    for module, place in needed.items():
         try:
             importlib.import_module(module)
         except Exception as error:
@@ -63,7 +64,7 @@ def main(root: Path = ROOT) -> int:
         print(f"{failed} modules cannot be imported. A package the application needs belongs in")
         print("requirements/runtime.in, not dev.in; then run scripts/dc scripts/lock-requirements.")
         return 1
-    print(f"All {len(named) + len(USED_BY_NAME)} third-party modules can be imported.")
+    print(f"All {len(needed)} third-party modules can be imported.")
     return 0
 
 

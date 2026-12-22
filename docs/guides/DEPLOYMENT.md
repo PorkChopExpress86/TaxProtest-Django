@@ -215,7 +215,6 @@ proxy_set_header X-Forwarded-Proto $scheme;
 proxy_set_header X-Forwarded-Host $host;
 ```
 
-
 ---
 
 ## 9. Updating Python packages

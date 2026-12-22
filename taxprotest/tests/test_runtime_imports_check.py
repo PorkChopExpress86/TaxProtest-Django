@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
@@ -46,6 +48,15 @@ class RuntimeImportsCheckTests(SimpleTestCase):
                     self.assertEqual(status, 1)
                     self.assertIn(MISSING, output)
                     self.assertIn("counties/harris/loader.py", output)
+
+    def test_a_missing_package_that_no_import_names_fails(self):
+        for module in ("lxml", "whitenoise", "gunicorn", "psycopg2", "pyogrio"):
+            # None in sys.modules makes importing the module fail as if it were not installed.
+            with self.subTest(module=module), patch.dict(sys.modules, {module: None}):
+                status, output = self.run_check({"counties/harris/app.py": "import requests"})
+
+                self.assertEqual(status, 1)
+                self.assertIn(f"{module} (used by name)", output)
 
     def test_packages_only_tests_import_are_not_needed(self):
         status, output = self.run_check(
