@@ -20,7 +20,8 @@ instance. Read this index, then follow the matching feature file as the recipe.
   (`role=button[name="Search Properties"]`), not snapshot refs or CSS classes.
 - Start each recipe from the county's search page, the way a user arrives. Use a typed URL only
   where the recipe says so, for downloads and status codes.
-- The data is read-only: no recipe writes data, so no recipe needs to restore any.
+- The pages only read data. The recipes that add rows, `verify.sh seed-history` and the Brazos
+  history import, are undone by `verify.sh down` and `up`.
 
 ## Proof and skip reporting
 

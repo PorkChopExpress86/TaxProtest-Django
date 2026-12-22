@@ -75,3 +75,7 @@ crates/*/target/
 
 # Celery beat schedule (regenerated at run time)
 taxprotest/var/
+
+# Verify skill evidence and Playwright scratch, written to this checkout
+.scratch/
+.playwright-mcp/

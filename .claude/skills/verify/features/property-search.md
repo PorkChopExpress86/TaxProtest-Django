@@ -43,8 +43,8 @@ Preconditions:
   `/brazos/similar/<prop_id>/`, including `BT0000000001`.
 - **Empty.** On Harris, search Street Name `Nowhere`. The page shows "No properties found" and no results
   table.
-- **Proof.** After each step, `browser_snapshot` with `filename: .scratch/verify/<dir>/<step>.yml`
-  and `browser_take_screenshot` with `fullPage: true, filename: .scratch/verify/<dir>/<step>.png`.
+- **Proof.** After each step, `browser_snapshot` with `filename: <evidence dir>/<step>.yml`
+  and `browser_take_screenshot` with `fullPage: true, filename: <evidence dir>/<step>.png`.
 
 ## Gotchas
 

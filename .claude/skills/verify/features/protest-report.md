@@ -12,6 +12,8 @@ chart, and the comparable table. They can download the same evidence as CSV or P
   70.
 - `protest-notices`: missing tax or history inputs show "unavailable" notices instead of
   numbers.
+- `protest-history`: the "Assessment History" table shows each year's value, change and cap
+  status, or why the year has no record.
 - `protest-csv`: "Download CSV" returns `text/csv`, one row per comparable, with score
   breakdowns.
 - `protest-pdf`: "Download PDF" returns `application/pdf`.
@@ -49,12 +51,31 @@ Preconditions:
 - **Brazos.** Repeat from `/brazos/similar/BT0000000001/`. The report is at
   `/brazos/protest/BT0000000001/`, and its PDF returns `application/pdf`.
 
+- **History.** Do this last: it replaces the history notice above. Run `verify.sh seed-history`
+  and reload both reports. The PDF states the same years.
+
+  | County | Year | Assessed value | YoY change | Cap status |
+  |---|---|---|---|---|
+  | Harris | 2025 | $350,000 | 16.67% | Over cap, limit 10% |
+  | Harris | 2024 | $300,000 | 7.14% | Within cap, limit 20% |
+  | Harris | 2023 | $280,000 | – | No cap in force |
+  | Brazos | 2025 | $300,000 | 7.14% | Needs review |
+  | Brazos | 2024 | $280,000 | – | Needs review |
+  | Brazos | 2023 | Unavailable: did not pass data checks | – | – |
+  | Brazos | 2022 | Unavailable: could not be retrieved | – | – |
+  | Brazos | 2021 | Not yet assessed | – | – |
+
+  The Brazos notice becomes "Assessment history gaps: 2022, 2023", and the Harris one goes away.
+  The comparables page shows the same table without the last two columns, so reload it too for a
+  change to the shared history partial.
+
 ## Gotchas
 
-- The seed has no source year, assessment history, tax rates or exemptions. The Tax Impact
-  numbers and the history table are therefore always "unavailable" here. A change to tax impact
-  or history rendering can't be proven until `scripts/seed.py` seeds those inputs. Report it as
-  failed for that reason; don't skip it silently.
+- Before `seed-history`, Harris has no history table, and Brazos shows five "Not yet assessed"
+  years under the "unavailable" notice.
+- The seed has no source year, tax rates or exemptions, so the Tax Impact numbers are always
+  "unavailable" here. A change to them can't be proven until `scripts/seed.py` seeds those inputs.
+  Report it as failed for that reason; don't skip it silently.
 - The CSV and PDF links carry the page's `min_score`. Fetch the URL from the snapshot rather than
   a hand-built one, or you'll prove a different query.
 - The PDF is small (about 2 KB) because the seed is tiny. Check the content type and the `%PDF`

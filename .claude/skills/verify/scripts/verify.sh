@@ -5,6 +5,7 @@
 #   .claude/skills/verify/scripts/verify.sh up         # migrate, seed, serve; waits until usable
 #   .claude/skills/verify/scripts/verify.sh up --build # rebuild the image first (dependency/Dockerfile changes)
 #   .claude/skills/verify/scripts/verify.sh doctor     # read-only: is this instance worth driving?
+#   .claude/skills/verify/scripts/verify.sh seed-history   # add assessment history to the seeded subjects
 #   .claude/skills/verify/scripts/verify.sh evidence <name>   # make and print an evidence directory
 #   .claude/skills/verify/scripts/verify.sh logs       # runserver + seed output
 #   .claude/skills/verify/scripts/verify.sh exec <command...>    # run a command in the instance's app container
@@ -104,9 +105,15 @@ case "${1:-}" in
   doctor)
     doctor
     ;;
+  seed-history)
+    compose exec -T taxprotest-dev python manage.py shell -v 0 -c \
+      "exec(open('/app/.claude/skills/verify/scripts/seed_history.py').read())"
+    ;;
   evidence)
     name="${2:?usage: verify.sh evidence <name>}"
-    dir="$root/.scratch/verify/$(date -u +%Y%m%dT%H%M%SZ)-${name}"
+    # Under the main checkout, so that removing a worktree does not delete its proofs.
+    git_dir="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)"
+    dir="$(dirname "$git_dir")/.scratch/verify/$(date -u +%Y%m%dT%H%M%SZ)-${name}"
     mkdir -p "$dir"
     echo "$dir"
     ;;
@@ -123,7 +130,7 @@ case "${1:-}" in
     echo "$base_url"
     ;;
   *)
-    sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

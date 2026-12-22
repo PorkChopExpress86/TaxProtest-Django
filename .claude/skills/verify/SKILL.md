@@ -18,7 +18,8 @@ Everything runs through one helper, from the checkout root, in Bash (Git Bash on
 .claude/skills/verify/scripts/verify.sh up        # migrate, seed, serve; prints READY <url>
 .claude/skills/verify/scripts/verify.sh up --build   # same, rebuilding the image first
 .claude/skills/verify/scripts/verify.sh doctor    # read-only health check of that instance
-.claude/skills/verify/scripts/verify.sh evidence <name>   # creates and prints .scratch/verify/<UTC>-<name>/
+.claude/skills/verify/scripts/verify.sh seed-history   # adds assessment history to the seeded subjects
+.claude/skills/verify/scripts/verify.sh evidence <name>   # creates and prints an evidence directory
 .claude/skills/verify/scripts/verify.sh logs [N]  # last N lines of seed + runserver output
 .claude/skills/verify/scripts/verify.sh exec <command...>   # runs a command in the app container
 .claude/skills/verify/scripts/verify.sh down      # removes the instance and its database
@@ -56,7 +57,9 @@ no published postgres port, fixed throwaway credentials that override any `.env`
 - `up` is slow on Windows, because Python reads every file over the Docker Desktop bind mount.
   Measured from an empty database with the image already built: 352 s (about 1 minute of
   imports, 1½ of migrations, 2 of seeding and reloader start). The first build in a checkout
-  adds 3–4 minutes. Always run `up` in the background; it waits up to 15 minutes.
+  adds 3–4 minutes. Run it in the background there; it waits up to 15 minutes.
+- On Linux `up` takes under a minute once Docker has the image layers cached. Run it in the
+  foreground and chain `doctor`.
 - The container runs `migrate`, then `scripts/seed.py`, then `runserver`. Seeding happens only
   on an empty database.
 - **Ready** means `verify.sh up` printed `READY http://127.0.0.1:18020`. The script waits until
@@ -81,7 +84,9 @@ street `Golden St`.
 
 The seed has **no** assessment history, tax-unit rates, exemptions or recorded source year.
 Pages that depend on those show their "unavailable" notices. That is the expected state, not a
-bug. A change that needs those rows needs a seed change, which goes in `scripts/seed.py`.
+bug. For a change to history, run `verify.sh seed-history`; what it adds is listed in
+[`features/protest-report.md`](features/protest-report.md). A change that needs any other rows
+needs a seed change, which goes in `scripts/seed.py`.
 
 ## Doctor
 
@@ -111,8 +116,10 @@ means worth driving.
   can time out. Role selectors don't have this problem.
 - Tailwind comes from that CDN, so the browser needs internet access. Without it the pages still
   work but look unstyled.
-- Playwright may only write files under this checkout. Save evidence into the `verify.sh evidence`
-  directory with a relative path such as `.scratch/verify/<dir>/search.png`.
+- Playwright may only write files under the checkout the session started in, normally the main
+  one, where `verify.sh evidence` makes its directory. Pass `filename` as the full path it
+  printed, plus the file's name. If Playwright refuses that path, save under its own checkout and
+  move the file.
 
 **HTTP** (exports, PDFs, status codes): `curl -s -D - http://127.0.0.1:18020/<path>`. Use it
 for files a user downloads and for asserting response codes. It does not replace driving the
@@ -127,8 +134,8 @@ feature. Read the matching file before driving.
 dir="$(.claude/skills/verify/scripts/verify.sh evidence harris-search)"
 ```
 
-Put everything for one proof in that directory, `.scratch/verify/<UTC>-<name>/`, which git
-ignores. Name it after the feature and the change.
+Put everything for one proof in that directory, `.scratch/verify/<UTC>-<name>/` in the main
+checkout, which git ignores. Name it after the feature and the change.
 
 - **Exercise the real user path.** Type into the form and click its buttons, then follow the
   links on the page. Don't call views, adapters or the ORM directly, and don't build URLs the
@@ -154,8 +161,8 @@ ignores. Name it after the feature and the change.
 ```
 
 `down` removes only this project's containers, network and postgres volume (`down -v` on
-`tpverify-<checkout>`). It never touches `taxprotest-*` containers, and it never deletes
-`.scratch/verify/`, which is where proofs survive. Close the Playwright browser
+`tpverify-<checkout>`). It never touches `taxprotest-*` containers. Proofs survive it, and
+removing the worktree too, in the main checkout's `.scratch/verify/`. Close the Playwright browser
 (`browser_close`) when done. Never kill containers or processes by name. The image
 `tpverify-<checkout>-taxprotest-dev` is kept for faster relaunches; remove it with
 `docker image rm` only if disk space matters.

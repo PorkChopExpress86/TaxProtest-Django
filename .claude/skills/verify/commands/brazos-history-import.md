@@ -9,6 +9,9 @@ the real command and prints the state it left. Its sources stay inside the conta
 
 ## Sequence
 
+Start without `verify.sh seed-history`: its rows and coverage would mix with what the import leaves.
+If the instance has them, `verify.sh down` and `up` first.
+
 ```bash
 H=.claude/skills/verify/scripts/history-import.sh
 dir="$(.claude/skills/verify/scripts/verify.sh evidence history-import)"
