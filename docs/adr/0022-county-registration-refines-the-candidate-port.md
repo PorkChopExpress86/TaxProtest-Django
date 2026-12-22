@@ -33,6 +33,7 @@ Warning capture stays one named logger per county. Rejected: widening the
 candidate port, a second operation port, an open facet registry, and a shared
 enumerated config module.
 
-The operator benchmark keeps a county-neutral harness in common code; its county
-bodies and synthetic-data builders live in the county packages as non-test
-modules, so no shared module imports county or test code.
+The operator benchmark keeps a county-neutral harness in common code; a county
+that uses it, today only Brazos (ADR-0017), keeps its body and synthetic-data
+builder in the county package as non-test modules, so no shared module imports
+county or test code.
