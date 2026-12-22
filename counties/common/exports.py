@@ -276,6 +276,24 @@ def simple_pdf(lines: Sequence[str], lines_per_page: int = PDF_LINES_PER_PAGE) -
     return bytes(output)
 
 
+def _history_year_lines(row: Mapping[str, Any]) -> list[str]:
+    """One history year: its assessed value and cap status, or why it has no record."""
+    year = row["tax_year"]
+    coverage_status = row.get("coverage_status")
+    if coverage_status == "not_yet_assessed":
+        return [f"{year}: Not yet assessed"]
+    if coverage_status == "unavailable":
+        reason = f": {row['coverage_reason']}" if row.get("coverage_reason") else ""
+        return textwrap.wrap(
+            f"{year}: Unavailable{reason}", PDF_NOTICE_WIDTH, subsequent_indent="    "
+        )
+
+    assessed_text = f"${float(row['assessed_value']):,.0f}" if row.get("assessed_value") else "-"
+    change_text = f"{row['increase_percent']}%" if row.get("increase_percent") is not None else "-"
+    cap_text = row["cap_status"]["label"] if row.get("cap_status") else "-"
+    return [f"{year}: {assessed_text}, YoY {change_text}, {cap_text}"]
+
+
 def _build_protest_pdf_doc(
     profile: CountyProfile,
     subject: Subject,
@@ -306,14 +324,7 @@ def _build_protest_pdf_doc(
         lines.append("")
         lines.append("Assessment History")
         for row in history_rows:
-            assessed_text = (
-                f"${float(row['assessed_value']):,.0f}" if row.get("assessed_value") else "-"
-            )
-            change_text = (
-                f"{row['increase_percent']}%" if row.get("increase_percent") is not None else "-"
-            )
-            cap_status = row["cap_status"]["label"] if row.get("cap_status") else "Needs review"
-            lines.append(f"{row['tax_year']}: {assessed_text}, YoY {change_text}, {cap_status}")
+            lines.extend(_history_year_lines(row))
 
     if comp_rows or comparable_shortfall:
         lines.append("")
