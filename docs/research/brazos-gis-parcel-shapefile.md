@@ -21,6 +21,8 @@ Characterize the Brazos GIS parcel shapefile's schema for lat/long coordinate in
 
 `https://brazoscad.org/wp-content/uploads/2026/05/BrazosCADParcels_20260422.zip` (found via `brazoscad.org/tax-information/gis/` — the filename guessed during ticket charting was close but not exact; the download page is the reliable way to find the current year's link). 27MB zip, standard Esri shapefile bundle (`.shp`/`.shx`/`.dbf`/`.prj`/`.cpg`/`.sbn`/`.sbx` + a `.shp.xml` metadata file). **77,433 features.**
 
+**Archive layouts** (recorded while triaging [#284](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/284), December 2026): the 2025 and 2026 certified archives hold one shapefile each, in a dated folder: `20260422/Parcels_20260422.shp` and `20260811/Parcels20260811.shp`. The 2020 to 2024 certified archives and the monthly one hold 32 each. The Brazos GIS imports refuse an archive with more than one.
+
 ## Coordinate reference system
 
 `EPSG:2277` — NAD83 / Texas Central (US feet). Needs reprojection to WGS84 (`EPSG:4326`) for lat/long, the same as Harris's pipeline already does (see `docs/guides/GIS.md`). Verified: centroid reprojection of 3 sample parcels lands at real Bryan, TX coordinates (~30.68°N, -96.37°W), confirming the transform is correct.

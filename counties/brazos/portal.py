@@ -19,8 +19,8 @@ prefixed file for a known target filename after extraction is the same
 lookup in ``load_brazos_cad`` and ``import_brazos_assessment_history``, with
 the same rule for choosing between several copies (see its docstring).
 ``load_brazos_gis``'s ``_find_shapefile`` is a different, simpler idiom --
-exactly one shapefile is expected, so there's no "newest of several
-timestamped copies" question to answer -- and stays where it is.
+it refuses a folder with more than one shapefile, so there's no "newest of
+several timestamped copies" question to answer -- and stays where it is.
 """
 
 from __future__ import annotations
@@ -140,8 +140,8 @@ def extract_zip(
 
     Whatever the folder held is removed first, so a file from an earlier archive is never
     read as if this one held it (#283). That happens before the archive is opened: a caller
-    that then falls back to ``7z`` extracts into an empty folder too. So pass only a folder
-    the calling operation owns. A dry run, or a missing archive, leaves the folder alone.
+    that then falls back to ``7z`` finds nothing of an earlier archive there either. So pass
+    only a folder the calling operation owns. A dry run, or a missing archive, leaves the folder alone.
 
     Raises ``CommandError`` for a missing, corrupt or encrypted archive. Raises the bare
     ``zipfile`` ``NotImplementedError`` for a compression method it can't

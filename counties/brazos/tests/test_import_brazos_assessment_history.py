@@ -1627,6 +1627,9 @@ class ReplacedArchiveTests(ReplacedArchiveTestCase):
 
     def _assert_only_the_newer_archive_is_used(self, *, older: str, newer: str) -> None:
         self._stage_member(older, REAL_2025_ROW)
+        placed_by_hand = self.root / "extracted" / "2025" / "notes.txt"
+        placed_by_hand.parent.mkdir()
+        placed_by_hand.write_text("left in the base folder")
         first = self._run_with(2025, 2025, "--keep-extracted")
         self.assertEqual(self._values(), [self.OLDER_VALUE])
         retained = self._tree(self._extracted_by(first))
@@ -1637,7 +1640,9 @@ class ReplacedArchiveTests(ReplacedArchiveTestCase):
         self._assert_newer_archive_loaded(operation, newer)
         self.assertEqual(list(self._tree(self._extracted_by(operation) / "2025")), [newer])
         self.assertEqual(self._tree(self._extracted_by(first)), retained)
-        self.assertEqual(self._tree(self.root / "extracted"), {})
+        self.assertEqual(
+            self._tree(self.root / "extracted"), {"2025/notes.txt": b"left in the base folder"}
+        )
 
     def test_an_archive_with_a_new_layout_replaces_the_older_files(self):
         self._assert_only_the_newer_archive_is_used(older=self.JULY, newer=self.NESTED_SEPTEMBER)

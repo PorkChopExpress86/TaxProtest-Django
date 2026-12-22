@@ -8,7 +8,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from counties.brazos.gis_coordinates import interpret_gis_coordinates
-from counties.brazos.gis_refresh import GisRefreshStage
+from counties.brazos.gis_refresh import GisRefreshStage, shapefile_files
 from counties.brazos.models import (
     BrazosPropertySnapshot,
     CoordinateCleanupState,
@@ -17,11 +17,14 @@ from counties.brazos.models import (
     SnapshotOutcome,
 )
 from counties.brazos.models import CoordinateEnrichmentOutcome as ModelCoordinateEnrichmentOutcome
+from counties.brazos.source_validation import came_from_archive
 from counties.brazos.stage_contract import GisSourcePayload, RefreshOptions, StagePreparation
 from counties.brazos.stage_reporting import SilentStageReporter, StageReporter
 from counties.common.import_audit import audited_operation, record_sources
+from counties.common.import_source_digests import file_digest
 from counties.common.import_states import OperationStatus
 from counties.common.import_writers import fenced_write
+from counties.common.models import ImportOperation
 
 COORDINATE_SOURCE = "bcad-certified-gis"
 COORDINATE_FIELDS_UPDATED = (
@@ -184,10 +187,10 @@ class BrazosCoordinateEnrichment:
             requested_year=request.target_year,
         ) as operation:
             with fenced_write():
-                source = self._prepare_source(request)
+                source = self._prepare_source(request, operation)
             accounts = list(PropertyAccount.objects.filter(tax_year=request.target_year))
             report = self._report_for_accounts(source, accounts)
-            self._record_operation_source(operation, source, report)
+            operation.evidence["measured"] = report.evidence()
             return report
 
     def apply(
@@ -210,8 +213,7 @@ class BrazosCoordinateEnrichment:
 
     def _apply(self, request, minimum_match_rate, operation):
         with fenced_write():
-            source = self._prepare_source(request)
-        self._record_operation_source(operation, source)
+            source = self._prepare_source(request, operation)
         try:
             audit, report = self._apply_measured_population(
                 source=source,
@@ -245,22 +247,42 @@ class BrazosCoordinateEnrichment:
         return self._result(audit, report)
 
     @staticmethod
-    def _record_operation_source(operation, source, report=None):
+    def _record_source_evidence(
+        operation: ImportOperation,
+        preparation: StagePreparation,
+        files: list[Path],
+        archive: Path | None,
+    ) -> None:
+        """Record the years, the shapefile's files and the archive on disk, if there is one."""
         operation.evidence.update(
-            source_year=source.preparation.source_year,
-            target_year=source.preparation.target_year,
+            source_year=preparation.source_year,
+            target_year=preparation.target_year,
         )
-        if report is not None:
-            operation.evidence["measured"] = report.evidence()
-        payload = source.preparation.payload
         record_sources(
             operation,
-            [p for p in sorted(payload.shapefile_path.parent.glob("*")) if p.is_file()],
-            source_year=source.preparation.source_year,
-            target_year=source.preparation.target_year,
+            files,
+            source_year=preparation.source_year,
+            target_year=preparation.target_year,
         )
+        if archive is not None:
+            # Not one of the sources: source cleanup keeps the whole working copy that holds
+            # a recorded source, which here is every archive in the download directory.
+            operation.evidence["archive"] = {"path": str(archive), "sha256": file_digest(archive)}
 
-    def _prepare_source(self, request: CoordinateEnrichmentRequest) -> _PreparedCoordinateSource:
+    @staticmethod
+    def _require_files_from_archive(files: list[Path], archive: Path) -> None:
+        """Refuse extracted files that the archive on disk does not hold."""
+        for path in files:
+            if not came_from_archive(path, archive):
+                raise CoordinateEnrichmentSourceError(
+                    f"Extracted file {path.name} did not come from {archive.name}; run again "
+                    "without --skip-extract to use that archive."
+                )
+
+    def _prepare_source(
+        self, request: CoordinateEnrichmentRequest, operation: ImportOperation
+    ) -> _PreparedCoordinateSource:
+        """Stage the shapefile, recording what was selected before anything can refuse it."""
         options = RefreshOptions(
             tax_year=request.target_year,
             source_year=request.expected_source_year,
@@ -273,17 +295,24 @@ class BrazosCoordinateEnrichment:
             preparation = self._source_stage.prepare(options)
         except Exception as exc:
             raise CoordinateEnrichmentSourceError(str(exc)) from exc
+        payload = preparation.payload
+        if not isinstance(payload, GisSourcePayload) or payload.shapefile_path is None:
+            raise CoordinateEnrichmentSourceError(
+                "No BCAD GIS shapefile was prepared for coordinate analysis."
+            )
+        files = shapefile_files(payload.shapefile_path)
+        on_disk = payload.archive is not None and payload.archive.is_file()
+        archive = payload.archive if on_disk else None
+        self._record_source_evidence(operation, preparation, files, archive)
         if preparation.source_year >= preparation.target_year:
             raise CoordinateEnrichmentSourceError(
                 "Coordinate-only enrichment requires an earlier GIS source year than "
                 f"the target CAD year; received GIS {preparation.source_year} and CAD "
                 f"{preparation.target_year}. Use refresh_brazos_annual for a year-matched snapshot."
             )
-        payload = preparation.payload
-        if not isinstance(payload, GisSourcePayload) or payload.shapefile_path is None:
-            raise CoordinateEnrichmentSourceError(
-                "No BCAD GIS shapefile was prepared for coordinate analysis."
-            )
+        if request.skip_extract and archive is not None:
+            # A fresh extraction holds only this archive's files, so it needs no check.
+            self._require_files_from_archive(files, archive)
 
         self.stdout.write(f"Reading {payload.shapefile_path} for coordinate coverage ...")
         try:

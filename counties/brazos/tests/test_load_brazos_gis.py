@@ -81,8 +81,11 @@ class ScrapeGisArchiveTests(TestCase):
                 GisRefreshStage()._scrape_archive("https://brazoscad.org/tax-information/gis/")
 
 
-def write_fixture_shapefile(path: Path) -> None:
-    """Build a real, tiny EPSG:2277 shapefile so the reprojection code runs."""
+def write_fixture_shapefile(path: Path, *, east_feet: int = 0) -> None:
+    """Build a real, tiny EPSG:2277 shapefile so the reprojection code runs.
+
+    ``east_feet`` moves every parcel, so a test can tell two releases apart.
+    """
     import geopandas as gpd
     from shapely.geometry import Point
 
@@ -109,7 +112,10 @@ def write_fixture_shapefile(path: Path) -> None:
             "yr_built": [1980, None],
             "yr_blt": [1980, 1998],
         },
-        geometry=[Point(3556000, 10120000), Point(3560000, 10125000)],
+        geometry=[
+            Point(3556000 + east_feet, 10120000),
+            Point(3560000 + east_feet, 10125000),
+        ],
         crs="EPSG:2277",
     )
     gdf.to_file(path)
