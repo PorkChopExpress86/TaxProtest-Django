@@ -1,0 +1,22 @@
+# Files octocode leaves out of its search index (.gitignore syntax).
+# Everything in .gitignore is already skipped, so only tracked files belong here.
+
+# Superseded docs, kept for history only; they describe behavior that has changed
+docs/archive/
+
+# Generated schema migrations. The ones listed after "!" have hand-written SQL or
+# Python and stay indexed: add new RunPython/RunSQL migrations here.
+counties/*/migrations/*.py
+!counties/harris/migrations/0011_propertyrecord_trigram_search_indexes.py
+!counties/harris/migrations/0013_trim_assessmenthistory_columns.py
+!counties/harris/migrations/0022_repair_brazos_gross_bases.py
+!counties/harris/migrations/0025_brazos_shared_validation_key.py
+!counties/harris/migrations/0030_importcandidate_property_source_year.py
+
+# Captured test data (the tests that read it stay indexed)
+counties/common/tests/persisted_evidence/*.json
+counties/brazos/tests/fixtures/*.json
+
+# Lock files and license text
+Cargo.lock
+LICENSE
