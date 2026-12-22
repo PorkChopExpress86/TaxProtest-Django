@@ -12,9 +12,8 @@ import logging
 from dataclasses import dataclass
 
 from django.db import connection
-from django.db.models import Exists, OuterRef
 
-from counties.harris.models import BuildingDetail, PropertyRecord
+from counties.harris.models import PropertyRecord
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +25,10 @@ class ReadinessSummary:
     A dataclass rather than a dict because these field names are a contract:
     ``reconcile_property_data`` prints ``ready_properties_set`` and records the
     whole summary as operation evidence.
+
+    ``ready_properties_set`` is the total number of ready properties after the refresh,
+    not the number it wrote. ``ready_properties_cleared`` is the number of properties
+    that were ready and no longer qualify.
     """
 
     properties_evaluated: int
@@ -34,54 +37,45 @@ class ReadinessSummary:
     ready_properties_set: int
 
 
+# The readiness rule for one property ``p``. ``p.is_residential`` sits inside the subquery so
+# that NOT EXISTS negates the whole rule and PostgreSQL can still plan it as a join.
+_QUALIFIES = """EXISTS (
+    SELECT 1
+    FROM data_buildingdetail b
+    WHERE b.property_id = p.id
+      AND p.is_residential
+      AND b.is_active
+      AND b.bedrooms IS NOT NULL
+      AND b.bathrooms IS NOT NULL
+)"""
+
+
 def refresh_property_readiness() -> ReadinessSummary:
     """Recompute PropertyRecord.is_data_ready from building and room completeness.
+
+    Writes only the properties whose readiness changes. The tables are unqualified because
+    a staged import points the search path at its candidate.
 
     Coordinates are not required: a house without a parcel polygon stays searchable,
     and only its comparable and report readiness wait for a location.
     """
-    ready_buildings = BuildingDetail.objects.filter(
-        property_id=OuterRef("pk"),
-        is_active=True,
-        bedrooms__isnull=False,
-        bathrooms__isnull=False,
-    )
-
-    residential_properties = PropertyRecord.objects.filter(is_residential=True)
     properties_evaluated = PropertyRecord.objects.count()
-    residential_count = residential_properties.count()
+    residential_count = PropertyRecord.objects.filter(is_residential=True).count()
 
-    if connection.vendor == "postgresql":
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                UPDATE data_propertyrecord
-                SET is_data_ready = false
-                WHERE is_data_ready = true;
-            """)
-            cleared = cursor.rowcount
+    with connection.cursor() as cursor:
+        cursor.execute(f"""
+            UPDATE data_propertyrecord p
+            SET is_data_ready = false
+            WHERE p.is_data_ready AND NOT {_QUALIFIES}
+        """)
+        cleared = cursor.rowcount
 
-            cursor.execute("""
-                UPDATE data_propertyrecord
-                SET is_data_ready = true
-                FROM (
-                    SELECT DISTINCT property_id
-                    FROM data_buildingdetail
-                    WHERE is_active = true
-                      AND bedrooms IS NOT NULL
-                      AND bathrooms IS NOT NULL
-                ) b
-                WHERE data_propertyrecord.id = b.property_id
-                  AND data_propertyrecord.is_residential = true;
-            """)
-            ready = cursor.rowcount
-    else:
-        cleared = PropertyRecord.objects.filter(is_data_ready=True).update(is_data_ready=False)
-
-        ready = (
-            residential_properties.annotate(has_ready_building=Exists(ready_buildings))
-            .filter(has_ready_building=True)
-            .update(is_data_ready=True)
-        )
+        cursor.execute(f"""
+            UPDATE data_propertyrecord p
+            SET is_data_ready = true
+            WHERE NOT p.is_data_ready AND {_QUALIFIES}
+        """)
+    ready = PropertyRecord.objects.filter(is_data_ready=True).count()
 
     summary = ReadinessSummary(
         properties_evaluated=properties_evaluated,

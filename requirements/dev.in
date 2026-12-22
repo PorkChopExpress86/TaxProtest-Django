@@ -1,0 +1,17 @@
+# Packages only the development image installs, edited by hand. scripts/lock-requirements writes
+# dev.txt, which also holds every runtime package at its version in runtime.txt.
+# Keep this as -r: Dependabot orders its updates by -r links, not by -c.
+-r runtime.txt
+pre-commit>=3.7
+# Pinned exactly: test_precommit_versions.py ties these two to .pre-commit-config.yaml.
+black==26.5.1
+ruff==0.16.4
+mypy>=1.11
+django-stubs>=5.0.2
+django-stubs-ext>=5.0.2
+pytest>=8.0
+pytest-django>=4.8
+pytest-xdist>=3.6
+PyYAML>=6.0
+# Runs scripts/lock-requirements.
+uv>=0.13

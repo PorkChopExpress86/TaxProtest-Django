@@ -15,10 +15,11 @@
 # installed.
 #
 # The dev image is tagged by a hash of what the build bakes outside the ``.:/app`` bind
-# mount (the Dockerfile, requirements.txt, and the Rust workspace, whose compiled
-# hcad_fast wheel lands in site-packages). A checkout whose inputs have no image yet
-# builds one, so a crate change never runs against another checkout's stale wheel and
-# never rebuilds an image other checkouts use. Set TAXPROTEST_DEV_IMAGE to override.
+# mount (the Dockerfile, the lock files requirements/runtime.txt and requirements/dev.txt, and
+# the Rust workspace, whose compiled hcad_fast wheel lands in site-packages). A checkout
+# whose inputs have no image yet builds one, so a crate change never runs against another
+# checkout's stale wheel and never rebuilds an image other checkouts use. Set
+# TAXPROTEST_DEV_IMAGE to override.
 #
 # Every command runs against the development Postgres, never the main stack's: on the
 # deployment host that stack is production (#260). docker-compose.dc.yml gives it a
@@ -95,7 +96,7 @@ image_inputs_hash() {
   (
     cd "$root"
     local inputs=() input
-    for input in Dockerfile requirements.txt Cargo.toml Cargo.lock crates; do
+    for input in Dockerfile requirements/runtime.txt requirements/dev.txt Cargo.toml Cargo.lock crates; do
       if [ -e "$input" ]; then inputs+=("$input"); fi
     done
     if [ "${#inputs[@]}" -gt 0 ]; then

@@ -1,6 +1,6 @@
-# One monthly pull request for new GitHub Actions versions. Merging it deploys to production
-# like any other merge. Python packages are left out: test_precommit_versions.py ties the
-# black and ruff versions to .pre-commit-config.yaml, so a bump of either alone fails CI.
+# One monthly pull request for new GitHub Actions versions, and one for new Python packages in
+# the locks under requirements/. Merging either deploys to production like any other merge;
+# docs/guides/DEPLOYMENT.md, "Updating Python packages", says what to check first.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -10,3 +10,21 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+
+  - package-ecosystem: uv
+    directory: /requirements
+    schedule:
+      interval: monthly
+    groups:
+      python-packages:
+        patterns: ["*"]
+    # Without this, packages that only other packages need, such as numpy, get no updates.
+    allow:
+      - dependency-type: all
+    ignore:
+      # test_precommit_versions.py ties these two to .pre-commit-config.yaml, so a bump of
+      # either alone fails CI.
+      - dependency-name: black
+      - dependency-name: ruff
+      - dependency-name: django
+        update-types: ["version-update:semver-major"]

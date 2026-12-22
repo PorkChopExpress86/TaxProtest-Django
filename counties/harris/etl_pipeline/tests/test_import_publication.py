@@ -666,3 +666,41 @@ class FullLoadStagingTests(TransactionTestCase):
             result, seen = self.staged_secondary_indexes_during(request)
         self.assertEqual(result.status, HarrisImportStatus.COMPLETED)
         self.assertEqual(seen, {"readiness": production, "validation": production})
+
+    def test_a_building_only_refresh_leaves_a_still_ready_property_unwritten(self):
+        from counties.harris.etl_pipeline import readiness
+
+        publish_baseline()
+        real_refresh = readiness.refresh_property_readiness
+        versions = []
+
+        def staged_row():
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT current_schema(), ctid::text, is_data_ready FROM data_propertyrecord"
+                )
+                return cursor.fetchall()
+
+        def observe():
+            versions.append(staged_row())
+            summary = real_refresh()
+            versions.append(staged_row())
+            return summary
+
+        with (
+            tempfile.TemporaryDirectory() as root,
+            self.settings(**_runtime_settings(root)),
+            patch.object(readiness, "refresh_property_readiness", observe),
+        ):
+            request = replace(
+                harris_request(root), plan=HarrisImportPlan.from_legacy_scope("building-only")
+            )
+            result = run_harris_import(request)
+
+        self.assertEqual(result.status, HarrisImportStatus.COMPLETED)
+        before, after = versions
+        self.assertEqual(before, after)
+        ((schema, _, ready),) = after
+        self.assertNotEqual(schema, "public")
+        self.assertTrue(ready)
+        self.assertTrue(PropertyRecord.objects.get().is_data_ready)

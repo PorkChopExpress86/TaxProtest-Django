@@ -123,7 +123,7 @@ docker volume create "$(basename "$PWD" | tr '[:upper:]' '[:lower:]')_pgdata"
    same reason, including during this rollout's bootstrap.
 5. Classifies the pair as one of:
     - **FULL** — any change to `docker-compose*.yml`, `Dockerfile`,
-      `requirements*.txt`, `taxprotest/settings.py`, Django migrations,
+      anything in `requirements/`, `taxprotest/settings.py`, Django migrations,
       `counties/harris/models.py`, `counties/brazos/models.py`, templates, or static
       files. All current ETL and parser changes also select FULL because the
       long-lived processes can import them.
@@ -215,3 +215,59 @@ proxy_set_header X-Forwarded-Proto $scheme;
 proxy_set_header X-Forwarded-Host $host;
 ```
 
+---
+
+## 9. Updating Python packages
+
+`requirements/` holds two hand-edited lists and the lock generated from each. Images install only
+the exact versions and hashes in the locks, so a rebuild changes no package until a lock does.
+
+| List (edit this) | Lock (generated) | Installed in |
+|---|---|---|
+| `runtime.in`: what the application needs | `runtime.txt` | production and development images |
+| `dev.in`: test, lint and type tools | `dev.txt`, which repeats every runtime package at the same version | development image |
+
+Dependabot opens one pull request a month that updates both locks, except `black`, `ruff` and
+major Django versions. The maintainer merges it. **Merging an update deploys it to production**
+with a full rebuild, so time it as a release.
+
+### Changing a lock by hand
+
+Edit the `.in` file if the list or a version limit changes, then run the lock command and commit
+everything in `requirements/`:
+
+```bash
+scripts/dc scripts/lock-requirements                            # after editing an .in file
+scripts/dc scripts/lock-requirements --upgrade-package <name>   # a newer version of one package
+scripts/dc scripts/lock-requirements --upgrade                  # newer versions of everything
+```
+
+`docker compose run --rm taxprotest-dev scripts/lock-requirements` works too. Without an option,
+the command keeps every locked version the lists still allow. The next `scripts/dc` command builds
+a development image from the new locks. If `uv` itself was upgraded, run the command once more
+then: CI checks the locks with the new version.
+
+CI fails when a lock does not match its list. It also imports, in the production image, every
+package the application uses, so one listed only in `dev.in` by mistake fails there.
+
+### Rules
+
+- **`black` and `ruff`** are pinned exactly in `dev.in`. Change the pin and the matching `rev` in
+  `.pre-commit-config.yaml` together, then run the lock command. `test_precommit_versions.py`
+  fails if only one moves.
+- **`geopandas`, `shapely`, `pyproj`, `numpy` and `pandas`** can change what an import computes.
+  Before merging an update to one, load the same GIS archive with the old and the new version and
+  compare the coordinates and counts. If stored evidence changes, the merge follows the release
+  rule in ADR-0024: no candidate of that county may be awaiting review or approved, and held
+  candidates are prepared again afterwards.
+
+### When a bad lock stops the development image from building
+
+The lock command runs in that image, so restore the last good locks first:
+
+```bash
+git restore --source=origin/main requirements/runtime.txt requirements/dev.txt
+```
+
+`scripts/dc` then uses the image it built from those locks. Correct the `.in` file and run the lock
+command again. Do the same if the command fails after writing only one of the two locks.

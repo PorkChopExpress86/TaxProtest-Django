@@ -23,6 +23,16 @@ def corrupt_member(archive: Path, member: str) -> None:
     archive.write_bytes(data)
 
 
+def corrupt_member_part_way(archive: Path, member: str) -> None:
+    """Make a large deflated member undecompressable only after most of it has been read."""
+    with zipfile.ZipFile(archive) as contents:
+        size = contents.getinfo(member).compress_size
+    data, local, _central = _locate(archive, member)
+    start = local + size * 4 // 5
+    data[start : start + 4096] = b"\xff" * 4096
+    archive.write_bytes(data)
+
+
 def break_checksum(archive: Path, member: str) -> None:
     """Record a wrong checksum for a member, which ``zipfile`` reports as ``BadZipFile``."""
     data, _local, central = _locate(archive, member)

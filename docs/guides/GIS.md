@@ -56,10 +56,10 @@ The TaxProtest-Django application uses GIS data to:
 ## 3. Setup & Dependencies
 
 ### Python Packages
-Core GIS libraries are installed via `requirements.txt`:
-- `geopandas>=0.14.0`
-- `pyogrio>=0.7.0`
-- `shapely>=2.0.0`
+The core GIS libraries are `geopandas`, `pyogrio` and `shapely`. They are listed in
+`requirements/runtime.in`, and `requirements/runtime.txt` holds the exact versions installed. Before
+updating one, read "Updating Python packages" in `docs/guides/DEPLOYMENT.md`: a new version can
+change import results.
 
 ### Database Design
 - Standard PostgreSQL (no PostGIS extension required).

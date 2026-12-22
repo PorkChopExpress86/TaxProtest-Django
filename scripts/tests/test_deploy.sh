@@ -259,10 +259,24 @@ test_crates_change_forces_full_rebuild() {
     done
 }
 
+test_lock_change_forces_full_rebuild() {
+    local changed_path
+    for changed_path in "requirements/runtime.txt" "requirements/dev.txt"; do
+        prepare_case "lock-${changed_path//\//-}" "$changed_path"
+        mkdir -p "$CASE_PROJECT/.deploy-state"
+        printf '%s\n' "$SOURCE_REVISION" > "$CASE_PROJECT/.deploy-state/last-complete-revision"
+
+        run_deploy
+
+        assert_file_contains "$CASE_LOG" "compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build"
+    done
+}
+
 test_developer_tooling_change_skips_rebuild() {
     local changed_path
-    for changed_path in "scripts/dc" "scripts/ci-wait" "scripts/shuffled-tests" "scripts/tests/test_dc.sh" \
-        "docker-compose.dc.yml" "Makefile" ".pre-commit-config.yaml" ".claude/skills/verify/scripts/verify.sh"; do
+    for changed_path in "scripts/dc" "scripts/ci-wait" "scripts/shuffled-tests" "scripts/lock-requirements" \
+        "scripts/tests/test_dc.sh" "docker-compose.dc.yml" "Makefile" ".pre-commit-config.yaml" \
+        ".claude/skills/verify/scripts/verify.sh"; do
         prepare_case "tooling-${changed_path//\//-}" "$changed_path"
         mkdir -p "$CASE_PROJECT/.deploy-state"
         printf '%s\n' "$SOURCE_REVISION" > "$CASE_PROJECT/.deploy-state/last-complete-revision"
@@ -298,6 +312,7 @@ test_no_change_is_a_no_op
 test_readiness_failure_keeps_prior_state
 test_workflow_runs_the_target_revision_deployment_module
 test_crates_change_forces_full_rebuild
+test_lock_change_forces_full_rebuild
 test_developer_tooling_change_skips_rebuild
 test_runtime_script_or_compose_change_forces_full_rebuild
 echo "PASS: deployment module behavior"

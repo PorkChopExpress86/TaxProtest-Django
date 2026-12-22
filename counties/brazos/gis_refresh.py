@@ -17,9 +17,10 @@ living_area/year_built/class_code/situs happened to match (those are
 structurally stable fields, which is why the mismatch was easy to miss until
 checked against dollar values specifically). assessed_value is instead
 rolled up in load_brazos_cad.py from APPRAISAL_ENTITY_INFO.TXT, which is
-genuinely tax_year-accurate; total_value/land_value/improvement_value have
-no verified tax_year-accurate Brazos source yet and are left unpopulated
-rather than silently wrong.
+genuinely tax_year-accurate. The certified total/land/improvement values are
+in APPRAISAL_INFO.TXT (see docs/research/brazos-values.md) but are not loaded
+yet, so total_value/land_value/improvement_value are left unpopulated rather
+than silently wrong; they must still not be taken from this shapefile.
 
 This stage UPDATES existing PropertyAccount rows (via bulk_update, joined
 on prop_id + tax_year) rather than the delete-then-recreate pattern
