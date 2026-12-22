@@ -59,6 +59,7 @@ from counties.harris.etl_pipeline.persistence import (  # noqa: E402
     CopyPersistenceAdapter,
     PersistenceDataset,
 )
+from counties.harris.etl_pipeline.readiness import refresh_property_readiness  # noqa: E402
 from counties.harris.etl_pipeline.source_reading import (  # noqa: E402
     HcadDataset,
     SourceReading,
@@ -582,29 +583,18 @@ def _gis_db_copy_update(schema: str, tsv_path: Path) -> dict[str, float | int]:
 
 
 def _readiness_refresh_bench(schema: str) -> dict[str, float | int]:
+    """Time the import's own readiness refresh, pointed at ``schema`` by the search path."""
     _validate_bench_schema(schema)
     t0 = time.perf_counter()
-    with transaction.atomic(), connection.cursor() as cursor:
-        cursor.execute(
-            f'UPDATE "{schema}"."data_propertyrecord" '
-            "SET is_data_ready = false WHERE is_data_ready = true"
-        )
-        cleared = int(cursor.rowcount)
-        cursor.execute(f"""
-            UPDATE "{schema}"."data_propertyrecord"
-            SET is_data_ready = true
-            FROM (
-                SELECT DISTINCT property_id
-                FROM "{schema}"."data_buildingdetail"
-                WHERE is_active = true
-                  AND bedrooms IS NOT NULL
-                  AND bathrooms IS NOT NULL
-            ) b
-            WHERE "{schema}"."data_propertyrecord".id = b.property_id
-              AND "{schema}"."data_propertyrecord".is_residential = true
-            """)
-        ready = int(cursor.rowcount)
-    return {"seconds": time.perf_counter() - t0, "cleared": cleared, "ready": ready}
+    with transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute(f'SET LOCAL search_path TO "{schema}"')
+        summary = refresh_property_readiness()
+    return {
+        "seconds": time.perf_counter() - t0,
+        "cleared": summary.ready_properties_cleared,
+        "ready": summary.ready_properties_set,
+    }
 
 
 @contextmanager
