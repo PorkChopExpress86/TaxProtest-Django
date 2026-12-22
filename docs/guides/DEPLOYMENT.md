@@ -91,6 +91,8 @@ git clone <repo-url> "$PROJECT_PATH"
 cd "$PROJECT_PATH"
 # Copy or create the .env file at $PROJECT_PATH/.env with the
 # production secrets (POSTGRES_PASSWORD, DJANGO_SECRET_KEY, ALLOWED_HOSTS, etc.)
+# and COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml, so that a plain
+# `docker compose` command run from here does not recreate the live postgres.
 
 # Trigger a manual deploy by running the CI workflow on main from the GitHub
 # Actions tab (workflow_dispatch); Deploy follows when it passes. Or push a
@@ -116,8 +118,9 @@ cd "$PROJECT_PATH"
       `counties/harris/models.py`, `counties/brazos/models.py`, templates, or static
       files. All current ETL and parser changes also select FULL because the
       long-lived processes can import them.
-    - **SKIP** — only docs, comments, `.github/`, tests, or repo
-      housekeeping files changed. No container restart.
+    - **SKIP** — only docs, comments, `.github/`, tests, developer tooling
+      (such as `scripts/dc` and the `Makefile`), or repo housekeeping files
+      changed. No container restart.
 6. For **FULL**, runs `docker compose up -d --build`, waits for the web
    process to return success from `/readiness/`, then prunes dangling images.
 7. Writes the target revision to the marker only after **FULL** passes
@@ -180,6 +183,13 @@ CSRF_TRUSTED_ORIGINS=https://property.yourdomain.com
 USE_X_FORWARDED_HOST=1
 ENABLE_SECURE_PROXY_SSL_HEADER=1
 FORCE_SECURE_COOKIES=1
+```
+
+### Logs
+In production, web, worker and beat log to the host's systemd journal, so their logs outlive the
+container. `docker compose logs web` shows the current container's; for earlier ones:
+```bash
+journalctl CONTAINER_NAME=taxprotest-web --since "2 hours ago"
 ```
 
 ### Proxy Headers

@@ -5,6 +5,12 @@
 #
 # List-valued fields (ports, volumes) MERGE with the base file by default, so
 # anything meant to be removed in production needs an explicit `!override`.
+
+# The json-file default deletes a container's logs with the container, so a full deploy lost
+# them. The host's journal keeps them and caps its own size. `docker compose logs` still works.
+x-journal-logging: &journal-logging
+  driver: journald
+
 services:
   postgres:
     # No ports exposed to host in production; !override clears the base mapping
@@ -16,6 +22,7 @@ services:
     ports: !override []
 
   web:
+    logging: *journal-logging
     build: .
     restart: unless-stopped
     ports: !override
@@ -64,6 +71,7 @@ services:
 
   # Celery worker for processing background tasks
   worker:
+    logging: *journal-logging
     build: .
     restart: unless-stopped
     env_file:
@@ -87,6 +95,7 @@ services:
 
   # Celery beat for scheduled tasks (runs monthly imports)
   beat:
+    logging: *journal-logging
     build: .
     restart: unless-stopped
     env_file:

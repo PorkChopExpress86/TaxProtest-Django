@@ -63,6 +63,13 @@ SKIP_PATTERNS=(
     '^scripts/benchmark_'
     '^scripts/check_'
     '^scripts/run_gis_'
+    # Developer and agent tooling: no container of the production stack runs it.
+    '^scripts/(dc|ci-wait|shuffled-tests)$'
+    '^scripts/tests/'
+    '^docker-compose\.dc\.yml$'
+    '^Makefile$'
+    '^\.pre-commit-config\.yaml$'
+    '^\.(claude|agents)/'
     # Runtime data directories carry only a .gitignore in version control.
     '^counties/[^/]+/var/'
     '^taxprotest/var/'
