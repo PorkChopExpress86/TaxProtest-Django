@@ -115,6 +115,21 @@ REPORT_READY_SUBJECTS = (
 )
 
 
+def comparables_at(*values_per_sqft):
+    """One 2,000 sqft comparable at each of the given $/sqft values."""
+    return [
+        Comp(
+            key=f"COMP{index}",
+            address=f"{index} Comparable Ln",
+            similarity_score=88.0,
+            match_label="Highly similar",
+            assessed_value=Decimal(str(value)) * 2000,
+            living_area=2000.0,
+        )
+        for index, value in enumerate(values_per_sqft)
+    ]
+
+
 class EveryCountyHasTheSamePagesTests(SimpleTestCase):
     def test_all_shared_routes_reverse_for_every_county(self):
         for adapter in ADAPTERS:
@@ -339,18 +354,7 @@ class PpsfDistributionCardTests(TestCase):
 
     def _card(self, adapter, key, *comp_ppsf):
         """The card's HTML, from its heading to the section that follows it."""
-        comps = [
-            Comp(
-                key=f"COMP{index}",
-                address=f"{index} Comparable Ln",
-                similarity_score=88.0,
-                match_label="Highly similar",
-                assessed_value=Decimal(str(ppsf)) * 2000,
-                living_area=2000.0,
-            )
-            for index, ppsf in enumerate(comp_ppsf)
-        ]
-        with patch.object(adapter, "find_comps", return_value=comps):
+        with patch.object(adapter, "find_comps", return_value=comparables_at(*comp_ppsf)):
             response = self.client.get(
                 reverse(adapter.profile.url_name("protest_analysis"), args=[key])
             )
@@ -427,21 +431,8 @@ class ComparableShortfallTests(TestCase):
 
     NOTICE = "Comparable shortfall"
 
-    def _comps(self, count):
-        return [
-            Comp(
-                key=f"COMP{index}",
-                address=f"{index} Comparable Ln",
-                similarity_score=88.0,
-                match_label="Highly similar",
-                assessed_value=Decimal("250000"),
-                living_area=2000.0,
-            )
-            for index in range(count)
-        ]
-
     def _get(self, adapter, route, key, count, **params):
-        with patch.object(adapter, "find_comps", return_value=self._comps(count)):
+        with patch.object(adapter, "find_comps", return_value=comparables_at(*[125] * count)):
             return self.client.get(
                 reverse(adapter.profile.url_name(route), args=[key]), params or None
             )
