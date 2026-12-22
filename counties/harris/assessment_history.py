@@ -64,7 +64,8 @@ class AssessmentHistoryImporter:
 
     A row that carries another year than the one being loaded is never loaded; a row that
     carries no year belongs to the year being loaded. ``warnings`` receives a message for each
-    file that loses rows this way, even when the import then fails.
+    file whose rows are partly skipped and each hearing file with no rows for its year. The
+    caller's own list keeps them when a later year fails the import.
     """
 
     def __init__(self, *, batch_size: int = 5000, warnings: list[str] | None = None):

@@ -168,9 +168,9 @@ docker compose exec web python manage.py import_assessment_history
 ```
 
 `import_assessment_history` reloads the current year and the four before it, or the range given by
-`--start-year` and `--end-year`. Unlike the other Harris commands, which take the year before's
-file when HCAD has not posted the requested one, it loads each year only from that year's own
-files:
+`--start-year` and `--end-year`. When HCAD has not posted a requested year's file, the other Harris
+downloads try a fallback, such as the year before's file. This command does not: it loads each year
+only from that year's own files:
 
 - **No hearing file posted:** the year loads its certified values. If an earlier download of the
   year's hearing file is on disk, it is used, with a warning.
