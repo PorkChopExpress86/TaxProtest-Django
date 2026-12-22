@@ -232,6 +232,36 @@ test_crates_change_forces_full_rebuild() {
     done
 }
 
+test_developer_tooling_change_skips_rebuild() {
+    local changed_path
+    for changed_path in "scripts/dc" "scripts/ci-wait" "scripts/shuffled-tests" "scripts/tests/test_dc.sh" \
+        "docker-compose.dc.yml" "Makefile" ".pre-commit-config.yaml" ".claude/skills/verify/scripts/verify.sh"; do
+        prepare_case "tooling-${changed_path//\//-}" "$changed_path"
+        mkdir -p "$CASE_PROJECT/.deploy-state"
+        printf '%s\n' "$SOURCE_REVISION" > "$CASE_PROJECT/.deploy-state/last-complete-revision"
+
+        run_deploy
+
+        assert_file_does_not_contain "$CASE_LOG" " up -d --build"
+        assert_file_contains "$CASE_PROJECT/.deploy-state/last-complete-revision" "$TARGET_REVISION"
+    done
+}
+
+# Paths that look like tooling but are part of what the stack runs.
+test_runtime_script_or_compose_change_forces_full_rebuild() {
+    local changed_path
+    for changed_path in "scripts/deploy.sh" "scripts/entrypoint.sh" "scripts/dc-helper.py" \
+        "docker-compose.yml" "docker-compose.prod.yml"; do
+        prepare_case "runtime-${changed_path//\//-}" "$changed_path"
+        mkdir -p "$CASE_PROJECT/.deploy-state"
+        printf '%s\n' "$SOURCE_REVISION" > "$CASE_PROJECT/.deploy-state/last-complete-revision"
+
+        run_deploy
+
+        assert_file_contains "$CASE_LOG" "compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build"
+    done
+}
+
 test_missing_state_forces_full_rebuild
 test_docs_only_change_skips_rebuild_and_advances_state
 test_former_partial_path_now_forces_full_rebuild
@@ -239,4 +269,6 @@ test_no_change_is_a_no_op
 test_readiness_failure_keeps_prior_state
 test_workflow_runs_the_target_revision_deployment_module
 test_crates_change_forces_full_rebuild
+test_developer_tooling_change_skips_rebuild
+test_runtime_script_or_compose_change_forces_full_rebuild
 echo "PASS: deployment module behavior"

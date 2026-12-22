@@ -19,6 +19,11 @@ Order is part of a contract. When a refactor changes the order a collection is b
 in, check every stored list, warning and message that follows it, including failure paths
 (ADR-0024).
 
+## Checks that guard production
+
+For a check that protects production or data, remove each protection in turn and confirm the
+check goes red. A check that stays green without its protection guards nothing.
+
 ## Review scope
 
 Where the spec freezes a file or limits its edits to forced ones, style and naming findings in

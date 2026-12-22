@@ -227,7 +227,7 @@ docker compose up -d web postgres redis
 # Stop all services
 docker compose down
 
-# Stop and remove volumes (deletes database!)
+# Stop and remove volumes. Development only: this deletes the database.
 docker compose down -v
 
 # View logs
@@ -398,7 +398,7 @@ sudo systemctl status docker
 # Check logs
 docker compose logs
 
-# Rebuild from scratch
+# Rebuild from scratch. Development only: `down -v` deletes the database.
 docker compose down -v
 docker compose build --no-cache
 docker compose up
@@ -427,7 +427,7 @@ docker compose restart postgres
 
 **Migrations fail:**
 ```bash
-# Reset migrations (WARNING: deletes data!)
+# Reset migrations. Development only: `down -v` deletes the database.
 docker compose down -v
 docker compose up -d postgres
 docker compose exec web python manage.py migrate
