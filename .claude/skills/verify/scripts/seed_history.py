@@ -11,10 +11,10 @@ from counties.common.tax_models import AssessmentHistory
 
 # The latest year matches each subject's seeded assessed value.
 HISTORY = [
-    # county, account, year, assessed value, homestead cap flag
-    ("harris", "HT0000000001", 2025, 350000, "Y"),  # +16.67%, over the 10% homestead cap
-    ("harris", "HT0000000001", 2024, 300000, "N"),  # +7.14%, within the 20% circuit breaker
-    ("harris", "HT0000000001", 2023, 280000, "N"),  # no cap in force yet
+    # county, account, year, assessed value, Harris cap flag
+    ("harris", "HT0000000001", 2025, 350000, "Y"),  # +20.00%, on the 20% circuit-breaker limit
+    ("harris", "HT0000000001", 2024, 291667, "N"),  # +4.17%, no cap applied
+    ("harris", "HT0000000001", 2023, 280000, "N"),  # no cap applied
     ("brazos", "BT0000000001", 2025, 300000, ""),
     ("brazos", "BT0000000001", 2024, 280000, ""),
 ]
