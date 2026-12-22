@@ -17,11 +17,13 @@ import io
 import re
 from contextlib import contextmanager
 from decimal import Decimal
+from html import unescape
 from typing import Any, NamedTuple
 from unittest.mock import patch
 
 from django.test import Client, TestCase
 from django.urls import reverse
+from django.utils.html import strip_tags
 
 from counties.brazos.adapter import adapter as brazos_adapter
 from counties.brazos.models import PropertyAccount, PropertyLand
@@ -377,6 +379,25 @@ def pdf_lines(response) -> list[str]:
     """The text lines of a protest PDF, in page order, as the renderer wrote them."""
     stream_lines = re.findall(r"^\((.*)\) Tj$", response.content.decode("latin-1"), flags=re.M)
     return [re.sub(r"\\([\\()])", r"\1", line) for line in stream_lines]
+
+
+def pdf_history_lines(response) -> list[str]:
+    """The Assessment History lines of a protest PDF, without the heading."""
+    lines = pdf_lines(response)
+    start = lines.index("Assessment History") + 1
+    return lines[start : lines.index("", start)]
+
+
+def page_history_rows(response) -> list[list[str]]:
+    """The cell texts of each year in the protest page's Assessment History table."""
+    table = response.content.decode().split("Cap Status</th>", 1)[1].split("</table>", 1)[0]
+    return [
+        [
+            " ".join(unescape(strip_tags(cell)).split())
+            for cell in re.findall(r"<td.*?</td>", row, flags=re.S)
+        ]
+        for row in re.findall(r"<tr.*?</tr>", table, flags=re.S)
+    ]
 
 
 # --------------------------------------------------------------------------- CSV literals
