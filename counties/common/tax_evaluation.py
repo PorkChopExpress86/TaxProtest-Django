@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from counties.common.cap_status import evaluate_cap_status
+from counties.common.cap_status import evaluate_cap_status, reports_cap
 from counties.common.tax_impact import TaxImpactResult
 from counties.common.tax_models import AssessmentHistory
 
@@ -74,6 +74,7 @@ def evaluate_assessment_history(
                 "increase_percent": year_over_year_percent(
                     entry.assessed_value, prior.assessed_value if prior else None
                 ),
+                "cap_reported": reports_cap(entry),
                 "cap_status": evaluate_cap_status(
                     entry, prior, has_typed_cap_flag=has_typed_cap_flag
                 ),
