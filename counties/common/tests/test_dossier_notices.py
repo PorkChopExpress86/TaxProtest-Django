@@ -165,6 +165,20 @@ class BrazosUnavailableYearNoticeTests(TestCase):
         self.assertIn(self.NOTICE, pdf_lines(pdf))
 
 
+class UnavailableYearWithoutAReasonTests(TestCase):
+    """Ticket #252: the PDF states an unavailable year plainly when its row has no reason."""
+
+    def test_pdf_states_the_status_alone(self):
+        row = {"tax_year": 2023, "assessed_value": None, "coverage_status": "unavailable"}
+        for county in COUNTIES:
+            county.make_subject()
+            with self.subTest(county=county.slug):
+                with patch.object(county.adapter, "assessment_history", return_value=[row]):
+                    pdf = get(self.client, county, PDF, county.key, evidence_comps())
+
+                self.assertIn("2023: Unavailable", pdf_lines(pdf))
+
+
 class ComparableShortfallWordingTests(TestCase):
     """The page, CSV and PDF state a comparable shortfall in the one wording."""
 

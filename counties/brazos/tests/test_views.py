@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
+from html import unescape
 
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
-from django.utils.html import escape
+from django.utils.html import escape, strip_tags
 
 from counties.brazos.models import (
     BrazosHistoricalCoverage,
@@ -19,6 +21,7 @@ from counties.brazos.models import (
     SnapshotOutcome,
 )
 from counties.common.tax_models import AssessmentHistory
+from counties.common.tests.test_shared_route_characterization import pdf_lines
 
 
 class BrazosIndexViewTests(TestCase):
@@ -221,40 +224,45 @@ class ProtestAnalysisViewTests(TestCase):
         self.assertIn("three", response.context["error"])
 
 
+def make_report_ready_subject() -> None:
+    """Property 000000010010 in the 2025 snapshot, with four peers and a 2025 history record."""
+    BrazosPropertySnapshot.objects.create(
+        tax_year=2025,
+        outcome=SnapshotOutcome.COMPLETED,
+        cad_source_year=2025,
+        gis_source_year=2025,
+    )
+    # The subject and four same-mode peers make the subject report-ready.
+    for index in range(5):
+        PropertyAccount.objects.create(
+            prop_id=f"00000001001{index}",
+            tax_year=2025,
+            owner_name=f"OWNER {index}",
+            situs_address=f"{100 + index} MAIN ST",
+            latitude=Decimal("30.6700000") + Decimal(index) / 10000,
+            longitude=Decimal("-96.3700000"),
+            coordinate_source="bcad-certified-gis",
+            coordinate_source_year=2025,
+            living_area=Decimal("2000") + index * 50,
+            assessed_value=Decimal("300000") + index * 5000,
+            class_code="RV3",
+            year_built=2005,
+        )
+    AssessmentHistory.objects.create(
+        account_number="000000010010",
+        tax_year=2025,
+        county="brazos",
+        assessed_value=Decimal("300000"),
+    )
+
+
 class HistoryCoverageReasonPageTests(TestCase):
     """Both pages that show the history panel give a reason, not a category (#228)."""
 
     REASON = "BCAD's records for this year did not pass data checks."
 
     def setUp(self):
-        BrazosPropertySnapshot.objects.create(
-            tax_year=2025,
-            outcome=SnapshotOutcome.COMPLETED,
-            cad_source_year=2025,
-            gis_source_year=2025,
-        )
-        # The subject and four same-mode peers make the subject report-ready.
-        for index in range(5):
-            PropertyAccount.objects.create(
-                prop_id=f"00000001001{index}",
-                tax_year=2025,
-                owner_name=f"OWNER {index}",
-                situs_address=f"{100 + index} MAIN ST",
-                latitude=Decimal("30.6700000") + Decimal(index) / 10000,
-                longitude=Decimal("-96.3700000"),
-                coordinate_source="bcad-certified-gis",
-                coordinate_source_year=2025,
-                living_area=Decimal("2000") + index * 50,
-                assessed_value=Decimal("300000") + index * 5000,
-                class_code="RV3",
-                year_built=2005,
-            )
-        AssessmentHistory.objects.create(
-            account_number="000000010010",
-            tax_year=2025,
-            county="brazos",
-            assessed_value=Decimal("300000"),
-        )
+        make_report_ready_subject()
         BrazosHistoricalCoverage.objects.create(
             tax_year=2023,
             status=HistoricalCoverageStatus.UNAVAILABLE,
@@ -269,3 +277,70 @@ class HistoryCoverageReasonPageTests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertContains(response, escape(f"Unavailable: {self.REASON}"))
                 self.assertNotContains(response, "entity_info_preflight_failed")
+
+
+class HistoryYearWithNoRecordTests(TestCase):
+    """The protest page and PDF never offer a cap verdict on a year with no record (#252)."""
+
+    KEY = "000000010010"
+
+    def setUp(self):
+        make_report_ready_subject()
+        for tax_year, failure_category in (
+            (2023, "entity_info_preflight_failed"),
+            (2022, "source_unavailable"),
+        ):
+            BrazosHistoricalCoverage.objects.create(
+                tax_year=tax_year,
+                status=HistoricalCoverageStatus.UNAVAILABLE,
+                failure_category=failure_category,
+            )
+        # A stored record, though the county gave it no assessed value.
+        AssessmentHistory.objects.create(
+            account_number=self.KEY,
+            tax_year=2021,
+            county="brazos",
+            assessed_value=None,
+            appraised_value=Decimal("250000"),
+        )
+
+    def cap_status_cells(self) -> dict[str, str]:
+        """The text of each year's Cap Status cell on the protest page."""
+        response = self.client.get(reverse("brazos_protest_analysis", args=[self.KEY]))
+        table = response.content.decode().split("Cap Status</th>", 1)[1].split("</table>", 1)[0]
+        cells = {}
+        for table_row in re.findall(r"<tr.*?</tr>", table, flags=re.S):
+            texts = [
+                " ".join(unescape(strip_tags(cell)).split())
+                for cell in re.findall(r"<td.*?</td>", table_row, flags=re.S)
+            ]
+            cells[texts[0]] = texts[-1]
+        return cells
+
+    def test_page_shows_a_dash_for_the_cap_status_of_a_year_with_no_record(self):
+        self.assertEqual(
+            self.cap_status_cells(),
+            {
+                "2025": "Needs review",
+                "2024": "\N{EN DASH}",
+                "2023": "\N{EN DASH}",
+                "2022": "\N{EN DASH}",
+                "2021": "Needs review",
+            },
+        )
+
+    def test_pdf_states_the_coverage_of_a_year_with_no_record(self):
+        lines = pdf_lines(self.client.get(reverse("brazos_protest_analysis_pdf", args=[self.KEY])))
+
+        start = lines.index("Assessment History") + 1
+        self.assertEqual(
+            lines[start : lines.index("", start)],
+            [
+                "2025: $300,000, YoY -, Needs review",
+                "2024: Not yet assessed",
+                "2023: Unavailable: BCAD's records for this year did not pass data checks.",
+                "2022: Unavailable: BCAD's certified records for this year could not be",
+                "    retrieved.",
+                "2021: -, YoY -, Needs review",
+            ],
+        )

@@ -473,11 +473,11 @@ PDF_HEAD = {
         HISTORY_UNAVAILABLE,
         "",
         "Assessment History",
-        "2025: -, YoY -, Needs review",
-        "2024: -, YoY -, Needs review",
-        "2023: -, YoY -, Needs review",
-        "2022: -, YoY -, Needs review",
-        "2021: -, YoY -, Needs review",
+        "2025: Not yet assessed",
+        "2024: Not yet assessed",
+        "2023: Not yet assessed",
+        "2022: Not yet assessed",
+        "2021: Not yet assessed",
     ],
 }
 PDF_COMPS = [

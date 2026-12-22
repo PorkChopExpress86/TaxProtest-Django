@@ -53,8 +53,10 @@ YoY-change and homestead-cap columns the protest report needs.
           <span class="font-semibold text-red-700">{{ row.cap_status.label }}</span>
           {% elif row.cap_status.status == "within_limit" %}
           <span class="font-semibold text-green-700">{{ row.cap_status.label }}</span>
-          {% else %}
+          {% elif row.cap_status %}
           <span class="font-semibold text-gray-600">{{ row.cap_status.label }}</span>
+          {% else %}
+          &ndash;
           {% endif %}
           {% if row.cap_status.limit_percent %}
           <div class="text-[11px] text-gray-500 mt-0.5">Limit: {{ row.cap_status.limit_percent|floatformat:0 }}%</div>
