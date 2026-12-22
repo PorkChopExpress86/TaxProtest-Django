@@ -178,6 +178,20 @@ class UnpostedHearingFileTests(HcadSiteTestCase):
 
         self.assertEqual(self.operation.evidence["years_without_hearing_file"], [2026])
 
+    def test_a_hearing_file_placed_with_no_zip_is_not_called_missing(self):
+        for folder, member, text in (
+            ("Real_acct_owner", REAL_MEMBER, real_accounts(2026)),
+            ("Hearing_files", HEARING_MEMBER, hearings(2026)),
+        ):
+            placed = self.extract_root / "2026" / folder / member
+            placed.parent.mkdir(parents=True)
+            placed.write_text(text, encoding="utf-8")
+
+        operation = self.run_import("--skip-extract")
+
+        self.assertEqual(self.values(), heard(2026))
+        self.assertEqual(operation.evidence["years_without_hearing_file"], [])
+
     def test_only_the_requested_years_own_files_are_requested(self):
         self.post_real_accounts(2026)
         self.post_hearings(2025)
