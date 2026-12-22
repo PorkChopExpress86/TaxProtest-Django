@@ -26,8 +26,9 @@ def harris_status(
     new_construction: str | None = "0",
     assessed: str | None = None,
     market: str | None = "99000000",
+    prior_row: AssessmentHistory | None = None,
 ) -> dict[str, Any]:
-    """Evaluate one Harris row that has no prior-year row to fall back to."""
+    """Evaluate one Harris row, with no prior-year row to fall back to unless one is given."""
 
     def money(value: str | None) -> Decimal | None:
         return None if value is None else Decimal(value)
@@ -43,7 +44,8 @@ def harris_status(
             prior_appraised_value=money(prior),
             new_construction_value=money(new_construction),
             cap_account=flag,
-        )
+        ),
+        prior_row,
     )
 
 
@@ -134,6 +136,15 @@ class FlaggedRowCapChoiceTests(HarrisCapResultAssertions):
             self.assert_needs_review(status)
             self.assertEqual(status["increase_percent"], Decimal("20.00"))
 
+    def test_a_zero_prior_value_falls_back_to_the_prior_row(self):
+        prior_row = AssessmentHistory(appraised_value=Decimal("300000"))
+        self.assert_within(
+            harris_status("Y", "360000", prior="0", prior_row=prior_row), "circuit_breaker", "20"
+        )
+
+    def test_a_missing_market_value_still_names_the_cap(self):
+        self.assert_within(harris_status("Y", "360000", market=None), "circuit_breaker", "20")
+
     def test_the_circuit_breaker_is_named_at_any_value(self):
         # HCAD holds flagged property above 23.231's $5 million qualifying value at 20%.
         self.assert_within(
@@ -182,6 +193,23 @@ class FlaggedRowOutsideTheCircuitBreakerYearsTests(HarrisCapResultAssertions):
             with self.subTest(tax_year=tax_year, only="the assessed value"):
                 self.assert_needs_review(
                     harris_status("Y", None, tax_year=tax_year, assessed="330000")
+                )
+
+    def test_a_limit_made_only_of_new_construction_names_no_cap(self):
+        # With a prior value of $0 every limit is the new construction itself, and only
+        # one limit exists in these years, so the value would seem to sit on it.
+        prior_row = AssessmentHistory(appraised_value=Decimal("0"))
+        for tax_year in self.OTHER_YEARS:
+            with self.subTest(tax_year=tax_year):
+                self.assert_needs_review(
+                    harris_status(
+                        "Y",
+                        "250000",
+                        tax_year=tax_year,
+                        prior=None,
+                        new_construction="250000",
+                        prior_row=prior_row,
+                    )
                 )
 
 
@@ -528,6 +556,23 @@ class NonTypedCountyFlagTests(TestCase):
         status = self._pair("Y")
         self.assertIsNone(status["allowed_value"])
         self.assertIsNone(status["overage"])
+
+    def test_a_value_on_a_texas_limit_still_names_no_cap(self):
+        # The Harris rule would name a cap for each of these rows, or say none was applied.
+        for flag, appraised in (("Y", "440000"), ("Y", "480000"), ("N", "480000")):
+            with self.subTest(flag=flag, appraised=appraised):
+                status = evaluate_cap_status(
+                    AssessmentHistory(
+                        county="brazos",
+                        tax_year=2026,
+                        appraised_value=Decimal(appraised),
+                        prior_appraised_value=Decimal("400000"),
+                        cap_account=flag,
+                    )
+                )
+                self.assertEqual(status["cap_type"], "unknown")
+                self.assertEqual(status["label"], "Needs review")
+                self.assertIsNone(status["limit_percent"])
 
 
 class CircuitBreakerTaxYearTests(TestCase):

@@ -1013,7 +1013,7 @@ class AssessmentHistoryResultTests(TestCase):
 
     def setUp(self):
         harris_report_ready_subject()
-        # 2026 sits on the 20% limit and 2025 on the 10% one. 2024 rose 25%, but no cap was
+        # 2026 sits on the 20% limit and 2025 on the 10% one. 2024 rose 36%, but no cap was
         # applied to it. 2023 sits on the 10% limit but is above market value. 2022 is flagged
         # with no prior value to find a limit from. The change is measured on assessed values and
         # the cap on appraised ones, so each row's differ.
