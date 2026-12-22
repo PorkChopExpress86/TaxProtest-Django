@@ -26,11 +26,23 @@ def year_over_year_percent(current: Any, prior: Any) -> Decimal | None:
 def history_availability_notice(
     history: Sequence[Mapping[str, Any]], source_year: int | None
 ) -> str:
+    """Name the assessment history gaps in the five years ending with ``source_year``.
+
+    A missing year older than the earliest assessed year is a gap only when its row says its
+    coverage is unavailable. Otherwise the property may not have existed yet.
+    """
     years = {row["tax_year"] for row in history if row.get("assessed_value") is not None}
     if not years:
         return "Assessment history unavailable. Qualified property evidence remains available."
     latest = source_year or max(years)
-    gaps = sorted(set(range(max(min(years), latest - 4), latest + 1)) - years)
+    unavailable = {
+        row["tax_year"] for row in history if row.get("coverage_status") == "unavailable"
+    }
+    gaps = [
+        year
+        for year in range(latest - 4, latest + 1)
+        if year not in years and (year > min(years) or year in unavailable)
+    ]
     return "Assessment history gaps: " + ", ".join(map(str, gaps)) if gaps else ""
 
 

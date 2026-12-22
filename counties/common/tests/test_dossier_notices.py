@@ -15,8 +15,11 @@ from unittest.mock import patch
 
 from django.test import TestCase
 
+from counties.brazos.models import BrazosHistoricalCoverage, HistoricalCoverageStatus
 from counties.common.contracts import PropertyCapabilities
+from counties.common.tax_models import AssessmentHistory
 from counties.common.tests.test_shared_route_characterization import (
+    BRAZOS,
     COMPARABLES,
     COUNTIES,
     CSV,
@@ -125,6 +128,41 @@ class HistoryAvailabilityNoticeTests(TestCase):
                     self.assertEqual(printed, [notice] if notice else [])
                     if notice:
                         self.assertContains(page, notice)
+
+
+class BrazosUnavailableYearNoticeTests(TestCase):
+    """Ticket #251: every surface names an unavailable year older than the first assessed one.
+
+    Read through the real Brazos history view, which marks each year of the window.
+    """
+
+    NOTICE = "Assessment history gaps: 2023"
+
+    def test_page_csv_and_pdf_name_the_unavailable_year(self):
+        BRAZOS.make_subject()
+        AssessmentHistory.objects.create(
+            county="brazos",
+            account_number=BRAZOS.key,
+            tax_year=2025,
+            assessed_value=Decimal("300000"),
+        )
+        BrazosHistoricalCoverage.objects.create(
+            tax_year=2023, status=HistoricalCoverageStatus.UNAVAILABLE
+        )
+
+        page = get(self.client, BRAZOS, REPORT, BRAZOS.key, evidence_comps())
+        csv_doc = get(self.client, BRAZOS, CSV, BRAZOS.key, evidence_comps())
+        pdf = get(self.client, BRAZOS, PDF, BRAZOS.key, evidence_comps())
+
+        self.assertContains(page, self.NOTICE)
+        self.assertEqual(
+            {
+                row["assessment_history_availability"]
+                for row in csv.DictReader(io.StringIO(csv_doc.content.decode()))
+            },
+            {self.NOTICE},
+        )
+        self.assertIn(self.NOTICE, pdf_lines(pdf))
 
 
 class ComparableShortfallWordingTests(TestCase):
