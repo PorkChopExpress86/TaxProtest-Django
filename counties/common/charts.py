@@ -36,7 +36,9 @@ def assessment_history_chart(rows: Sequence[dict[str, Any]]) -> dict[str, Any] |
     values.sort(key=lambda item: item[0])
     width = 520.0
     height = 180.0
-    left = 40.0
+    # Clears an eight-digit dollar label, which the template draws from x = 4 at
+    # font size 11, with room for the first year's dot.
+    left = 80.0
     right = 16.0
     top = 16.0
     bottom = 28.0
@@ -46,29 +48,28 @@ def assessment_history_chart(rows: Sequence[dict[str, Any]]) -> dict[str, Any] |
     amounts = [amount for _, amount in values]
     min_amount = min(amounts)
     max_amount = max(amounts)
-    amount_span = max(max_amount - min_amount, 1.0)
+    amount_span = max_amount - min_amount
     year_span = max(len(values) - 1, 1)
+
+    def y_for(amount: float) -> float:
+        # An unchanged value has no range to scale by; its line sits halfway up.
+        drop = (max_amount - amount) / amount_span if amount_span else 0.5
+        return round(top + (plot_height * drop), 2)
 
     points = []
     for index, (year, amount) in enumerate(values):
         x = left + (plot_width * index / year_span)
-        y = top + plot_height - (((amount - min_amount) / amount_span) * plot_height)
-        points.append({"year": year, "amount": amount, "x": round(x, 2), "y": round(y, 2)})
+        points.append({"year": year, "amount": amount, "x": round(x, 2), "y": y_for(amount)})
 
     if len(points) == 1:
         path = f"M {points[0]['x']} {points[0]['y']}"
     else:
         path = "M " + " L ".join(f"{point['x']} {point['y']}" for point in points)
 
-    y_ticks = []
-    for idx in range(3):
-        ratio = idx / 2
-        y_ticks.append(
-            {
-                "amount": max_amount - (amount_span * ratio),
-                "y": round(top + (plot_height * ratio), 2),
-            }
-        )
+    tick_amounts = [max_amount]
+    if amount_span:
+        tick_amounts += [max_amount - (amount_span / 2), min_amount]
+    y_ticks = [{"amount": amount, "y": y_for(amount)} for amount in tick_amounts]
 
     return {
         "width": round(width),

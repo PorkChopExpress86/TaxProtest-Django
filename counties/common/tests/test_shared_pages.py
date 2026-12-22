@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from decimal import Decimal
 from inspect import unwrap
 from unittest.mock import patch
@@ -25,6 +26,7 @@ from counties.brazos.models import (
 )
 from counties.common.analysis import recommend_protest, summarize_equity
 from counties.common.contracts import Comp, Subject
+from counties.common.tax_models import AssessmentHistory
 from counties.common.urls import _ROUTES
 from counties.harris.adapter import adapter as harris_adapter
 from counties.harris.models import BuildingDetail, PropertyRecord
@@ -300,6 +302,34 @@ class HarrisPagesStillUseTheirOwnLabelsTests(TestCase):
 
         harris = self.client.get(reverse("index"))
         self.assertNotContains(harris, "Partial data")
+
+
+class UnchangedAssessmentHistoryTests(TestCase):
+    """A history that never changed shows its one real value on the chart, in both counties."""
+
+    SUBJECTS = (
+        (harris_adapter, "SHARED001", harris_report_ready_subject),
+        (brazos_adapter, "000000010013", brazos_report_ready_subject),
+    )
+
+    def test_chart_shows_only_the_real_value(self):
+        for adapter, key, make_subject in self.SUBJECTS:
+            make_subject()
+            for year in (2023, 2024, 2025):
+                AssessmentHistory.objects.create(
+                    county=adapter.profile.slug,
+                    account_number=key,
+                    tax_year=year,
+                    assessed_value=350000,
+                )
+            for route in ("similar_properties", "protest_analysis"):
+                with self.subTest(county=adapter.profile.slug, route=route):
+                    response = self.client.get(reverse(adapter.profile.url_name(route), args=[key]))
+
+                    self.assertNotContains(response, "349,999")
+                    page = response.content.decode()
+                    chart = page.partition("Assessed Value Trend")[2].partition("</svg>")[0]
+                    self.assertEqual(re.findall(r"\$[\d,]+", chart), ["$350,000"])
 
 
 class ComparableShortfallTests(TestCase):
