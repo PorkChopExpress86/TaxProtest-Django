@@ -3,7 +3,9 @@
 This project deploys automatically to a Linux production server via GitHub
 Actions after CI passes for a push to `main`. The Deploy workflow runs only when
 the CI run for that commit succeeds, and skips the deploy if `main` has already
-moved to a newer commit, which deploys after its own CI run. The workflow SSHes
+moved to a newer commit, which deploys after its own CI run. The CI run takes
+seconds when the same files already passed on the branch (`docs/guides/WORKTREES.md`).
+The workflow SSHes
 into the server, fetches only the target deployment module, and runs it. That
 module owns the revision snapshot, checkout update, classification, rebuild, and
 readiness verification.

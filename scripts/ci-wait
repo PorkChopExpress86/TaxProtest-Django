@@ -41,12 +41,23 @@ trap 'rm -f "$gh_errors"' EXIT
 quiet_gh() { gh "$@" 2>"$gh_errors"; }
 show_gh_errors() { grep -v -e '^hint:' -e '^ ' "$gh_errors" >&2 || true; }
 
-# Print the newest run id of workflow $1 for the commit, waiting for it to appear.
+# Print the newest run id of workflow $1 for the commit, or nothing. GitHub can file a Deploy
+# run under a later commit than the one it deploys, so those are found by deploy.yml's run-name.
+newest_run() {
+  if [ "$1" = deploy.yml ]; then
+    quiet_gh run list --workflow "$1" --limit 100 --json databaseId,displayTitle \
+      --jq "[.[] | select(.displayTitle == \"Deploy $sha\")][0].databaseId // empty"
+  else
+    quiet_gh run list --workflow "$1" --commit "$sha" --limit 1 --json databaseId \
+      --jq '.[0].databaseId // empty'
+  fi
+}
+
+# The same, waiting for the run to appear.
 find_run() {
   local deadline=$((SECONDS + find_seconds)) id
   while :; do
-    id="$(quiet_gh run list --workflow "$1" --commit "$sha" --limit 1 --json databaseId \
-      --jq '.[0].databaseId // empty' || true)"
+    id="$(newest_run "$1" || true)"
     if [ -n "$id" ]; then
       echo "$id"
       return

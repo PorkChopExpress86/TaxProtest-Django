@@ -1,4 +1,7 @@
 name: Deploy
+# scripts/ci-wait finds a commit's deploy by this title. GitHub files a workflow_run run under
+# main's tip when it starts, which can be a later commit than the one it deploys.
+run-name: Deploy ${{ github.event.workflow_run.head_sha }}
 
 # Deploy only a main commit whose CI run succeeded. A manual deploy is a
 # workflow_dispatch of CI on main, which triggers this workflow when it passes.
@@ -8,8 +11,11 @@ on:
     types: [completed]
     branches: [main]
 
+# By default a new run cancels the one waiting, even when the new one then has nothing to
+# deploy. Every run gets its turn instead; the stale-commit check below skips the old ones.
 concurrency:
   group: deploy-main
+  queue: max
   cancel-in-progress: false
 
 jobs:
@@ -36,6 +42,8 @@ jobs:
           MSG: ${{ github.event.workflow_run.head_commit.message }}
           VERIFIED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
+          # Without this, a failed ls-remote reads as "main moved" and the deploy is skipped.
+          set -o pipefail
           main_sha="$(git ls-remote origin refs/heads/main | cut -f1)"
           if [[ "$MSG" == "[skip deploy]"* ]]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"

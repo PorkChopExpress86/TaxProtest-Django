@@ -15,8 +15,48 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A merge usually has exactly the files its branch already passed with. On main, find that
+  # run and skip the other jobs; the run still succeeds, so Deploy follows. Re-running it or
+  # starting it by hand runs every job, and so does any failure here.
+  passed-run:
+    name: Look for a passed run of the same files
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    # A job over its limit is cancelled, and so is the run, whatever continue-on-error says.
+    # The steps' own limits are shorter: a step over its limit fails, which is allowed here.
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      id: ${{ steps.find.outputs.id }}
+
+    steps:
+      - name: Checkout lookup script
+        timeout-minutes: 2
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Find a run that passed on this commit's files
+        id: find
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE_JOB: Look for a passed run of the same files
+          TREE: ${{ github.event.head_commit.tree_id }}
+        run: |
+          id="$(.github/scripts/find-passed-run "$TREE")"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          if [ -n "$id" ]; then
+            echo "::notice::These files passed in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id; skipping the other jobs"
+          fi
+
   rust-checks:
     name: Rust checks (hcad_fast)
+    needs: passed-run
+    if: ${{ !cancelled() && !needs.passed-run.outputs.id }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -48,6 +88,8 @@ jobs:
 
   quality-gates:
     name: Quality gates & test suite
+    needs: passed-run
+    if: ${{ !cancelled() && !needs.passed-run.outputs.id }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -84,6 +126,9 @@ jobs:
 
       - name: Validate CI waiter
         run: bash scripts/tests/test_ci_wait.sh
+
+      - name: Validate passed-run lookup
+        run: bash scripts/tests/test_find_passed_run.sh
 
       - name: Build development image
         run: docker compose build taxprotest-dev
