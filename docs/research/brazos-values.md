@@ -2,18 +2,19 @@
 
 > **Status: dated research snapshot (2026-08). The Recommendation below is superseded.**
 > The code does not take total, land or improvement value from the GIS shapefile. The shapefile is a
-> rolling current/preliminary snapshot whose dollar values do not match the target tax year, so
-> `total_value`, `land_value` and `improvement_value` stay unpopulated and `assessed_value` is rolled
-> up from `APPRAISAL_ENTITY_INFO.TXT` (see the `counties/brazos/models.py` module docstring,
-> `counties/brazos/gis_refresh.py`, and ADR-0003). `state_cd` is ingested as `state_class`, but
+> rolling current/preliminary snapshot whose dollar values do not match the target tax year.
+> `total_value`, `land_value` and `improvement_value` are loaded from the certified
+> `APPRAISAL_INFO.TXT` instead, and `assessed_value` is rolled up from `APPRAISAL_ENTITY_INFO.TXT`
+> (see the `counties/brazos/models.py` module docstring, `counties/brazos/gis_refresh.py`, and
+> ADR-0003). `state_cd` is ingested as `state_class`, but
 > `is_residential` is deliberately not derived from it. Record widths are for the 2025 export; the
 > 2026 `APPRAISAL_INFO.TXT` record is 9,714 characters.
 >
 > **Correction, 2026-12-22 ([#292](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/292)): Attempt 1 below is wrong.**
 > `APPRAISAL_INFO.TXT` does hold the certified property-wide values, in whole dollars. Attempt 1
-> rejected them because it read them at the wrong scale. They are not loaded yet
-> ([#300](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/300)), and must still not be
-> taken from the shapefile. Checked against BCAD's official file layout, version 8.0.34, and every row
+> rejected them because it read them at the wrong scale. They are loaded since
+> [#300](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/300), as the next section
+> describes, and must still not be taken from the shapefile. Checked against BCAD's official file layout, version 8.0.34, and every row
 > of the 2025 and 2026 certified exports. Positions in this note are 1-based and inclusive; the
 > offsets in the dated body are 0-based and end-exclusive.
 >
@@ -50,6 +51,47 @@
 > - Most land value exceptions differ by a ratio of 1.04 to 1.5 and cluster in state codes O1 and O2. A
 >   few differ by much more, often because the property-level value is a nominal $100. They are not a
 >   general scale error, and their cause was not established.
+
+## Certified values loaded from `APPRAISAL_INFO.TXT` (2026-12-22, #300)
+
+Positions are 1-based and inclusive, from BCAD's official file layout, version 8.0.34. Values are
+whole dollars, one per property.
+
+| Layout field | Positions | `PropertyAccount` column |
+|---|---|---|
+| `land_hstd_val` + `land_non_hstd_val` | 1796-1810, 1811-1825 | `land_value` |
+| `imprv_hstd_val` + `imprv_non_hstd_val` | 1826-1840, 1841-1855 | `improvement_value` |
+| `ag_market`, `timber_market` | 1871-1885, 1901-1915 | not loaded |
+| `appraised_val` | 1916-1930 | not loaded; equals market value on every row |
+| `ten_percent_cap` | 1931-1945 | `homestead_cap_amount` |
+| `assessed_val` | 1946-1960 | not loaded; before the agricultural deduction |
+| `imprv_state_cd`, `land_state_cd`, `personal_state_cd` | 2732-2761, 10 characters each | not loaded; `state_class` comes from the shapefile |
+| `market_value` | 4214-4227 | `total_value` |
+| `nhs_cap_loss` (Tax Code 23.231) | 9068-9082 | `circuit_breaker_cap_amount` |
+
+Every row of the 2025 and 2026 certified exports was checked:
+
+| Check | 2025 | 2026 |
+|---|---|---|
+| Rows, one per property | 149,225 | 132,377 |
+| Market = land + improvement + agricultural market + timber market, real property (`R`) | 79,143 of 79,143 | 81,812 of 81,812 |
+| The same, mobile homes (`MH`) | 4,605 of 4,605 | 4,653 of 4,653 |
+| The same, minerals (`MN`) | 23,123 of 56,257 | 11,701 of 36,115 |
+| The same, personal property (`P`) | 462 of 9,220 | 492 of 9,797 |
+| Assessed = appraised − homestead cap − circuit-breaker cap | 149,225 of 149,225 | 132,377 of 132,377 |
+| Rows with a homestead cap amount | 14,153 | 10,037 |
+| Rows with a circuit-breaker cap amount | 7,060 | 13,138 |
+| Rows with both | 0 | 1 |
+
+- Minerals and personal property have a market value but no land or improvement part, so the sum
+  matches only where the market value is zero.
+- `land_value` leaves out agricultural and timber market value, so on those properties
+  `land_value + improvement_value` is less than `total_value`.
+- The circuit-breaker cap began in tax year 2024, and older exports have no field for it: the 2022
+  record is 9,067 characters and the 2023 record 9,068. CAD inspection refuses a file whose rows are
+  too short to hold it. Assessment history reads `APPRAISAL_ENTITY_INFO.TXT` and is not affected.
+
+## Original research note
 
 Research for [wayfinder ticket #5](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/5) on the [Brazos County tax-analysis parity map](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/3).
 

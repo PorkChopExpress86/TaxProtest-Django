@@ -105,9 +105,10 @@ def _decimal_literal(raw: str) -> Decimal | None:
 def _money_flat(raw: str) -> Decimal | None:
     """Whole dollars, e.g. ``'000000000075000'`` -> ``Decimal('75000')``.
 
-    Used for land value and for every amount in APPRAISAL_ENTITY_INFO.TXT.
-    Confirmed for land value against BCAD's property-level land components
-    (docs/research/brazos-values.md), and for the entity amounts by reconciling
+    Used for land value and for every amount in APPRAISAL_INFO.TXT and
+    APPRAISAL_ENTITY_INFO.TXT. Confirmed for land value against BCAD's
+    property-level land components, for the property-level values by adding them
+    up (docs/research/brazos-values.md), and for the entity amounts by reconciling
     non-round-number rows against assessed_val - taxable_val
     (docs/research/brazos-exemptions.md)."""
     raw = raw.strip()
@@ -299,11 +300,11 @@ def parse_improvement_detail_attr_line(line: str) -> dict[str, Any]:
 # different record length (2,614 vs 2025's 2,750 bytes -- the format has
 # grown over time) but has these same fields at these same offsets
 # (59,658/59,824 = 99.7% sane-ordered on a 300k-row scan). APPRAISAL_INFO.TXT
-# also has property-wide appraised, assessed and ten-percent-cap amounts, in
-# whole dollars, and they do reconcile with this file. The assessed value at
-# 1946-1960 (1-based, inclusive) is before the agricultural deduction; the one
-# at 8618-8632 is after it and matches this file on about 99% of agricultural
-# rows. They are not loaded (see docs/research/brazos-values.md).
+# also has property-wide appraised and assessed values, in whole dollars, and
+# they do reconcile with this file. The assessed value at 1946-1960 (1-based,
+# inclusive) is before the agricultural deduction; the one at 8618-8632 is after
+# it and matches this file on about 99% of agricultural rows. Neither is loaded
+# (see docs/research/brazos-values.md).
 #
 # appraised_value > assessed_value indicates a value-capping reduction
 # applied that year (uniform across every entity, unlike the entity-specific
@@ -353,15 +354,34 @@ def parse_entity_info_line(line: str) -> EntityInfoRow:
 
 
 # --------------------------------------------------------------------------- APPRAISAL_INFO.TXT
-# 9247 chars/line (large composite record; only the fields below are decoded).
-# -> brazos_cad.models.PropertyAccount (mailing_* fields only)
-# This file does hold the certified total, land and improvement values (see
-# docs/research/brazos-values.md). They are not loaded yet, and must still not be
-# taken from the GIS parcel shapefile, whose dollar values are not certified-year.
-# assessed_value comes from APPRAISAL_ENTITY_INFO.TXT. state_class/latitude/
-# longitude/living_area/year_built/class_code/situs_* come from the shapefile
-# (see load_brazos_gis). The address block below is confirmed to be the owner's
-# MAILING address, not situs -- see module docstring.
+# 9,247 chars/line in the 2025 export, 9,714 in 2026 (large composite record; only
+# the fields below are decoded). -> brazos_cad.models.PropertyAccount: owner_name,
+# mailing_*, the certified values and the two cap amounts.
+#
+# Certified values: whole dollars, one figure per property, at the positions in
+# BCAD's official layout (version 8.0.34), checked against every row of the 2025 and
+# 2026 exports (docs/research/brazos-values.md).
+#   - total_value is market value, before the agricultural deduction.
+#   - land_value and improvement_value each add a homestead and a non-homestead
+#     component. land_value leaves out land valued for agriculture or timber, which
+#     has fields of its own (not loaded), so on those properties land plus
+#     improvements is less than total_value.
+#   - the appraised and assessed values here are before the agricultural deduction and
+#     are not loaded. assessed_value comes from APPRAISAL_ENTITY_INFO.TXT.
+# Do not take any of them from the GIS parcel shapefile, whose dollar values are not
+# certified-year.
+#
+# The circuit-breaker cap amount is not in exports before 2024: the 2022 record is
+# 9,067 chars and the 2023 record 9,068. Inspection refuses such a file as too short.
+#
+# latitude/longitude/living_area/year_built/class_code/situs_* come from the shapefile
+# (see load_brazos_gis), and so does state_class, although this file has state codes too:
+# improvement, land and personal property at 2732-2761 (1-based, inclusive), 10
+# characters each. The address block below is confirmed to be the owner's MAILING
+# address, not situs -- see module docstring.
+#
+# circuit_breaker_cap_amount stays last because it ends furthest:
+# PacsFileDescription.minimum_length reads the last field's end.
 INFO_LAYOUT: tuple[FieldSpec, ...] = (
     FieldSpec("prop_id", 0, 12, _text),
     FieldSpec("tax_year", 17, 22, _int_or_none),
@@ -371,7 +391,21 @@ INFO_LAYOUT: tuple[FieldSpec, ...] = (
     FieldSpec("mailing_state", 923, 925, _text),
     FieldSpec("mailing_zip5", 978, 983, _text),
     FieldSpec("mailing_zip4", 983, 987, _text),
+    FieldSpec("land_homestead_value", 1795, 1810, _money_flat),
+    FieldSpec("land_non_homestead_value", 1810, 1825, _money_flat),
+    FieldSpec("improvement_homestead_value", 1825, 1840, _money_flat),
+    FieldSpec("improvement_non_homestead_value", 1840, 1855, _money_flat),
+    FieldSpec("homestead_cap_amount", 1930, 1945, _money_flat),
+    FieldSpec("total_value", 4213, 4227, _money_flat),
+    FieldSpec("circuit_breaker_cap_amount", 9067, 9082, _money_flat),
 )
+
+
+def _component_total(first: Decimal | None, second: Decimal | None) -> Decimal | None:
+    """Both components added together, or None when either is missing."""
+    if first is None or second is None:
+        return None
+    return first + second
 
 
 def parse_info_line(line: str) -> dict[str, Any]:
@@ -379,6 +413,12 @@ def parse_info_line(line: str) -> dict[str, Any]:
     zip5 = data.pop("mailing_zip5", "") or ""
     zip4 = data.pop("mailing_zip4", "") or ""
     data["mailing_zip"] = f"{zip5}-{zip4}" if zip5 and zip4 else zip5
+    data["land_value"] = _component_total(
+        data.pop("land_homestead_value"), data.pop("land_non_homestead_value")
+    )
+    data["improvement_value"] = _component_total(
+        data.pop("improvement_homestead_value"), data.pop("improvement_non_homestead_value")
+    )
     return data
 
 

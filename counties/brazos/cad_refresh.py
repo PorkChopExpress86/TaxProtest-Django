@@ -12,11 +12,13 @@ Pipeline:
      (and replacing) only that tax_year's existing rows. Row volumes here
      (well under 300k per file) don't need raw COPY.
 
-Only fields with reliable evidence from a real 2025 export are ingested — see
-brazos_cad/models.py and counties/brazos/parsers/pacs.py docstrings for exactly
-which fields are and aren't populated (e.g. assessed_value/total_value/
-state_class are not currently sourced on PropertyAccount; APPRAISAL_ENTITY.TXT
-isn't ingested at all, since it's an id/code lookup, not an entity master).
+Only fields with reliable evidence from a real export are ingested — see
+counties/brazos/models.py and counties/brazos/parsers/pacs.py docstrings for exactly
+which fields are and aren't populated. On PropertyAccount, the certified market, land
+and improvement values and the two cap amounts come from APPRAISAL_INFO.TXT,
+assessed_value comes from APPRAISAL_ENTITY_INFO.TXT, and state_class is left to the
+GIS stage. APPRAISAL_ENTITY.TXT isn't ingested at all, since it's an id/code lookup,
+not an entity master.
 
 APPRAISAL_ENTITY_INFO.TXT is ingested into counties.common.tax_models.PropertyJurisdictionExemption
 (county="brazos") -- NOT a brazos_cad model. That table is shared with Harris
