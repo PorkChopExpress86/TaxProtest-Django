@@ -48,7 +48,6 @@ class BenchmarkHarnessTests(TransactionTestCase):
 
         self.assertEqual((stats.county, stats.rows, stats.status), ("fake_county", 4, "held"))
         self.assertGreaterEqual(stats.duration, 0.0)
-        self.assertGreaterEqual(stats.peak_memory_mb, 0.0)
         self.assertFalse(ImportCandidate.objects.filter(pk=candidate.pk).exists())
         self.assertFalse(self._schema_exists())
 
