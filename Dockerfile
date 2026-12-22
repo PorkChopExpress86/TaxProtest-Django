@@ -20,9 +20,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/build/target \
     maturin build --release --locked --manifest-path crates/hcad_fast/Cargo.toml --out /wheels
 
-# Stage 2: Python 3.14 slim runtime image (no rustc/cargo shipped).
+# Stage 2: what the development and production images share: Python 3.14 slim, the system
+# packages, the runtime lock and the hcad_fast wheel (no compilers or rustc/cargo shipped).
 # Keep mypy.ini python_version equal to this; ruff/black targets must not exceed it.
-FROM python:3.14-slim
+FROM python:3.14-slim AS base
 
 # Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1
@@ -39,20 +40,29 @@ WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
     postgresql-client \
-    gcc \
-    python3-dev \
-    libpq-dev \
     p7zip-full \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python dependencies first so crate edits do not invalidate this layer
-COPY requirements.txt /app/
-RUN pip install --no-cache-dir -r requirements.txt
+# Install Python dependencies first so crate edits do not invalidate this layer. Only wheels
+# whose hashes are in the lock; scripts/lock-requirements writes it.
+COPY requirements/runtime.txt /app/requirements/
+RUN pip install --no-cache-dir --require-hashes --only-binary :all: -r requirements/runtime.txt
 
-# Install the compiled hcad_fast extension wheel
+# Install the compiled hcad_fast extension wheel. It is built above, so no lock lists it.
 COPY --from=rust-builder /wheels /tmp/wheels
 RUN pip install --no-cache-dir --no-index /tmp/wheels/*.whl \
     && rm -rf /tmp/wheels
+
+# Stage 3: the image of the taxprotest-dev service, for tests, linting and type checks. Compose
+# mounts the checkout at /app, so it needs no copy of the project.
+FROM base AS development
+
+COPY requirements/dev.txt /app/requirements/
+RUN pip install --no-cache-dir --require-hashes --only-binary :all: -r requirements/dev.txt
+
+# Stage 4: the image that serves the site. It must stay the last stage: the Compose services
+# that name no target build that one.
+FROM base AS production
 
 # Create the app user before copying so files land correctly owned. A later
 # `chown -R /app` would rewrite every file into a second copy-on-write layer,

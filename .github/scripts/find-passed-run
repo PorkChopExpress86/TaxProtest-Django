@@ -9,7 +9,7 @@
 #
 # A run counts only when every job except the caller's (GATE_JOB) succeeded: a run that itself
 # reused another one skipped its jobs and proves nothing. It must also be recent, because
-# package versions and base images move without a commit.
+# base images and system packages move without a commit.
 #
 # It never fails. On any error or slow answer it prints nothing, and CI runs in full.
 set -uo pipefail

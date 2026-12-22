@@ -39,9 +39,10 @@ that stack:
 - **Settings:** its fixed throwaway credentials and secret key override any `.env`; a
   worktree needs none.
 - **Own dev image:** the image is tagged by a hash of what its build bakes outside the
-  `.:/app` bind mount: the `Dockerfile`, `requirements.txt` and the Rust workspace, whose
-  compiled `hcad_fast` wheel lives in `site-packages`. The first run with new inputs, such
-  as after a crate edit or after merging one, builds that image, which takes a few minutes.
+  `.:/app` bind mount: the `Dockerfile`, the lock files `requirements/runtime.txt` and
+  `requirements/dev.txt`, and the Rust workspace, whose compiled `hcad_fast` wheel lives in
+  `site-packages`. The first run with new inputs, such as after a crate edit, a lock change or
+  after merging one, builds that image, which takes a few minutes.
   Checkouts with the same inputs share it, and no checkout rebuilds another's. Old tags
   pile up: list them with `docker images taxprotest-django-taxprotest-dev` and remove the
   ones no checkout uses. `TAXPROTEST_DEV_IMAGE` overrides the choice.

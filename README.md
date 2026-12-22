@@ -163,12 +163,12 @@ docker compose logs -f beat
 ### Dev tooling (format, lint, types)
 
 - Pre-commit hooks: Black, Ruff, EOF/trailing whitespace fixers
-- Types: mypy with django-stubs
+- Types: mypy with django-stubs, inside the dev container
 
-Install once locally:
+Install the hooks once on the host. They need only `pre-commit`, which gets its own Black and Ruff:
 
 ```bash
-pip install -r requirements.txt
+pip install pre-commit
 pre-commit install
 ```
 
@@ -176,8 +176,11 @@ Run manually:
 
 ```bash
 pre-commit run --all-files
-mypy
+scripts/dc mypy taxprotest counties
 ```
+
+Python packages are locked in `requirements/`. To add or update one, see "Updating Python
+packages" in `docs/guides/DEPLOYMENT.md`.
 
 ### Tests
 

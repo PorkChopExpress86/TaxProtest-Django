@@ -1,0 +1,17 @@
+# Packages the production image installs, edited by hand. scripts/lock-requirements writes the
+# versions and hashes into runtime.txt. See "Updating Python packages" in docs/guides/DEPLOYMENT.md.
+Django>=5.2,<6
+celery[redis]>=5.2
+redis>=4.5
+requests>=2.28
+urllib3>=2.0
+dj-database-url>=1.0
+psycopg2-binary>=2.9
+python-dotenv>=1.0
+geopandas>=0.14
+pyogrio>=0.7
+shapely>=2.0
+gunicorn>=21.2
+whitenoise>=6.7.0
+beautifulsoup4>=4.12
+lxml>=5.0

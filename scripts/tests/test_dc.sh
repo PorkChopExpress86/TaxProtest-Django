@@ -67,9 +67,13 @@ make_checkout() {
     mkdir -p "$checkout/scripts"
     git -C "$checkout" init -q
     cp "$SOURCE_SCRIPT" "$checkout/scripts/dc"
-    mkdir -p "$checkout/crates/hcad_fast/src" "$checkout/crates/hcad_fast/target" "$checkout/counties"
+    mkdir -p "$checkout/crates/hcad_fast/src" "$checkout/crates/hcad_fast/target" "$checkout/counties" \
+        "$checkout/requirements"
     echo "FROM python" >"$checkout/Dockerfile"
-    echo "django" >"$checkout/requirements.txt"
+    echo "django" >"$checkout/requirements/runtime.in"
+    echo "django==5.2.20" >"$checkout/requirements/runtime.txt"
+    echo "-r runtime.txt" >"$checkout/requirements/dev.in"
+    echo "django==5.2.20" >"$checkout/requirements/dev.txt"
     echo "fn main() {}" >"$checkout/crates/hcad_fast/src/lib.rs"
 }
 
@@ -135,6 +139,17 @@ echo "build output" >"$image_checkout/crates/hcad_fast/target/out.o"
 echo "fn main() { changed() }" >"$image_checkout/crates/hcad_fast/src/lib.rs"
 crate_image="$(run_image "$image_checkout")"
 [ "$crate_image" != "$image" ] || fail "a crate change kept the dev image '$image'"
+# The image installs from the locks. The .in files only feed the lock command, which itself runs in
+# the dev image, so editing one must not force a rebuild first.
+echo "requests" | tee -a "$image_checkout/requirements/runtime.in" >>"$image_checkout/requirements/dev.in"
+[ "$(run_image "$image_checkout")" = "$crate_image" ] || fail "an .in file changed the dev image"
+locked_image="$crate_image"
+for lock in runtime dev; do
+    echo "requests==2.34.2" >>"$image_checkout/requirements/$lock.txt"
+    new_image="$(run_image "$image_checkout")"
+    [ "$new_image" != "$locked_image" ] || fail "a $lock.txt change kept the dev image '$locked_image'"
+    locked_image="$new_image"
+done
 [ "$(TAXPROTEST_DEV_IMAGE=custom:tag run_image "$image_checkout")" = "custom:tag" ] ||
     fail "TAXPROTEST_DEV_IMAGE did not override the dev image"
 
@@ -162,7 +177,7 @@ grep -q " run .* pytest -q counties/harris/tests/test_import_state_vocabulary.py
 production="$TEST_ROOT/production/TaxProtest-Django"
 make_checkout "$production"
 echo "POSTGRES_PASSWORD=production-secret" >"$production/.env"
-git -C "$production" add Dockerfile requirements.txt crates scripts
+git -C "$production" add Dockerfile requirements crates scripts
 git -C "$production" -c user.name=test -c user.email=test@example.com commit -qm base
 worktree="$TEST_ROOT/worktrees/ticket"
 git -C "$production" worktree add -q --detach "$worktree"
