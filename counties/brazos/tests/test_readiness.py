@@ -767,6 +767,14 @@ class BrazosTaxReadinessTests(TestCase):
         history.save()
         self.assertTrue(readiness.project(TARGET).tax_impact_ready)
 
+        # BCAD's assessed value is after any cap, so it can stand in for the base.
+        tax = adapter.tax_impact(TARGET, 2025, Decimal("250000"))
+        self.assertEqual(tax.completeness, "complete")
+        self.assertEqual(tax.current_tax_owed, Decimal("3300.00"))
+        self.assertEqual(tax.median_tax_owed, Decimal("2750.00"))
+        self.assertEqual(tax.estimated_savings, Decimal("550.00"))
+        self.assertFalse(tax.warnings)
+
     def test_a_unit_is_named_from_its_base_row_whatever_the_row_order(self):
         self.unit("S1", "BRYAN ISD")
         self.unit("W9", "WATER DISTRICT NINE", exemption_code="HS", amount=Decimal("1000"))

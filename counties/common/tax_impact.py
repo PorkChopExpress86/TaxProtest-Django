@@ -184,6 +184,7 @@ def calculate_tax_impact(
     median_assessed_value: Decimal | float | int | None,
     county: str = "harris",
     non_levying: Mapping[str, str] | None = None,
+    assessed_value_is_taxed_basis: bool = False,
 ) -> TaxImpactResult:
     """Compute current-vs-median annual tax impact from imported tax data.
 
@@ -194,6 +195,13 @@ def calculate_tax_impact(
 
     ``non_levying`` maps the county's units that levy no ad valorem tax to the
     reason shown for them (ADR-0019); they need no rate and add no tax.
+
+    ``assessed_value_is_taxed_basis`` says whether the county's
+    ``AssessmentHistory.assessed_value`` is the value its owners are taxed on, after
+    any cap. Only then does it stand in for a unit's missing base. Otherwise that
+    unit's inputs are missing and the result is partial, because market value would
+    show savings that a capped owner cannot get.
+
     Without a median assessed value the result is partial and claims no savings.
     """
     non_levying = non_levying or {}
@@ -306,7 +314,7 @@ def calculate_tax_impact(
         total_rate += rate
 
         taxable_base = _to_decimal(unit.taxable_value)
-        if taxable_base is None:
+        if taxable_base is None and assessed_value_is_taxed_basis:
             taxable_base = current_assessed_value
 
         if taxable_base is None:

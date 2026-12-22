@@ -325,6 +325,8 @@ class BrazosAdapter(CountyAdapter):
             median_assessed_value=median_assessed_value,
             county=COUNTY_SLUG,
             non_levying=NON_LEVYING_UNITS,
+            # BCAD's assessed value is after any cap.
+            assessed_value_is_taxed_basis=True,
         )
 
     def capabilities(self, key: str) -> PropertyCapabilities:
