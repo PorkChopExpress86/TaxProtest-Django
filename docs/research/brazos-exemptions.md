@@ -10,6 +10,9 @@
 > - The `import_jur_exemptions` command was retired; HCAD data now comes from `import_hcad_jur_exempt`.
 > - The parser uses its own flat-dollar helper (`_money_flat`), as the doc advises, and
 >   `APPRAISAL_ENTITY_INFO.TXT` is loaded outside `INGEST_SPECS`.
+> - Correction, 2026-12-22 (#292): every statement below that money fields in the other files have two
+>   implied decimals was wrong. They are whole dollars or contain a real decimal point, and the
+>   `_money` helper has been removed (see [brazos-values.md](./brazos-values.md)).
 > - Line widths are for the 2025 export; the 2026 files are wider (`APPRAISAL_INFO.TXT` 9,714 and
 >   `APPRAISAL_ENTITY_INFO.TXT` 3,005 characters), and the offsets listed here still hold. Extracts now
 >   live under `counties/brazos/var/extracted/<year>/`, not `var/bcad_extracted/`. The

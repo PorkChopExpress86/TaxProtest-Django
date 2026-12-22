@@ -18,9 +18,7 @@ export; see ``counties/brazos/parsers/pacs.py`` for the fixed-width field layout
     also rolls up PropertyAccount.assessed_value (see below)
 
 PropertyAccount.state_class/latitude/longitude/living_area/year_built/
-class_code/situs_* are NOT sourced from APPRAISAL_INFO.TXT (values/
-state_class/coordinates/building basics were never located in that file's
-decoded fields — see docs/research/brazos-values.md, wayfinder ticket #5).
+class_code/situs_* are NOT sourced from APPRAISAL_INFO.TXT (wayfinder ticket #5).
 They're populated separately by ``load_brazos_gis`` from BCAD's GIS parcel
 shapefile (see docs/research/brazos-gis-parcel-shapefile.md, wayfinder
 tickets #4-#7), which is also the genuine property-location (situs) source
@@ -36,8 +34,10 @@ preliminary snapshot, not a frozen certified-year archive, so its dollar
 values don't actually match the target tax_year. assessed_value is instead
 rolled up in ``load_brazos_cad``'s entity-info step from
 APPRAISAL_ENTITY_INFO.TXT, which is genuinely tax_year-accurate.
-total_value/land_value/improvement_value have no verified tax_year-accurate
-Brazos source yet and are intentionally left unpopulated.
+The certified total/land/improvement values are in APPRAISAL_INFO.TXT (see
+docs/research/brazos-values.md) but are not loaded yet, so
+total_value/land_value/improvement_value are intentionally left unpopulated.
+They must still not be taken from the GIS shapefile.
 
 ``is_residential`` is derived from ``state_class`` at GIS-ingest time only
 once that mapping has been verified for Brazos's own code vocabulary — not
@@ -207,10 +207,11 @@ class PropertyAccount(models.Model):
 
     owner_name = models.CharField(max_length=255, blank=True, db_index=True)
 
-    # total_value/land_value/improvement_value: no verified tax_year-accurate
-    # Brazos source exists yet (the GIS shapefile's market/Land_Val/Imprv_Val
-    # fields are current/preliminary, not certified-year -- see module
-    # docstring), so these are intentionally left unpopulated.
+    # total_value/land_value/improvement_value: the certified values are in
+    # APPRAISAL_INFO.TXT (see docs/research/brazos-values.md) but are not loaded
+    # yet, so these are intentionally left unpopulated. Do not fill them from the
+    # GIS shapefile: its market/Land_Val/Imprv_Val fields are
+    # current/preliminary, not certified-year -- see module docstring.
     total_value = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     land_value = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     improvement_value = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
@@ -307,16 +308,17 @@ class PropertyImprovement(models.Model):
 
     improvement_type = models.CharField(max_length=16, blank=True, db_index=True)
     improvement_description = models.CharField(max_length=128, blank=True)
-    # Not populated by load_brazos_cad — confirmed zero on every real row in
-    # APPRAISAL_IMPROVEMENT_INFO.TXT; improvement dollar value isn't exported
-    # there at all.
+    # Not populated by load_brazos_cad; loading it is separate work. The value is
+    # in APPRAISAL_IMPROVEMENT_INFO.TXT at positions 70-83 (1-based, inclusive),
+    # with a literal decimal point, and is above zero on nearly every row. The
+    # field that is always zero is the omitted-improvement value at 100-114.
     improvement_value = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     # Not present in APPRAISAL_IMPROVEMENT_INFO.TXT — populated via a
     # post-ingest rollup from PropertyImprovementDetail.year_built (the detail
     # row with the largest detail_value per (prop_id, imp_id)), not sourced directly.
     year_built = models.PositiveIntegerField(null=True, blank=True, db_index=True)
-    # Not populated — semantics of the source field are unconfirmed (some
-    # implausible outlier values observed).
+    # Not populated. Positions 84-98 of APPRAISAL_IMPROVEMENT_INFO.TXT, once
+    # suspected to hold this, are the homesite percentage, not square feet.
     square_feet = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
 
     source_file = models.CharField(max_length=255, blank=True, db_default="")

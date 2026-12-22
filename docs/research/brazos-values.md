@@ -6,9 +6,50 @@
 > `total_value`, `land_value` and `improvement_value` stay unpopulated and `assessed_value` is rolled
 > up from `APPRAISAL_ENTITY_INFO.TXT` (see the `counties/brazos/models.py` module docstring,
 > `counties/brazos/gis_refresh.py`, and ADR-0003). `state_cd` is ingested as `state_class`, but
-> `is_residential` is deliberately not derived from it. The Attempt 1 conclusion still holds and is
-> cited from `counties/brazos/parsers/pacs.py`. Record widths are for the 2025 export; the 2026
-> `APPRAISAL_INFO.TXT` record is 9,714 characters.
+> `is_residential` is deliberately not derived from it. Record widths are for the 2025 export; the
+> 2026 `APPRAISAL_INFO.TXT` record is 9,714 characters.
+>
+> **Correction, 2026-12-22 ([#292](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/292)): Attempt 1 below is wrong.**
+> `APPRAISAL_INFO.TXT` does hold the certified property-wide values, in whole dollars. Attempt 1
+> rejected them because it read them at the wrong scale. They are not loaded yet
+> ([#300](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/300)), and must still not be
+> taken from the shapefile. Checked against BCAD's official file layout, version 8.0.34, and every row
+> of the 2025 and 2026 certified exports. Positions in this note are 1-based and inclusive; the
+> offsets in the dated body are 0-based and end-exclusive.
+>
+> - Positions 1856-1870 (offset `1855:1870`) are the agricultural use value and 1871-1885 (offset
+>   `1870:1885`) are the agricultural market value. Both are property-wide whole dollars, not one
+>   segment's acreage and land value.
+> - The rejected total of 22,379.52 for property `000000010011` was its market value of $2,237,952
+>   read at the wrong scale.
+> - The land and improvement components are at 1796-1855, appraised value at 1916-1930 and assessed
+>   value at 1946-1960. That assessed value is before the agricultural deduction. The one at 8618-8632
+>   is after it, and matches `APPRAISAL_ENTITY_INFO.TXT` on about 99% of agricultural rows.
+>
+> `APPRAISAL_LAND_DETAIL.TXT` (199 characters per row) was also misread until then: land value was
+> divided by 100, and acreage was read from the end of the agricultural value. The correct fields:
+>
+> | Field | Positions | Format | Loaded |
+> |---|---|---|---|
+> | size in acres | 70-83 | 4 implied decimals | yes |
+> | size in square feet | 84-97 | whole number | no |
+> | land market value | 141-154 | whole dollars | yes |
+> | agricultural value | 171-184 | whole dollars | no |
+>
+> | Check | 2025 | 2026 |
+> |---|---|---|
+> | Land rows, all 199 characters long | 82,777 | 85,455 |
+> | Acres × 43,560 agrees with the square-feet field | 82,657 of 82,704 (99.94%) | 85,442 of 85,450 (99.99%) |
+> | Acres per property equal BCAD's own property total | 78,092 of 78,092 | 80,747 of 80,747 |
+> | Land value per property equals BCAD's property-level land components, in whole dollars | 75,890 of 78,092 (97.2%) | 77,940 of 80,747 (96.5%) |
+> | The same land value check, divided by 100 | 0 | 0 |
+>
+> - Acreage "agrees" when it is within 0.1%, or 2.5 square feet on tiny lots. The exceptions (47 rows
+>   in 2025, 8 in 2026) are nearly all small lots where the county's two size figures differ by 2% or
+>   less.
+> - Most land value exceptions differ by a ratio of 1.04 to 1.5 and cluster in state codes O1 and O2. A
+>   few differ by much more, often because the property-level value is a nominal $100. They are not a
+>   general scale error, and their cause was not established.
 
 Research for [wayfinder ticket #5](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/5) on the [Brazos County tax-analysis parity map](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/3).
 
