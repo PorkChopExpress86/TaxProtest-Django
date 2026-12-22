@@ -200,7 +200,7 @@ class HcadSourceCatalog:
     def member_path(self, source_id: HcadSourceId, label: str) -> Path:
         """Return a declared member's path relative to the root that holds the extract directory.
 
-        Callers join it with the root they own (base, working, per-year or benchmark root).
+        Callers join it with the root they own (base, working or per-year root).
         """
         if not any(member.label == label for member in self.members(source_id)):
             raise LookupError(f"HCAD source {source_id} declares no member {label}")

@@ -16,9 +16,18 @@ without violating repository architecture boundaries or bloating execution envir
 2. **ETL stress verification**: County ETL pipelines must use a two-tiered testing model:
    fast synthetic multi-stage candidate generators (thousands of records) inside CI pytest
    to guard memory bounds, chunking, and qualification logic, accompanied by an on-demand
-   operator management command for benchmarking throughput with high-volume synthetic
-   rows. The command takes the real county writer lock and records an Import operation;
-   its county bodies and data builders live in the county packages (ADR-0022).
+   operator benchmark of throughput, which each county owns:
+
+   - **Brazos** has the management command `benchmark_brazos_pipeline`, which stages
+     high-volume synthetic rows. It takes the real county writer lock and records an Import
+     operation; its body and data builder live in the county package (ADR-0022).
+   - **Harris** is measured by `scripts/benchmark_harris_etl.py`, on real extracted HCAD
+     files in a disposable schema, without the writer lock or an Import operation. It
+     replaced the command `benchmark_harris_pipeline` (#235), whose time followed the size
+     of the published dataset rather than the rows requested.
+
+   Neither reports memory. The commands once traced it with Python's `tracemalloc`, which
+   slowed Brazos runs almost threefold and cannot see what the Rust loader allocates.
 
 3. **Deployment readiness verification**: Deployments must verify migration currency,
    database schema accessibility across all county tables, and Celery beat schedule bindings

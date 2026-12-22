@@ -10,7 +10,6 @@ from django.db import connection
 from django.test import TransactionTestCase
 
 from counties.common.models import ImportCandidate
-from counties.harris.benchmark import write_synthetic_real_acct
 from counties.harris.etl_pipeline import (
     HarrisAcquisitionMode,
     HarrisExtractionMode,
@@ -21,6 +20,7 @@ from counties.harris.etl_pipeline import (
 )
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
 from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_settings
+from counties.harris.tests.synthetic_sources import write_synthetic_real_acct
 
 
 class HarrisPipelineStressTests(TransactionTestCase):

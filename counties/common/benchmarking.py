@@ -1,14 +1,13 @@
 """County-neutral harness for the operator ETL benchmark commands (ADR-0017, ADR-0022).
 
-Each county owns its benchmark body, synthetic-data builder and management command; this
-module only times a run, measures its peak memory, discards the candidate it prepared and
-prints the result. It never names a county or imports county code.
+A county that uses it owns its benchmark body, synthetic-data builder and management command; this
+module only times a run, discards the candidate it prepared and prints the result. It never
+names a county or imports county code.
 """
 
 from __future__ import annotations
 
 import time
-import tracemalloc
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -29,7 +28,6 @@ class BenchmarkStats:
     county: str
     rows: int
     duration: float
-    peak_memory_mb: float
     status: str
 
     @property
@@ -64,19 +62,14 @@ def _discard_candidate(candidate_id) -> None:
 def measure(
     county: str, *, rows: int, run: Callable[[], R], status: Callable[[R], str]
 ) -> BenchmarkStats:
-    """Time ``run`` and its peak memory, then discard the candidate it prepared.
+    """Time ``run``, then discard the candidate it prepared.
 
     ``run`` returns a county import result carrying ``candidate_id``; ``status`` reads the
     county's own result field for display.
     """
-    tracemalloc.start()
     start_time = time.monotonic()
-    try:
-        result = run()
-    finally:
-        duration = time.monotonic() - start_time
-        _, peak_mem = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
+    result = run()
+    duration = time.monotonic() - start_time
     candidate_id = getattr(result, "candidate_id", None)
     if candidate_id:
         _discard_candidate(candidate_id)
@@ -84,7 +77,6 @@ def measure(
         county=county,
         rows=rows,
         duration=duration,
-        peak_memory_mb=peak_mem / (1024 * 1024),
         status=status(result),
     )
 
@@ -94,7 +86,7 @@ class BenchmarkCommand(BaseCommand):
 
     county: str
 
-    help = "Benchmark county ETL candidate staging throughput and memory consumption."
+    help = "Benchmark county ETL candidate staging throughput."
 
     def benchmark(self, rows: int) -> BenchmarkStats:
         raise NotImplementedError
@@ -120,5 +112,4 @@ class BenchmarkCommand(BaseCommand):
         self.stdout.write(f"  Rows:        {stats.rows}")
         self.stdout.write(f"  Duration:    {stats.duration:.2f} s")
         self.stdout.write(f"  Throughput:  {stats.throughput:.1f} rows/s")
-        self.stdout.write(f"  Peak Memory: {stats.peak_memory_mb:.2f} MB")
         self.stdout.write(f"  Status:      {stats.status}")
