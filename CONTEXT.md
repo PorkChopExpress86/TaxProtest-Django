@@ -343,9 +343,8 @@ and coordinate boundaries without running a headless browser or rasterizing pixe
 _Avoid_: visual screenshot test, headless browser render, pixel diff
 
 **Synthetic candidate stress**:
-A high-volume synthetic record dataset used to test candidate staging chunking,
-temp-table limits, outcome qualification, and publication memory bounds in CI
-without depending on multi-gigabyte external downloads.
+A high-volume synthetic record dataset used in CI to test candidate staging chunking
+and outcome qualification without depending on multi-gigabyte external downloads.
 _Avoid_: full production download test, manual smoke run, mock-only test
 
 **Deployment readiness verification**:
