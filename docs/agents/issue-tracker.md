@@ -15,7 +15,11 @@ Infer the repo from `git remote -v` — `gh` does this automatically when run in
 
 ## Starting work on an issue
 
-Before building, look for work already started on it:
+Check the labels first. If the issue is neither `ready-for-agent` nor a `wayfinder:` ticket, say
+so and ask whether to build it as it is or wait for the user to run `/triage <n>`, before exploring
+the code or asking design questions. If told to build it, remove `needs-triage` when you start.
+
+Then look for work already started on it:
 
 ```bash
 gh pr list --state open --search "<n> in:body"

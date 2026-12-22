@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Focused behavior checks for scripts/dc: the development Postgres it uses instead of the
 # production stack, the pytest database name it chooses, the dev image it names for the
-# checkout's image inputs, and the commands it expands. Runs with Bash, git, and a fake
-# docker executable; it never contacts a Docker daemon.
+# checkout's image inputs, the commands it expands, and the container it removes. Runs with
+# Bash, git, and a fake docker executable; it never contacts a Docker daemon.
 
 set -euo pipefail
 
@@ -28,7 +28,8 @@ mkdir -p "$TEST_ROOT/bin"
 # The fake docker prints the pytest database name, logs every call with the image
 # and Postgres password scripts/dc exported to FAKE_LOG, and reports an image present unless
 # FAKE_NO_IMAGE is set. It reports FAKE_POSTGRES_HASH as the hash of the postgres definition,
-# and fails to start postgres when FAKE_POSTGRES_DOWN is set.
+# and fails to start postgres when FAKE_POSTGRES_DOWN is set. A run exits with FAKE_RUN_EXIT,
+# or lasts FAKE_RUN_SECONDS.
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 echo "image=${TAXPROTEST_DEV_IMAGE:-} password=${POSTGRES_PASSWORD:-} $*" >>"${FAKE_LOG:-/dev/null}"
@@ -45,6 +46,12 @@ for argument in "$@"; do
         DATABASE_URL=*) echo "${argument##*/}" ;;
     esac
 done
+case " $* " in
+    *" run "*)
+        [ -z "${FAKE_RUN_SECONDS:-}" ] || exec sleep "$FAKE_RUN_SECONDS"
+        exit "${FAKE_RUN_EXIT:-0}"
+        ;;
+esac
 FAKE
 cat >"$TEST_ROOT/bin/flock" <<'FAKE'
 #!/usr/bin/env bash
@@ -200,6 +207,40 @@ done
 overlay="$SCRIPT_DIRECTORY/../../docker-compose.dc.yml"
 grep -q "container_name: !reset null" "$overlay" || fail "the overlay keeps the main container name"
 grep -q "ports: !reset \[\]" "$overlay" || fail "the overlay publishes the main stack's port"
+
+# The overlay's command replaces the main stack's, so it repeats every setting of that one.
+main_command="$(grep -m1 'command: \["postgres"' "$SCRIPT_DIRECTORY/../../docker-compose.yml" || true)"
+main_command="${main_command%]}"
+[ -n "$main_command" ] || fail "docker-compose.yml has no postgres command to compare"
+grep -qF -- "$main_command, " "$overlay" || fail "the overlay's postgres command lacks '$main_command'"
+
+# The run's container has a name of its own, is removed after the run, and passes on its exit code.
+status=0
+FAKE_RUN_EXIT=3 run_dc "$worktree" pytest -q || status=$?
+[ "$status" -eq 3 ] || fail "a run that exited 3 gave $status"
+container="$(sed -n 's/^.* run --name \([^ ]*\) .*/\1/p' "$dc_log")"
+[[ "$container" == "$project-run-"* ]] || fail "unexpected run container '$container'"
+tail -1 "$dc_log" | grep -q " rm -f $container$" || fail "'$container' was not removed after the run"
+
+# An interrupted run stops at once and removes its container, even when only scripts/dc gets the
+# signal. Wait for the container to start first, however slow this machine is.
+: >"$dc_log"
+FAKE_RUN_SECONDS=60 FAKE_LOG="$dc_log" PATH="$TEST_ROOT/bin:$PATH" \
+    bash "$worktree/scripts/dc" pytest -q >/dev/null 2>&1 &
+interrupted=$!
+for _ in $(seq 300); do
+    if grep -q " run --name " "$dc_log"; then break; fi
+    sleep 0.1
+done
+SECONDS=0
+kill -TERM "$interrupted"
+status=0
+wait "$interrupted" || status=$?
+[ "$status" -eq 143 ] || fail "a run stopped by SIGTERM gave $status"
+[ "$SECONDS" -lt 30 ] || fail "an interrupted run went on until its command ended"
+container="$(sed -n 's/^.* run --name \([^ ]*\) .*/\1/p' "$dc_log")"
+[ -n "$container" ] || fail "the interrupted run never started its container"
+tail -1 "$dc_log" | grep -q " rm -f $container$" || fail "an interrupted run left '$container' behind"
 
 # A changed postgres definition gets a Postgres of its own; the old one is left alone.
 FAKE_POSTGRES_HASH=fedcba9876543210 run_dc "$worktree" pytest -q
