@@ -16,8 +16,9 @@ report surface.
 - Code review: use the two-axis `code-review` skill (Standards + Spec), with
   `CODING_STANDARDS.md` as its Standards source. Run it from a worktree on the branch under review,
   per `docs/guides/WORKTREES.md`.
-- Issue work or triage: follow `docs/agents/issue-tracker.md` and
-  `docs/agents/triage-labels.md` before making GitHub changes.
+- Issue work or triage: read a ticket with
+  `gh issue view <n> --json title,body,labels,comments` (`--comments` alone omits the body). Follow
+  `docs/agents/issue-tracker.md` and `docs/agents/triage-labels.md` before making GitHub changes.
 
 Check `git status` first and preserve unrelated work, runtime data, databases, and secrets.
 
@@ -47,7 +48,8 @@ Check `git status` first and preserve unrelated work, runtime data, databases, a
 - Candidate preparation, publication, admin apply, and recovery run through the shared Candidate
   lifecycle (ADR-0018). Shared lifecycle, review, recovery, and admin code reach county behavior
   only through the registered county candidate port: never branch on a county name or import
-  county modules there.
+  county modules there. Before changing lifecycle, import writer, audit or review code in
+  `counties/common/`, read `.agents/skills/candidate-lifecycle-verification/SKILL.md`.
 - `refresh_brazos_annual` is the only year-matched certified CAD-plus-GIS publication path.
   `enrich_brazos_coordinates` is a separately thresholded, coordinate-only fallback that preserves
   the actual GIS source year.
@@ -69,7 +71,8 @@ live database container. Use `scripts/dc` instead, and preview any other Compose
 `docker compose --dry-run`.
 
 - Focused tests: `scripts/dc pytest path/to/test_module.py -q` (nearest suites live under
-  `counties/common/tests/`, `counties/<slug>/tests/`, and `taxprotest/tests/`)
+  `counties/common/tests/`, `counties/<slug>/tests/`, and `taxprotest/tests/`). Add
+  `--show-capture=all` to see a failure's logs.
 - Guard tests read source text, so a deletion, move, or rename can break one far from the edited
   module: after such a change also run `scripts/dc guards`. It finishes in seconds.
 - Quality gates: run `scripts/dc fmt`, then `scripts/dc check` (runs `ruff check .`,

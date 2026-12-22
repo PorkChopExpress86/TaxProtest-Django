@@ -19,7 +19,7 @@ Checks every reachable interleaving of two concurrent county import operations a
 
 ## Coverage record
 
-Last confirmed true to the code at sync commit `d3c965c`:
+Last confirmed true to the code at sync commit `3a85b8a`:
 
 - `counties/common/candidate_lifecycle.py`: `prepare`, `publish`, `apply`
 - `counties/common/candidate_transitions.py`: `end_preparation`, `block_unsaved_preparation`, `block_unfinished`, `decide_review`, `publish_candidate`
@@ -28,7 +28,9 @@ Last confirmed true to the code at sync commit `d3c965c`:
 - `counties/common/import_audit.py`: `audited_operation`, `_reconcile_dead_operations`, `_dead_operations`, `_abandoned_candidates`
 - `counties/common/import_states.py`: `CandidateState`, `RETIRED_CANDIDATE_STATES`, `OperationStatus`
 
-If `git diff d3c965c -- counties/common/candidate_lifecycle.py counties/common/candidate_transitions.py counties/common/import_review.py counties/common/import_writers.py counties/common/import_audit.py counties/common/import_states.py` is non-empty, inspect the diff and update `spec/CandidateLifecycle.tla` before trusting a pass.
+If `git diff 3a85b8a -- counties/common/candidate_lifecycle.py counties/common/candidate_transitions.py counties/common/import_review.py counties/common/import_writers.py counties/common/import_audit.py counties/common/import_states.py` is non-empty, inspect the diff and update `spec/CandidateLifecycle.tla` before trusting a pass.
+
+If that diff changes no state, lock or guard the spec models, leave the spec alone and set the sync commit in this file to the commit you inspected, in the same branch. TLC checks the spec, not the Python, so the inspection is the evidence.
 
 ## Run the check
 
@@ -36,7 +38,7 @@ If `git diff d3c965c -- counties/common/candidate_lifecycle.py counties/common/c
 .agents/skills/candidate-lifecycle-verification/scripts/check.sh
 ```
 
-Read every TLC result with the pstack `/statechart` skill (pass `spec/CandidateLifecycle.tla`, `spec/CandidateLifecycle.cfg`, and `spec/view.mjs`). `/statechart` renders the shortest counterexample path in plain words when an invariant breaks, or draws the statechart when all invariants pass. All six invariants pass at `d3c965c` (57,992 distinct states, 0 errors).
+If the pstack `/statechart` skill is installed, read the TLC result with it (pass `spec/CandidateLifecycle.tla`, `spec/CandidateLifecycle.cfg`, and `spec/view.mjs`). `/statechart` renders the shortest counterexample path in plain words when an invariant breaks, or draws the statechart when all invariants pass. All six invariants pass at `3a85b8a` (57,992 distinct states, 0 errors).
 
 ## Telling a real bug from model drift
 
@@ -46,6 +48,6 @@ Read every TLC result with the pstack `/statechart` skill (pass `spec/CandidateL
 
 ## Scope, bounds, and assumptions
 
-- Bounded to 1 county, 2 concurrent workers (`w1`, `w2`), 2 candidates (`c1`, `c2`), and `publishedVersion <= 2` (56,048 distinct states, checked in ~3s).
+- Bounded to 1 county, 2 concurrent workers (`w1`, `w2`), 2 candidates (`c1`, `c2`), and `publishedVersion <= 2` (57,992 distinct states, checked in ~3s).
 - Assumes PostgreSQL `SELECT ... FOR UPDATE` and advisory locks (`pg_try_advisory_lock`) are atomic at the database boundary.
 - Does not cover SQL DDL internals inside `candidate_staging.py`, filesystem SHA-256 hashing of retained sources, or `recover()` replay validation (`import_recovery.py`).
