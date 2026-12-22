@@ -27,6 +27,7 @@ After each import, compare these lines with what the change promises:
 - `exit`: the command's exit code.
 - `rows` and `coverage`: the loaded values, and each year's status and failure category.
 - `operation` and `warnings`: the last Import operation's stored status and warnings.
+- `sources`: the files the operation recorded as its sources.
 - `retained` and `reused`: the working copies it kept, and the operation it started from.
 - `files`: every file left on disk.
 
@@ -40,13 +41,16 @@ shows `$242,613`.
   Every import already gets `--skip-download`, so none contacts BCAD.
 - **Failures:** `stage-bad-zip` (not a zip) and `stage-bad-data` (a zip with corrupt compressed
   data) replace the archive. Load the year first to prove what happens to a loaded year.
+- **A replaced archive:** `stage-dated`, `import --keep-extracted`, then `stage-new-layout` (assessed
+  value `200000.00`) or `stage-no-entity-file`, and import again. Do not `reset` in between: the
+  files the first import kept are what the second must not load.
 - **Another year:** `VERIFY_YEAR=2024 $H stage`, and the same variable on `import`.
 - **Fresh sources:** `$H reset` deletes the staged archives and working copies. Rows stay; `verify.sh
   down` and `up` start from an empty database.
 
 ## Gotchas
 
-- An import starts from the newest retained copy, not from what `stage` just wrote, when an earlier
-  import kept one. `reused` shows which. Run `reset` before staging a different archive.
+- A newly staged archive is always the one the next import reads. The files already extracted still
+  come from the copy the last import kept, if it kept one. `reused` shows which copies were used.
 - After a `reset`, the next import warns that the earlier retained sources are unavailable and that
   it copied the base root. The recipe causes that warning, not the change.

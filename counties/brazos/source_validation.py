@@ -1,11 +1,13 @@
-"""Retain the exact certified Brazos inputs an inspection selected, without publishing data.
+"""Tie extracted Brazos inputs to the archive they came from, without publishing data.
 
 The CAD and GIS stage adapters own their inspections; this module owns only the shared
 step that records each selected file as an import source and checks it against the
-retained archive it came from.
+retained archive it came from (``retain_sources``), and the cheaper check behind
+``--skip-extract`` in the imports that do not use it (``came_from_archive``).
 """
 
 import hashlib
+import zlib
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
@@ -63,3 +65,27 @@ def retain_sources(
                     raise CommandError(f"Selected input {path.name} differs from retained archive.")
     except BadZipFile as exc:
         raise CommandError(f"Invalid source archive: {archive.name}") from exc
+
+
+def came_from_archive(path: Path, archive: Path) -> bool:
+    """Say whether ``archive`` holds a file with the size and CRC-32 of ``path``.
+
+    Only the archive's directory is read. ``retain_sources`` decompresses, which fails on a
+    DEFLATE64 archive such as BCAD's 2023 export. Names are not compared, because a file
+    placed by hand may have lost its timestamp prefix. An archive that cannot be read holds
+    nothing.
+    """
+    try:
+        with ZipFile(archive) as zipped:
+            members = {
+                (info.file_size, info.CRC) for info in zipped.infolist() if not info.is_dir()
+            }
+    except (BadZipFile, NotImplementedError, OSError, ValueError):
+        # ValueError covers a member name that cannot be decoded.
+        return False
+    size = checksum = 0
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            size += len(chunk)
+            checksum = zlib.crc32(chunk, checksum)
+    return (size, checksum) in members

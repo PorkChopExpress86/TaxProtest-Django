@@ -2,6 +2,7 @@
 
 import hashlib
 import tempfile
+import zipfile
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
@@ -43,12 +44,12 @@ class SpecializedImportTests(TransactionTestCase):
             downloads = Path(root) / "download"
             downloads.mkdir()
             for year in (2025, 2026):
-                (downloads / f"bcad_certified_{year}.zip").write_bytes(b"retained")
-                extracted = Path(root) / "extract" / str(year)
-                extracted.mkdir(parents=True)
-                (extracted / "APPRAISAL_ENTITY_INFO.TXT").write_text(
-                    _entity_info_line("000000010013", str(year), "G1") + "\n"
-                )
+                with zipfile.ZipFile(downloads / f"bcad_certified_{year}.zip", "w") as archive:
+                    archive.writestr(
+                        "APPRAISAL_ENTITY_INFO.TXT",
+                        _entity_info_line("000000010013", str(year), "G1") + "\n",
+                    )
+                    archive.extractall(Path(root) / "extract" / str(year))
 
             def fail_later_write(execute, sql, params, many, context):
                 if sql.startswith('DELETE FROM "data_assessmenthistory"') and 2026 in params:

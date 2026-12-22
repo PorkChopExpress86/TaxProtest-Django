@@ -11,7 +11,7 @@ import requests
 from django.core.management import CommandError
 from django.test import SimpleTestCase
 
-from counties.brazos.portal import download_archive, extract_zip
+from counties.brazos.portal import download_archive, extract_zip, resolve_timestamped_file
 from counties.brazos.tests.damaged_archives import (
     write_corrupt_compressed_archive,
     write_encrypted_archive,
@@ -215,3 +215,84 @@ class ExtractZipTests(SimpleTestCase):
             with self.assertRaises(CommandError):
                 extract_zip(archive, extract_dir, dry_run=False, log=lambda _: None)
             self.assertFalse((root / "evil.txt").exists())
+
+    def _folder_with_an_older_file(self) -> tuple[Path, Path]:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        extract_dir = Path(tmp.name) / "out"
+        (extract_dir / "older layout").mkdir(parents=True)
+        (extract_dir / "older layout" / "data.txt").write_text("older")
+        return Path(tmp.name) / "archive.zip", extract_dir
+
+    def _files(self, extract_dir: Path) -> list[str]:
+        return sorted(
+            str(path.relative_to(extract_dir)) for path in extract_dir.rglob("*") if path.is_file()
+        )
+
+    def test_replaces_what_the_folder_held(self):
+        archive, extract_dir = self._folder_with_an_older_file()
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("data.txt", "newer")
+
+        extract_zip(archive, extract_dir, dry_run=False, log=lambda _: None)
+
+        self.assertEqual(self._files(extract_dir), ["data.txt"])
+
+    def test_an_archive_zipfile_cannot_read_still_leaves_no_older_file(self):
+        for write_archive, error in (
+            (lambda path: path.write_bytes(b"not a zip"), CommandError),
+            # The caller's 7z fallback extracts into the same folder.
+            (
+                lambda path: write_unsupported_compression_archive(path, "data.txt"),
+                NotImplementedError,
+            ),
+        ):
+            with self.subTest(error=error.__name__):
+                archive, extract_dir = self._folder_with_an_older_file()
+                write_archive(archive)
+
+                with self.assertRaises(error):
+                    extract_zip(archive, extract_dir, dry_run=False, log=lambda _: None)
+
+                self.assertNotIn("older layout/data.txt", self._files(extract_dir))
+
+    def test_a_dry_run_or_a_missing_archive_leaves_the_folder_alone(self):
+        archive, extract_dir = self._folder_with_an_older_file()
+
+        with self.assertRaises(CommandError):
+            extract_zip(archive, extract_dir, dry_run=False, log=lambda _: None)
+        self.assertEqual(self._files(extract_dir), ["older layout/data.txt"])
+
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("data.txt", "newer")
+        extract_zip(archive, extract_dir, dry_run=True, log=lambda _: None)
+        self.assertEqual(self._files(extract_dir), ["older layout/data.txt"])
+
+
+class ResolveTimestampedFileTests(SimpleTestCase):
+    def _resolve(self, *names: str) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in names:
+                path = Path(tmp) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            resolved = resolve_timestamped_file(Path(tmp), "INFO.TXT")
+            assert resolved is not None
+            return str(resolved.relative_to(tmp))
+
+    def test_returns_the_latest_timestamp_whichever_folder_holds_it(self):
+        july, september = "2026-07-23_002022_INFO.TXT", "2026-09-01_101500_INFO.TXT"
+        nested = "2026 CERTIFICATION EXPORT"
+
+        self.assertEqual(self._resolve(july, f"{nested}/{september}"), f"{nested}/{september}")
+        self.assertEqual(self._resolve(f"{nested}/{july}", september), september)
+        self.assertEqual(self._resolve(f"z/{july}", f"a/{september}"), f"a/{september}")
+
+    def test_a_copy_without_a_timestamp_is_the_oldest(self):
+        dated = "2026-07-23_002022_INFO.TXT"
+
+        self.assertEqual(self._resolve("INFO.TXT", dated), dated)
+        self.assertEqual(self._resolve("z/INFO.TXT", f"a/{dated}"), f"a/{dated}")
+
+    def test_copies_without_a_timestamp_keep_their_path_order(self):
+        self.assertEqual(self._resolve("a/INFO.TXT", "b/INFO.TXT"), "b/INFO.TXT")

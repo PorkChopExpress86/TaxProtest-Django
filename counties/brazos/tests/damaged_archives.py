@@ -1,4 +1,4 @@
-"""Write zips that open normally but whose member ``zipfile`` cannot extract (#263)."""
+"""Write zips that ``zipfile`` cannot open, or cannot extract a member of (#263, #283)."""
 
 from __future__ import annotations
 
@@ -39,4 +39,15 @@ def write_unsupported_compression_archive(archive: Path, member: str) -> None:
     # The compression method, in the local header and the directory entry.
     data[8] = 9
     data[data.rindex(b"PK\x01\x02") + 10] = 9
+    archive.write_bytes(data)
+
+
+def write_undecodable_name_archive(archive: Path, member: str, content: str) -> None:
+    """Write a good zip whose directory gives its member a name that is not valid UTF-8."""
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(member, content)
+    data = bytearray(archive.read_bytes())
+    entry = data.rindex(b"PK\x01\x02")
+    data[entry + 9] |= 0x08  # The flag that marks the name as UTF-8.
+    data[entry + 46] = 0xFF  # The name starts 46 bytes in; no UTF-8 text holds this byte.
     archive.write_bytes(data)
