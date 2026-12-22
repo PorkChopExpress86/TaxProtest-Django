@@ -54,8 +54,8 @@ class BrazosIndexViewTests(TestCase):
             prop_id="000000010002",
             tax_year=2025,
             land_seq=1,
-            land_value=Decimal("28336.77"),
-            acreage=Decimal("10.5024"),
+            land_value=Decimal("2833677"),
+            acreage=Decimal("573.9000"),
         )
 
     def test_no_filters_renders_empty_results(self):
@@ -70,8 +70,8 @@ class BrazosIndexViewTests(TestCase):
         results = response.context["results"]
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["prop_id"], "000000010002")
-        self.assertEqual(results[0]["land_value"], Decimal("28336.77"))
-        self.assertEqual(results[0]["acreage"], Decimal("10.5024"))
+        self.assertEqual(results[0]["land_value"], Decimal("2833677"))
+        self.assertEqual(results[0]["acreage"], Decimal("573.9000"))
         self.assertContains(response, "STASNY FAMILY RANCH LLC")
 
     def test_owner_name_filter_excludes_non_matching_account(self):

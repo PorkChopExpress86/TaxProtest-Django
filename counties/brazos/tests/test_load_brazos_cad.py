@@ -108,8 +108,8 @@ def _land_detail_line(
             (16, 28): land_seq,
             (28, 32): "A1",
             (38, 63): "IMPROVED PASTURE",
+            (69, 83): acreage_raw,
             (140, 154): land_value_raw,
-            (178, 184): acreage_raw,
         },
     )
 
@@ -211,7 +211,7 @@ class LoadFileTests(TestCase):
             path = Path(tmp) / spec.filename
             path.write_text(
                 _land_detail_line(
-                    "000000010002", "2025", "000000100000", "00000002833677", "105024"
+                    "000000010002", "2025", "000000100000", "00000002833677", "00000005739000"
                 )
                 + "\r\n",
                 encoding="utf-8",
@@ -221,8 +221,8 @@ class LoadFileTests(TestCase):
 
         self.assertEqual(count, 1)
         row = PropertyLand.objects.get(prop_id="000000010002", tax_year=2025)
-        self.assertEqual(row.land_value, Decimal("28336.77"))
-        self.assertEqual(row.acreage, Decimal("10.5024"))
+        self.assertEqual(row.land_value, Decimal("2833677"))
+        self.assertEqual(row.acreage, Decimal("573.9000"))
 
     def test_reloading_same_tax_year_replaces_rather_than_duplicates(self):
         spec = next(s for s in PACS_FILE_DESCRIPTIONS if s.filename == "APPRAISAL_LAND_DETAIL.TXT")
@@ -230,7 +230,7 @@ class LoadFileTests(TestCase):
             path = Path(tmp) / spec.filename
             path.write_text(
                 _land_detail_line(
-                    "000000010002", "2025", "000000100000", "00000002833677", "105024"
+                    "000000010002", "2025", "000000100000", "00000002833677", "00000005739000"
                 )
                 + "\r\n",
                 encoding="utf-8",
@@ -247,7 +247,7 @@ class LoadFileTests(TestCase):
             path = Path(tmp) / spec.filename
             path.write_text(
                 _land_detail_line(
-                    "000000010002", "2025", "000000100000", "00000002833677", "105024"
+                    "000000010002", "2025", "000000100000", "00000002833677", "00000005739000"
                 )
                 + "\r\n",
                 encoding="utf-8",
@@ -264,7 +264,7 @@ class LoadFileTests(TestCase):
             # In-record tax_year is 2024, but we request 2025.
             path.write_text(
                 _land_detail_line(
-                    "000000010002", "2024", "000000100000", "00000002833677", "105024"
+                    "000000010002", "2024", "000000100000", "00000002833677", "00000005739000"
                 )
                 + "\r\n",
                 encoding="utf-8",
@@ -765,7 +765,9 @@ class ExactDuplicateSourceRowTests(TestCase):
 
     def test_exact_duplicate_in_a_unique_constrained_file_loads_once(self):
         spec = next(s for s in PACS_FILE_DESCRIPTIONS if s.filename == "APPRAISAL_LAND_DETAIL.TXT")
-        line = _land_detail_line("000000010002", "2025", "000000100000", "00000002833677", "105024")
+        line = _land_detail_line(
+            "000000010002", "2025", "000000100000", "00000002833677", "00000005739000"
+        )
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / spec.filename
             path.write_text(f"{line}\r\n{line}\r\n", encoding="utf-8")

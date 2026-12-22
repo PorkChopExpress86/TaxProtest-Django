@@ -6,26 +6,36 @@ import hashlib
 import json
 import tempfile
 from collections import Counter
+from collections.abc import Sequence
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
 from django.core.management.base import CommandError
 from django.db import transaction
+from django.http import HttpResponse
 from django.test import TestCase
+from django.urls import reverse
 
 from counties.brazos.cad_refresh import CadRefreshStage
 from counties.brazos.candidate import RetainedCadStage
 from counties.brazos.models import (
+    BrazosPropertySnapshot,
     PropertyAccount,
     PropertyBuildingCharacteristic,
     PropertyExtraFeature,
     PropertyImprovement,
     PropertyImprovementDetail,
     PropertyLand,
+    SnapshotOutcome,
 )
 from counties.brazos.parsers.pacs import iter_pacs_lines
 from counties.brazos.stage_contract import RefreshOptions
+from counties.brazos.tests.real_land_rows import (
+    LAND_ROW_2025,
+    LAND_ROWS_2026,
+    REAL_LAND_PROP_ID,
+)
 from counties.common.import_recovery import ReplayRejected
 from counties.common.import_writers import county_writer
 from counties.common.models import ImportOperation
@@ -69,7 +79,8 @@ def _info_line(
 def _land_detail_line(
     prop_id: str = PROP_ID,
     year: int = YEAR,
-    land_value_raw: str = "00000005000000",
+    land_value_raw: str = "00000000050000",
+    acreage_raw: str = "00000000002500",
 ) -> str:
     return _fixed_line(
         184,
@@ -79,8 +90,8 @@ def _land_detail_line(
             (16, 28): "000000000001",
             (28, 32): "A1",
             (38, 63): "RESIDENTIAL LOT",
+            (69, 83): acreage_raw,
             (140, 154): land_value_raw,
-            (178, 184): "002500",
         },
     )
 
@@ -351,6 +362,10 @@ class CadStageTests(TestCase):
                 "Malformed numeric land_value in APPRAISAL_LAND_DETAIL.TXT, row 1.",
             ),
             (
+                "malformed acreage",
+                "Malformed numeric acreage in APPRAISAL_LAND_DETAIL.TXT, row 1.",
+            ),
+            (
                 "conflicting key",
                 "Conflicting canonical key in APPRAISAL_INFO.TXT, row 2.",
             ),
@@ -383,6 +398,10 @@ class CadStageTests(TestCase):
                     paths["APPRAISAL_LAND_DETAIL.TXT"].write_text(
                         _land_detail_line(land_value_raw="BAD") + "\r\n", encoding="latin-1"
                     )
+                elif kind == "malformed acreage":
+                    paths["APPRAISAL_LAND_DETAIL.TXT"].write_text(
+                        _land_detail_line(acreage_raw="BAD") + "\r\n", encoding="latin-1"
+                    )
                 elif kind == "conflicting key":
                     paths["APPRAISAL_INFO.TXT"].write_text(
                         _info_line(owner="DOE JANE")
@@ -407,6 +426,82 @@ class CadStageTests(TestCase):
                 self.assertEqual(str(exc_info.exception), expected_message)
                 self.assertNotIn("cad_inspection", operation.evidence)
                 self.assertFalse(PropertyAccount.objects.exists())
+
+    def test_preflight_rejects_a_land_row_cut_off_before_the_end_of_its_land_value(self):
+        """The minimum length must reach the land value, not stop at the acreage."""
+        stage = CadRefreshStage()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = _write_qualifying_six_file_source(root, year=2025)
+            paths["APPRAISAL_LAND_DETAIL.TXT"].write_text(
+                LAND_ROW_2025[:153] + "\r\n", encoding="latin-1"
+            )
+            operation = self._operation()
+            with (
+                county_writer(operation),
+                self.settings(
+                    BCAD_DOWNLOAD_DIR=str(root / "downloads"),
+                    BCAD_EXTRACT_DIR=str(root / "extracted"),
+                ),
+                self.assertRaises(CommandError) as exc_info,
+            ):
+                preparation = stage.prepare(self._options(2025))
+                stage.inspect(preparation, operation)
+
+        self.assertEqual(
+            str(exc_info.exception),
+            "CAD preflight failed PACS key/year integrity for APPRAISAL_LAND_DETAIL.TXT.",
+        )
+
+    def _search_page_after_loading(self, year: int, land_rows: Sequence[str]) -> HttpResponse:
+        """Load an account with real land rows as ``year``'s active data, then search for it."""
+        stage = CadRefreshStage()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = _write_qualifying_six_file_source(root, year=year)
+            paths["APPRAISAL_INFO.TXT"].write_text(
+                _info_line(prop_id=REAL_LAND_PROP_ID, year=year) + "\r\n", encoding="latin-1"
+            )
+            paths["APPRAISAL_LAND_DETAIL.TXT"].write_text(
+                "".join(f"{row}\r\n" for row in land_rows), encoding="latin-1"
+            )
+            operation = self._operation()
+            with (
+                county_writer(operation),
+                self.settings(
+                    BCAD_DOWNLOAD_DIR=str(root / "downloads"),
+                    BCAD_EXTRACT_DIR=str(root / "extracted"),
+                ),
+            ):
+                preparation = stage.prepare(self._options(year))
+                stage.inspect(preparation, operation)
+                stage.persist(preparation)
+        BrazosPropertySnapshot.objects.create(
+            tax_year=year, outcome=SnapshotOutcome.PARTIAL, cad_source_year=year
+        )
+        response = self.client.get(reverse("brazos_index"), {"owner_name": "DOE"})
+        self.assertEqual(
+            [row["prop_id"] for row in response.context["results"]], [REAL_LAND_PROP_ID]
+        )
+        return response
+
+    def test_search_page_shows_the_real_2025_land_value_and_acreage(self):
+        response = self._search_page_after_loading(2025, [LAND_ROW_2025])
+
+        result = response.context["results"][0]
+        self.assertEqual(result["land_value"], Decimal("2833677"))
+        self.assertEqual(result["acreage"], Decimal("573.9000"))
+        self.assertContains(response, "$2,833,677")
+        self.assertContains(response, "573.90")
+
+    def test_search_page_sums_the_real_2026_land_rows(self):
+        response = self._search_page_after_loading(2026, LAND_ROWS_2026)
+
+        result = response.context["results"][0]
+        self.assertEqual(result["land_value"], Decimal("4799007"))
+        self.assertEqual(result["acreage"], Decimal("573.9000"))
+        self.assertContains(response, "$4,799,007")
+        self.assertContains(response, "573.90")
 
     def test_persist_rejects_wrong_year_row_without_preflight(self):
         wrong_year_lines = {
