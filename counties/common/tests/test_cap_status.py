@@ -142,19 +142,67 @@ class FlaggedRowCapChoiceTests(HarrisCapResultAssertions):
 
 
 class FlaggedRowOutsideTheCircuitBreakerYearsTests(HarrisCapResultAssertions):
-    """Only the homestead cap exists before 2024 and after 2026."""
+    """Before 2024 and after 2026 the same rule applies, with only the 10% limit to sit on."""
 
-    def test_a_flagged_row_is_judged_at_ten_percent(self):
-        for tax_year in (2022, 2023, 2027):
+    OTHER_YEARS = (2022, 2023, 2027)
+
+    def test_a_value_on_the_ten_percent_limit_is_the_homestead_cap(self):
+        for tax_year in self.OTHER_YEARS:
             with self.subTest(tax_year=tax_year):
                 self.assert_within(
-                    harris_status("Y", "315000", tax_year=tax_year), "homestead", "10"
+                    harris_status("Y", "330000", tax_year=tax_year), "homestead", "10"
                 )
-                status = harris_status("Y", "360000", tax_year=tax_year)
-                self.assertEqual(status["cap_type"], "homestead")
-                self.assertEqual(status["limit_percent"], Decimal("10"))
+            with self.subTest(tax_year=tax_year, new_construction=10000):
+                self.assert_within(
+                    harris_status("Y", "340000", tax_year=tax_year, new_construction="10000"),
+                    "homestead",
+                    "10",
+                )
+            with self.subTest(tax_year=tax_year, rounded_down=True):
+                self.assert_within(
+                    harris_status("Y", "330009", tax_year=tax_year, prior="300009"),
+                    "homestead",
+                    "10",
+                )
+
+    def test_a_value_anywhere_else_names_no_cap(self):
+        # $360,000 is a 20% rise, but no 20% cap exists in these years.
+        for tax_year in self.OTHER_YEARS:
+            for appraised in ("250000", "315000", "329999", "330001", "360000", "400000"):
+                with self.subTest(tax_year=tax_year, appraised=appraised):
+                    self.assert_needs_review(harris_status("Y", appraised, tax_year=tax_year))
+
+    def test_a_missing_value_names_no_cap(self):
+        for tax_year in self.OTHER_YEARS:
+            for prior in (None, "0"):
+                with self.subTest(tax_year=tax_year, prior=prior):
+                    self.assert_needs_review(
+                        harris_status("Y", "330000", tax_year=tax_year, prior=prior)
+                    )
+            with self.subTest(tax_year=tax_year, only="the assessed value"):
+                self.assert_needs_review(
+                    harris_status("Y", None, tax_year=tax_year, assessed="330000")
+                )
+
+
+class FlaggedRowAboveMarketTests(HarrisCapResultAssertions):
+    """A cap never lets a value exceed market, so a value on a limit can still be over."""
+
+    def test_a_value_on_a_limit_but_above_market_is_over_the_cap(self):
+        for tax_year, appraised, cap_type, percent in (
+            (2022, "330000", "homestead", "10"),
+            (2026, "330000", "homestead", "10"),
+            (2026, "360000", "circuit_breaker", "20"),
+            (2027, "330000", "homestead", "10"),
+        ):
+            with self.subTest(tax_year=tax_year, appraised=appraised):
+                status = harris_status("Y", appraised, tax_year=tax_year, market="320000")
+                self.assertEqual(status["cap_type"], cap_type)
+                self.assertEqual(status["limit_percent"], Decimal(percent))
+                self.assertEqual(status["status"], "over_limit")
                 self.assertEqual(status["label"], "Over cap")
-                self.assertEqual(status["overage"], Decimal("30000.00"))
+                self.assertEqual(status["allowed_value"], Decimal("320000.00"))
+                self.assertEqual(status["overage"], Decimal(appraised) - Decimal("320000"))
 
 
 class UnflaggedRowTests(HarrisCapResultAssertions):
@@ -528,9 +576,8 @@ class CircuitBreakerTaxYearTests(TestCase):
         # S.B. 2 passed in 2023, but 23.231 took effect January 1, 2024:
         # enactment year and first applicable tax year are not the same.
         status = self._pair(2023, flag="Y", appraised="480000")
-        self.assertEqual(status["cap_type"], "homestead")
-        self.assertEqual(status["limit_percent"], Decimal("10"))
-        self.assertEqual(status["status"], "over_limit")
+        self.assertEqual(status["cap_type"], "unknown")
+        self.assertIsNone(status["limit_percent"])
 
     def test_2024_is_the_first_applicable_tax_year(self):
         status = self._pair(2024, flag="Y", appraised="480000")
@@ -547,9 +594,8 @@ class CircuitBreakerTaxYearTests(TestCase):
     def test_2027_is_after_the_section_expires(self):
         # 23.231(k): "This section expires December 31, 2026."
         status = self._pair(2027, flag="Y", appraised="480000")
-        self.assertEqual(status["cap_type"], "homestead")
-        self.assertEqual(status["limit_percent"], Decimal("10"))
-        self.assertEqual(status["status"], "over_limit")
+        self.assertEqual(status["cap_type"], "unknown")
+        self.assertIsNone(status["limit_percent"])
 
     def test_year_over_year_increase_percent_survives_when_no_cap_applied(self):
         # No cap applied is not the same as no data: the value trend is
@@ -558,8 +604,8 @@ class CircuitBreakerTaxYearTests(TestCase):
 
     def test_homestead_cap_is_not_year_gated(self):
         # The 23.23 10% homestead cap long predates S.B. 2, so a 2022
-        # homestead row is still correctly judged at 10%.
-        status = self._pair(2022, flag="Y")
+        # row on the 10% limit is still correctly within it.
+        status = self._pair(2022, flag="Y", appraised="440000")
         self.assertEqual(status["cap_type"], "homestead")
         self.assertEqual(status["limit_percent"], Decimal("10"))
-        self.assertEqual(status["status"], "over_limit")
+        self.assertEqual(status["status"], "within_limit")

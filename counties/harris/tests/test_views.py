@@ -1014,14 +1014,15 @@ class AssessmentHistoryResultTests(TestCase):
     def setUp(self):
         harris_report_ready_subject()
         # 2026 sits on the 20% limit and 2025 on the 10% one. 2024 rose 25%, but no cap was
-        # applied to it or to 2022. 2023 rose 20% when only the 10% homestead cap existed. The
-        # change is measured on assessed values and the cap on appraised ones, so each row's differ.
+        # applied to it. 2023 sits on the 10% limit but is above market value. 2022 is flagged
+        # with no prior value to find a limit from. The change is measured on assessed values and
+        # the cap on appraised ones, so each row's differ.
         for tax_year, assessed, appraised, market, cap_account in (
             (2026, 500000, 396000, 500000, "Y"),
             (2025, 400000, 330000, 400000, "Y"),
             (2024, 310000, 300000, 320000, "N"),
-            (2023, 250000, 240000, 260000, "Y"),
-            (2022, 205000, 200000, 210000, "N"),
+            (2023, 250000, 220000, 210000, "Y"),
+            (2022, 205000, 200000, 210000, "Y"),
         ):
             AssessmentHistory.objects.create(
                 county="harris",
@@ -1043,7 +1044,7 @@ class AssessmentHistoryResultTests(TestCase):
                 "2025: $400,000, YoY 29.03%, Within cap",
                 "2024: $310,000, YoY 24.00%, No cap applied",
                 "2023: $250,000, YoY 21.95%, Over cap",
-                "2022: $205,000, YoY -, No cap applied",
+                "2022: $205,000, YoY -, Needs review",
             ],
         )
 
@@ -1057,10 +1058,35 @@ class AssessmentHistoryResultTests(TestCase):
                 ["2025", "$400,000", "29.03%", "Within cap Limit: 10%"],
                 ["2024", "$310,000", "24.00%", "No cap applied"],
                 ["2023", "$250,000", "21.95%", "Over cap Limit: 10%"],
-                ["2022", "$205,000", "\N{EN DASH}", "No cap applied"],
+                ["2022", "$205,000", "\N{EN DASH}", "Needs review"],
             ],
         )
         self.assertContains(response, '<span class="font-semibold text-red-700">Over cap</span>')
         self.assertContains(
             response, '<span class="font-semibold text-green-700">Within cap</span>'
+        )
+
+    def test_flagged_rows_off_the_ten_percent_limit_need_review_before_2024(self):
+        # A rise of exactly 20% in 2023 and one below the 10% limit in 2022.
+        history = AssessmentHistory.objects.filter(county="harris", account_number=self.KEY)
+        history.filter(tax_year__gt=2023).delete()
+        history.filter(tax_year=2023).update(appraised_value=240000, market_value=260000)
+        history.filter(tax_year=2022).update(prior_appraised_value=190000)
+
+        page = self.client.get(reverse("protest_analysis", args=[self.KEY]))
+        pdf = self.client.get(reverse("protest_analysis_pdf", args=[self.KEY]))
+
+        self.assertEqual(
+            page_history_rows(page),
+            [
+                ["2023", "$250,000", "21.95%", "Needs review"],
+                ["2022", "$205,000", "\N{EN DASH}", "Needs review"],
+            ],
+        )
+        self.assertEqual(
+            pdf_history_lines(pdf),
+            [
+                "2023: $250,000, YoY 21.95%, Needs review",
+                "2022: $205,000, YoY -, Needs review",
+            ],
         )

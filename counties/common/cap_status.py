@@ -84,11 +84,11 @@ def _applicable_cap(
     row, ``("none", None)`` for a row HCAD says no cap was applied to, and
     ``("unknown", None)`` when the row doesn't show which cap was applied, if any.
 
-    While both caps exist, a flagged row's cap is the one whose limit its
-    appraised value sits on: at the limit, or less than $1 below it. A value on
-    neither limit was held by a limit other than the one computed here, and a
-    very small value can sit on both, so neither names a cap. In other years
-    only the homestead cap exists.
+    A flagged row's cap is the one whose limit its appraised value sits on: at
+    the limit, or less than $1 below it. The 20% limit is considered only while
+    the circuit breaker is in force. A value on no limit was held by one other
+    than those computed here, and a very small value can sit on both, so neither
+    names a cap.
 
     Only meaningful for counties in ``COUNTIES_WITH_TYPED_CAP_FLAG`` -- callers
     must check that first.
@@ -98,20 +98,18 @@ def _applicable_cap(
         return "none", None
     if flag != CAP_APPLIED_FLAG:
         return "unknown", None
-    if not circuit_breaker_in_force(entry.tax_year):
-        return "homestead", TEN_PERCENT_CAP
 
     # The assessed value is no substitute here: for a flagged row it is usually market value.
     value = entry.appraised_value
     if value is None or prior_value is None or prior_value <= 0:
         return "unknown", None
     new_construction = entry.new_construction_value or Decimal("0")
+    caps = [("homestead", TEN_PERCENT_CAP)]
+    if circuit_breaker_in_force(entry.tax_year):
+        caps.append(("circuit_breaker", TWENTY_PERCENT_CAP))
     matches = [
         (cap_type, percent)
-        for cap_type, percent in (
-            ("homestead", TEN_PERCENT_CAP),
-            ("circuit_breaker", TWENTY_PERCENT_CAP),
-        )
+        for cap_type, percent in caps
         if 0 <= _cap_limit(prior_value, percent, new_construction) - value < ONE_DOLLAR
     ]
     return matches[0] if len(matches) == 1 else ("unknown", None)
@@ -170,19 +168,9 @@ def evaluate_cap_status(
         return _no_limit_result("unknown", increase_percent)
 
     cap_type, limit_percent = _applicable_cap(current, prior_value)
-    if limit_percent is None:
+    # A cap is only ever named from both values, so the last two checks just narrow their types.
+    if limit_percent is None or current_value is None or prior_value is None:
         return _no_limit_result(cap_type, increase_percent)
-
-    if current_value is None or prior_value is None:
-        return {
-            "status": "unknown",
-            "label": "Needs review",
-            "cap_type": cap_type,
-            "limit_percent": limit_percent,
-            "increase_percent": increase_percent,
-            "allowed_value": None,
-            "overage": None,
-        }
 
     allowed_by_cap = _cap_limit(prior_value, limit_percent, new_construction)
     allowed_value = (
