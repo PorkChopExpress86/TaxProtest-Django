@@ -1,6 +1,6 @@
 """County-neutral harness for the operator ETL benchmark commands (ADR-0017, ADR-0022).
 
-Each county owns its benchmark body, synthetic-data builder and management command; this
+A county that uses it owns its benchmark body, synthetic-data builder and management command; this
 module only times a run, discards the candidate it prepared and prints the result. It never
 names a county or imports county code.
 """
