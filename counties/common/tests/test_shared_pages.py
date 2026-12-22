@@ -115,6 +115,21 @@ REPORT_READY_SUBJECTS = (
 )
 
 
+def comparables_at(*values_per_sqft):
+    """One 2,000 sqft comparable at each of the given $/sqft values."""
+    return [
+        Comp(
+            key=f"COMP{index}",
+            address=f"{index} Comparable Ln",
+            similarity_score=88.0,
+            match_label="Highly similar",
+            assessed_value=Decimal(str(value)) * 2000,
+            living_area=2000.0,
+        )
+        for index, value in enumerate(values_per_sqft)
+    ]
+
+
 class EveryCountyHasTheSamePagesTests(SimpleTestCase):
     def test_all_shared_routes_reverse_for_every_county(self):
         for adapter in ADAPTERS:
@@ -334,6 +349,79 @@ class UnchangedAssessmentHistoryTests(TestCase):
                     self.assertEqual(re.findall(r"\$[\d,]+", chart), ["$350,000"])
 
 
+class PpsfDistributionCardTests(TestCase):
+    """The report's $/sqft distribution card, for comparables at chosen $/sqft values."""
+
+    def _card(self, adapter, key, *comp_ppsf):
+        """The card's HTML, from its heading to the section that follows it."""
+        with patch.object(adapter, "find_comps", return_value=comparables_at(*comp_ppsf)):
+            response = self.client.get(
+                reverse(adapter.profile.url_name("protest_analysis"), args=[key])
+            )
+        page = response.content.decode()
+        self.assertIn("How to Use This Analysis", page)
+        return page.partition("Comparable $/Sqft Distribution")[2].partition(
+            "How to Use This Analysis"
+        )[0]
+
+    def test_each_bar_holds_its_own_tooltip(self):
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+            with self.subTest(county=adapter.profile.slug):
+                card = self._card(adapter, key, 120, 125, 125)
+
+                bars = re.findall(r"<rect\b[^>]*>(.*?)</rect>", card, re.DOTALL)
+                tooltips = [re.findall(r"<title>(.*?)</title>", bar) for bar in bars]
+                self.assertEqual(len(bars), 10)
+                self.assertEqual(tooltips[0], ["$120.00 - $120.50: 1 home"])
+                self.assertEqual(tooltips[1], ["$120.50 - $121.00: 0 homes"])
+                self.assertEqual(tooltips[-1], ["$124.50 - $125.00: 2 homes"])
+                self.assertEqual([len(titles) for titles in tooltips], [1] * 10)
+                self.assertEqual(card.count("<title"), 10)
+
+    def _assess_subject_at(self, adapter, key, ppsf):
+        """Reassess a report-ready subject, whose living area is 2,000 sqft."""
+        subjects = {
+            "harris": PropertyRecord.objects.filter(account_number=key),
+            "brazos": PropertyAccount.objects.filter(prop_id=key),
+        }
+        self.assertEqual(subjects[adapter.profile.slug].update(assessed_value=ppsf * 2000), 1)
+
+    def test_comparables_without_a_spread_get_a_sentence_instead_of_a_chart(self):
+        comparables = {
+            1: "The only comparable is assessed at $125.00/sqft.",
+            4: "All 4 comparables are assessed at $125.00/sqft.",
+        }
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+            for home in (125, 175, 100):
+                self._assess_subject_at(adapter, key, home)
+                for count, sentence in comparables.items():
+                    with self.subTest(county=adapter.profile.slug, home=home, comps=count):
+                        card = self._card(adapter, key, *[125] * count)
+
+                        text = " ".join(card.split())
+                        self.assertIn(f"{sentence} Your home is at ${home}.00/sqft.", text)
+                        self.assertNotIn("<rect", card)
+                        self.assertNotIn("$126", card)
+                        self.assertNotIn("Bars show", card)
+                        self.assertNotIn("Average comparable", card)
+
+    def test_sentence_counts_only_comparables_that_have_a_price_per_sqft(self):
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+            with self.subTest(county=adapter.profile.slug):
+                card = self._card(adapter, key, 125, 125, 0)
+
+                self.assertIn("All 2 comparables are assessed at $125.00/sqft.", card)
+
+    def test_no_comparables_gives_no_card(self):
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+            with self.subTest(county=adapter.profile.slug):
+                self.assertEqual(self._card(adapter, key), "")
+
+
 class ComparableShortfallTests(TestCase):
     """A report-ready dossier with fewer than three comparables says so, in both counties.
 
@@ -343,21 +431,8 @@ class ComparableShortfallTests(TestCase):
 
     NOTICE = "Comparable shortfall"
 
-    def _comps(self, count):
-        return [
-            Comp(
-                key=f"COMP{index}",
-                address=f"{index} Comparable Ln",
-                similarity_score=88.0,
-                match_label="Highly similar",
-                assessed_value=Decimal("250000"),
-                living_area=2000.0,
-            )
-            for index in range(count)
-        ]
-
     def _get(self, adapter, route, key, count, **params):
-        with patch.object(adapter, "find_comps", return_value=self._comps(count)):
+        with patch.object(adapter, "find_comps", return_value=comparables_at(*[125] * count)):
             return self.client.get(
                 reverse(adapter.profile.url_name(route), args=[key]), params or None
             )

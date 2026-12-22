@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from django.test import SimpleTestCase
 
-from counties.common.charts import assessment_history_chart, score_breakdown_summary
+from counties.common.charts import (
+    assessment_history_chart,
+    ppsf_distribution_chart,
+    score_breakdown_summary,
+)
 from counties.common.contracts import ScoreComponent
 
 
@@ -94,3 +98,38 @@ class AssessmentHistoryChartTests(SimpleTestCase):
     def test_no_assessed_values_gives_no_chart(self):
         self.assertIsNone(assessment_history_chart([]))
         self.assertIsNone(assessment_history_chart(_history(None, None)))
+
+
+class PpsfDistributionChartTests(SimpleTestCase):
+    def _axis_labels(self, *comp_values):
+        chart = ppsf_distribution_chart(comp_values, 125.0)
+        return [tick["label"] for tick in chart["x_ticks"]]
+
+    def test_axis_labels_show_cents_when_whole_dollars_would_repeat(self):
+        self.assertEqual(
+            self._axis_labels(125.0, 125.5, 126.0),
+            ["$125.00-$125.10", "$125.50-$125.60", "$125.90-$126.00"],
+        )
+
+    def test_axis_labels_stay_in_whole_dollars_when_those_differ(self):
+        self.assertEqual(
+            self._axis_labels(120.0, 124.0, 130.0), ["$120-$121", "$125-$126", "$129-$130"]
+        )
+
+    def test_values_that_match_to_the_cent_have_no_spread(self):
+        # 125.005 and 125.0149 both print as $125.01.
+        chart = ppsf_distribution_chart([125.005, 125.0149, 125.01], 175.0)
+
+        self.assertTrue(chart["no_spread"])
+        self.assertEqual(chart["comparable_count"], 3)
+        self.assertNotIn("bars", chart)
+
+    def test_values_a_cent_apart_have_a_spread(self):
+        # Closer together than the pair above, but printed as $125.00 and $125.01.
+        chart = ppsf_distribution_chart([125.0049, 125.005], 175.0)
+
+        self.assertFalse(chart["no_spread"])
+        self.assertEqual(sum(bar["count"] for bar in chart["bars"]), 2)
+
+    def test_no_comparables_gives_no_chart(self):
+        self.assertIsNone(ppsf_distribution_chart([], 125.0))
