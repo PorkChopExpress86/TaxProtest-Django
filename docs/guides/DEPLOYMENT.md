@@ -271,3 +271,53 @@ git restore --source=origin/main requirements/runtime.txt requirements/dev.txt
 
 `scripts/dc` then uses the image it built from those locks. Correct the `.in` file and run the lock
 command again. Do the same if the command fails after writing only one of the two locks.
+
+---
+
+## 10. Updating the base images
+
+Each external `FROM` image in the `Dockerfile` is named by an exact version tag and a digest, such as
+`python:3.14.11-slim-trixie@sha256:...`. A rebuild uses the same Python, Rust and Debian release until
+a commit changes the line. The Debian packages installed with `apt-get` are not locked and still move
+with each uncached build. `postgres` and `redis` in `docker-compose.yml` are not pinned: changing the
+Postgres image recreates the live database container.
+
+Dependabot opens one pull request a month that updates both images, tags and digests together. The
+maintainer merges it. **Merging an update deploys it to production** with a full rebuild and a
+restart of the site, so time it as a release.
+
+### Before merging an update
+
+- CI must pass. It builds the production image and imports `hcad_fast` in it, and
+  `test_base_image_pins.py` fails if an image has no digest, the images are not on the same Debian
+  release, or the Python tag does not name the version its digest runs.
+- Dependabot never proposes a new Python minor version or a new Debian release. Those are upgrades
+  made by hand, below.
+
+### Changing an image by hand
+
+1. Find the digest of the new tag. This prints the digest of the multi-platform index, which is the
+   one to use; `docker images --digests` shows the same one after a `docker pull`:
+
+   ```bash
+   docker buildx imagetools inspect python:3.14.11-slim-trixie --format '{{.Manifest.Digest}}'
+   ```
+
+2. Change the tag **and** the digest on the `FROM` line. Docker ignores the tag when there is a digest,
+   so a new tag alone changes nothing.
+3. Check that both images still have the same Debian release and glibc. `hcad_fast` is built in the Rust
+   image and runs in the Python image, and may not load if the Rust image has the newer glibc:
+
+   ```bash
+   grep -oE '[a-z]+:\S+@sha256:[0-9a-f]+' Dockerfile | while read -r image; do
+     docker run --rm --entrypoint sh "$image" -c '. /etc/os-release; echo "$PRETTY_NAME"; ldd --version | head -1' </dev/null
+   done
+   ```
+
+4. Run the tests with `scripts/dc`, which builds a development image from the new `Dockerfile`.
+
+A new **Debian release** changes both `FROM` lines in one commit. A new **Python minor version** also
+changes `python_version` in `mypy.ini`, `--python-version` in `scripts/lock-requirements`, the
+`python-version` of the Rust checks in `.github/workflows/ci.yml`, and the package locks (section 9).
+
+To go back, revert the commit that changed the images.
