@@ -52,7 +52,7 @@ no published postgres port, fixed throwaway credentials that override any `.env`
 ```
 
 - `up` builds the `tpverify-<checkout>-taxprotest-dev` image only if it is missing. Pass
-  `--build` after changing `requirements.txt` or the `Dockerfile`; source code is
+  `--build` after changing a lock in `requirements/` or the `Dockerfile`; source code is
   bind-mounted and needs no rebuild.
 - `up` is slow on Windows, because Python reads every file over the Docker Desktop bind mount.
   Measured from an empty database with the image already built: 352 s (about 1 minute of
