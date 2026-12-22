@@ -39,8 +39,10 @@ Preconditions:
   assessed values, the subject's $/sqft is not above the median.
 - **Distribution.** Harris draws the "Comparable $/Sqft Distribution" chart. At `?min_score=90`
   its one comparable leaves no spread, so the card shows a sentence instead: "The only comparable
-  is assessed at $162.79/sqft. Your home is at $159.09/sqft." Brazos shows that sentence at the
-  default minimum score, and the chart at 52.
+  is assessed at $162.79/sqft. Your home is at $159.09/sqft. That is below the only
+  comparable." Brazos shows a sentence like it at the default minimum score, and the chart at 52.
+  A home priced outside the comparables' range is marked at that edge of the chart, with its side
+  and price, such as "Your Home $175.00, above all comparables →".
 - **Notices.** The page says tax impact is unavailable until all matching-year jurisdiction,
   exemption and rate inputs are complete, and shows "Assessment history unavailable. Qualified
   property evidence remains available."

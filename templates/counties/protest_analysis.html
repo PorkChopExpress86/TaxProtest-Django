@@ -254,6 +254,7 @@
         <p class="text-sm text-gray-700">
           {% if ppsf_distribution_chart.comparable_count == 1 %}The only comparable is{% else %}All {{ ppsf_distribution_chart.comparable_count }} comparables are{% endif %} assessed at ${{ ppsf_distribution_chart.value|floatformat:2 }}/sqft.
           Your home is at ${{ subject.value_per_sqft|floatformat:2 }}/sqft.
+          {% if ppsf_distribution_chart.subject_side %}That is {{ ppsf_distribution_chart.subject_side }} {% if ppsf_distribution_chart.comparable_count == 1 %}the only comparable{% else %}all comparables{% endif %}.{% endif %}
         </p>
         {% else %}
         <svg viewBox="0 0 {{ ppsf_distribution_chart.width }} {{ ppsf_distribution_chart.height }}" class="w-full h-56 overflow-visible">
@@ -263,11 +264,17 @@
             <title>${{ bar.low|floatformat:2 }} - ${{ bar.high|floatformat:2 }}: {{ bar.count }} home{{ bar.count|pluralize }}</title>
           </rect>
           {% endfor %}
-          <line x1="{{ ppsf_distribution_chart.average_x }}" y1="6" x2="{{ ppsf_distribution_chart.average_x }}" y2="{{ ppsf_distribution_chart.axis_y }}" stroke="#2563eb" stroke-width="2" stroke-dasharray="3 3" />
-          <text x="{{ ppsf_distribution_chart.average_x }}" y="12" text-anchor="middle" font-size="11" fill="#1d4ed8">Avg</text>
+          <line x1="{{ ppsf_distribution_chart.average_x }}" y1="{{ ppsf_distribution_chart.average_drop|add:6 }}" x2="{{ ppsf_distribution_chart.average_x }}" y2="{{ ppsf_distribution_chart.axis_y }}" stroke="#2563eb" stroke-width="2" stroke-dasharray="3 3" />
+          <text x="{{ ppsf_distribution_chart.average_x }}" y="{{ ppsf_distribution_chart.average_drop|add:12 }}" text-anchor="middle" font-size="11" fill="#1d4ed8">Avg</text>
           {% if ppsf_distribution_chart.subject_x is not None %}
-          <line x1="{{ ppsf_distribution_chart.subject_x }}" y1="6" x2="{{ ppsf_distribution_chart.subject_x }}" y2="{{ ppsf_distribution_chart.axis_y }}" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 3" />
+          <line x1="{{ ppsf_distribution_chart.subject_x }}" y1="{% if ppsf_distribution_chart.subject_side %}18{% else %}6{% endif %}" x2="{{ ppsf_distribution_chart.subject_x }}" y2="{{ ppsf_distribution_chart.axis_y }}" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 3" />
+          {% if ppsf_distribution_chart.subject_side == "above" %}
+          <text x="{{ ppsf_distribution_chart.subject_x }}" y="12" text-anchor="end" font-size="11" fill="#b91c1c">Your Home ${{ subject.value_per_sqft|floatformat:2 }}, above all comparables &rarr;</text>
+          {% elif ppsf_distribution_chart.subject_side == "below" %}
+          <text x="{{ ppsf_distribution_chart.subject_x }}" y="12" text-anchor="start" font-size="11" fill="#b91c1c">&larr; Your Home ${{ subject.value_per_sqft|floatformat:2 }}, below all comparables</text>
+          {% else %}
           <text x="{{ ppsf_distribution_chart.subject_x }}" y="12" text-anchor="middle" font-size="11" fill="#b91c1c">Your Home</text>
+          {% endif %}
           {% endif %}
           {% for tick in ppsf_distribution_chart.x_ticks %}
           <line x1="{{ tick.x }}" y1="{{ ppsf_distribution_chart.axis_y }}" x2="{{ tick.x }}" y2="{{ ppsf_distribution_chart.axis_y|add:5 }}" stroke="#94a3b8" stroke-width="1" />

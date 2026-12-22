@@ -133,3 +133,30 @@ class PpsfDistributionChartTests(SimpleTestCase):
 
     def test_no_comparables_gives_no_chart(self):
         self.assertIsNone(ppsf_distribution_chart([], 125.0))
+
+    def test_reports_which_side_of_the_comparables_the_home_is_on(self):
+        # The highest prints as $130.00 and the lowest as $120.00.
+        spread = [120.004, 124.0, 129.996]
+        no_spread = [125.005, 125.0149]
+        sides = (
+            (spread, 175.0, "above"),
+            (spread, 130.005, "above"),
+            (spread, 130.0049, None),
+            (spread, 130.0, None),
+            (spread, 125.0, None),
+            (spread, 120.0, None),
+            (spread, 119.995, None),
+            (spread, 119.9949, "below"),
+            (spread, 90.0, "below"),
+            (spread, None, None),
+            (no_spread, 175.0, "above"),
+            (no_spread, 125.0149, None),
+            (no_spread, 125.005, None),
+            (no_spread, 90.0, "below"),
+            (no_spread, None, None),
+        )
+        for comp_values, home, side in sides:
+            with self.subTest(comparables=comp_values, home=home):
+                chart = ppsf_distribution_chart(comp_values, home)
+
+                self.assertEqual(chart["subject_side"], side)

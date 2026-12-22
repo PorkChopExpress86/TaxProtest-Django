@@ -387,6 +387,51 @@ class PpsfDistributionCardTests(TestCase):
         }
         self.assertEqual(subjects[adapter.profile.slug].update(assessed_value=ppsf * 2000), 1)
 
+    def _chart_labels(self, card):
+        """Each label drawn in the chart, as its text mapped to its attributes."""
+        return {
+            " ".join(text.split()): dict(re.findall(r'([\w-]+)="([^"]*)"', attributes))
+            for attributes, text in re.findall(r"<text\b([^>]*)>(.*?)</text>", card, re.DOTALL)
+        }
+
+    def test_a_home_outside_the_range_is_labelled_with_its_side_and_price(self):
+        # Each label starts or ends at the edge its marker is on, so it runs into the chart.
+        outside = {
+            175: ("Your Home $175.00, above all comparables &rarr;", "374", "end"),
+            90: ("&larr; Your Home $90.00, below all comparables", "0", "start"),
+        }
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+            for home, (label, x, anchor) in outside.items():
+                self._assess_subject_at(adapter, key, home)
+                with self.subTest(county=adapter.profile.slug, home=home):
+                    card = self._card(adapter, key, 120, 124, 130)
+
+                    labels = self._chart_labels(card)
+                    self.assertIn(label, labels)
+                    self.assertEqual(float(labels[label]["x"]), float(x))
+                    self.assertEqual(labels[label]["text-anchor"], anchor)
+                    # The label is long enough to reach the average's, so that has its own row.
+                    self.assertGreaterEqual(
+                        float(labels["Avg"]["y"]) - float(labels[label]["y"]), 11
+                    )
+
+    def test_a_home_inside_the_range_is_labelled_without_a_side(self):
+        # 130.0025 prints as $130.00, the same as the highest comparable.
+        inside = {120: "0.0", 125: "187.0", 130: "374.0", 130.0025: "374.0"}
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+            for home, x in inside.items():
+                self._assess_subject_at(adapter, key, home)
+                with self.subTest(county=adapter.profile.slug, home=home):
+                    card = self._card(adapter, key, 120, 124, 130)
+
+                    labels = self._chart_labels(card)
+                    self.assertEqual(labels["Your Home"]["x"], x)
+                    self.assertEqual(labels["Your Home"]["text-anchor"], "middle")
+                    self.assertEqual(labels["Your Home"]["y"], labels["Avg"]["y"])
+                    self.assertNotIn("all comparables", card)
+
     def test_comparables_without_a_spread_get_a_sentence_instead_of_a_chart(self):
         comparables = {
             1: "The only comparable is assessed at $125.00/sqft.",
@@ -406,6 +451,25 @@ class PpsfDistributionCardTests(TestCase):
                         self.assertNotIn("$126", card)
                         self.assertNotIn("Bars show", card)
                         self.assertNotIn("Average comparable", card)
+
+    def test_sentence_says_which_side_of_a_single_price_the_home_is_on(self):
+        endings = {
+            (175, 1): "Your home is at $175.00/sqft. That is above the only comparable. </p>",
+            (175, 4): "Your home is at $175.00/sqft. That is above all comparables. </p>",
+            (100, 1): "Your home is at $100.00/sqft. That is below the only comparable. </p>",
+            (100, 4): "Your home is at $100.00/sqft. That is below all comparables. </p>",
+            (125, 1): "Your home is at $125.00/sqft. </p>",
+            # Prints as $125.00, the same as the comparables.
+            (125.0025, 4): "Your home is at $125.00/sqft. </p>",
+        }
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+            for (home, count), ending in endings.items():
+                self._assess_subject_at(adapter, key, home)
+                with self.subTest(county=adapter.profile.slug, home=home, comps=count):
+                    card = self._card(adapter, key, *[125] * count)
+
+                    self.assertIn(ending, " ".join(card.split()))
 
     def test_sentence_counts_only_comparables_that_have_a_price_per_sqft(self):
         for adapter, key, make_subject in REPORT_READY_SUBJECTS:
