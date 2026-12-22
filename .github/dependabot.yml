@@ -1,0 +1,12 @@
+# One monthly pull request for new GitHub Actions versions. Merging it deploys to production
+# like any other merge. Python packages are left out: test_precommit_versions.py ties the
+# black and ruff versions to .pre-commit-config.yaml, so a bump of either alone fails CI.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      github-actions:
+        patterns: ["*"]

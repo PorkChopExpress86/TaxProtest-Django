@@ -99,7 +99,7 @@ jobs:
         run: docker compose run --rm taxprotest-dev python manage.py makemigrations --check --dry-run
 
       - name: Run test suite
-        run: docker compose run --rm taxprotest-dev pytest -q
+        run: docker compose run --rm taxprotest-dev pytest -q --show-capture=all
 
       - name: Clean up compose stack
         if: always()

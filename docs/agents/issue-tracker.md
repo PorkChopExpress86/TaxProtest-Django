@@ -55,7 +55,10 @@ Create a GitHub issue. A ticket an agent will implement is read cold, so it carr
   tests must catch, and a run on the base commit before it merges.
 - **Scoped "unchanged" rules**: which tests must pass unchanged (the entry-point contract tests).
   Unit tests of the module being reshaped take mechanical signature edits; otherwise the code
-  keeps dead parameters to fit them.
+  keeps dead parameters to fit them. When the ticket removes or reorders behaviour, find the
+  tests that assert the old behaviour and list each by name with its new expectation; they are
+  exempt. (#234 froze the `publish()` contract tests, but three tests required the scan it
+  removed.)
 - **Plural and failure cases**: for anything read once or shared, what happens with several
   matching files and on a read failure.
 - **Doc edits as target meaning**: the sentence's intended meaning after the edit, so a

@@ -46,7 +46,7 @@ jobs:
         run: |
           echo "Repeat with: scripts/dc pytest -q \$(scripts/shuffled-tests $SEED)"
           files="$(scripts/shuffled-tests "$SEED")"
-          docker compose run --rm taxprotest-dev pytest -q $files
+          docker compose run --rm taxprotest-dev pytest -q --show-capture=all $files
 
       - name: Clean up compose stack
         if: always()
