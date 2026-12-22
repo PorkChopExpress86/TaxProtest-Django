@@ -34,6 +34,10 @@ from counties.brazos.models import (
 from counties.brazos.parsers.pacs import ENTITY_INFO_DESCRIPTION
 from counties.brazos.portal import BCAD_PORTAL_URL, certified_archive_name
 from counties.brazos.readiness import BrazosActiveSnapshotReadiness
+from counties.brazos.tests.damaged_archives import (
+    write_corrupt_compressed_archive,
+    write_encrypted_archive,
+)
 from counties.common.models import ImportOperation
 from counties.common.tax_models import AssessmentHistory
 
@@ -1206,8 +1210,11 @@ class HistoryImportSequenceTestCase(TestCase):
     def _stage_archive(self, year: int, lines: list[str]) -> None:
         """Put a real archive for ``year`` on disk, with nothing extracted from it."""
         (self.root / "extracted").mkdir(exist_ok=True)
-        with zipfile.ZipFile(self.root / "downloads" / certified_archive_name(year), "w") as zf:
+        with zipfile.ZipFile(self._archive(year), "w") as zf:
             zf.writestr(ENTITY_INFO_FILENAME, "\r\n".join(lines) + "\r\n")
+
+    def _archive(self, year: int) -> Path:
+        return self.root / "downloads" / certified_archive_name(year)
 
     def _run(self, start_year: int, end_year: int) -> ImportOperation:
         return self._run_with(start_year, end_year, "--skip-extract")
@@ -1338,6 +1345,15 @@ class RerunOfALoadedYearTests(HistoryImportSequenceTestCase):
 
         self._assert_year_kept(operation, 2025, "source_unavailable")
         self.assertIn("no extracted files found for 2025", self.output.getvalue())
+
+    def test_a_rerun_with_corrupt_compressed_data_keeps_the_loaded_year(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        self._run_with(2025, 2025)
+        write_corrupt_compressed_archive(self._archive(2025), ENTITY_INFO_FILENAME)
+
+        operation = self._run_with(2025, 2025)
+
+        self._assert_year_kept(operation, 2025, "source_extract_failed")
 
     def test_skip_extract_after_a_failed_extraction_keeps_the_loaded_year(self):
         self._stage_archive(2025, [REAL_2025_ROW])
@@ -1485,6 +1501,51 @@ class RerunOfALoadedYearTests(HistoryImportSequenceTestCase):
             BrazosHistoricalCoverage.objects.get(tax_year=2023).status,
             HistoricalCoverageStatus.AVAILABLE,
         )
+
+
+class UnextractableArchiveTests(HistoryImportSequenceTestCase):
+    """An archive that cannot be extracted fails only its own year (#263)."""
+
+    def _assert_only_failed_year(
+        self, operation: ImportOperation, *, failed: int, loaded: int
+    ) -> None:
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertEqual(operation.warnings, [f"History {failed}: source_extract_failed"])
+        self.assertEqual(
+            operation.evidence["unavailable_years"], {str(failed): "source_extract_failed"}
+        )
+        self.assertEqual(
+            list(
+                AssessmentHistory.objects.filter(county="brazos").values_list(
+                    "tax_year", "account_number"
+                )
+            ),
+            [(loaded, "000000010013")],
+        )
+
+    def test_corrupt_compressed_data_does_not_stop_a_later_year(self):
+        write_corrupt_compressed_archive(self._archive(2024), ENTITY_INFO_FILENAME)
+        self._stage_archive(2025, [REAL_2025_ROW])
+
+        operation = self._run_with(2024, 2025)
+
+        self._assert_only_failed_year(operation, failed=2024, loaded=2025)
+
+    def test_corrupt_compressed_data_does_not_discard_an_earlier_year(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        write_corrupt_compressed_archive(self._archive(2026), ENTITY_INFO_FILENAME)
+
+        operation = self._run_with(2025, 2026)
+
+        self._assert_only_failed_year(operation, failed=2026, loaded=2025)
+
+    def test_an_encrypted_archive_does_not_stop_a_later_year(self):
+        write_encrypted_archive(self._archive(2024), ENTITY_INFO_FILENAME)
+        self._stage_archive(2025, [REAL_2025_ROW])
+
+        operation = self._run_with(2024, 2025)
+
+        self._assert_only_failed_year(operation, failed=2024, loaded=2025)
 
 
 class DryRunLeavesNothingBehindTests(HistoryImportSequenceTestCase):
