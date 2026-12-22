@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import re
 from decimal import Decimal
-from html import unescape
 
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
-from django.utils.html import escape, strip_tags
+from django.utils.html import escape
 
 from counties.brazos.models import (
     BrazosHistoricalCoverage,
@@ -21,7 +19,10 @@ from counties.brazos.models import (
     SnapshotOutcome,
 )
 from counties.common.tax_models import AssessmentHistory
-from counties.common.tests.test_shared_route_characterization import pdf_lines
+from counties.common.tests.test_shared_route_characterization import (
+    page_history_rows,
+    pdf_history_lines,
+)
 
 
 class BrazosIndexViewTests(TestCase):
@@ -304,22 +305,11 @@ class HistoryYearWithNoRecordTests(TestCase):
             appraised_value=Decimal("250000"),
         )
 
-    def cap_status_cells(self) -> dict[str, str]:
-        """The text of each year's Cap Status cell on the protest page."""
-        response = self.client.get(reverse("brazos_protest_analysis", args=[self.KEY]))
-        table = response.content.decode().split("Cap Status</th>", 1)[1].split("</table>", 1)[0]
-        cells = {}
-        for table_row in re.findall(r"<tr.*?</tr>", table, flags=re.S):
-            texts = [
-                " ".join(unescape(strip_tags(cell)).split())
-                for cell in re.findall(r"<td.*?</td>", table_row, flags=re.S)
-            ]
-            cells[texts[0]] = texts[-1]
-        return cells
-
     def test_page_shows_a_dash_for_the_cap_status_of_a_year_with_no_record(self):
+        response = self.client.get(reverse("brazos_protest_analysis", args=[self.KEY]))
+
         self.assertEqual(
-            self.cap_status_cells(),
+            {row[0]: row[-1] for row in page_history_rows(response)},
             {
                 "2025": "Needs review",
                 "2024": "\N{EN DASH}",
@@ -330,11 +320,10 @@ class HistoryYearWithNoRecordTests(TestCase):
         )
 
     def test_pdf_states_the_coverage_of_a_year_with_no_record(self):
-        lines = pdf_lines(self.client.get(reverse("brazos_protest_analysis_pdf", args=[self.KEY])))
+        response = self.client.get(reverse("brazos_protest_analysis_pdf", args=[self.KEY]))
 
-        start = lines.index("Assessment History") + 1
         self.assertEqual(
-            lines[start : lines.index("", start)],
+            pdf_history_lines(response),
             [
                 "2025: $300,000, YoY -, Needs review",
                 "2024: Not yet assessed",

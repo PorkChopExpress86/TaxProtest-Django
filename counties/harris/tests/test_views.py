@@ -7,6 +7,11 @@ from django.test import TestCase
 from django.urls import reverse
 
 from counties.common.tax_models import AssessmentHistory
+from counties.common.tests.test_shared_pages import harris_report_ready_subject
+from counties.common.tests.test_shared_route_characterization import (
+    page_history_rows,
+    pdf_history_lines,
+)
 from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 from counties.harris.tests.test_readiness import add_distant_report_pool
 
@@ -998,4 +1003,58 @@ class ProtestAnalysisExportTests(TestCase):
         self.assertIn(self.target.account_number, response["Content-Disposition"])
         self.assertIn(
             "Tax Impact \\(Estimated\\)", response.content.decode("latin-1", errors="ignore")
+        )
+
+
+class AssessmentHistoryResultTests(TestCase):
+    """The protest page and PDF state each year's change and cap result."""
+
+    KEY = "SHARED001"
+
+    def setUp(self):
+        harris_report_ready_subject()
+        # 2025 rose past the 10% homestead cap and 2024 stayed under it. The 2023 row has no
+        # homestead flag, and the circuit breaker was not in force before 2024. The change is
+        # measured on assessed values and the cap on appraised ones, so each row's differ.
+        for tax_year, assessed, appraised, market, cap_account in (
+            (2025, 330000, 340000, 400000, "Y"),
+            (2024, 260000, 270000, 300000, "Y"),
+            (2023, 250000, 255000, 280000, "N"),
+        ):
+            AssessmentHistory.objects.create(
+                county="harris",
+                account_number=self.KEY,
+                tax_year=tax_year,
+                assessed_value=assessed,
+                appraised_value=appraised,
+                market_value=market,
+                cap_account=cap_account,
+            )
+
+    def test_pdf_states_each_years_change_and_cap_result(self):
+        response = self.client.get(reverse("protest_analysis_pdf", args=[self.KEY]))
+
+        self.assertEqual(
+            pdf_history_lines(response),
+            [
+                "2025: $330,000, YoY 26.92%, Over cap",
+                "2024: $260,000, YoY 4.00%, Within cap",
+                "2023: $250,000, YoY -, No cap in force",
+            ],
+        )
+
+    def test_page_states_each_years_change_and_cap_result(self):
+        response = self.client.get(reverse("protest_analysis", args=[self.KEY]))
+
+        self.assertEqual(
+            page_history_rows(response),
+            [
+                ["2025", "$330,000", "26.92%", "Over cap Limit: 10%"],
+                ["2024", "$260,000", "4.00%", "Within cap Limit: 10%"],
+                ["2023", "$250,000", "\N{EN DASH}", "No cap in force"],
+            ],
+        )
+        self.assertContains(response, '<span class="font-semibold text-red-700">Over cap</span>')
+        self.assertContains(
+            response, '<span class="font-semibold text-green-700">Within cap</span>'
         )
