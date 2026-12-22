@@ -17,9 +17,9 @@ were byte-for-byte identical, are shared here.
 ``resolve_timestamped_file`` is also shared: locating the real, timestamp-
 prefixed file for a known target filename after extraction is the same
 lookup in ``load_brazos_cad`` and ``import_brazos_assessment_history``, with
-the same "ISO prefixes sort correctly as strings" rationale behind it (see
-its docstring). ``load_brazos_gis``'s ``_find_shapefile`` is a different,
-simpler idiom -- exactly one shapefile is expected, so there's no "newest of
+the same rule for choosing between several copies (see its docstring).
+``load_brazos_gis``'s ``_find_shapefile`` is a different, simpler idiom --
+it refuses a folder with more than one shapefile, so there's no "newest of
 several timestamped copies" question to answer -- and stays where it is.
 """
 
@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import logging
 import re
+import shutil
 import zipfile
 import zlib
 from collections.abc import Callable
@@ -42,6 +43,8 @@ USER_AGENT = "TaxProtest-Django/1.0 (+brazos_cad loader)"
 DOWNLOAD_TIMEOUT = 300  # seconds
 YEAR_RE = re.compile(r"(19|20)\d{2}")
 ZIP_RE = re.compile(r"\.zip$", re.IGNORECASE)
+#: The prefix BCAD gives an export file's name, "YYYY-MM-DD_HHMMSS_".
+EXPORT_TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}_\d{6}_")
 #: Bit 0 of a zip member's general-purpose flags.
 ZIP_ENCRYPTED_FLAG = 0x1
 
@@ -133,7 +136,12 @@ def extract_zip(
     dry_run: bool,
     log: Callable[[str], None],
 ) -> None:
-    """Extract a zip archive into ``extract_dir``.
+    """Replace ``extract_dir`` with the contents of a zip archive.
+
+    Whatever the folder held is removed first, so a file from an earlier archive is never
+    read as if this one held it (#283). That happens before the archive is opened: a caller
+    that then falls back to ``7z`` finds nothing of an earlier archive there either. So pass
+    only a folder the calling operation owns. A dry run, or a missing archive, leaves the folder alone.
 
     Raises ``CommandError`` for a missing, corrupt or encrypted archive. Raises the bare
     ``zipfile`` ``NotImplementedError`` for a compression method it can't
@@ -145,7 +153,10 @@ def extract_zip(
     """
     if not archive.exists():
         raise CommandError(f"Archive not found: {archive}")
-    extract_dir.mkdir(parents=True, exist_ok=True)
+    if not dry_run:
+        if extract_dir.exists():
+            shutil.rmtree(extract_dir)
+        extract_dir.mkdir(parents=True)
 
     try:
         extract_root = extract_dir.resolve()
@@ -181,16 +192,23 @@ def resolve_timestamped_file(
     (e.g. "2025-07-23_002022_APPRAISAL_INFO.TXT") and may sit in a nested
     directory (confirmed: 2025 extracts flat, 2022 nests everything under
     "2022 CERTIFICATION EXPORT/"), so ``filename`` is matched by suffix via a
-    recursive search rather than an exact name/path. If extraction (e.g. a
-    ``--force`` re-run) left more than one timestamped copy of the same
-    target file on disk, ISO-formatted prefixes sort correctly as strings,
-    so picking the lexicographically-last match picks the newest.
+    recursive search rather than an exact name/path.
+
+    Several copies of the same target file are compared by that timestamp,
+    whichever folders they are in: ISO-formatted prefixes sort correctly as
+    strings. A copy without one counts as the oldest, and copies that tie are
+    compared by path, the last one winning.
 
     Set ``warn_on_missing=False`` when the caller already turns a ``None``
     result into its own error or warning, to avoid logging the same missing
     file twice.
     """
-    matches = sorted(extract_dir.rglob(f"*{filename}"), reverse=True)
+
+    def timestamp_then_path(path: Path) -> tuple[str, Path]:
+        prefix = EXPORT_TIMESTAMP_RE.match(path.name)
+        return (prefix.group() if prefix else "", path)
+
+    matches = sorted(extract_dir.rglob(f"*{filename}"), key=timestamp_then_path, reverse=True)
     if not matches:
         if warn_on_missing:
             logger.warning("Missing expected file: %s", filename)

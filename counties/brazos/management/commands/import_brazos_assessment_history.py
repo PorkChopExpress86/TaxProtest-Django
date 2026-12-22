@@ -59,7 +59,8 @@ A year that fails this way, or any other way once its source was read, loses
 its history rows, so a year that loaded earlier is not left showing old values
 (#227). A failure to obtain the source at all (``ACQUISITION_FAILURE_CATEGORIES``)
 leaves a year that is already available, and its rows, as they were. That
-includes ``--skip-extract`` for a year with no extracted files (#254).
+includes ``--skip-extract`` for a year with no extracted files (#254), or whose
+extracted entity file did not come from the archive on disk (#283).
 
 One more real-world wrinkle, confirmed while loading 2021-2025: BCAD's 2023
 certified export is DEFLATE64-compressed, which Python's zipfile has never
@@ -108,6 +109,7 @@ from counties.brazos.portal import (
     extract_zip,
     resolve_timestamped_file,
 )
+from counties.brazos.source_validation import came_from_archive
 from counties.common.import_audit import audited_operation, record_sources
 from counties.common.import_writers import (
     fenced_write,
@@ -131,8 +133,8 @@ MIN_SANE_ORDER_FRACTION = Decimal("0.90")
 COUNTY = "brazos"
 
 #: Failures where no source was obtained for the year: the portal listing,
-#: the archive, its download, or its extraction (which failed or was never
-#: done). An already-available year keeps its earlier load through one of
+#: the archive, its download, or its extraction (which failed, was never done,
+#: or was of another archive). An already-available year keeps its earlier load through one of
 #: these. Every other failure means the year's source was read and refused, so
 #: the year becomes unavailable and loses its history rows whatever its
 #: coverage was (#227).
@@ -244,10 +246,11 @@ class Command(BaseCommand):
         parser.add_argument(
             "--skip-extract",
             action="store_true",
-            help="Use files already extracted; do not re-extract archives. A year with no "
-            "extracted files is not loaded, and an earlier load of it is kept. Extracted "
-            "files exist only if the previous import used --keep-extracted or they were "
-            "placed by hand.",
+            help="Use files already extracted; do not re-extract archives. A year is not "
+            "loaded, and an earlier load of it is kept, when it has no extracted files or "
+            "its entity file did not come from the archive on disk. Extracted files are left "
+            "by this command with --keep-extracted and by the certified property imports "
+            "(refresh_brazos_annual, load_brazos_cad), or placed by hand.",
         )
         parser.add_argument(
             "--all-accounts",
@@ -697,6 +700,20 @@ class Command(BaseCommand):
                     self.stdout.write(
                         self.style.WARNING(
                             f"  entity information unavailable for {year}; continuing"
+                        )
+                    )
+                    continue
+                if skip_extract and not came_from_archive(entity_info_path, archive):
+                    # The archive on disk was not extracted, so its rows are as unread as
+                    # those of one never extracted (#254), and it is no source of this file.
+                    self._record_year_failure(
+                        year, HistoricalCoverageFailure.SOURCE_UNAVAILABLE, dry_run=dry_run
+                    )
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"  the files extracted for {year} did not come from "
+                            f"{archive.name}; run again without --skip-extract to load that "
+                            "archive; continuing"
                         )
                     )
                     continue

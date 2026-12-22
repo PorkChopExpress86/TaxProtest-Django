@@ -124,7 +124,7 @@ Database tables use the `brazos_cad_` prefix (app label `brazos_cad`):
 ### Brazos County (BCAD)
 - **Portal:** BCAD certified data downloads (`pacs_certified_data_*.zip`).
 - PACS fixed-width / tab-delimited files: `PROP.TXT`, `IMPRV.TXT`, `IMPRV_DET.TXT`, `LAND.TXT`, `APPRAISAL_ENTITY_INFO.TXT`.
-- GIS Parcel Shapefiles: `Parcels.shp`.
+- GIS parcel shapefiles, named and foldered by release date (see [GIS.md](GIS.md)).
 
 ---
 

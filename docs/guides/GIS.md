@@ -44,7 +44,10 @@ The TaxProtest-Django application uses GIS data to:
 - **Key Join Field:** `HCAD_NUM` matches `PropertyRecord.account_number`.
 
 ### Brazos County (BCAD)
-- **Source:** Brazos County Appraisal District GIS shapefiles (`Parcels.shp`)
+- **Source:** Brazos County Appraisal District certified GIS shapefiles. The shapefile's name and
+  folder carry a date and change between releases, for example `20260422/Parcels_20260422.shp` and
+  `20260811/Parcels20260811.shp`. The imports use whichever single shapefile the archive holds, and
+  refuse an archive that holds several.
 - **Target Coordinate System:** WGS84 (EPSG:4326)
 - **Key Join Field:** `PROP_ID` matches `PropertyAccount.prop_id`.
 

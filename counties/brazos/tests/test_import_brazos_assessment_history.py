@@ -8,9 +8,12 @@ parsers/pacs.py's ENTITY_INFO_LAYOUT docstring).
 
 from __future__ import annotations
 
+import hashlib
 import shutil
+import subprocess
 import tempfile
 import zipfile
+from collections.abc import Iterator
 from decimal import Decimal
 from io import StringIO
 from pathlib import Path
@@ -37,6 +40,7 @@ from counties.brazos.readiness import BrazosActiveSnapshotReadiness
 from counties.brazos.tests.damaged_archives import (
     write_corrupt_compressed_archive,
     write_encrypted_archive,
+    write_undecodable_name_archive,
 )
 from counties.common.models import ImportOperation
 from counties.common.tax_models import AssessmentHistory
@@ -45,11 +49,12 @@ ENTITY_INFO_FILENAME = ENTITY_INFO_DESCRIPTION.filename
 
 
 def _stage_year(download_dir: Path, extract_root: Path, year: int, lines: list[str]) -> None:
-    """Retain a placeholder archive and an extracted entity file for ``year``."""
-    (download_dir / certified_archive_name(year)).write_bytes(b"placeholder")
+    """Retain an archive for ``year`` and the entity file already extracted from it."""
     year_dir = extract_root / str(year)
     year_dir.mkdir(parents=True)
-    (year_dir / ENTITY_INFO_FILENAME).write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+    with zipfile.ZipFile(download_dir / certified_archive_name(year), "w") as archive:
+        archive.writestr(ENTITY_INFO_FILENAME, "\r\n".join(lines) + "\r\n")
+        archive.extractall(year_dir)
 
 
 def _line(length: int, fields: dict[tuple[int, int], str]) -> str:
@@ -892,22 +897,16 @@ class EvaluateCapStatusIntegrationTests(TestCase):
                 (2024, "000000000220000", "000000000650000", "000000000220000"),
                 (2025, "000000000242613", "000000000676378", "000000000243298"),
             ]:
-                (download_dir).mkdir(parents=True, exist_ok=True)
-                (download_dir / certified_archive_name(year)).write_bytes(b"x")
-                year_dir = extract_root / str(year)
-                year_dir.mkdir(parents=True)
-                (year_dir / ENTITY_INFO_FILENAME).write_text(
-                    _entity_info_line(
-                        "000000010013",
-                        f"0{year}",
-                        "G1",
-                        assessed_raw=assessed,
-                        market_raw=market,
-                        appraised_raw=appraised,
-                    )
-                    + "\r\n",
-                    encoding="utf-8",
+                download_dir.mkdir(parents=True, exist_ok=True)
+                row = _entity_info_line(
+                    "000000010013",
+                    f"0{year}",
+                    "G1",
+                    assessed_raw=assessed,
+                    market_raw=market,
+                    appraised_raw=appraised,
                 )
+                _stage_year(download_dir, extract_root, year, [row])
 
             with self.settings(
                 BCAD_DOWNLOAD_DIR=str(download_dir), BCAD_EXTRACT_DIR=str(extract_root)
@@ -940,11 +939,8 @@ class MalformedHistoryValueTests(TestCase):
         self.root = Path(self._tmp.name)
 
     def _run(self, lines: list[str]) -> ImportOperation:
-        year_dir = self.root / "extracted" / "2025"
-        year_dir.mkdir(parents=True)
         (self.root / "downloads").mkdir()
-        (self.root / "downloads" / certified_archive_name(2025)).write_bytes(b"placeholder")
-        (year_dir / ENTITY_INFO_FILENAME).write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+        _stage_year(self.root / "downloads", self.root / "extracted", 2025, lines)
         with self.settings(
             BCAD_DOWNLOAD_DIR=str(self.root / "downloads"),
             BCAD_EXTRACT_DIR=str(self.root / "extracted"),
@@ -1546,6 +1542,261 @@ class UnextractableArchiveTests(HistoryImportSequenceTestCase):
         operation = self._run_with(2024, 2025)
 
         self._assert_only_failed_year(operation, failed=2024, loaded=2025)
+
+
+class ReplacedArchiveTestCase(HistoryImportSequenceTestCase):
+    """Loads 2025 from one archive, then puts another in its place (#283)."""
+
+    JULY = f"2025-07-23_002022_{ENTITY_INFO_FILENAME}"
+    SEPTEMBER = f"2025-09-01_101500_{ENTITY_INFO_FILENAME}"
+    NESTED_SEPTEMBER = f"2025 CERTIFICATION EXPORT/{SEPTEMBER}"
+    NEWER_ROW = _entity_info_line(
+        "000000010013",
+        "02025",
+        "G1",
+        assessed_raw="000000000300000",
+        market_raw="000000000700000",
+        appraised_raw="000000000310000",
+    )
+    OLDER_VALUE = Decimal("242613")
+    NEWER_VALUE = Decimal("300000")
+
+    def _stage_member(self, member: str, *lines: str, year: int = 2025) -> None:
+        """Replace ``year``'s archive with one that holds only ``member``."""
+        (self.root / "extracted").mkdir(exist_ok=True)
+        with zipfile.ZipFile(self._archive(year), "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(member, "\r\n".join(lines) + "\r\n")
+
+    def _stage_deflate64_member(self, member: str, *lines: str) -> None:
+        """Replace the 2025 archive with a DEFLATE64 one, as BCAD's 2023 export is."""
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / member
+            source.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+            self._archive(2025).unlink()
+            subprocess.run(
+                ["7z", "a", "-tzip", "-mm=Deflate64", str(self._archive(2025)), str(source)],
+                check=True,
+                capture_output=True,
+            )
+        with zipfile.ZipFile(self._archive(2025)) as zf:
+            self.assertEqual([info.compress_type for info in zf.infolist()], [9])
+
+    def _tree(self, root: Path) -> dict[str, bytes]:
+        return {
+            str(path.relative_to(root)): path.read_bytes()
+            for path in root.rglob("*")
+            if path.is_file() and ".imports" not in path.relative_to(root).parts
+        }
+
+    def _extracted_by(self, operation: ImportOperation) -> Path:
+        return self.root / "extracted" / ".imports" / str(operation.pk)
+
+    def _values(self, year: int = 2025) -> list[Decimal]:
+        return list(
+            AssessmentHistory.objects.filter(county="brazos", tax_year=year).values_list(
+                "assessed_value", flat=True
+            )
+        )
+
+    def _coverage(self, year: int = 2025) -> tuple[str, str]:
+        coverage = BrazosHistoricalCoverage.objects.get(tax_year=year)
+        return coverage.status, coverage.failure_category
+
+    def _assert_loaded_year_kept(self, operation: ImportOperation, category: str) -> None:
+        self.assertEqual(self._values(), [self.OLDER_VALUE])
+        self.assertEqual(self._coverage(), ("available", ""))
+        self.assertEqual(operation.warnings, [f"History 2025: {category} (kept the earlier load)"])
+        self.assertNotIn("sources", operation.evidence)
+
+
+class ReplacedArchiveTests(ReplacedArchiveTestCase):
+    """A year loads only from the archive in use, never from an earlier one's files."""
+
+    def _assert_newer_archive_loaded(self, operation: ImportOperation, member: str) -> None:
+        self.assertEqual(self._values(), [self.NEWER_VALUE])
+        self.assertEqual(operation.status, "completed", operation.warnings)
+        with zipfile.ZipFile(self._archive(2025)) as zf:
+            extracted = zf.read(member)
+        self.assertEqual(
+            [source["sha256"] for source in operation.evidence["sources"]],
+            [
+                hashlib.sha256(content).hexdigest()
+                for content in (self._archive(2025).read_bytes(), extracted)
+            ],
+        )
+
+    def _assert_only_the_newer_archive_is_used(self, *, older: str, newer: str) -> None:
+        self._stage_member(older, REAL_2025_ROW)
+        placed_by_hand = self.root / "extracted" / "2025" / "notes.txt"
+        placed_by_hand.parent.mkdir()
+        placed_by_hand.write_text("left in the base folder")
+        first = self._run_with(2025, 2025, "--keep-extracted")
+        self.assertEqual(self._values(), [self.OLDER_VALUE])
+        retained = self._tree(self._extracted_by(first))
+        self._stage_member(newer, self.NEWER_ROW)
+
+        operation = self._run_with(2025, 2025, "--keep-extracted")
+
+        self._assert_newer_archive_loaded(operation, newer)
+        self.assertEqual(list(self._tree(self._extracted_by(operation) / "2025")), [newer])
+        self.assertEqual(self._tree(self._extracted_by(first)), retained)
+        self.assertEqual(
+            self._tree(self.root / "extracted"), {"2025/notes.txt": b"left in the base folder"}
+        )
+
+    def test_an_archive_with_a_new_layout_replaces_the_older_files(self):
+        self._assert_only_the_newer_archive_is_used(older=self.JULY, newer=self.NESTED_SEPTEMBER)
+
+    def test_a_replacement_with_an_earlier_timestamp_is_still_the_one_used(self):
+        self._assert_only_the_newer_archive_is_used(older=self.SEPTEMBER, newer=self.JULY)
+
+    def test_a_dated_file_replaces_one_without_a_timestamp(self):
+        self._assert_only_the_newer_archive_is_used(older=ENTITY_INFO_FILENAME, newer=self.JULY)
+
+    def test_a_file_without_a_timestamp_replaces_a_dated_one(self):
+        self._assert_only_the_newer_archive_is_used(older=self.JULY, newer=ENTITY_INFO_FILENAME)
+
+    def test_an_archive_without_an_entity_file_never_loads_the_older_rows(self):
+        self._stage_member(self.JULY, REAL_2025_ROW)
+        self._run_with(2025, 2025, "--keep-extracted")
+        self._stage_member("README.TXT", "no entity file")
+
+        operation = self._run_with(2025, 2025)
+
+        self.assertEqual(self._values(), [])
+        self.assertEqual(self._coverage(), ("unavailable", "entity_info_missing"))
+        self.assertEqual(operation.warnings, ["History 2025: entity_info_missing"])
+
+    def test_a_truncated_older_file_does_not_reject_a_good_new_archive(self):
+        self._stage_member(self.JULY, REAL_2025_ROW, "000000099999SHORT")
+        self._run_with(2025, 2025, "--keep-extracted")
+        self.assertEqual(self._coverage(), ("unavailable", "entity_info_truncated"))
+        self._stage_member(self.NESTED_SEPTEMBER, self.NEWER_ROW)
+
+        operation = self._run_with(2025, 2025)
+
+        self._assert_newer_archive_loaded(operation, self.NESTED_SEPTEMBER)
+        self.assertEqual(self._coverage(), ("available", ""))
+
+    def test_a_deflate64_archive_replaces_the_older_files_and_skip_extract_accepts_it(self):
+        self._stage_member(self.SEPTEMBER, REAL_2025_ROW)
+        self._run_with(2025, 2025, "--keep-extracted")
+        self._stage_deflate64_member(self.JULY, self.NEWER_ROW)
+
+        operation = self._run_with(2025, 2025, "--keep-extracted")
+
+        self.assertIn("falling back to 7z", self.output.getvalue())
+        self.assertEqual(self._values(), [self.NEWER_VALUE])
+        self.assertEqual(list(self._tree(self._extracted_by(operation) / "2025")), [self.JULY])
+
+        again = self._run_with(2025, 2025, "--skip-extract")
+
+        self.assertEqual((again.status, again.warnings), ("completed", []))
+        self.assertEqual(again.evidence["rows_by_year"], {"2025": 1})
+
+    def test_an_older_folder_that_cannot_be_removed_keeps_the_loaded_year(self):
+        self._stage_member(self.JULY, REAL_2025_ROW)
+        self._run_with(2025, 2025, "--keep-extracted")
+        self._stage_member(self.NESTED_SEPTEMBER, self.NEWER_ROW)
+
+        with patch("shutil.rmtree", side_effect=OSError("disk busy")):
+            operation = self._run_with(2025, 2025)
+
+        self.assertEqual(self._values(), [self.OLDER_VALUE])
+        self.assertEqual(self._coverage(), ("available", ""))
+        self.assertIn(
+            "History 2025: source_extract_failed (kept the earlier load)", operation.warnings
+        )
+        self.assertNotIn("sources", operation.evidence)
+
+
+class SkipExtractSourceTests(ReplacedArchiveTestCase):
+    """``--skip-extract`` loads a year only when its zip holds the extracted entity file."""
+
+    def _archives_that_do_not_match(self) -> Iterator[str]:
+        """Put each kind of 2025 zip that the extracted entity file cannot be traced to."""
+        self._stage_member(self.JULY, self.NEWER_ROW)
+        yield "replaced"
+        self._stage_member("README.TXT", "no entity file")
+        yield "no entity file"
+        self._archive(2025).write_bytes(b"not a zip")
+        yield "not a zip"
+        write_undecodable_name_archive(self._archive(2025), self.JULY, REAL_2025_ROW + "\r\n")
+        yield "undecodable member name"
+
+    def _extract_by_hand(self, name: str, *lines: str, year: int = 2025) -> None:
+        folder = self.root / "extracted" / str(year)
+        folder.mkdir(parents=True)
+        (folder / name).write_bytes(("\r\n".join(lines) + "\r\n").encode())
+
+    def test_a_loaded_year_is_kept_when_its_files_did_not_come_from_the_zip(self):
+        self._stage_member(self.JULY, REAL_2025_ROW)
+        self._run_with(2025, 2025, "--keep-extracted")
+
+        for case in self._archives_that_do_not_match():
+            with self.subTest(case):
+                operation = self._run_with(2025, 2025, "--skip-extract")
+
+                self._assert_loaded_year_kept(operation, "source_unavailable")
+                self.assertIn(certified_archive_name(2025), self.output.getvalue())
+                self.assertIn("run again without --skip-extract", self.output.getvalue())
+
+        self._stage_member(self.JULY, self.NEWER_ROW)
+        self._run_with(2025, 2025)
+        self.assertEqual(self._values(), [self.NEWER_VALUE])
+
+    def test_a_year_that_never_loaded_becomes_unavailable(self):
+        self._extract_by_hand(self.JULY, REAL_2025_ROW)
+
+        for case in self._archives_that_do_not_match():
+            with self.subTest(case):
+                operation = self._run_with(2025, 2025, "--skip-extract")
+
+                self.assertEqual(self._values(), [])
+                self.assertEqual(self._coverage(), ("unavailable", "source_unavailable"))
+                self.assertEqual(operation.warnings, ["History 2025: source_unavailable"])
+                self.assertNotIn("sources", operation.evidence)
+
+    def test_a_year_that_does_not_match_does_not_stop_the_other(self):
+        row_2024 = _entity_info_line(
+            "000000010013",
+            "02024",
+            "G1",
+            assessed_raw="000000000220000",
+            market_raw="000000000650000",
+            appraised_raw="000000000220000",
+        )
+        self._stage_member(self.JULY, self.NEWER_ROW)
+        self._extract_by_hand(self.JULY, REAL_2025_ROW)
+        self._stage_member(ENTITY_INFO_FILENAME, row_2024, year=2024)
+        self._extract_by_hand(ENTITY_INFO_FILENAME, row_2024, year=2024)
+
+        operation = self._run_with(2024, 2025, "--skip-extract")
+
+        self.assertEqual(operation.evidence["rows_by_year"], {"2024": 1})
+        self.assertEqual(operation.evidence["unavailable_years"], {"2025": "source_unavailable"})
+        self.assertEqual(self._values(2025), [])
+
+    def test_a_dry_run_reports_the_mismatch_and_writes_nothing(self):
+        self._stage_member(self.JULY, self.NEWER_ROW)
+        self._extract_by_hand(self.JULY, REAL_2025_ROW)
+
+        operation = self._run_with(2025, 2025, "--skip-extract", "--dry-run")
+
+        self.assertEqual(operation.warnings, ["History 2025: source_unavailable (dry run)"])
+        self.assertIn(certified_archive_name(2025), self.output.getvalue())
+        self.assertFalse(BrazosHistoricalCoverage.objects.exists())
+        self.assertFalse(AssessmentHistory.objects.exists())
+
+    def test_a_file_placed_by_hand_without_its_timestamp_still_loads(self):
+        self._stage_member(self.JULY, REAL_2025_ROW)
+        self._extract_by_hand(ENTITY_INFO_FILENAME, REAL_2025_ROW)
+
+        operation = self._run_with(2025, 2025, "--skip-extract")
+
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
+        self.assertEqual(self._values(), [self.OLDER_VALUE])
+        self.assertEqual(len(operation.evidence["sources"]), 2)
 
 
 class DryRunLeavesNothingBehindTests(HistoryImportSequenceTestCase):

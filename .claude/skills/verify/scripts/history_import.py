@@ -25,19 +25,27 @@ downloads = Path(settings.BCAD_DOWNLOAD_DIR)
 extracted = Path(settings.BCAD_EXTRACT_DIR)
 archive = downloads / certified_archive_name(year)
 
-if action in {"stage", "stage-bad-zip", "stage-bad-data"}:
+if action.startswith("stage"):
     downloads.mkdir(parents=True, exist_ok=True)
     extracted.mkdir(parents=True, exist_ok=True)
+    member, assessed = MEMBER, "000000000242613"
+    if action == "stage-dated":
+        member = f"{year}-07-23_002022_{MEMBER}"
+    elif action == "stage-new-layout":
+        member = f"{year} CERTIFICATION EXPORT/{year}-09-01_101500_{MEMBER}"
+        assessed = "000000000200000"
+    elif action == "stage-no-entity-file":
+        member = "README.TXT"
     row = _entity_info_line(
         SUBJECT,
         f"{year:05d}",
         "G1",
-        assessed_raw="000000000242613",
+        assessed_raw=assessed,
         market_raw="000000000676378",
         appraised_raw="000000000243298",
     )
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as target:
-        target.writestr(MEMBER, row + "\r\n")
+        target.writestr(member, row + "\r\n")
     if action == "stage-bad-zip":
         archive.write_bytes(b"not a zip")
     elif action == "stage-bad-data":
@@ -57,6 +65,7 @@ elif action == "state":
     else:
         print("operation", str(operation.pk)[:8], operation.status)
         print("warnings ", operation.warnings)
+        print("sources  ", [source["path"] for source in operation.evidence.get("sources", [])])
         print("retained ", operation.evidence.get("working_sources", []))
         print("reused   ", operation.evidence.get("reused_from", {}))
     files = [

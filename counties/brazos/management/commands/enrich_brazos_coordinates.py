@@ -33,7 +33,10 @@ class Command(BaseCommand):
             "--skip-download", action="store_true", help="Use a retained GIS archive."
         )
         parser.add_argument(
-            "--skip-extract", action="store_true", help="Use retained extracted GIS files."
+            "--skip-extract",
+            action="store_true",
+            help="Use retained extracted GIS files. Files that did not come from the GIS "
+            "archive on disk are refused; with no archive on disk, they are used as they are.",
         )
         parser.add_argument(
             "--apply",

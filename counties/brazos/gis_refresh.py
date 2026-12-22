@@ -206,7 +206,21 @@ class GisRefreshStage:
 
     @staticmethod
     def _find_shapefile(extract_dir: Path) -> Path | None:
-        matches = sorted(extract_dir.rglob("*.shp"))
+        """Locate the one parcel shapefile, refusing a folder that holds several (#284).
+
+        BCAD's 2020 to 2024 archives hold 32 layers each, and this stage does not choose
+        between layers. Names starting ``._`` are metadata that macOS adds to zips.
+        """
+        matches = sorted(
+            path
+            for path in extract_dir.rglob("*.shp")
+            if path.is_file() and not path.name.startswith("._")
+        )
+        if len(matches) > 1:
+            names = ", ".join(str(path.relative_to(extract_dir)) for path in matches)
+            raise CommandError(
+                f"Expected one shapefile under {extract_dir}, found {len(matches)}: {names}"
+            )
         return matches[0] if matches else None
 
     # ------------------------------------------------------------------ load
@@ -467,6 +481,12 @@ class GisRefreshStage:
             self.stdout.write(self.style.SUCCESS("Cleaned up GIS extracted files."))
 
 
+def shapefile_files(shapefile_path: Path) -> list[Path]:
+    """List the files that make up a shapefile: those beside it that share its name."""
+    beside = shapefile_path.parent.glob(glob.escape(shapefile_path.stem) + ".*")
+    return sorted(path for path in beside if path.is_file())
+
+
 def inspect_gis(operation: ImportOperation, preparation: StagePreparation) -> StageResult:
     """Retain the selected parcel layer and record its inspection without persisting."""
     import geopandas as gpd
@@ -474,10 +494,7 @@ def inspect_gis(operation: ImportOperation, preparation: StagePreparation) -> St
     payload = preparation.payload
     if not isinstance(payload, GisSourcePayload) or payload.shapefile_path is None:
         raise CommandError("A validated GIS preview requires a prepared parcel shapefile.")
-    paths = sorted(
-        payload.shapefile_path.parent.glob(glob.escape(payload.shapefile_path.stem) + ".*")
-    )
-    retain_sources(operation, preparation, paths)
+    retain_sources(operation, preparation, shapefile_files(payload.shapefile_path))
     try:
         frame = gpd.read_file(payload.shapefile_path)
         evidence = interpret_gis_coordinates(frame)
