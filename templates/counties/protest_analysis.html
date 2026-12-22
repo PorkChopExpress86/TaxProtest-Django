@@ -251,8 +251,9 @@
         <svg viewBox="0 0 {{ ppsf_distribution_chart.width }} {{ ppsf_distribution_chart.height }}" class="w-full h-56">
           <line x1="0" y1="{{ ppsf_distribution_chart.axis_y }}" x2="{{ ppsf_distribution_chart.width }}" y2="{{ ppsf_distribution_chart.axis_y }}" stroke="#cbd5e1" stroke-width="1.5" />
           {% for bar in ppsf_distribution_chart.bars %}
-          <rect x="{{ bar.x }}" y="{{ bar.y }}" width="{{ bar.width }}" height="{{ bar.height }}" fill="#93c5fd" rx="3" ry="3"></rect>
-          <title>${{ bar.low }} - ${{ bar.high }}: {{ bar.count }} homes</title>
+          <rect x="{{ bar.x }}" y="{{ bar.y }}" width="{{ bar.width }}" height="{{ bar.height }}" fill="#93c5fd" rx="3" ry="3">
+            <title>${{ bar.low|floatformat:2 }} - ${{ bar.high|floatformat:2 }}: {{ bar.count }} home{{ bar.count|pluralize }}</title>
+          </rect>
           {% endfor %}
           <line x1="{{ ppsf_distribution_chart.average_x }}" y1="6" x2="{{ ppsf_distribution_chart.average_x }}" y2="{{ ppsf_distribution_chart.axis_y }}" stroke="#2563eb" stroke-width="2" stroke-dasharray="3 3" />
           <text x="{{ ppsf_distribution_chart.average_x }}" y="12" text-anchor="middle" font-size="11" fill="#1d4ed8">Avg</text>

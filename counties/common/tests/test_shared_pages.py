@@ -334,6 +334,48 @@ class UnchangedAssessmentHistoryTests(TestCase):
                     self.assertEqual(re.findall(r"\$[\d,]+", chart), ["$350,000"])
 
 
+class PpsfDistributionCardTests(TestCase):
+    """The report's $/sqft distribution card, for comparables at chosen $/sqft values."""
+
+    def _card(self, adapter, key, *comp_ppsf):
+        """The card's HTML, from its heading to the section that follows it."""
+        comps = [
+            Comp(
+                key=f"COMP{index}",
+                address=f"{index} Comparable Ln",
+                similarity_score=88.0,
+                match_label="Highly similar",
+                assessed_value=Decimal(str(ppsf)) * 2000,
+                living_area=2000.0,
+            )
+            for index, ppsf in enumerate(comp_ppsf)
+        ]
+        with patch.object(adapter, "find_comps", return_value=comps):
+            response = self.client.get(
+                reverse(adapter.profile.url_name("protest_analysis"), args=[key])
+            )
+        page = response.content.decode()
+        self.assertIn("How to Use This Analysis", page)
+        return page.partition("Comparable $/Sqft Distribution")[2].partition(
+            "How to Use This Analysis"
+        )[0]
+
+    def test_each_bar_holds_its_own_tooltip(self):
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+            with self.subTest(county=adapter.profile.slug):
+                card = self._card(adapter, key, 120, 125, 125)
+
+                bars = re.findall(r"<rect\b[^>]*>(.*?)</rect>", card, re.DOTALL)
+                tooltips = [re.findall(r"<title>(.*?)</title>", bar) for bar in bars]
+                self.assertEqual(len(bars), 10)
+                self.assertEqual(tooltips[0], ["$120.00 - $120.50: 1 home"])
+                self.assertEqual(tooltips[1], ["$120.50 - $121.00: 0 homes"])
+                self.assertEqual(tooltips[-1], ["$124.50 - $125.00: 2 homes"])
+                self.assertEqual([len(titles) for titles in tooltips], [1] * 10)
+                self.assertEqual(card.count("<title"), 10)
+
+
 class ComparableShortfallTests(TestCase):
     """A report-ready dossier with fewer than three comparables says so, in both counties.
 
