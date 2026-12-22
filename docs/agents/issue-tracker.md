@@ -49,6 +49,9 @@ Create a GitHub issue. A ticket an agent will implement is read cold, so it carr
   exist, and kept a warning only its unit test reaches.) Operator advice, such as a workaround or a
   release note, is a premise too: run its exact command sequence first. (A note drafted
   for #232 called `--skip-extract` safe after one normal import; that sequence deleted rows, #254.)
+- **Every hit accounted for**: for each "no longer refers to X", search for X and say what
+  happens to each hit. (#258 asked to remove `_copy_value` and to leave alone the GIS step
+  that uses it.)
 - **An observation point per criterion**: the real interface each acceptance criterion is read
   through. (#176 asked for per-dataset load counts at an entry point whose result reports totals.)
 - **A characterization net that can go red**: the fixture's required cases, or the breakages its

@@ -130,6 +130,8 @@ celerybeat.pid
 
 # Environments
 .env
+# Server-local link to docker-compose.prod.yml (docs/guides/DEPLOYMENT.md)
+docker-compose.override.yml
 .deploy-state/
 .venv
 env/

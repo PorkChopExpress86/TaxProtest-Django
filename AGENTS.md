@@ -67,8 +67,8 @@ test run its own database (see `docs/guides/WORKTREES.md`).
 
 The deployment host's main checkout is production: its `taxprotest-*` containers serve the live
 site. There, a `docker compose up` or `run` that leaves out `docker-compose.prod.yml` recreates the
-live database container. Use `scripts/dc` instead. Run any other Compose command from the checkout
-root, where `COMPOSE_FILE` in `.env` adds that file, and preview it with `docker compose --dry-run`.
+live database container. Use `scripts/dc` instead. Plain Compose commands there get that file from
+`docker-compose.override.yml`, a server-only link; preview them with `docker compose --dry-run`.
 
 - Focused tests: `scripts/dc pytest path/to/test_module.py -q` (nearest suites live under
   `counties/common/tests/`, `counties/<slug>/tests/`, and `taxprotest/tests/`). Add

@@ -91,8 +91,15 @@ git clone <repo-url> "$PROJECT_PATH"
 cd "$PROJECT_PATH"
 # Copy or create the .env file at $PROJECT_PATH/.env with the
 # production secrets (POSTGRES_PASSWORD, DJANGO_SECRET_KEY, ALLOWED_HOSTS, etc.)
-# and COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml, so that a plain
-# `docker compose` command run from here does not recreate the live postgres.
+# and COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml. With the link below,
+# plain `docker compose` commands then use the production definitions from the
+# checkout root and from its subfolders. Without them they recreate the live postgres.
+ln -s docker-compose.prod.yml docker-compose.override.yml
+
+# The database volume is external, so Compose never deletes it. Create it once,
+# named <Compose project>_pgdata; the project is the checkout's directory name
+# in lower case.
+docker volume create "$(basename "$PWD" | tr '[:upper:]' '[:lower:]')_pgdata"
 
 # Trigger a manual deploy by running the CI workflow on main from the GitHub
 # Actions tab (workflow_dispatch); Deploy follows when it passes. Or push a

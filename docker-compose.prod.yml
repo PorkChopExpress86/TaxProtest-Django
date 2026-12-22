@@ -118,8 +118,11 @@ services:
     command: celery -A taxprotest beat --loglevel=info
 
 volumes:
-  pgdata:
-    driver: local
+  # External, so Compose never deletes the live database: `docker compose down -v` keeps it.
+  # A new server creates it once (docs/guides/DEPLOYMENT.md, "First-time deployment").
+  pgdata: !override
+    external: true
+    name: ${COMPOSE_PROJECT_NAME}_pgdata
 
 networks:
   # Created outside this project (by the nginx-proxy-manager stack), so it is
