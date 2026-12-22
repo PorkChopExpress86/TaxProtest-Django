@@ -145,8 +145,10 @@ jobs:
       - name: Check for unapplied migrations
         run: docker compose run --rm taxprotest-dev python manage.py makemigrations --check --dry-run
 
+      # One worker per runner CPU, each with its own database. loadfile keeps a file's tests on
+      # one worker, which was faster here than spreading them.
       - name: Run test suite
-        run: docker compose run --rm taxprotest-dev pytest -q --show-capture=all
+        run: docker compose run --rm taxprotest-dev pytest -q --show-capture=all -n 4 --dist loadfile
 
       - name: Clean up compose stack
         if: always()
