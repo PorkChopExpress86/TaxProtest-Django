@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from decimal import Decimal
 from inspect import unwrap
 from unittest.mock import patch
@@ -25,6 +26,7 @@ from counties.brazos.models import (
 )
 from counties.common.analysis import recommend_protest, summarize_equity
 from counties.common.contracts import Comp, Subject
+from counties.common.tax_models import AssessmentHistory
 from counties.common.urls import _ROUTES
 from counties.harris.adapter import adapter as harris_adapter
 from counties.harris.models import BuildingDetail, PropertyRecord
@@ -104,6 +106,13 @@ def harris_report_ready_subject():
         heat_area=2000,
         is_active=True,
     )
+
+
+# Each county's adapter, its report-ready subject's key, and what creates that subject.
+REPORT_READY_SUBJECTS = (
+    (harris_adapter, "SHARED001", harris_report_ready_subject),
+    (brazos_adapter, "000000010013", brazos_report_ready_subject),
+)
 
 
 class EveryCountyHasTheSamePagesTests(SimpleTestCase):
@@ -302,6 +311,29 @@ class HarrisPagesStillUseTheirOwnLabelsTests(TestCase):
         self.assertNotContains(harris, "Partial data")
 
 
+class UnchangedAssessmentHistoryTests(TestCase):
+    """A history that never changed shows its one real value on the chart, in both counties."""
+
+    def test_chart_shows_only_the_real_value(self):
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+            for year in (2023, 2024, 2025):
+                AssessmentHistory.objects.create(
+                    county=adapter.profile.slug,
+                    account_number=key,
+                    tax_year=year,
+                    assessed_value=350000,
+                )
+            for route in ("similar_properties", "protest_analysis"):
+                with self.subTest(county=adapter.profile.slug, route=route):
+                    response = self.client.get(reverse(adapter.profile.url_name(route), args=[key]))
+
+                    self.assertNotContains(response, "349,999")
+                    page = response.content.decode()
+                    chart = page.partition("Assessed Value Trend")[2].partition("</svg>")[0]
+                    self.assertEqual(re.findall(r"\$[\d,]+", chart), ["$350,000"])
+
+
 class ComparableShortfallTests(TestCase):
     """A report-ready dossier with fewer than three comparables says so, in both counties.
 
@@ -309,10 +341,6 @@ class ComparableShortfallTests(TestCase):
     comparables found at the chosen minimum score is exact.
     """
 
-    SUBJECTS = (
-        (harris_adapter, "SHARED001", harris_report_ready_subject),
-        (brazos_adapter, "000000010013", brazos_report_ready_subject),
-    )
     NOTICE = "Comparable shortfall"
 
     def _comps(self, count):
@@ -340,7 +368,7 @@ class ComparableShortfallTests(TestCase):
             1: "only 1 comparable meets the minimum score of 70",
             2: "only 2 comparables meet the minimum score of 70",
         }
-        for adapter, key, make_subject in self.SUBJECTS:
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
             make_subject()
             for count, headline in expected.items():
                 with self.subTest(county=adapter.profile.slug, comps=count):
@@ -351,7 +379,7 @@ class ComparableShortfallTests(TestCase):
                     self.assertContains(response, "Lower the minimum score")
 
     def test_report_page_has_no_shortfall_at_three_or_more_comparables(self):
-        for adapter, key, make_subject in self.SUBJECTS:
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
             make_subject()
             for count in (3, 4):
                 with self.subTest(county=adapter.profile.slug, comps=count):
@@ -360,7 +388,7 @@ class ComparableShortfallTests(TestCase):
                     self.assertNotContains(response, self.NOTICE)
 
     def test_equity_banner_still_renders_alongside_the_shortfall(self):
-        for adapter, key, make_subject in self.SUBJECTS:
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
             make_subject()
             for count in (1, 2):
                 with self.subTest(county=adapter.profile.slug, comps=count):
@@ -369,7 +397,7 @@ class ComparableShortfallTests(TestCase):
                     self.assertContains(response, f"the median of {count} comparable")
 
     def test_shortfall_at_the_lowest_minimum_score_does_not_suggest_lowering_it(self):
-        for adapter, key, make_subject in self.SUBJECTS:
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
             make_subject()
             with self.subTest(county=adapter.profile.slug):
                 response = self._get(adapter, "protest_analysis", key, 1, min_score="52")
@@ -378,7 +406,7 @@ class ComparableShortfallTests(TestCase):
                 self.assertNotContains(response, "Lower the minimum score")
 
     def test_csv_export_states_the_shortfall_like_the_page(self):
-        for adapter, key, make_subject in self.SUBJECTS:
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
             make_subject()
             for count in (0, 1, 2, 3):
                 with self.subTest(county=adapter.profile.slug, comps=count):
@@ -401,7 +429,7 @@ class ComparableShortfallTests(TestCase):
                         self.assertEqual(rows[0]["similarity_score"], "")
 
     def test_pdf_export_states_the_shortfall_like_the_page(self):
-        for adapter, key, make_subject in self.SUBJECTS:
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
             make_subject()
             for count in (0, 1, 2, 3):
                 with self.subTest(county=adapter.profile.slug, comps=count):

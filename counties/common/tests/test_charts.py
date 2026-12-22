@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from django.test import SimpleTestCase
 
-from counties.common.charts import score_breakdown_summary
+from counties.common.charts import assessment_history_chart, score_breakdown_summary
 from counties.common.contracts import ScoreComponent
 
 
@@ -41,3 +41,56 @@ class ScoreBreakdownSummaryTests(SimpleTestCase):
 
     def test_empty_list_gives_an_empty_string(self):
         self.assertEqual(score_breakdown_summary([]), "")
+
+
+def _history(*amounts, first_year=2023):
+    return [
+        {"tax_year": first_year + offset, "assessed_value": amount}
+        for offset, amount in enumerate(amounts)
+    ]
+
+
+class AssessmentHistoryChartTests(SimpleTestCase):
+    # Where each dollar label ended when drawn from x = 4 at font size 11, as
+    # measured in Chromium for issue #274, and the radius the template gives a dot.
+    LABEL_END_X = {280_000: 51.7, 1_250_000: 60.2, 12_500_000: 66.5}
+    DOT_RADIUS = 4
+
+    def test_plot_starts_to_the_right_of_every_dollar_label(self):
+        for amount, label_end_x in self.LABEL_END_X.items():
+            with self.subTest(amount=amount):
+                chart = assessment_history_chart(_history(amount, amount * 1.1, amount * 1.2))
+
+                self.assertGreater(chart["left"], label_end_x)
+                first_dot_edge = min(point["x"] for point in chart["points"]) - self.DOT_RADIUS
+                self.assertGreater(first_dot_edge, label_end_x)
+
+    def test_unchanged_value_gives_one_tick_that_every_dot_sits_on(self):
+        for years, amounts in (("three years", [350_000] * 3), ("one year", [350_000])):
+            with self.subTest(years):
+                chart = assessment_history_chart(_history(*amounts))
+
+                self.assertEqual([tick["amount"] for tick in chart["y_ticks"]], [350_000])
+                self.assertEqual(len(chart["points"]), len(amounts))
+                for point in chart["points"]:
+                    self.assertEqual(point["y"], chart["y_ticks"][0]["y"])
+
+    def test_changing_value_gives_ticks_at_the_highest_middle_and_lowest_amounts(self):
+        chart = assessment_history_chart(_history(280_000, 300_000, 360_000, 320_000))
+
+        top, middle, bottom = chart["y_ticks"]
+        self.assertEqual(
+            [top["amount"], middle["amount"], bottom["amount"]], [360_000, 320_000, 280_000]
+        )
+        self.assertLess(top["y"], middle["y"])
+        self.assertLess(middle["y"], bottom["y"])
+        self.assertAlmostEqual(middle["y"] - top["y"], bottom["y"] - middle["y"], places=1)
+
+        lowest, quarter, highest, half = (point["y"] for point in chart["points"])
+        self.assertEqual([lowest, half, highest], [bottom["y"], middle["y"], top["y"]])
+        # $300,000 is a quarter of the way up from $280,000 to $360,000.
+        self.assertAlmostEqual(quarter, (middle["y"] + bottom["y"]) / 2, places=1)
+
+    def test_no_assessed_values_gives_no_chart(self):
+        self.assertIsNone(assessment_history_chart([]))
+        self.assertIsNone(assessment_history_chart(_history(None, None)))
