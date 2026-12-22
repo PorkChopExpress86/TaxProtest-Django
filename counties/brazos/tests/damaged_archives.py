@@ -1,4 +1,4 @@
-"""Damage a real zip in ways its intact directory does not reveal (#263)."""
+"""Write zips that open normally but whose member ``zipfile`` cannot extract (#263)."""
 
 from __future__ import annotations
 

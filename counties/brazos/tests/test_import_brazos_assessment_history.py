@@ -1210,7 +1210,7 @@ class HistoryImportSequenceTestCase(TestCase):
     def _stage_archive(self, year: int, lines: list[str]) -> None:
         """Put a real archive for ``year`` on disk, with nothing extracted from it."""
         (self.root / "extracted").mkdir(exist_ok=True)
-        with zipfile.ZipFile(self.root / "downloads" / certified_archive_name(year), "w") as zf:
+        with zipfile.ZipFile(self._archive(year), "w") as zf:
             zf.writestr(ENTITY_INFO_FILENAME, "\r\n".join(lines) + "\r\n")
 
     def _archive(self, year: int) -> Path:
