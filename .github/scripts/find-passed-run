@@ -8,8 +8,9 @@
 # tested branch has the branch's tree id.
 #
 # A run counts only when every job except the caller's (GATE_JOB) succeeded: a run that itself
-# reused another one skipped its jobs and proves nothing. It must also be recent, because
-# base images and system packages move without a commit.
+# reused another one skipped its jobs and proves nothing. It must also be recent, because the
+# Debian packages the Dockerfile installs and the postgres image move without a commit. The
+# Dockerfile's base images and the Python packages do not: both are locked in the repository.
 #
 # It never fails. On any error or slow answer it prints nothing, and CI runs in full.
 set -uo pipefail
