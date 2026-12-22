@@ -299,7 +299,7 @@ pass or fail entity-information preflight, with availability and a failure
 category per source year. The failure category is stored operator vocabulary;
 users read its coverage reason instead. An unavailable older year does not
 prevent qualified history or the active detailed snapshot. A year's
-assessment-history rows exist only while its coverage is available: a later run
+assessment-history rows exist only while its coverage is available: a later import
 that rejects the year's source makes it unavailable and removes those rows, and
 a failure to obtain the source leaves an available year as it was.
 _Avoid_: all-or-nothing history batch, active property snapshot

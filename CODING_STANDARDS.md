@@ -24,6 +24,9 @@ in, check every stored list, warning and message that follows it, including fail
 Where the spec freezes a file or limits its edits to forced ones, style and naming findings in
 that file are reported, not applied.
 
+A bug that predates the change is reported under **Existing bugs**, apart from the findings.
+Whoever asked for the review files each one as an issue or states why not.
+
 ## Domain vocabulary
 
 Use the terms defined in `CONTEXT.md` for new and edited symbols, docstrings, comments and

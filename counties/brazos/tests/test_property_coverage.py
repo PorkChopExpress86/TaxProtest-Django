@@ -10,6 +10,7 @@ from django.db import connection
 from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 
+from counties.brazos import adapter as brazos_adapter
 from counties.brazos.cad_refresh import CadRefreshStage
 from counties.brazos.gis_refresh import GisRefreshStage
 from counties.brazos.models import (
@@ -107,10 +108,12 @@ class BrazosCoverageSurveyStressTests(TestCase):
         PropertyLand.objects.bulk_create(lands)
 
     def survey_cost(self):
+        # adapter copies the function from similarity when first imported. Importing it at
+        # the top of this module keeps it from copying, and then keeping, the mock.
         forbidden = AssertionError("coverage must not run a comparables search")
         with (
             patch("counties.brazos.similarity.find_similar_properties", side_effect=forbidden),
-            patch("counties.brazos.adapter.find_similar_properties", side_effect=forbidden),
+            patch.object(brazos_adapter, "find_similar_properties", side_effect=forbidden),
             CaptureQueriesContext(connection) as queries,
         ):
             start = time.monotonic()

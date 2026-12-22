@@ -7,6 +7,7 @@
 #   .claude/skills/verify/scripts/verify.sh doctor     # read-only: is this instance worth driving?
 #   .claude/skills/verify/scripts/verify.sh evidence <name>   # make and print an evidence directory
 #   .claude/skills/verify/scripts/verify.sh logs       # runserver + seed output
+#   .claude/skills/verify/scripts/verify.sh exec <command...>    # run a command in the instance's app container
 #   .claude/skills/verify/scripts/verify.sh down       # remove this instance and its database; keeps evidence
 set -euo pipefail
 
@@ -112,6 +113,9 @@ case "${1:-}" in
   logs)
     compose logs --tail "${2:-80}" taxprotest-dev
     ;;
+  exec)
+    compose exec -T taxprotest-dev "${@:2}"
+    ;;
   down)
     compose down -v --remove-orphans
     ;;
@@ -119,7 +123,7 @@ case "${1:-}" in
     echo "$base_url"
     ;;
   *)
-    sed -n '2,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

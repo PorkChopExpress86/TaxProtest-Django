@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Behavior checks for scripts/ci-wait. Runs with Bash, git, and a fake gh executable;
+# it never contacts GitHub.
+set -euo pipefail
+
+SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/ci-wait"
+TEST_ROOT="$(mktemp -d)"
+trap 'rm -rf "$TEST_ROOT"' EXIT
+
+fail() {
+    echo "FAIL: $*" >&2
+    exit 1
+}
+
+mkdir -p "$TEST_ROOT/bin"
+# The fake gh knows one run per workflow (11 for ci.yml, 22 for deploy.yml), only for the
+# commit in FAKE_SHA. Each run is still going the first time its state is read.
+cat >"$TEST_ROOT/bin/gh" <<'FAKE'
+#!/usr/bin/env bash
+printf 'hint: use gh event listen\n  - indented detail\n%s' "${FAKE_ERROR:+$FAKE_ERROR$'\n'}" >&2
+case "$*" in
+    "run list --workflow ci.yml --commit $FAKE_SHA "*) echo 11 ;;
+    "run list --workflow deploy.yml --commit $FAKE_SHA "*) [ -z "${FAKE_NO_DEPLOY:-}" ] && echo 22 ;;
+    "run view "*" --json status,conclusion "*)
+        if [ ! -e "$FAKE_STATE/$3" ]; then
+            touch "$FAKE_STATE/$3"
+            echo "in_progress "
+        elif [ "$3" = 11 ]; then
+            echo "completed ${FAKE_CI:-success}"
+        else
+            echo "completed success"
+        fi
+        ;;
+    "run view "*"Run smart deploy on remote"*) echo "${FAKE_STEP:-success}" ;;
+    "run view "*" --json jobs "*) echo "  a job: reported" ;;
+esac
+FAKE
+chmod +x "$TEST_ROOT/bin/gh"
+
+repo="$TEST_ROOT/repo"
+git init -q "$repo"
+git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one
+FAKE_SHA="$(git -C "$repo" rev-parse HEAD)"
+export FAKE_SHA FAKE_STATE="$TEST_ROOT/state"
+
+# Run ci-wait with the given arguments; sets output and status.
+ci_wait() {
+    rm -rf "$FAKE_STATE"
+    mkdir "$FAKE_STATE"
+    status=0
+    output="$(cd "$repo" && PATH="$TEST_ROOT/bin:$PATH" CI_WAIT_POLL_SECONDS=0 \
+        CI_WAIT_FIND_SECONDS="${FIND_SECONDS:-5}" bash "$SCRIPT" "$@" 2>&1)" || status=$?
+}
+
+ci_wait
+[ "$status" = 0 ] || fail "a successful run exited $status: $output"
+[[ "$output" == *"ci.yml: run 11 for ${FAKE_SHA:0:12}: success"*"a job: reported"* ]] ||
+    fail "the run was not reported: $output"
+[[ "$output" != *"hint:"* && "$output" != *"indented detail"* ]] || fail "gh hints shown: $output"
+[[ "$output" != *deploy.yml* ]] || fail "deploy was awaited without --deploy: $output"
+
+FAKE_CI=failure ci_wait HEAD --deploy
+[ "$status" = 1 ] || fail "a failed run exited $status"
+[[ "$output" != *deploy.yml* ]] || fail "deploy was awaited after failed CI: $output"
+
+FAKE_CI=cancelled ci_wait
+[ "$status" = 1 ] || fail "a cancelled run exited $status"
+[[ "$output" == *"newer push"* ]] || fail "a cancelled run was not explained: $output"
+
+ci_wait "$FAKE_SHA" --deploy
+[ "$status" = 0 ] || fail "a deployed commit exited $status: $output"
+[[ "$output" == *"deploy.yml: run 22"* ]] || fail "the deploy was not reported: $output"
+
+FAKE_STEP=skipped ci_wait --deploy
+[ "$status" = 1 ] || fail "a skipped deploy exited $status"
+[[ "$output" == *"NOT deployed (deploy step: skipped)"* ]] || fail "unclear skip: $output"
+
+FAKE_NO_DEPLOY=1 FIND_SECONDS=0 ci_wait --deploy
+[ "$status" = 1 ] || fail "a missing deploy run exited $status"
+
+# A commit with no run of its own never reads another commit's run.
+git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m two
+FAKE_ERROR="gh: not logged in" FIND_SECONDS=0 ci_wait
+[[ "$output" == *"not logged in"* && "$output" != *"hint:"* ]] || fail "gh's error was lost: $output"
+[ "$status" = 1 ] || fail "a commit without a run exited $status"
+[[ "$output" == *"no run for"* ]] || fail "the missing run was not reported: $output"
+
+ci_wait no-such-commit
+[ "$status" = 2 ] || fail "an unknown commit exited $status"
+ci_wait --nope
+[ "$status" = 2 ] || fail "an unknown flag exited $status"
+
+echo "All ci-wait checks passed."

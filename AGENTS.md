@@ -76,7 +76,7 @@ live database container. Use `scripts/dc` instead, and preview any other Compose
   `black --check .`, `mypy taxprotest counties`, and `python manage.py makemigrations --check --dry-run`
   in one container). For `crates/hcad_fast/` (ADR-0026), run `scripts/dc rust-check`.
 - Full suite: push the branch and inspect the CI run (`ci.yml`) rather than blocking on local
-  full-suite Docker runs; run `git diff --check` before finishing.
+  full-suite Docker runs (`scripts/ci-wait` waits for it); run `git diff --check` before finishing.
 
 ## Presentation and delivery
 
