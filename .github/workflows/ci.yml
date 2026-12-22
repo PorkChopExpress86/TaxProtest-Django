@@ -133,6 +133,27 @@ jobs:
       - name: Build development image
         run: docker compose build taxprotest-dev
 
+      - name: Check that the package locks match their .in files
+        run: |
+          docker compose run --rm taxprotest-dev scripts/lock-requirements
+          if ! git diff --exit-code -- requirements/; then
+            echo "::error::A package lock is out of date. Run scripts/dc scripts/lock-requirements and commit requirements/."
+            exit 1
+          fi
+
+      # The tests run in the development image, so they pass when a package the application needs
+      # is missing from the runtime lock. This image holds its own copy of the code: no mount.
+      - name: Build production image
+        run: docker build --build-arg SKIP_DATA_DOWNLOAD=1 -t production-check .
+
+      - name: Check that the production image has every package the application needs
+        run: |
+          docker run --rm --entrypoint sh -e DJANGO_SECRET_KEY production-check -ec '
+            pip check
+            python manage.py check
+            python scripts/check_runtime_imports.py
+          '
+
       - name: Lint with Ruff
         run: docker compose run --rm taxprotest-dev ruff check .
 
