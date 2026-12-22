@@ -22,10 +22,10 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.14"
 
@@ -60,7 +60,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # The dev service runs as ${UID}:${GID} over a bind mount of the checkout,
       # and Compose requires the .env file its services name.
@@ -99,7 +99,7 @@ jobs:
         run: docker compose run --rm taxprotest-dev python manage.py makemigrations --check --dry-run
 
       - name: Run test suite
-        run: docker compose run --rm taxprotest-dev pytest -q
+        run: docker compose run --rm taxprotest-dev pytest -q --show-capture=all
 
       - name: Clean up compose stack
         if: always()
