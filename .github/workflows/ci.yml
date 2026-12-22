@@ -22,7 +22,9 @@ jobs:
     name: Look for a passed run of the same files
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # A job over its limit is cancelled, and so is the run, whatever continue-on-error says.
+    # The steps' own limits are shorter: a step over its limit fails, which is allowed here.
+    timeout-minutes: 10
     continue-on-error: true
     permissions:
       actions: read
@@ -32,6 +34,7 @@ jobs:
 
     steps:
       - name: Checkout lookup script
+        timeout-minutes: 2
         uses: actions/checkout@v7
         with:
           sparse-checkout: .github/scripts

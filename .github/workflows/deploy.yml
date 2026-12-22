@@ -42,6 +42,8 @@ jobs:
           MSG: ${{ github.event.workflow_run.head_commit.message }}
           VERIFIED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
+          # Without this, a failed ls-remote reads as "main moved" and the deploy is skipped.
+          set -o pipefail
           main_sha="$(git ls-remote origin refs/heads/main | cut -f1)"
           if [[ "$MSG" == "[skip deploy]"* ]]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
