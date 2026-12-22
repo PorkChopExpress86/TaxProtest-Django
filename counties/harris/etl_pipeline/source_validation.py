@@ -1,6 +1,5 @@
 """County-owned inspection of the exact selected Harris property inputs."""
 
-import hashlib
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -101,11 +100,7 @@ def _check_archive_inputs(
                 ]
                 matched = False
                 for name in members:
-                    digest = hashlib.sha256()
-                    with contents.open(name) as stream:
-                        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                            digest.update(chunk)
-                    if digest.hexdigest() == expected[str(path)]:
+                    if ExtractManager.member_digest(contents, name) == expected[str(path)]:
                         matched = True
                 if not matched:
                     result.errors.append(

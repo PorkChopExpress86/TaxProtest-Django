@@ -27,6 +27,9 @@ from counties.harris.tests.damaged_archives import (
     break_checksum,
     corrupt_member,
     encrypt_member,
+    garble_member_name,
+    mislabel_as_zstandard,
+    recompress_and_corrupt,
     use_unsupported_compression,
 )
 
@@ -71,6 +74,18 @@ def corrupt(archive: Path) -> None:
     corrupt_member(archive, HEARING_MEMBER)
 
 
+def corrupt_lzma(archive: Path) -> None:
+    recompress_and_corrupt(archive, HEARING_MEMBER)
+
+
+def corrupt_zstandard(archive: Path) -> None:
+    mislabel_as_zstandard(archive, HEARING_MEMBER)
+
+
+def garbled_name(archive: Path) -> None:
+    garble_member_name(archive, HEARING_MEMBER)
+
+
 def encrypted(archive: Path) -> None:
     encrypt_member(archive, HEARING_MEMBER)
 
@@ -85,6 +100,20 @@ def zero_bytes(archive: Path) -> None:
 
 def deleted(archive: Path) -> None:
     archive.unlink()
+
+
+#: Every way an archive that is present cannot be read.
+UNREADABLE = (
+    not_a_zip,
+    wrong_checksum,
+    corrupt,
+    corrupt_lzma,
+    corrupt_zstandard,
+    encrypted,
+    unsupported_compression,
+    garbled_name,
+    zero_bytes,
+)
 
 
 class HistorySourcesTestCase(TestCase):
@@ -324,14 +353,7 @@ class SkipExtractTests(HistorySourcesTestCase):
                 self.assertIn("without --skip-extract", message)
 
     def test_an_unreadable_hearing_archive_is_refused(self):
-        for damage in (
-            not_a_zip,
-            wrong_checksum,
-            corrupt,
-            encrypted,
-            unsupported_compression,
-            zero_bytes,
-        ):
+        for damage in UNREADABLE:
             with self.subTest(damage=damage.__name__):
                 self.use_new_roots()
                 self.extract_older()
@@ -341,6 +363,11 @@ class SkipExtractTests(HistorySourcesTestCase):
 
                 # Importing without the option would drop the year's hearing values.
                 self.assertNotIn("without --skip-extract", message)
+                # The operator's own copy, not this operation's, is the one to replace.
+                self.assertIn(f"readable copy at {self.archive_path(2026, HEARING)},", message)
+                self.write_hearings(2026, OLDER)
+                self.run_import("--skip-extract")
+                self.assertEqual(self.values(), heard(OLDER))
 
     def test_a_hearing_archive_that_was_never_extracted_is_refused(self):
         self.extract_older(hearings=False)
@@ -469,14 +496,29 @@ class FailedHearingDownloadTests(HistorySourcesTestCase):
                 self.assertEqual(self.values(), certified(NEWER))
                 self.assertEqual(self.earlier_archive_warnings(), [])
 
+    def test_a_hearing_file_placed_with_no_archive_is_not_called_an_earlier_archive(self):
+        deleted(self.hearings)
+        self.write_real_accounts(2026, OLDER)
+        self.run_import("--keep-extracted")
+        year_root = self.extract_root / "2026"
+        for folder, member, text in (
+            ("Real_acct_owner", REAL_MEMBER, real_account_text(2026, NEWER)),
+            ("Hearing_files", HEARING_MEMBER, hearing_text(2026, NEWER)),
+        ):
+            (year_root / folder).mkdir(parents=True)
+            (year_root / folder / member).write_text(text, encoding="utf-8")
+
+        self.download_and_import("--skip-extract")
+
+        self.assertEqual(self.values(), heard(NEWER))
+        self.assertEqual(self.earlier_archive_warnings(), [])
+
 
 class DamagedArchiveTests(HistorySourcesTestCase):
     """One year's damaged archive is handled, whatever ``zipfile`` raises for it (#276)."""
 
-    UNREADABLE = (not_a_zip, wrong_checksum, corrupt, encrypted, unsupported_compression)
-
     def test_a_damaged_hearing_archive_costs_only_its_own_hearing_values(self):
-        for damage in (*self.UNREADABLE, zero_bytes):
+        for damage in UNREADABLE:
             for damaged, good in ((2025, 2026), (2026, 2025)):
                 with self.subTest(damage=damage.__name__, damaged=damaged):
                     self.use_new_roots()

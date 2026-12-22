@@ -30,6 +30,9 @@ from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSour
 from counties.harris.tests.damaged_archives import (
     corrupt_member,
     encrypt_member,
+    garble_member_name,
+    mislabel_as_zstandard,
+    recompress_and_corrupt,
     use_unsupported_compression,
 )
 
@@ -356,7 +359,14 @@ class HarrisImportBoundaryTests(TestCase):
         PropertyRecord.objects.create(
             account_number="KEEP", address="1 KEEP ST", zipcode="77001", is_residential=True
         )
-        for damage in (corrupt_member, encrypt_member, use_unsupported_compression):
+        for damage in (
+            corrupt_member,
+            recompress_and_corrupt,
+            mislabel_as_zstandard,
+            encrypt_member,
+            use_unsupported_compression,
+            garble_member_name,
+        ):
             for policy in HarrisFailurePolicy:
                 for extraction in HarrisExtractionMode:
                     with (

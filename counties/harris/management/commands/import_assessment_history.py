@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import shutil
 import zipfile
 from datetime import datetime
@@ -26,7 +25,11 @@ from counties.harris.source_catalog import (
 
 
 class HistorySource(NamedTuple):
-    """A history source as this command's messages name it, and the file the importer reads."""
+    """A history source's name in stored messages, and the file the importer reads.
+
+    The label is fixed here, not read from the catalog, so that renaming a source's display
+    name does not reword stored evidence (ADR-0024).
+    """
 
     label: str
     member_path: Path
@@ -55,8 +58,10 @@ class Command(BaseCommand):
             help=(
                 "Load the text files already extracted. A file that did not come from the zip "
                 "beside it, or whose zip cannot be read, stops the import. Without this option "
-                "only files extracted from the zips load, so text files placed by hand with no "
-                "zip beside them need it."
+                "only files extracted from the zips load: a hearing zip that cannot be read "
+                "leaves its year without hearing values, and of the text files placed by hand "
+                "with no zip beside them, a real-account file stops the import and a hearing "
+                "file is ignored."
             ),
         )
         parser.add_argument(
@@ -94,6 +99,7 @@ class Command(BaseCommand):
         with fenced_write():
             download_root = working_source_root(Path(options["download_root"]))
             extract_root = working_source_root(Path(options["extract_root"]))
+        self._base_download_root = Path(options["download_root"])
         skip_download = options["skip_download"]
         skip_extract = options["skip_extract"]
         keep_extracted = options["keep_extracted"]
@@ -176,7 +182,11 @@ class Command(BaseCommand):
         if skip_extract:
             for source in sources:
                 self._require_file_from_archive(
-                    year, source, extract_manager.get_archive_path(source), config.extract_dir
+                    year,
+                    source,
+                    extract_manager.get_archive_path(source),
+                    year_root=config.extract_dir,
+                    replacement=self._base_download_root / str(year) / source.filename,
                 )
         else:
             to_extract = [source for source in sources if download_manager.is_downloaded(source)]
@@ -207,19 +217,24 @@ class Command(BaseCommand):
 
     @staticmethod
     def _require_file_from_archive(
-        year: int, source: DataSource, archive: Path, year_root: Path
+        year: int, source: DataSource, archive: Path, *, year_root: Path, replacement: Path
     ) -> None:
-        """Refuse an extracted file that did not come from the archive beside it, if there is one."""
+        """Refuse an extracted file that did not come from the archive beside it, if there is one.
+
+        ``archive`` is this operation's own copy, which no later import reads, so an operator
+        with an unreadable one is told to put a good copy at ``replacement``.
+        """
         if not archive.exists():
             return
         label, member_path = HISTORY_SOURCES[source.source_id]
         extracted = year_root / member_path
         try:
             archived_digest = _member_digest(archive, member_path.name)
-        except (*ZIP_READ_ERRORS, ValueError) as exc:  # ValueError: an undecodable member name
+        except ZIP_READ_ERRORS as exc:
             raise CommandError(
                 f"{label} for {year}: cannot check {extracted.name} against {archive}, "
-                f"which cannot be read ({exc}). Replace that archive, then import again."
+                f"which cannot be read ({exc}). Put a readable copy at {replacement}, "
+                "then import again."
             ) from exc
         extracted_digest = file_digest(extracted) if extracted.is_file() else None
         if extracted_digest != archived_digest:
@@ -237,11 +252,7 @@ class Command(BaseCommand):
 
 def _member_digest(archive: Path, name: str) -> str | None:
     """Return the SHA-256 of the archive's member with exactly this name, if it holds one."""
-    digest = hashlib.sha256()
     with zipfile.ZipFile(archive) as contents:
         if name not in contents.namelist():
             return None
-        with contents.open(name) as member:
-            for chunk in iter(lambda: member.read(1024 * 1024), b""):
-                digest.update(chunk)
-    return digest.hexdigest()
+        return ExtractManager.member_digest(contents, name)

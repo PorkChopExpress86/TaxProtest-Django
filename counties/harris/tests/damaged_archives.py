@@ -1,6 +1,6 @@
 """Damage one member of a good zip in place, keeping its real name and the other members.
 
-The archive still opens and lists its members; only reading the damaged one fails.
+Except with a garbled name, the archive still opens and only reading the damaged member fails.
 """
 
 from __future__ import annotations
@@ -43,6 +43,35 @@ def use_unsupported_compression(archive: Path, member: str) -> None:
     data, local, central = _locate(archive, member)
     data[local + 8] = 9
     data[central + 10] = 9
+    archive.write_bytes(data)
+
+
+def recompress_and_corrupt(archive: Path, member: str) -> None:
+    """Rewrite the zip with LZMA and damage the member's stream, which is an ``LZMAError``."""
+    with zipfile.ZipFile(archive) as contents:
+        members = {info.filename: contents.read(info) for info in contents.infolist()}
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_LZMA) as contents:
+        for name, content in members.items():
+            contents.writestr(name, content)
+    data, local, _central = _locate(archive, member)
+    start = local + _LOCAL_HEADER_SIZE + len(member.encode()) + 9  # past the LZMA header
+    data[start : start + 8] = b"\xff" * 8
+    archive.write_bytes(data)
+
+
+def mislabel_as_zstandard(archive: Path, member: str) -> None:
+    """Mark a deflated member as Zstandard, so decompressing it is a ``ZstdError``."""
+    data, local, central = _locate(archive, member)
+    data[local + 8] = 93
+    data[central + 10] = 93
+    archive.write_bytes(data)
+
+
+def garble_member_name(archive: Path, member: str) -> None:
+    """Give a member a name marked as UTF-8 that does not decode, a ``UnicodeDecodeError``."""
+    data, _local, central = _locate(archive, member)
+    data[central + 9] |= 0x08
+    data[central + _CENTRAL_NAME_OFFSET] = 0xFF
     archive.write_bytes(data)
 
 
