@@ -1,6 +1,11 @@
+# Base images are named by digest, so a rebuild uses the same ones until a commit changes a FROM
+# line. Docker goes by the digest alone; the tag says which version it is and tells Dependabot
+# what to update. docs/guides/DEPLOYMENT.md, "Updating the base images", has the steps.
+
 # Stage 1: build the mandatory hcad_fast Rust PyO3 wheel (ADR-0026).
-# rust:1-slim-trixie matches python:3.14-slim's Debian 13 (trixie) / GLIBC 2.41 baseline.
-FROM rust:1-slim-trixie AS rust-builder
+# The wheel runs in the Python image below, so both images must be on the same Debian release
+# and glibc: trixie (13), GLIBC 2.41.
+FROM rust:1.100.1-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS rust-builder
 
 WORKDIR /build
 
@@ -23,7 +28,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # Stage 2: what the development and production images share: Python 3.14 slim, the system
 # packages, the runtime lock and the hcad_fast wheel (no compilers or rustc/cargo shipped).
 # Keep mypy.ini python_version equal to this; ruff/black targets must not exceed it.
-FROM python:3.14-slim AS base
+FROM python:3.14.11-slim-trixie@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76 AS base
 
 # Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1
