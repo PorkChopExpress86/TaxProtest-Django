@@ -37,6 +37,8 @@ class DownloadResult:
     checksum_verified: bool = False
     attempts: int = 1
     source_url: str | None = None
+    # The download failed because the server answered 404: it does not hold the file.
+    not_found: bool = False
 
     def __str__(self) -> str:
         status = "SUCCESS" if self.success else "FAILED"
@@ -73,12 +75,20 @@ class DownloadManager:
         logger: ETLLogger | None = None,
         *,
         data_year: int | None = None,
+        exact_year: bool = False,
     ):
+        """Create a manager for ``data_year``'s archives.
+
+        By default a yearly archive the server does not hold is replaced by the catalog's
+        fallback, such as the year before's. ``exact_year`` requests only ``data_year``'s own
+        file, and takes a 404 as the answer: nothing else is tried and no warning is logged.
+        """
         self.config = config
         self.download_config = config.download
         self.download_dir = config.download_dir
         self.logger = logger or ETLLogger(name="download_manager")
         self.data_year = data_year
+        self.exact_year = exact_year
 
         # Create session with retry logic
         self.session = self._create_session()
@@ -225,10 +235,12 @@ class DownloadManager:
         self.logger.info(f"Downloading {source.name} from {url}")
 
         last_error: str | None = None
+        not_found = False
         attempts = 0
 
         for attempt in range(self.download_config.retry.max_retries + 1):
             attempts += 1
+            not_found = False
             try:
                 return replace(
                     self._download_with_progress(
@@ -243,6 +255,10 @@ class DownloadManager:
                 )
             except requests.exceptions.RequestException as e:
                 last_error = str(e)
+                not_found = e.response is not None and e.response.status_code == 404
+                if not_found and self.exact_year:
+                    self.logger.info(f"{source.name} is not at {url}")
+                    break
                 self.logger.warning(f"Download attempt {attempt + 1} failed for {source.name}: {e}")
 
                 if attempt < self.download_config.retry.max_retries:
@@ -266,10 +282,14 @@ class DownloadManager:
             duration=time.time() - start_time,
             attempts=attempts,
             source_url=url,
+            not_found=not_found,
         )
 
     def _resolve_download_url(self, source: DataSource) -> str:
         """Choose the first available URL using the catalog's fallback policy."""
+        if self.exact_year:
+            return source.get_url(self.data_year)
+
         candidate_urls = DEFAULT_HCAD_SOURCE_CATALOG.candidate_urls(source, self.data_year)
         url = candidate_urls[0]
 
