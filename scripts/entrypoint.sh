@@ -13,7 +13,13 @@ if [ $# -gt 0 ]; then
 fi
 
 # Web server startup path below.
-#
+
+# Admin pages need the static files manifest. The image has one, but production mounts
+# the checkout over /app, which hides it. A failure here must not take the public pages
+# down: check_deployment_readiness reports it and fails the deploy.
+echo "Collecting static files..."
+python manage.py collectstatic --noinput || echo "WARNING: collectstatic failed; admin pages may return 500."
+
 # If fresh build-baked downloads exist at /hcad_downloads_baked (placed there
 # by `docker build`), compare the build stamp against what was last synced.
 # Only copy and re-import when the build stamp has changed — avoids copying
