@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Behavior checks for scripts/ci-wait. Runs with Bash, git, and a fake gh executable;
+# Behavior checks for scripts/ci-wait. Runs with Bash, git, jq, and a fake gh executable;
 # it never contacts GitHub.
 set -euo pipefail
 
@@ -14,13 +14,19 @@ fail() {
 
 mkdir -p "$TEST_ROOT/bin"
 # The fake gh knows one run per workflow (11 for ci.yml, 22 for deploy.yml), only for the
-# commit in FAKE_SHA. Each run is still going the first time its state is read.
+# commit in FAKE_SHA. Each run is still going the first time its state is read. Deploy run 33,
+# newer than 22, is another commit's.
 cat >"$TEST_ROOT/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
 printf 'hint: use gh event listen\n  - indented detail\n%s' "${FAKE_ERROR:+$FAKE_ERROR$'\n'}" >&2
 case "$*" in
     "run list --workflow ci.yml --commit $FAKE_SHA "*) echo 11 ;;
-    "run list --workflow deploy.yml --commit $FAKE_SHA "*) [ -z "${FAKE_NO_DEPLOY:-}" ] && echo 22 ;;
+    "run list --workflow deploy.yml "*)
+        jq -n --arg title "Deploy $FAKE_SHA" --arg none "${FAKE_NO_DEPLOY:-}" \
+            '[{databaseId: 33, displayTitle: "Deploy 0000000000000000000000000000000000000000"}]
+            + (if $none == "" then [{databaseId: 22, displayTitle: $title}] else [] end)' |
+            jq -r "${!#}"
+        ;;
     "run view "*" --json status,conclusion "*)
         if [ ! -e "$FAKE_STATE/$3" ]; then
             touch "$FAKE_STATE/$3"

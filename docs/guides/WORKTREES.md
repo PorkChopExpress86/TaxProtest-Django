@@ -132,6 +132,11 @@ It follows the exact commit and exits non-zero unless CI passed, so wait on the 
 newer push to a branch other than `main` cancels the run in progress (a concurrency group in
 `ci.yml`). With `--deploy` it also fails when the Deploy run skipped the deploy.
 
+A merge usually has exactly the files its branch was tested with. When those files passed CI in
+the last 24 hours, the run on `main` links to that run, skips its own jobs and succeeds in
+seconds. A branch that is behind `main` when it is merged gets a full run instead. To run
+everything anyway, re-run all jobs or start CI by hand on `main`.
+
 CI runs the test files in one order. A weekly workflow, `shuffled-tests.yml`, runs them in a
 random one to catch tests that leak state into later ones, and prints its seed. Repeat it with
 `scripts/dc pytest -q $(scripts/shuffled-tests <seed>)`.

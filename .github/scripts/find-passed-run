@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Print the id of a CI run that already passed on exactly the given files, or nothing.
+#
+#   .github/scripts/find-passed-run <tree id>
+#
+# Two commits with one git tree id hold the same files, ci.yml included, so a push run that
+# passed on that tree ran the same jobs on the same code. A merge that adds nothing to its
+# tested branch has the branch's tree id.
+#
+# A run counts only when every job except the caller's (GATE_JOB) succeeded: a run that itself
+# reused another one skipped its jobs and proves nothing. It must also be recent, because
+# package versions and base images move without a commit.
+#
+# It never fails. On any error or slow answer it prints nothing, and CI runs in full.
+set -uo pipefail
+
+readonly MAX_AGE_HOURS=24
+
+tree="${1:-}"
+if [[ ! "$tree" =~ ^[0-9a-f]{40}$ || -z "${GATE_JOB:-}" ]]; then
+  echo "find-passed-run: needs a tree id and GATE_JOB" >&2
+  exit 0
+fi
+
+api() { timeout 20 gh api "repos/$GITHUB_REPOSITORY/actions/$1" --jq "$2"; }
+
+since="$(date -u -d "-$MAX_AGE_HOURS hours" +%Y-%m-%dT%H:%M:%SZ)" || exit 0
+runs="$(
+  api "workflows/ci.yml/runs?event=push&status=success&per_page=100&created=%3E%3D$since" \
+    ".workflow_runs[] | select(.head_commit.tree_id == \"$tree\") | .id"
+)" || exit 0
+
+for run in $runs; do
+  passed="$(
+    api "runs/$run/jobs?per_page=100" \
+      '[.jobs[] | select(.name != env.GATE_JOB) | .conclusion] | length > 0 and all(. == "success")'
+  )" || continue
+  if [ "$passed" = true ]; then
+    echo "$run"
+    exit 0
+  fi
+done
+exit 0
