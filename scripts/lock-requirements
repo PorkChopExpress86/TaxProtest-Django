@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Write requirements/runtime.txt and requirements/dev.txt from the .in file beside each.
+#
+#   scripts/dc scripts/lock-requirements                          # after editing an .in file
+#   scripts/dc scripts/lock-requirements --upgrade-package <name> # take a newer version of one
+#   scripts/dc scripts/lock-requirements --upgrade                # take newer versions of all
+#
+# Without an option it keeps every locked version the .in files still allow. CI runs it that way
+# and fails if a lock changes. It needs uv, which the development image has.
+#
+# Keep the commands as they are: uv writes them into the locks' headers, where Dependabot reads
+# the Python version. docs/guides/DEPLOYMENT.md, "Updating Python packages", has the full process.
+set -euo pipefail
+
+case "$#:${1:-}" in
+  0: | 1:--upgrade) ;;
+  2:--upgrade-package) [ -n "$2" ] || { echo "scripts/lock-requirements: name a package" >&2; exit 2; } ;;
+  *)
+    echo "usage: scripts/lock-requirements [--upgrade | --upgrade-package <name>]" >&2
+    exit 2
+    ;;
+esac
+
+cd "$(dirname "${BASH_SOURCE[0]}")/../requirements"
+# runtime first: dev.in includes runtime.txt, so both locks hold one version of each package.
+for lock in runtime dev; do
+  uv pip compile --quiet --generate-hashes --python-version 3.14 "$lock.in" -o "$lock.txt" "$@"
+done
