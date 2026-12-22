@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tempfile
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,7 +11,7 @@ from django.db import DatabaseError
 from django.test import TestCase, override_settings
 
 from counties.common.candidate_staging import switch_search_path
-from counties.common.models import ImportCandidate
+from counties.common.models import ImportCandidate, ImportOperation
 from counties.harris.etl_pipeline import (
     HarrisAcquisitionMode,
     HarrisApply,
@@ -26,6 +27,14 @@ from counties.harris.etl_pipeline import (
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
 from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
+from counties.harris.tests.damaged_archives import (
+    corrupt_member,
+    encrypt_member,
+    garble_member_name,
+    mislabel_as_zstandard,
+    recompress_and_corrupt,
+    use_unsupported_compression,
+)
 
 
 def _runtime_settings(root: str) -> dict[str, str]:
@@ -345,6 +354,56 @@ class HarrisImportBoundaryTests(TestCase):
             self.assertFalse(result.wrote_data)
             self.assertFalse(PropertyRecord.objects.filter(account_number="P300").exists())
             self.assertTrue(result.errors)
+
+    def test_a_damaged_archive_returns_failed_with_its_stages_and_publishes_nothing(self):
+        PropertyRecord.objects.create(
+            account_number="KEEP", address="1 KEEP ST", zipcode="77001", is_residential=True
+        )
+        for damage in (
+            corrupt_member,
+            recompress_and_corrupt,
+            mislabel_as_zstandard,
+            encrypt_member,
+            use_unsupported_compression,
+            garble_member_name,
+        ):
+            for policy in HarrisFailurePolicy:
+                for extraction in HarrisExtractionMode:
+                    with (
+                        self.subTest(damage=damage.__name__, policy=policy, extraction=extraction),
+                        tempfile.TemporaryDirectory() as root,
+                        override_settings(**_runtime_settings(root)),
+                    ):
+                        source = _write_property_source(root, account="P600")
+                        archive = Path(root) / "downloads" / "Real_acct_owner.zip"
+                        archive.parent.mkdir()
+                        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as contents:
+                            contents.write(source, source.name)
+                        damage(archive, source.name)
+
+                        result = run_harris_import(
+                            HarrisImportRequest(
+                                plan=_property_plan(),
+                                acquisition=HarrisAcquisitionMode.REUSE_DOWNLOADED,
+                                extraction=extraction,
+                                load=HarrisApply(
+                                    refresh_readiness=False, validate_completeness=False
+                                ),
+                                failure_policy=policy,
+                            )
+                        )
+
+                        self.assertIs(result.status, HarrisImportStatus.FAILED)
+                        self.assertTrue(result.stages)
+                        self.assertFalse(result.wrote_data)
+                        self.assertEqual(
+                            list(PropertyRecord.objects.values_list("account_number", flat=True)),
+                            ["KEEP"],
+                        )
+                        operation = ImportOperation.objects.get(pk=result.operation_id)
+                        self.assertEqual(operation.status, "failed")
+                        stored = [*operation.warnings, *operation.errors]
+                        self.assertTrue(any(archive.name in text for text in stored), stored)
 
     def test_candidate_preparation_retains_sources_without_early_cleanup(self):
         with (

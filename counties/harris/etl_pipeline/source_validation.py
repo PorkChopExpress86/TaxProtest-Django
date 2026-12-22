@@ -1,6 +1,5 @@
 """County-owned inspection of the exact selected Harris property inputs."""
 
-import hashlib
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,7 +15,7 @@ from counties.harris.models import PropertyRecord
 from counties.harris.source_catalog import DataSource, DataSourceType
 
 from .config import ETLConfig
-from .extract import ExtractManager
+from .extract import ZIP_READ_ERRORS, ExtractManager
 from .gis_loader import inspect_gis_parcels, select_preferred_gis_shapefile
 from .source_reading import HcadDataset, HcadSourceReading
 
@@ -101,17 +100,13 @@ def _check_archive_inputs(
                 ]
                 matched = False
                 for name in members:
-                    digest = hashlib.sha256()
-                    with contents.open(name) as stream:
-                        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                            digest.update(chunk)
-                    if digest.hexdigest() == expected[str(path)]:
+                    if ExtractManager.member_digest(contents, name) == expected[str(path)]:
                         matched = True
                 if not matched:
                     result.errors.append(
                         f"{path.name}: extracted content does not match the retained archive"
                     )
-    except (OSError, zipfile.BadZipFile, NotImplementedError, RuntimeError) as exc:
+    except ZIP_READ_ERRORS as exc:
         result.errors.append(f"{archive.name}: extracted-source attribution unavailable: {exc}")
 
 
@@ -155,7 +150,7 @@ def validate_harris_sources(
                 with zipfile.ZipFile(archive) as contents:
                     if contents.testzip() is not None:
                         result.errors.append(f"{archive.name}: corrupt archive content")
-            except (OSError, zipfile.BadZipFile, NotImplementedError) as exc:
+            except ZIP_READ_ERRORS as exc:
                 result.errors.append(f"{archive.name}: archive integrity unavailable: {exc}")
         if source.source_type == DataSourceType.GIS_DATA:
             layer = select_preferred_gis_shapefile(root)

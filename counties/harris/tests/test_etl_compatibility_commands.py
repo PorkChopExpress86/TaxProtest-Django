@@ -1,6 +1,7 @@
 """Compatibility command contracts for the authoritative Harris ETL path."""
 
 import tempfile
+import zipfile
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from counties.common.import_disposition import import_disposition
 from counties.common.models import ImportOperation
@@ -20,6 +21,7 @@ from counties.harris.etl_pipeline import (
     HarrisPreview,
 )
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
+from counties.harris.tests.damaged_archives import corrupt_member, encrypt_member
 
 NO_REFRESH_NEEDS_SKIP_VALIDATION = (
     "--no-refresh-readiness leaves data-ready flags stale, and stale flags fail the Harris "
@@ -152,6 +154,48 @@ class ETLPipelineCommandTests(TestCase):
         self.assertIs(request.extraction, HarrisExtractionMode.REUSE_EXTRACTED)
         self.assertIsInstance(request.load, HarrisPreview)
         self.assertIs(request.failure_policy, HarrisFailurePolicy.BEST_EFFORT)
+
+
+class ETLPipelineExtractTests(SimpleTestCase):
+    """One damaged archive is reported, and the others are still extracted (#276)."""
+
+    def test_a_damaged_archive_does_not_stop_the_others(self):
+        archives = {
+            "Real_acct_owner": "real_acct.txt",
+            "Real_building_land": "building_res.txt",
+            "Hearing_files": "arb_hearings_real.txt",
+        }
+        for damage in (corrupt_member, encrypt_member):
+            for flag in ("--validate", "--no-validate"):
+                with (
+                    self.subTest(damage=damage.__name__, flag=flag),
+                    tempfile.TemporaryDirectory() as root,
+                    override_settings(
+                        HCAD_DOWNLOAD_DIR=f"{root}/downloads",
+                        HCAD_EXTRACT_DIR=f"{root}/extracted",
+                        HCAD_LOG_DIR=f"{root}/logs",
+                    ),
+                ):
+                    downloads = Path(root) / "downloads"
+                    downloads.mkdir()
+                    for name, member in archives.items():
+                        with zipfile.ZipFile(
+                            downloads / f"{name}.zip", "w", zipfile.ZIP_DEFLATED
+                        ) as archive:
+                            # The other member is written first, so extraction fails part way.
+                            archive.writestr("owners.txt", "acct\tname\n1\tOwner\n")
+                            archive.writestr(member, "acct\tvalue\n1\t100000\n")
+                    damage(downloads / "Real_acct_owner.zip", "real_acct.txt")
+                    output = StringIO()
+
+                    with self.assertRaisesMessage(CommandError, "1 extraction(s) failed"):
+                        call_command("etl_pipeline", "extract", flag, stdout=output)
+
+                    self.assertIn("✗ Real Account Owner", output.getvalue())
+                    extracted = Path(root) / "extracted"
+                    self.assertFalse((extracted / "Real_acct_owner").exists())
+                    for name in ("Real_building_land", "Hearing_files"):
+                        self.assertTrue((extracted / name / archives[name]).is_file())
 
 
 class StrictIncompleteRunTests(TestCase):

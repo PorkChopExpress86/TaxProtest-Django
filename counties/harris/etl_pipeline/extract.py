@@ -5,21 +5,35 @@ Provides safe and efficient archive extraction with validation,
 streaming support, and automatic cleanup.
 """
 
+import hashlib
 import json
+import lzma
 import os
 import shutil
 import tarfile
 import zipfile
+import zlib
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
+
+from compression.zstd import ZstdError
 
 from counties.common.import_source_digests import PROVENANCE_FILENAME, file_digest
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG
 
 from .config import DataSource, ETLConfig
 from .logging import ETLLogger
+
+# What ``zipfile`` raises for damage it does not report as ``BadZipFile``: compressed data that
+# does not decompress, a member name that does not decode, and, as ``RuntimeError``, an encrypted
+# member or (``NotImplementedError``) unsupported compression.
+_DAMAGE_ERRORS = (zlib.error, lzma.LZMAError, ZstdError, UnicodeDecodeError, RuntimeError)
+
+#: What ``zipfile`` raises for an archive or member it cannot read. Catch these only around
+#: reading the archive, because a programming error must propagate (ADR-0002).
+ZIP_READ_ERRORS = (zipfile.BadZipFile, OSError, *_DAMAGE_ERRORS)
 
 
 @dataclass
@@ -86,6 +100,18 @@ class ExtractManager:
         except OSError as e:
             self.logger.error(f"Error validating ZIP: {e}")
             return False
+        except _DAMAGE_ERRORS as e:
+            self.logger.error(f"Unreadable ZIP file {archive_path.name}: {e}")
+            return False
+
+    @staticmethod
+    def member_digest(contents: zipfile.ZipFile, name: str) -> str:
+        """Return the SHA-256 of one member of an open archive."""
+        digest = hashlib.sha256()
+        with contents.open(name) as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
 
     def _validate_tar(self, archive_path: Path) -> bool:
         """Validate a TAR archive."""
@@ -194,7 +220,10 @@ class ExtractManager:
                 self._validate_member_path(dest_dir, member.filename)
 
                 # Extract file
-                zf.extract(member, dest_dir)
+                try:
+                    zf.extract(member, dest_dir)
+                except _DAMAGE_ERRORS as e:
+                    raise zipfile.BadZipFile(f"Unreadable ZIP file {archive_path.name}: {e}") from e
                 extracted_files.append(member.filename)
                 total_bytes += member.file_size
 
