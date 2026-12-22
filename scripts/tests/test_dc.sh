@@ -11,6 +11,8 @@ SOURCE_SCRIPT="$(cd "$SCRIPT_DIRECTORY/.." && pwd)/dc"
 TEST_ROOT="$(mktemp -d)"
 readonly POSTGRES_NAME_LIMIT=63
 readonly DJANGO_TEST_PREFIX="test_"
+# What pytest-xdist adds for each worker of ``pytest -n``.
+readonly WORKER_SUFFIX="_gw99"
 
 cleanup() {
     rm -rf "$TEST_ROOT"
@@ -86,7 +88,7 @@ pytest_database() {
 
 assert_within_limit() {
     local database="$1"
-    local test_database="${DJANGO_TEST_PREFIX}${database}"
+    local test_database="${DJANGO_TEST_PREFIX}${database}${WORKER_SUFFIX}"
     [ -n "$database" ] || fail "scripts/dc set no pytest database"
     [ "${#test_database}" -le "$POSTGRES_NAME_LIMIT" ] ||
         fail "'$test_database' is ${#test_database} characters, over $POSTGRES_NAME_LIMIT"
