@@ -8,10 +8,10 @@ value-frequency, and cross-file value matches — not guessed from the file
 headers a normal CSV would have. See ``counties/brazos/tests/test_parsers.py`` for
 fixtures that pin these offsets down as regression tests.
 
-Money fields carry 2 implied decimal places (``_money``); the acreage field
-carries 4 implied decimal places (``_qty4``); ``detail_value``/``detail_quantity``
-in APPRAISAL_IMPROVEMENT_DETAIL.TXT already contain a literal decimal point
-(``_decimal_literal``, no scaling).
+Money fields in the files read here are either whole dollars (``_money_flat``) or
+contain a literal decimal point (``_decimal_literal``, as do ``detail_value`` and
+``detail_quantity`` in APPRAISAL_IMPROVEMENT_DETAIL.TXT); no money field has
+implied decimals. Acreage has 4 implied decimal places (``_qty4``).
 
 Caveat (resolved, see wayfinder ticket #4): the address block in
 ``APPRAISAL_INFO.TXT`` -- ``mailing_address`` etc. below -- is confirmed to be
@@ -79,19 +79,9 @@ def _text(raw: str) -> str:
     return _WHITESPACE_RE.sub(" ", raw.strip())
 
 
-def _money(raw: str) -> Decimal | None:
-    """2 implied decimal places, e.g. ``'00000002833677'`` -> ``Decimal('28336.77')``."""
-    raw = raw.strip()
-    if not raw:
-        return None
-    try:
-        return Decimal(raw) / 100
-    except InvalidOperation:
-        return None
-
-
 def _qty4(raw: str) -> Decimal | None:
-    """4 implied decimal places (acreage only), e.g. ``'105024'`` -> ``Decimal('10.5024')``."""
+    """4 implied decimal places (acreage only), e.g. ``'00000005739000'``
+    -> ``Decimal('573.9000')``."""
     raw = raw.strip()
     if not raw:
         return None
@@ -113,11 +103,13 @@ def _decimal_literal(raw: str) -> Decimal | None:
 
 
 def _money_flat(raw: str) -> Decimal | None:
-    """No implied decimal places (APPRAISAL_ENTITY_INFO.TXT only), e.g.
-    ``'000000000075000'`` -> ``Decimal('75000')``. Confirmed by reconciling
-    non-round-number rows against assessed_val - taxable_val (see
-    docs/research/brazos-exemptions.md) -- do NOT use ``_money`` here, these
-    fields are NOT 2-implied-decimal like the rest of this export family."""
+    """Whole dollars, e.g. ``'000000000075000'`` -> ``Decimal('75000')``.
+
+    Used for land value and for every amount in APPRAISAL_ENTITY_INFO.TXT.
+    Confirmed for land value against BCAD's property-level land components
+    (docs/research/brazos-values.md), and for the entity amounts by reconciling
+    non-round-number rows against assessed_val - taxable_val
+    (docs/research/brazos-exemptions.md)."""
     raw = raw.strip()
     if not raw:
         return None
@@ -188,14 +180,19 @@ def malformed_numeric_fields(line: str, layout: Sequence[FieldSpec]) -> list[str
 
 # ---------------------------------------------------------------- APPRAISAL_LAND_DETAIL.TXT
 # 199 chars/line. -> brazos_cad.models.PropertyLand
+# The acreage and land value offsets follow BCAD's official file layout (version
+# 8.0.34) and were checked against every row of the 2025 and 2026 exports; see
+# docs/research/brazos-values.md. The agricultural value (170:184) is a separate
+# whole-dollar field and is not loaded. land_value stays last because it ends
+# furthest: PacsFileDescription.minimum_length reads the last field's end.
 LAND_DETAIL_LAYOUT: tuple[FieldSpec, ...] = (
     FieldSpec("prop_id", 0, 12, _text),
     FieldSpec("tax_year", 12, 16, _int_or_none),
     FieldSpec("land_seq", 16, 28, _int_or_zero),
     FieldSpec("land_use_code", 28, 32, _text),
     FieldSpec("land_use_description", 38, 63, _text),
-    FieldSpec("land_value", 140, 154, _money),
-    FieldSpec("acreage", 178, 184, _qty4),
+    FieldSpec("acreage", 69, 83, _qty4),
+    FieldSpec("land_value", 140, 154, _money_flat),
 )
 
 
@@ -205,9 +202,11 @@ def parse_land_detail_line(line: str) -> dict[str, Any]:
 
 # ------------------------------------------------------------ APPRAISAL_IMPROVEMENT_INFO.TXT
 # 114 chars/line. -> brazos_cad.models.PropertyImprovement
-# improvement_value and square_feet are NOT populated from this file: the
-# improvement_value tail field is confirmed zero on all 94,291 real rows, and
-# the two decimal fields near offset 69-98 have unclear/unreliable semantics.
+# improvement_value and square_feet are NOT populated from this file. Positions
+# below are 1-based and inclusive, as in BCAD's layout. The improvement value is
+# at 70-83, with a literal decimal point, and is above zero on nearly every row;
+# loading it is separate work. 84-98 is the homesite percentage, not square feet.
+# The field that is zero on every row is the omitted-improvement value (100-114).
 IMPROVEMENT_INFO_LAYOUT: tuple[FieldSpec, ...] = (
     FieldSpec("prop_id", 0, 12, _text),
     FieldSpec("tax_year", 12, 16, _int_or_none),
@@ -300,12 +299,11 @@ def parse_improvement_detail_attr_line(line: str) -> dict[str, Any]:
 # different record length (2,614 vs 2025's 2,750 bytes -- the format has
 # grown over time) but has these same fields at these same offsets
 # (59,658/59,824 = 99.7% sane-ordered on a 300k-row scan). APPRAISAL_INFO.TXT
-# also has fields plausibly named appraised_val/assessed_val/ten_percent_cap
-# (byte 1916-1960) per the True Automation file-layout spec, but those do NOT
-# reconcile against the live-verified assessed_value at all and were
-# discarded (see docs/research/brazos-values.md's "Attempt 1" -- this
-# project's earlier, independent finding that this region of the file is
-# per-segment, not property-wide, which the mismatch here reconfirms).
+# also has property-wide appraised, assessed and ten-percent-cap amounts, in
+# whole dollars, and they do reconcile with this file. The assessed value at
+# 1946-1960 (1-based, inclusive) is before the agricultural deduction; the one
+# at 8618-8632 is after it and matches this file on about 99% of agricultural
+# rows. They are not loaded (see docs/research/brazos-values.md).
 #
 # appraised_value > assessed_value indicates a value-capping reduction
 # applied that year (uniform across every entity, unlike the entity-specific
@@ -357,11 +355,13 @@ def parse_entity_info_line(line: str) -> EntityInfoRow:
 # --------------------------------------------------------------------------- APPRAISAL_INFO.TXT
 # 9247 chars/line (large composite record; only the fields below are decoded).
 # -> brazos_cad.models.PropertyAccount (mailing_* fields only)
-# total_value/land_value/improvement_value/assessed_value/state_class/
-# latitude/longitude/living_area/year_built/class_code/situs_* are NOT
-# located in this file -- they come from the GIS parcel shapefile instead
-# (see load_brazos_gis). The address block below is confirmed to be the
-# owner's MAILING address, not situs -- see module docstring.
+# This file does hold the certified total, land and improvement values (see
+# docs/research/brazos-values.md). They are not loaded yet, and must still not be
+# taken from the GIS parcel shapefile, whose dollar values are not certified-year.
+# assessed_value comes from APPRAISAL_ENTITY_INFO.TXT. state_class/latitude/
+# longitude/living_area/year_built/class_code/situs_* come from the shapefile
+# (see load_brazos_gis). The address block below is confirmed to be the owner's
+# MAILING address, not situs -- see module docstring.
 INFO_LAYOUT: tuple[FieldSpec, ...] = (
     FieldSpec("prop_id", 0, 12, _text),
     FieldSpec("tax_year", 17, 22, _int_or_none),

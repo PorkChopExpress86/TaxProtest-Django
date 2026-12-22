@@ -48,7 +48,7 @@ class PacsFileDescriptionTests(SimpleTestCase):
             ],
             [
                 ("APPRAISAL_INFO.TXT", 987),
-                ("APPRAISAL_LAND_DETAIL.TXT", 184),
+                ("APPRAISAL_LAND_DETAIL.TXT", 154),
                 ("APPRAISAL_IMPROVEMENT_INFO.TXT", 49),
                 ("APPRAISAL_IMPROVEMENT_DETAIL.TXT", 622),
                 ("APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT", 87),

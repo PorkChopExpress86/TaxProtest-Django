@@ -200,8 +200,10 @@ class LoadGisDataTests(TestCase):
         property on BCAD's own live search -- our stored value matched the
         *next* tax year, not the target one). load_brazos_gis must never set
         total_value/land_value/improvement_value/assessed_value -- assessed_value
-        is rolled up elsewhere (load_brazos_cad, from APPRAISAL_ENTITY_INFO.TXT),
-        and the other three have no verified source at all."""
+        is rolled up elsewhere (load_brazos_cad, from APPRAISAL_ENTITY_INFO.TXT).
+        The certified values for the other three are in APPRAISAL_INFO.TXT (see
+        docs/research/brazos-values.md) and are not loaded yet; they must still
+        not come from the shapefile."""
         import tempfile
 
         PropertyAccount.objects.create(

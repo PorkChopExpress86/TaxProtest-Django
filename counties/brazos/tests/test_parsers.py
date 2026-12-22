@@ -1,8 +1,8 @@
 """Unit tests for the fixed-width BCAD parsers in counties/brazos/parsers/pacs.py.
 
-Fixtures are hand-built fixed-width strings using the verified byte offsets
-(see the module docstring in parsers/pacs.py) — no DB, fast, and the durable
-regression protection against future BCAD layout drift.
+Most fixtures are hand-built fixed-width strings using the verified byte offsets
+(see the module docstring in parsers/pacs.py); the land rows are real ones. No DB,
+fast, and the durable regression protection against future BCAD layout drift.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from counties.brazos.parsers.pacs import (
     parse_info_line,
     parse_land_detail_line,
 )
+from counties.brazos.tests.real_land_rows import LAND_ROW_2025, LAND_ROWS_2026
 
 
 def _line(length: int, fields: dict[tuple[int, int], str]) -> str:
@@ -31,26 +32,24 @@ def _line(length: int, fields: dict[tuple[int, int], str]) -> str:
 
 class ParseLandDetailLineTests(SimpleTestCase):
     def test_parses_prop_id_and_money_and_acreage(self):
-        line = _line(
-            199,
-            {
-                (0, 12): "000000010002",
-                (12, 16): "2025",
-                (16, 28): "000000100000",
-                (28, 32): "A1",
-                (38, 63): "IMPROVED PASTURE",
-                (140, 154): "00000002833677",
-                (178, 184): "105024",
-            },
-        )
-        parsed = parse_land_detail_line(line)
+        parsed = parse_land_detail_line(LAND_ROW_2025)
         self.assertEqual(parsed["prop_id"], "000000010002")
         self.assertEqual(parsed["tax_year"], 2025)
         self.assertEqual(parsed["land_seq"], 100000)
         self.assertEqual(parsed["land_use_code"], "A1")
         self.assertEqual(parsed["land_use_description"], "IMPROVED PASTURE")
-        self.assertEqual(parsed["land_value"], Decimal("28336.77"))
-        self.assertEqual(parsed["acreage"], Decimal("10.5024"))
+        self.assertEqual(parsed["land_value"], Decimal("2833677"))
+        self.assertEqual(parsed["acreage"], Decimal("573.9000"))
+
+    def test_real_2026_rows_with_and_without_agricultural_value(self):
+        parsed = [parse_land_detail_line(line) for line in LAND_ROWS_2026]
+        self.assertEqual(
+            [(row["land_use_code"], row["land_value"], row["acreage"]) for row in parsed],
+            [
+                ("1", Decimal("8362"), Decimal("1.0000")),
+                ("A1", Decimal("4790645"), Decimal("572.9000")),
+            ],
+        )
 
     def test_blank_land_value_and_acreage_are_none(self):
         line = _line(199, {(0, 12): "000000010002", (12, 16): "2025", (16, 28): "000000100000"})
@@ -76,8 +75,8 @@ class ParseImprovementInfoLineTests(SimpleTestCase):
         self.assertEqual(parsed["imp_id"], "000000100000")
         self.assertEqual(parsed["improvement_type"], "R")
         self.assertEqual(parsed["improvement_description"], "RESIDENTIAL")
-        # No improvement_value/square_feet fields — confirmed unreliable/zero
-        # in the real export, not parsed at all.
+        # The improvement value at positions 70-83 is not loaded yet, and this
+        # file has no square-feet field (84-98 is the homesite percentage).
         self.assertNotIn("improvement_value", parsed)
         self.assertNotIn("square_feet", parsed)
 
