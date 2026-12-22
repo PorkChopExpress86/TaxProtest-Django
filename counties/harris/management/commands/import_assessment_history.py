@@ -1,22 +1,42 @@
 from __future__ import annotations
 
+import hashlib
 import shutil
+import zipfile
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from counties.common.import_audit import audited_operation, record_sources
+from counties.common.import_source_digests import file_digest
 from counties.common.import_writers import fenced_write, working_source_root
-from counties.harris.assessment_history import AssessmentHistoryImporter
+from counties.harris.assessment_history import HEARING_MEMBER, AssessmentHistoryImporter
 from counties.harris.etl_pipeline import DownloadManager, ETLConfig, ExtractManager
 from counties.harris.etl_pipeline.config import DataSource
+from counties.harris.etl_pipeline.extract import ZIP_READ_ERRORS
 from counties.harris.etl_pipeline.logging import ETLLogger
-from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
+from counties.harris.source_catalog import (
+    DEFAULT_HCAD_SOURCE_CATALOG,
+    REAL_ACCT_MEMBER_PATH,
+    HcadSourceId,
+)
+
+
+class HistorySource(NamedTuple):
+    """A history source as this command's messages name it, and the file the importer reads."""
+
+    label: str
+    member_path: Path
+
 
 #: The history sources, in download order; only the real-account archive is required.
-HISTORY_SOURCES = (HcadSourceId.REAL_ACCOUNT_OWNER, HcadSourceId.HEARING_FILES)
+HISTORY_SOURCES = {
+    HcadSourceId.REAL_ACCOUNT_OWNER: HistorySource("Real Account Owner", REAL_ACCT_MEMBER_PATH),
+    HcadSourceId.HEARING_FILES: HistorySource("Hearing Files", HEARING_MEMBER),
+}
 REQUIRED_SOURCE = HcadSourceId.REAL_ACCOUNT_OWNER
 
 
@@ -29,7 +49,16 @@ class Command(BaseCommand):
         parser.add_argument("--start-year", type=int, default=current_year - 4)
         parser.add_argument("--end-year", type=int, default=current_year)
         parser.add_argument("--skip-download", action="store_true")
-        parser.add_argument("--skip-extract", action="store_true")
+        parser.add_argument(
+            "--skip-extract",
+            action="store_true",
+            help=(
+                "Load the text files already extracted. A file that did not come from the zip "
+                "beside it, or whose zip cannot be read, stops the import. Without this option "
+                "only files extracted from the zips load, so text files placed by hand with no "
+                "zip beside them need it."
+            ),
+        )
         parser.add_argument(
             "--keep-extracted",
             action="store_true",
@@ -136,30 +165,76 @@ class Command(BaseCommand):
         download_manager = DownloadManager(config, logger, data_year=year)
         extract_manager = ExtractManager(config, logger)
         sources = self._history_sources()
+        not_downloaded: list[DataSource] = []
 
         if not skip_download:
             results = download_manager.download_batch(sources, max_parallel=1)
-            failed_required = [
-                result
-                for result in results
-                if not result.success and result.source.source_id is REQUIRED_SOURCE
-            ]
-            if failed_required:
+            not_downloaded = [result.source for result in results if not result.success]
+            if any(source.source_id is REQUIRED_SOURCE for source in not_downloaded):
                 raise CommandError(f"Failed to download Real Account Owner for {year}")
 
-        if not skip_extract:
+        if skip_extract:
+            for source in sources:
+                self._require_file_from_archive(
+                    year, source, extract_manager.get_archive_path(source), config.extract_dir
+                )
+        else:
             to_extract = [source for source in sources if download_manager.is_downloaded(source)]
             results = extract_manager.extract_batch(to_extract)
-            failed_required = [
-                result
-                for result in results
-                if not result.success and result.source.source_id is REQUIRED_SOURCE
-            ]
-            if failed_required:
+            extracted = {result.source.source_id for result in results if result.success}
+            for source in sources:
+                if source.source_id not in extracted:
+                    # Any files it has came from another archive, and the importer would read them.
+                    extract_manager.cleanup([source])
+            if REQUIRED_SOURCE not in extracted:
                 raise CommandError(f"Failed to extract Real Account Owner for {year}")
+
+        for source in not_downloaded:
+            label, member_path = HISTORY_SOURCES[source.source_id]
+            archive = extract_manager.get_archive_path(source)
+            if archive.exists() and (config.extract_dir / member_path).is_file():
+                self._operation.warnings.append(
+                    f"{label} for {year} could not be downloaded; "
+                    f"loaded the earlier archive {archive} instead"
+                )
+
+    @staticmethod
+    def _require_file_from_archive(
+        year: int, source: DataSource, archive: Path, year_root: Path
+    ) -> None:
+        """Refuse an extracted file that did not come from the archive beside it, if there is one."""
+        if not archive.exists():
+            return
+        label, member_path = HISTORY_SOURCES[source.source_id]
+        extracted = year_root / member_path
+        try:
+            archived_digest = _member_digest(archive, member_path.name)
+        except (*ZIP_READ_ERRORS, ValueError) as exc:  # ValueError: an undecodable member name
+            raise CommandError(
+                f"{label} for {year}: cannot check {extracted.name} against {archive}, "
+                f"which cannot be read ({exc}). Replace that archive, then import again."
+            ) from exc
+        extracted_digest = file_digest(extracted) if extracted.is_file() else None
+        if extracted_digest != archived_digest:
+            raise CommandError(
+                f"{label} for {year}: the extracted files are not the ones in {archive}. "
+                "Import without --skip-extract to load that archive."
+            )
 
     @staticmethod
     def _history_sources() -> list[DataSource]:
         return [
             DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(source_id) for source_id in HISTORY_SOURCES
         ]
+
+
+def _member_digest(archive: Path, name: str) -> str | None:
+    """Return the SHA-256 of the archive's member with exactly this name, if it holds one."""
+    digest = hashlib.sha256()
+    with zipfile.ZipFile(archive) as contents:
+        if name not in contents.namelist():
+            return None
+        with contents.open(name) as member:
+            for chunk in iter(lambda: member.read(1024 * 1024), b""):
+                digest.update(chunk)
+    return digest.hexdigest()

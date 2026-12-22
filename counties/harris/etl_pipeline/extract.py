@@ -6,10 +6,12 @@ streaming support, and automatic cleanup.
 """
 
 import json
+import lzma
 import os
 import shutil
 import tarfile
 import zipfile
+import zlib
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from fnmatch import fnmatch
@@ -20,6 +22,18 @@ from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG
 
 from .config import DataSource, ETLConfig
 from .logging import ETLLogger
+
+#: What ``zipfile`` raises for an archive or member it cannot read. ``RuntimeError`` is an
+#: encrypted member or, as ``NotImplementedError``, unsupported compression; catch these only
+#: around reading the archive, because a programming error must propagate (ADR-0002).
+ZIP_READ_ERRORS = (
+    zipfile.BadZipFile,
+    zlib.error,
+    lzma.LZMAError,
+    EOFError,
+    OSError,
+    RuntimeError,
+)
 
 
 @dataclass
