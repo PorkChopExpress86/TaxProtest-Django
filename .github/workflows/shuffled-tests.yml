@@ -22,6 +22,8 @@ jobs:
     timeout-minutes: 20
 
     env:
+      # scripts/dc's Postgres, which does not wait for the disk: the test databases are thrown away.
+      COMPOSE_FILE: docker-compose.yml:docker-compose.dc.yml
       POSTGRES_USER: taxprotest
       POSTGRES_PASSWORD: taxprotest
       POSTGRES_DB: taxprotest
