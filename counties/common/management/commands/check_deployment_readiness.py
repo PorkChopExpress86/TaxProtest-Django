@@ -4,10 +4,12 @@ Checks:
 1. Database connectivity and core tables existence
 2. Migration status (no unapplied migrations)
 3. Celery beat schedule task resolution
+4. Static files that admin pages link to
 """
 
 from __future__ import annotations
 
+from django.contrib.staticfiles.storage import staticfiles_storage
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DEFAULT_DB_ALIAS, connections
 from django.db.migrations.executor import MigrationExecutor
@@ -21,9 +23,15 @@ CORE_TABLES = (
     "data_importcandidate",
 )
 
+# Every admin page, the login page included, links to this file.
+ADMIN_STYLESHEET = "admin/css/base.css"
+
 
 class Command(BaseCommand):
-    help = "Verify database connectivity, migrations, and Celery beat schedules prior to production traffic."
+    help = (
+        "Verify database connectivity, migrations, Celery beat schedules, and static files "
+        "prior to production traffic."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -47,6 +55,9 @@ class Command(BaseCommand):
 
         # 4. Celery beat schedule
         self._check_celery_schedule()
+
+        # 5. Static files
+        self._check_static_files()
 
         self.stdout.write(self.style.SUCCESS("All deployment readiness checks passed."))
 
@@ -115,3 +126,13 @@ class Command(BaseCommand):
                 f"  [OK] Celery beat schedule verified ({len(schedule)} tasks valid)"
             )
         )
+
+    def _check_static_files(self) -> None:
+        try:
+            staticfiles_storage.url(ADMIN_STYLESHEET)
+        except ValueError as exc:
+            raise CommandError(
+                f"Admin pages will return 500 because static files are not collected: {exc}. "
+                "Run collectstatic, then restart web."
+            ) from exc
+        self.stdout.write(self.style.SUCCESS("  [OK] Static files are collected"))

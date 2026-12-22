@@ -134,9 +134,10 @@ docker volume create "$(basename "$PWD" | tr '[:upper:]' '[:lower:]')_pgdata"
    readiness or **SKIP** completes. A build or readiness failure leaves the
    prior marker in place for safe recovery on the next run.
 
-Migrations and `collectstatic` are intentionally **not** run here; they
-are handled by `scripts/entrypoint.sh` on container start and at Docker
-build time respectively.
+Migrations and `collectstatic` are intentionally **not** run here;
+`scripts/entrypoint.sh` runs both when the web container starts. The image also
+holds a `collectstatic` result, but production mounts the checkout over `/app`,
+which hides it.
 
 Anything matching neither pattern set falls through to **FULL**, which is
 deliberate: an unrecognised path is assumed to matter. `deploy.sh` itself is
@@ -156,6 +157,7 @@ one of those, so editing the deployment module triggers a full rebuild.
 | `Set up SSH key` hangs the full `ssh-keyscan` timeout, then fails | Nothing reached the server's SSH port from the public internet. Testing from your own LAN proves little — most routers hairpin internal traffic on a path that outside traffic never takes | Test from off-network (phone on cellular). Check for a second NAT (ISP modem in front of the router) and for CGNAT |
 | Public site 502s after a rebuild while `curl 127.0.0.1:8020` works | The web container is not on the reverse proxy's network. nginx-proxy-manager resolves the upstream **by container name**, so `container_name: taxprotest-web` and the `media_proxy` network membership in `docker-compose.prod.yml` are both load-bearing | Both are declared in compose; a one-off `docker network connect` does **not** survive recreation |
 | Every deploy takes the site down for ~11 minutes | `SKIP_DATA_DOWNLOAD=0` bakes HCAD archives into the image, so `scripts/entrypoint.sh` sees a new build stamp and runs a full `import_all_data` before gunicorn starts | Set `SKIP_DATA_DOWNLOAD=1` in the server's `.env` unless a self-contained image is genuinely needed |
+| `/admin/` returns 500 with `Missing staticfiles manifest entry` while public pages work | `staticfiles/staticfiles.json` is missing from the checkout, or web started before it was written | `docker compose exec web python manage.py collectstatic --noinput`, then `docker compose restart web`; if it recurs, look for the `collectstatic` warning in the web log |
 | The built image is tens of GB | Something large is in the build context. A recursive `chown -R /app` then doubles it into a second layer | Check `du -sh /app/*` inside the image (`docker run --rm --entrypoint sh <image> -c '...'`) and exclude it in `.dockerignore`; prefer `COPY --chown` over a later `chown -R` |
 
 ### A note on the prod compose override

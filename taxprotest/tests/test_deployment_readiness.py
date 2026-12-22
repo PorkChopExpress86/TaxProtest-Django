@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import tempfile
 from io import StringIO
 from unittest.mock import MagicMock, patch
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 
 class DeploymentReadinessCommandTests(TestCase):
@@ -59,3 +60,22 @@ class DeploymentReadinessCommandTests(TestCase):
                 call_command("check_deployment_readiness")
             self.assertIn("Unapplied migrations detected", str(ctx.exception))
             self.assertIn("data.0999_fake_migration", str(ctx.exception))
+
+    def test_readiness_requires_the_collected_static_files_manifest(self):
+        # Production's storage; settings.py selects a manifest-free one under pytest.
+        storages = {
+            "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+            "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+        }
+        with (
+            tempfile.TemporaryDirectory() as static_root,
+            override_settings(STORAGES=storages, STATIC_ROOT=static_root),
+        ):
+            with self.assertRaises(CommandError) as ctx:
+                call_command("check_deployment_readiness", stdout=StringIO())
+            self.assertIn("static files are not collected", str(ctx.exception))
+
+            call_command("collectstatic", interactive=False, stdout=StringIO())
+            out = StringIO()
+            call_command("check_deployment_readiness", stdout=out)
+            self.assertIn("Static files are collected", out.getvalue())
