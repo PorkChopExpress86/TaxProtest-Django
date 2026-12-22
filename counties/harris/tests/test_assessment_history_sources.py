@@ -451,7 +451,7 @@ class FailedHearingDownloadTests(HistorySourcesTestCase):
             self.earlier_archive_warnings(),
             [
                 "Hearing Files for 2026 could not be downloaded; "
-                f"loaded the earlier archive {used} instead"
+                f"using the earlier archive {used}"
             ],
         )
 
@@ -468,3 +468,68 @@ class FailedHearingDownloadTests(HistorySourcesTestCase):
 
                 self.assertEqual(self.values(), certified(NEWER))
                 self.assertEqual(self.earlier_archive_warnings(), [])
+
+
+class DamagedArchiveTests(HistorySourcesTestCase):
+    """One year's damaged archive is handled, whatever ``zipfile`` raises for it (#276)."""
+
+    UNREADABLE = (not_a_zip, wrong_checksum, corrupt, encrypted, unsupported_compression)
+
+    def test_a_damaged_hearing_archive_costs_only_its_own_hearing_values(self):
+        for damage in (*self.UNREADABLE, zero_bytes):
+            for damaged, good in ((2025, 2026), (2026, 2025)):
+                with self.subTest(damage=damage.__name__, damaged=damaged):
+                    self.use_new_roots()
+                    for year in (2025, 2026):
+                        self.write_real_accounts(year, NEWER)
+                        self.write_hearings(year, NEWER)
+                    archive = self.archive_path(damaged, HEARING)
+                    damage(archive)
+
+                    operation = self.run_import(start=2025)
+
+                    self.assertEqual(self.values(good), heard(NEWER))
+                    self.assertEqual(self.values(damaged), certified(NEWER))
+                    self.assertEqual(operation.status, "completed_with_warnings")
+                    used = self.download_root / ".imports" / str(operation.pk) / str(damaged)
+                    self.assertIn(
+                        f"Hearing Files for {damaged} could not be extracted from "
+                        f"{used / archive.name}; importing the year without hearing values",
+                        operation.warnings,
+                    )
+                    self.assertFalse(
+                        [text for text in operation.warnings if f"Hearing Files for {good}" in text]
+                    )
+
+    def test_a_damaged_hearing_archive_never_loads_an_older_hearing_value(self):
+        for damage in (corrupt, encrypted):
+            with self.subTest(damage=damage.__name__):
+                self.use_new_roots()
+                self.write_real_accounts(2026, OLDER)
+                self.write_hearings(2026, OLDER)
+                self.run_import("--keep-extracted")
+                self.write_real_accounts(2026, NEWER)
+                damage(self.write_hearings(2026, NEWER))
+
+                self.run_import()
+
+                self.assertEqual(self.values(), certified(NEWER))
+                self.assertNotIn(HEARING_MEMBER, self.source_names())
+
+    def test_a_damaged_real_account_archive_fails_and_names_the_archive(self):
+        for damage in (corrupt_member, encrypt_member):
+            with self.subTest(damage=damage.__name__):
+                self.use_new_roots()
+                archive = self.write_real_accounts(2026, OLDER)
+                self.run_import()
+                damage(archive, REAL_MEMBER)
+
+                with self.assertRaisesMessage(
+                    CommandError, "Failed to extract Real Account Owner for 2026"
+                ):
+                    self.run_import()
+
+                self.assertEqual(self.operation.status, "failed")
+                self.assertEqual(self.values(), certified(OLDER))
+                stored = [*self.operation.warnings, *self.operation.errors]
+                self.assertTrue(any(archive.name in text for text in stored), stored)

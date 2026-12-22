@@ -182,12 +182,19 @@ class Command(BaseCommand):
             to_extract = [source for source in sources if download_manager.is_downloaded(source)]
             results = extract_manager.extract_batch(to_extract)
             extracted = {result.source.source_id for result in results if result.success}
-            for source in sources:
-                if source.source_id not in extracted:
-                    # Any files it has came from another archive, and the importer would read them.
-                    extract_manager.cleanup([source])
+            not_extracted = [source for source in sources if source.source_id not in extracted]
+            for source in not_extracted:
+                # Any files it has came from another archive, and the importer would read them.
+                extract_manager.cleanup([source])
             if REQUIRED_SOURCE not in extracted:
                 raise CommandError(f"Failed to extract Real Account Owner for {year}")
+            for source in not_extracted:
+                archive = extract_manager.get_archive_path(source)
+                if archive.exists():
+                    self._operation.warnings.append(
+                        f"{HISTORY_SOURCES[source.source_id].label} for {year} could not be "
+                        f"extracted from {archive}; importing the year without hearing values"
+                    )
 
         for source in not_downloaded:
             label, member_path = HISTORY_SOURCES[source.source_id]
@@ -195,7 +202,7 @@ class Command(BaseCommand):
             if archive.exists() and (config.extract_dir / member_path).is_file():
                 self._operation.warnings.append(
                     f"{label} for {year} could not be downloaded; "
-                    f"loaded the earlier archive {archive} instead"
+                    f"using the earlier archive {archive}"
                 )
 
     @staticmethod

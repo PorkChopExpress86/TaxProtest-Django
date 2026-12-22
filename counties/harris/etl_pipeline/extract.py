@@ -23,17 +23,13 @@ from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG
 from .config import DataSource, ETLConfig
 from .logging import ETLLogger
 
-#: What ``zipfile`` raises for an archive or member it cannot read. ``RuntimeError`` is an
-#: encrypted member or, as ``NotImplementedError``, unsupported compression; catch these only
-#: around reading the archive, because a programming error must propagate (ADR-0002).
-ZIP_READ_ERRORS = (
-    zipfile.BadZipFile,
-    zlib.error,
-    lzma.LZMAError,
-    EOFError,
-    OSError,
-    RuntimeError,
-)
+# What reading a damaged zip member raises besides ``BadZipFile``. ``RuntimeError`` is an
+# encrypted member or, as ``NotImplementedError``, unsupported compression.
+_MEMBER_READ_ERRORS = (zlib.error, lzma.LZMAError, EOFError, RuntimeError)
+
+#: What ``zipfile`` raises for an archive or member it cannot read. Catch these only around
+#: reading the archive, because a programming error must propagate (ADR-0002).
+ZIP_READ_ERRORS = (zipfile.BadZipFile, OSError, *_MEMBER_READ_ERRORS)
 
 
 @dataclass
@@ -99,6 +95,9 @@ class ExtractManager:
             return False
         except OSError as e:
             self.logger.error(f"Error validating ZIP: {e}")
+            return False
+        except _MEMBER_READ_ERRORS as e:
+            self.logger.error(f"Unreadable ZIP file {archive_path.name}: {e}")
             return False
 
     def _validate_tar(self, archive_path: Path) -> bool:
@@ -208,7 +207,10 @@ class ExtractManager:
                 self._validate_member_path(dest_dir, member.filename)
 
                 # Extract file
-                zf.extract(member, dest_dir)
+                try:
+                    zf.extract(member, dest_dir)
+                except _MEMBER_READ_ERRORS as e:
+                    raise zipfile.BadZipFile(f"Unreadable ZIP file {archive_path.name}: {e}") from e
                 extracted_files.append(member.filename)
                 total_bytes += member.file_size
 

@@ -1,15 +1,17 @@
 import tempfile
 import warnings
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from django.core.management import call_command
-from django.test import TestCase
+from django.core.management import CommandError, call_command
+from django.test import TestCase, override_settings
 
 from counties.common.models import ImportOperation
 from counties.harris.models import PropertyRecord
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
+from counties.harris.tests.damaged_archives import corrupt_member, encrypt_member
 
 
 class CentroidCrsTests(TestCase):
@@ -115,3 +117,38 @@ class LoadGisDataProvenanceTests(TestCase):
         self.assertEqual({s["source_url"] for s in operation.evidence["sources"]}, {url})
         self.assertEqual({s["source_year"] for s in operation.evidence["sources"]}, {None})
         self.assertIs(operation.evidence["source_year_unconfirmed"], True)
+
+
+class LoadGisDataDamagedArchiveTests(TestCase):
+    def test_a_damaged_archive_is_a_command_error_that_names_it(self) -> None:
+        for damage in (corrupt_member, encrypt_member):
+            with (
+                self.subTest(damage=damage.__name__),
+                tempfile.TemporaryDirectory() as root,
+                override_settings(
+                    HCAD_DOWNLOAD_DIR=f"{root}/downloads",
+                    HCAD_EXTRACT_DIR=f"{root}/extracted",
+                    HCAD_LOG_DIR=f"{root}/logs",
+                ),
+            ):
+                archive = Path(root) / "Parcels.zip"
+                with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as contents:
+                    contents.writestr("Parcels.shp", "parcel layer")
+                damage(archive, "Parcels.shp")
+                (Path(root) / "downloads").mkdir()
+                (Path(root) / "extracted").mkdir()
+
+                with (
+                    patch(
+                        "counties.harris.management.commands.load_gis_data"
+                        ".DownloadManager.download_file",
+                        return_value=MagicMock(success=True, local_path=archive, source_url=None),
+                    ),
+                    self.assertRaisesMessage(CommandError, "GIS extraction failed"),
+                ):
+                    call_command("load_gis_data")
+
+                operation = ImportOperation.objects.first()
+                self.assertEqual(operation.status, "failed")
+                stored = [*operation.warnings, *operation.errors]
+                self.assertTrue(any("Parcels.zip" in text for text in stored), stored)
