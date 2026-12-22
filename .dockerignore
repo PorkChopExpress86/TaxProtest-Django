@@ -41,6 +41,9 @@ db.sqlite3-journal
 # Environment variables
 .env
 
+# The host's virtualenv: the image installs its own packages, and this one is about 500 MB.
+.venv/
+
 # Node modules (if any)
 node_modules
 

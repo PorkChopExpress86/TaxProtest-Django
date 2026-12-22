@@ -100,7 +100,12 @@ case "$1" in
             exit 0
         fi
         if [[ "$2" == "--name-only" ]]; then
+            [[ ! -e "$state/diff-fails" ]] || exit 128
             cat "$state/changed-files"
+            # Like git, name a moved file's old path only when asked not to detect renames.
+            if [[ "$3" == "--no-renames" && -e "$state/moved-from" ]]; then
+                cat "$state/moved-from"
+            fi
             exit 0
         fi
         exit 1
@@ -184,6 +189,28 @@ test_former_partial_path_now_forces_full_rebuild() {
     assert_file_does_not_contain "$CASE_LOG" " up -d --build etl"
 }
 
+test_failed_diff_forces_full_rebuild() {
+    prepare_case "failed-diff" "docs/release-notes.md"
+    touch "$CASE_STATE/diff-fails"
+    mkdir -p "$CASE_PROJECT/.deploy-state"
+    printf '%s\n' "$SOURCE_REVISION" > "$CASE_PROJECT/.deploy-state/last-complete-revision"
+
+    run_deploy
+
+    assert_file_contains "$CASE_LOG" "compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build"
+}
+
+test_runtime_file_moved_to_a_skippable_path_forces_full_rebuild() {
+    prepare_case "moved-file" "counties/harris/tests/helpers.py"
+    printf '%s\n' "counties/harris/helpers.py" > "$CASE_STATE/moved-from"
+    mkdir -p "$CASE_PROJECT/.deploy-state"
+    printf '%s\n' "$SOURCE_REVISION" > "$CASE_PROJECT/.deploy-state/last-complete-revision"
+
+    run_deploy
+
+    assert_file_contains "$CASE_LOG" "compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build"
+}
+
 test_no_change_is_a_no_op() {
     prepare_case "no-change" "docs/ignored.md"
     printf '%s\n' "$TARGET_REVISION" > "$CASE_STATE/head"
@@ -265,6 +292,8 @@ test_runtime_script_or_compose_change_forces_full_rebuild() {
 test_missing_state_forces_full_rebuild
 test_docs_only_change_skips_rebuild_and_advances_state
 test_former_partial_path_now_forces_full_rebuild
+test_failed_diff_forces_full_rebuild
+test_runtime_file_moved_to_a_skippable_path_forces_full_rebuild
 test_no_change_is_a_no_op
 test_readiness_failure_keeps_prior_state
 test_workflow_runs_the_target_revision_deployment_module

@@ -105,7 +105,7 @@ host a full-size run can slow the site.
 On Windows the full suite takes 13–20 minutes in Docker, because the checkout is a slow
 bind mount, and longer when several agents share the machine. On the deployment host it took
 7 minutes 18 seconds while other work kept the machine busy, and on CI's Linux runner it takes
-about 4 minutes. CI runs on every branch push, so:
+1 to 2 minutes with four workers. CI runs on every branch push, so:
 
 - **Implementer:** run the focused tests, then `scripts/dc fmt` and `scripts/dc check` (`ruff`,
   `black --check`, `mypy`, and `makemigrations --check`). Push the ticket branch and read its CI run
@@ -137,9 +137,13 @@ the last 24 hours, the run on `main` links to that run, skips its own jobs and s
 seconds. A branch that is behind `main` when it is merged gets a full run instead. To run
 everything anyway, re-run all jobs or start CI by hand on `main`.
 
-CI runs the test files in one order. A weekly workflow, `shuffled-tests.yml`, runs them in a
-random one to catch tests that leak state into later ones, and prints its seed. Repeat it with
-`scripts/dc pytest -q $(scripts/shuffled-tests <seed>)`.
+CI splits the test files over four workers, each with its own database. Tests must not share
+files or ports between modules. Repeat a failure that needs the workers with
+`scripts/dc pytest -q -n 4 --dist loadfile`.
+
+A weekly workflow, `shuffled-tests.yml`, runs the files in a random order to catch tests that
+leak state into later ones, and prints its seed. It uses one process, so the seed fixes the
+order. Repeat it with `scripts/dc pytest -q $(scripts/shuffled-tests <seed>)`.
 
 CI is the only Linux run. Behaviour that depends on the filesystem, such as
 directory-listing order, can pass on Windows and fail there.

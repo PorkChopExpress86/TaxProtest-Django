@@ -143,7 +143,9 @@ which hides it.
 
 Anything matching neither pattern set falls through to **FULL**, which is
 deliberate: an unrecognised path is assumed to matter. `deploy.sh` itself is
-one of those, so editing the deployment module triggers a full rebuild.
+one of those, so editing the deployment module triggers a full rebuild. A
+failure to list the changed files also selects **FULL**, and a moved file counts
+under its old path as well as its new one.
 
 ## 7. Troubleshooting
 

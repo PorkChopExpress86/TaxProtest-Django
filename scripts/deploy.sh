@@ -171,15 +171,23 @@ synchronize_checkout() {
 classify_revision_range() {
     local from_revision="$1"
     local target_revision="$2"
+    local changes
     local -a changed_files=()
     local file
     local all_skip=true
 
-    mapfile -t changed_files < <(git diff --name-only "$from_revision" "$target_revision")
-    if ((${#changed_files[@]} == 0)); then
+    # A failed diff must not read as "nothing changed". --no-renames lists a moved file's old
+    # path too: runtime code moved to a skippable path is gone from where the stack ran it.
+    if ! changes="$(git diff --name-only --no-renames "$from_revision" "$target_revision")"; then
+        echo "==> Warning: cannot list the changed files; selecting a full rebuild." >&2
+        printf '%s\n' "FULL"
+        return
+    fi
+    if [[ -z "$changes" ]]; then
         printf '%s\n' "SKIP"
         return
     fi
+    mapfile -t changed_files <<< "$changes"
 
     {
         echo "==> Changed files since deployment-complete revision:"
