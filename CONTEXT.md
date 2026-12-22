@@ -97,6 +97,14 @@ that the CSV for a report with no comparables is a single notice-only row that
 states the count and shortfall only.
 _Avoid_: report context, view data, protest tuple
 
+**Assessment history gap**:
+A year in the five ending with the property's source year that has no assessed
+value and that the assessment-history availability notice names. A missing year
+after the earliest assessed one is always a gap. An older one is a gap only when
+the county recorded its coverage as unavailable, so years that may predate the
+property, such as before new construction, are not called gaps.
+_Avoid_: blank history year, missing history
+
 **Comparable shortfall**:
 A Protest evidence dossier for a report-ready property that finds fewer than
 three comparables at the chosen minimum score. The dossier states the shortfall

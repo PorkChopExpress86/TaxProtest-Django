@@ -309,7 +309,11 @@ class CountyAdapter(ABC):
     # -- optional enrichment ------------------------------------------------
 
     def assessment_history(self, key: str, limit: int = 5) -> list[dict[str, Any]]:
-        """Per-year assessed values, newest first. Empty when the county has none."""
+        """Per-year assessed values, newest first. Empty when the county has none.
+
+        A county that records why a year has no value sets ``coverage_status`` on each row:
+        ``available``, ``unavailable`` or ``not_yet_assessed``.
+        """
         return []
 
     def tax_impact(self, key: str, tax_year: int | None, median_assessed_value: Decimal | None):

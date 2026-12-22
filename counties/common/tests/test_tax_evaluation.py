@@ -55,6 +55,36 @@ class HistoryAvailabilityNoticeTests(SimpleTestCase):
         notice = history_availability_notice(history, 2026)
         self.assertIn("2025", notice)
 
+    @staticmethod
+    def _covered(year: int, status: str, assessed: int | None = None) -> dict:
+        return {"tax_year": year, "assessed_value": assessed, "coverage_status": status}
+
+    def test_older_unavailable_years_are_gaps_and_older_not_yet_assessed_years_are_not(self):
+        history = [
+            self._covered(2026, "available", 100),
+            self._covered(2025, "not_yet_assessed"),
+            self._covered(2024, "unavailable"),
+            self._covered(2023, "not_yet_assessed"),
+            self._covered(2022, "unavailable"),
+        ]
+        notice = history_availability_notice(history, 2026)
+        self.assertEqual(notice, "Assessment history gaps: 2022, 2024")
+
+    def test_a_not_yet_assessed_year_after_the_first_assessed_one_is_a_gap(self):
+        history = [
+            self._covered(2026, "not_yet_assessed"),
+            self._covered(2025, "available", 100),
+            self._covered(2024, "not_yet_assessed"),
+            self._covered(2023, "available", 80),
+            self._covered(2022, "not_yet_assessed"),
+        ]
+        notice = history_availability_notice(history, 2026)
+        self.assertEqual(notice, "Assessment history gaps: 2024, 2026")
+
+    def test_years_before_the_first_stored_record_are_not_gaps(self):
+        notice = history_availability_notice([{"tax_year": 2026, "assessed_value": 100}], 2026)
+        self.assertEqual(notice, "")
+
 
 class EvaluateAssessmentHistoryTests(TestCase):
     def test_evaluates_history_ordered_by_tax_year(self):
