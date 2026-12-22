@@ -644,7 +644,7 @@ class ProtestAnalysisViewTests(TestCase):
             account_number=self.target.account_number,
             tax_year=2026,
             assessed_value=355000,
-            appraised_value=355000,
+            appraised_value=374000,
             market_value=390000,
             prior_appraised_value=340000,
             prior_market_value=360000,
@@ -1013,13 +1013,15 @@ class AssessmentHistoryResultTests(TestCase):
 
     def setUp(self):
         harris_report_ready_subject()
-        # 2025 rose past the 10% homestead cap and 2024 stayed under it. The 2023 row has no
-        # homestead flag, and the circuit breaker was not in force before 2024. The change is
-        # measured on assessed values and the cap on appraised ones, so each row's differ.
+        # 2026 sits on the 20% limit and 2025 on the 10% one. 2024 rose 25%, but no cap was
+        # applied to it or to 2022. 2023 rose 20% when only the 10% homestead cap existed. The
+        # change is measured on assessed values and the cap on appraised ones, so each row's differ.
         for tax_year, assessed, appraised, market, cap_account in (
-            (2025, 330000, 340000, 400000, "Y"),
-            (2024, 260000, 270000, 300000, "Y"),
-            (2023, 250000, 255000, 280000, "N"),
+            (2026, 500000, 396000, 500000, "Y"),
+            (2025, 400000, 330000, 400000, "Y"),
+            (2024, 310000, 300000, 320000, "N"),
+            (2023, 250000, 240000, 260000, "Y"),
+            (2022, 205000, 200000, 210000, "N"),
         ):
             AssessmentHistory.objects.create(
                 county="harris",
@@ -1037,9 +1039,11 @@ class AssessmentHistoryResultTests(TestCase):
         self.assertEqual(
             pdf_history_lines(response),
             [
-                "2025: $330,000, YoY 26.92%, Over cap",
-                "2024: $260,000, YoY 4.00%, Within cap",
-                "2023: $250,000, YoY -, No cap in force",
+                "2026: $500,000, YoY 25.00%, Within cap",
+                "2025: $400,000, YoY 29.03%, Within cap",
+                "2024: $310,000, YoY 24.00%, No cap applied",
+                "2023: $250,000, YoY 21.95%, Over cap",
+                "2022: $205,000, YoY -, No cap applied",
             ],
         )
 
@@ -1049,9 +1053,11 @@ class AssessmentHistoryResultTests(TestCase):
         self.assertEqual(
             page_history_rows(response),
             [
-                ["2025", "$330,000", "26.92%", "Over cap Limit: 10%"],
-                ["2024", "$260,000", "4.00%", "Within cap Limit: 10%"],
-                ["2023", "$250,000", "\N{EN DASH}", "No cap in force"],
+                ["2026", "$500,000", "25.00%", "Within cap Limit: 20%"],
+                ["2025", "$400,000", "29.03%", "Within cap Limit: 10%"],
+                ["2024", "$310,000", "24.00%", "No cap applied"],
+                ["2023", "$250,000", "21.95%", "Over cap Limit: 10%"],
+                ["2022", "$205,000", "\N{EN DASH}", "No cap applied"],
             ],
         )
         self.assertContains(response, '<span class="font-semibold text-red-700">Over cap</span>')

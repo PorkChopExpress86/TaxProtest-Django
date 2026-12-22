@@ -112,6 +112,11 @@ and points to lowering the minimum score instead of presenting a thin estimate
 as complete.
 _Avoid_: not report-ready, empty report, one-comparable estimate
 
+**Harris cap flag**:
+HCAD's mark that a cap holds a year's value below market. It does not name the
+cap.
+_Avoid_: homestead flag, cap type
+
 ## County ETL parity
 
 **Outcome readiness**:

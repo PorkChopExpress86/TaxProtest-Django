@@ -60,9 +60,9 @@ Preconditions:
 
   | County | Year | Assessed value | YoY change | Cap status |
   |---|---|---|---|---|
-  | Harris | 2025 | $350,000 | 16.67% | Over cap, limit 10% |
-  | Harris | 2024 | $300,000 | 7.14% | Within cap, limit 20% |
-  | Harris | 2023 | $280,000 | – | No cap in force |
+  | Harris | 2025 | $350,000 | 20.00% | Within cap, limit 20% |
+  | Harris | 2024 | $291,667 | 4.17% | No cap applied |
+  | Harris | 2023 | $280,000 | – | No cap applied |
   | Brazos | 2025 | $300,000 | 7.14% | Needs review |
   | Brazos | 2024 | $280,000 | – | Needs review |
   | Brazos | 2023 | Unavailable: did not pass data checks | – | – |
