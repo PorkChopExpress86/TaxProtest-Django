@@ -1,11 +1,15 @@
 # Overlay on docker-compose.yml for scripts/dc: the development Postgres.
 # scripts/dc passes it with a project name of its own, so this container, its network and
-# its volume are never the main stack's. The image, command and shm_size stay those of
-# docker-compose.yml, so tests and benchmarks run under the server settings production has.
+# its volume are never the main stack's. The image, work_mem and shm_size stay those of
+# docker-compose.yml, so queries run under the memory settings production has.
 services:
   postgres:
     container_name: !reset null
     ports: !reset []
+    # Test databases are thrown away, and most of a test's time goes on creating and truncating
+    # tables, so by default the server does not wait for the disk. A run that times writes
+    # sets TAXPROTEST_DC_FSYNC=on; the changed definition gives it a server of its own.
+    command: ["postgres", "-c", "work_mem=32MB", "-c", "fsync=${TAXPROTEST_DC_FSYNC:-off}"]
     # scripts/dc starts it when needed; a retired one must not return with every reboot.
     restart: "no"
     # Over TCP: the image's first-start setup server answers on the socket only, then restarts.

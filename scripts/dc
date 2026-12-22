@@ -32,8 +32,13 @@
 # database is reused. Other commands use the development database, which starts empty:
 # ``scripts/dc python manage.py migrate`` creates its tables.
 #
-# Set TAXPROTEST_HCAD_EXTRACT to a directory of extracted HCAD sources to mount it read-only
-# at /hcad, for scripts/benchmark_harris_etl.py.
+# The development Postgres runs with fsync off, which suits throwaway test databases. Set
+# TAXPROTEST_DC_FSYNC=on to use one that waits for the disk as production does, for runs that
+# time writes. Set TAXPROTEST_HCAD_EXTRACT to a directory of extracted HCAD sources to mount
+# it read-only at /hcad. scripts/benchmark_harris_etl.py needs both.
+#
+# Each run's container has a name of its own and is removed when the run ends, is interrupted
+# or hits a time limit. Only SIGKILL leaves it running.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -148,4 +153,30 @@ project="taxprotest-dc-${postgres_hash:0:12}"
   docker compose -p "$project" "${compose_files[@]}" up -d --wait --no-recreate postgres >&2 9>&-
 )
 
-exec docker compose -p "$project" "${compose_files[@]}" run "${run_opts[@]}" taxprotest-dev "$@"
+# Compose can exit on a signal and leave the container running, so the wrapper removes it.
+# Compose runs in the background because Bash handles a signal at once only while waiting;
+# <&0 keeps this script's stdin, which a background command would otherwise lose. The random
+# part keeps two callers with separate pid namespaces from choosing the same name.
+container="$project-run-$$-$RANDOM"
+remove_container() { docker rm -f "$container" >/dev/null 2>&1 || true; }
+stop() {
+  trap '' INT TERM HUP
+  kill -TERM "$compose" 2>/dev/null || true
+  # Compose may still be creating the container, so keep removing it until Compose is gone.
+  while kill -0 "$compose" 2>/dev/null; do
+    remove_container
+    sleep 0.5
+  done
+  remove_container
+  exit "$1"
+}
+docker compose -p "$project" "${compose_files[@]}" \
+  run --name "$container" "${run_opts[@]}" taxprotest-dev "$@" <&0 &
+compose=$!
+trap 'stop 129' HUP
+trap 'stop 130' INT
+trap 'stop 143' TERM
+status=0
+wait "$compose" || status=$?
+remove_container
+exit "$status"

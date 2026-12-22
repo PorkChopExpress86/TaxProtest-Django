@@ -21,10 +21,19 @@ that stack:
 - **Development Postgres:** every checkout shares one Postgres container that is separate from
   the main stack, with its own network and volume and no published port. Nothing run through
   `scripts/dc` reaches the live database. The first run starts it. It has the same image,
-  `work_mem` and `shm_size` as the main stack's.
+  `work_mem` and `shm_size` as the main stack's, but runs with `fsync` off: tests create and
+  truncate tables all the time, and waiting for the disk makes the ones that do it most two to
+  three times slower.
+  A host crash can corrupt it, so if it misbehaves after one, remove it as shown below.
+  `TAXPROTEST_DC_FSYNC=on` uses a separate Postgres that waits for the disk, for runs that time
+  writes.
 - **Never recreated under a run:** its Compose project is named
   `taxprotest-dc-<hash of the postgres definition>`. A checkout that changes the definition
   gets a new Postgres, and runs using the old one carry on.
+- **No container left behind:** a run that is interrupted or hits a time limit
+  (`timeout 550 scripts/dc ...`) removes its container. One stopped by SIGKILL cannot:
+  `docker ps --filter 'name=taxprotest-dc-.*-run-'` lists the development runs, including ones
+  other agents still have going, so remove only your own.
 - **This checkout's code:** the dev container mounts the checkout the script lives in, so
   it works from any directory.
 - **Settings:** its fixed throwaway credentials and secret key override any `.env`; a
@@ -77,10 +86,13 @@ new branch tracks `main`, and a bare `git push` aims at it. Push a new branch wi
 ## Harris ETL benchmark
 
 `scripts/benchmark_harris_etl.py` copies its table definitions from the development database, so
-run `migrate` first. `TAXPROTEST_HCAD_EXTRACT` mounts a directory of extracted HCAD sources
+run `migrate` first. `TAXPROTEST_DC_FSYNC=on` times writes against a Postgres that waits for the
+disk, as production's does. `TAXPROTEST_HCAD_EXTRACT` mounts a directory of extracted HCAD sources
 read-only at `/hcad`:
 
 ```bash
+export TAXPROTEST_DC_FSYNC=on
+scripts/dc python manage.py migrate
 TAXPROTEST_HCAD_EXTRACT=/path/to/extracted \
   scripts/dc python - --extract-dir /hcad < scripts/benchmark_harris_etl.py
 ```
@@ -91,8 +103,9 @@ host a full-size run can slow the site.
 ## Which tests to run
 
 On Windows the full suite takes 13–20 minutes in Docker, because the checkout is a slow
-bind mount, and longer when several agents share the machine. On CI's Linux runner it
-takes about 4 minutes. CI runs on every branch push, so:
+bind mount, and longer when several agents share the machine. On the deployment host it took
+7 minutes 18 seconds while other work kept the machine busy, and on CI's Linux runner it takes
+about 4 minutes. CI runs on every branch push, so:
 
 - **Implementer:** run the focused tests, then `scripts/dc fmt` and `scripts/dc check` (`ruff`,
   `black --check`, `mypy`, and `makemigrations --check`). Push the ticket branch and read its CI run

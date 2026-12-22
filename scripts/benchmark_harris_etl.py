@@ -11,6 +11,7 @@ each can be timed alone: the sum of a dataset's translate and copy phases is an 
 on the time an import spends on those two steps.
 
 Usage:
+    export TAXPROTEST_DC_FSYNC=on    # a Postgres that waits for the disk, as production does
     scripts/dc python manage.py migrate
     export TAXPROTEST_HCAD_EXTRACT=/path/to/extracted    # mounted read-only at /hcad
     scripts/dc python - --extract-dir /hcad < scripts/benchmark_harris_etl.py
@@ -200,6 +201,7 @@ def _pg_settings() -> dict[str, str]:
         "work_mem",
         "maintenance_work_mem",
         "max_parallel_maintenance_workers",
+        "fsync",
         "synchronous_commit",
         "wal_level",
         "effective_cache_size",
