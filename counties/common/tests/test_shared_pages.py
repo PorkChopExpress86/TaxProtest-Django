@@ -375,6 +375,48 @@ class PpsfDistributionCardTests(TestCase):
                 self.assertEqual([len(titles) for titles in tooltips], [1] * 10)
                 self.assertEqual(card.count("<title"), 10)
 
+    def _assess_subject_at(self, adapter, key, ppsf):
+        """Reassess a report-ready subject, whose living area is 2,000 sqft."""
+        subjects = {
+            "harris": PropertyRecord.objects.filter(account_number=key),
+            "brazos": PropertyAccount.objects.filter(prop_id=key),
+        }
+        self.assertEqual(subjects[adapter.profile.slug].update(assessed_value=ppsf * 2000), 1)
+
+    def test_comparables_without_a_spread_get_a_sentence_instead_of_a_chart(self):
+        comparables = {
+            1: "The only comparable is assessed at $125.00/sqft.",
+            4: "All 4 comparables are assessed at $125.00/sqft.",
+        }
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+            for home in (125, 175, 100):
+                self._assess_subject_at(adapter, key, home)
+                for count, sentence in comparables.items():
+                    with self.subTest(county=adapter.profile.slug, home=home, comps=count):
+                        card = self._card(adapter, key, *[125] * count)
+
+                        text = " ".join(card.split())
+                        self.assertIn(f"{sentence} Your home is at ${home}.00/sqft.", text)
+                        self.assertNotIn("<rect", card)
+                        self.assertNotIn("$126", card)
+                        self.assertNotIn("Bars show", card)
+                        self.assertNotIn("Average comparable", card)
+
+    def test_sentence_counts_only_comparables_that_have_a_price_per_sqft(self):
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+            with self.subTest(county=adapter.profile.slug):
+                card = self._card(adapter, key, 125, 125, 0)
+
+                self.assertIn("All 2 comparables are assessed at $125.00/sqft.", card)
+
+    def test_no_comparables_gives_no_card(self):
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+            with self.subTest(county=adapter.profile.slug):
+                self.assertEqual(self._card(adapter, key), "")
+
 
 class ComparableShortfallTests(TestCase):
     """A report-ready dossier with fewer than three comparables says so, in both counties.

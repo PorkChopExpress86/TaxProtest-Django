@@ -37,6 +37,10 @@ Preconditions:
   Median", "Tax Impact", "Comparable $/Sqft Distribution" and "Comparable Properties".
 - **Verdict.** "At or Below Comparable Median" shows for the seeded subject. With identical
   assessed values, the subject's $/sqft is not above the median.
+- **Distribution.** Harris draws the "Comparable $/Sqft Distribution" chart. At `?min_score=90`
+  its one comparable leaves no spread, so the card shows a sentence instead: "The only comparable
+  is assessed at $162.79/sqft. Your home is at $159.09/sqft." Brazos shows that sentence at the
+  default minimum score, and the chart at 52.
 - **Notices.** The page says tax impact is unavailable until all matching-year jurisdiction,
   exemption and rate inputs are complete, and shows "Assessment history unavailable. Qualified
   property evidence remains available."

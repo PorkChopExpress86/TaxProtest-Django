@@ -242,13 +242,21 @@
     <div class="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden mb-6">
       <div class="px-6 py-4 border-b border-gray-100">
         <h2 class="text-sm font-bold text-gray-900 uppercase tracking-wider">Comparable $/Sqft Distribution</h2>
+        {% if not ppsf_distribution_chart.no_spread %}
         <p class="text-xs text-gray-500 mt-1">
           Bars show how many similar homes fall into each assessed-value-per-sqft range.
           Average comparable $/sqft: <span class="font-semibold text-blue-700">${{ ppsf_distribution_chart.average_value|floatformat:2 }}</span>
         </p>
+        {% endif %}
       </div>
       <div class="px-6 py-5">
-        <svg viewBox="0 0 {{ ppsf_distribution_chart.width }} {{ ppsf_distribution_chart.height }}" class="w-full h-56">
+        {% if ppsf_distribution_chart.no_spread %}
+        <p class="text-sm text-gray-700">
+          {% if ppsf_distribution_chart.comparable_count == 1 %}The only comparable is{% else %}All {{ ppsf_distribution_chart.comparable_count }} comparables are{% endif %} assessed at ${{ ppsf_distribution_chart.value|floatformat:2 }}/sqft.
+          Your home is at ${{ subject.value_per_sqft|floatformat:2 }}/sqft.
+        </p>
+        {% else %}
+        <svg viewBox="0 0 {{ ppsf_distribution_chart.width }} {{ ppsf_distribution_chart.height }}" class="w-full h-56 overflow-visible">
           <line x1="0" y1="{{ ppsf_distribution_chart.axis_y }}" x2="{{ ppsf_distribution_chart.width }}" y2="{{ ppsf_distribution_chart.axis_y }}" stroke="#cbd5e1" stroke-width="1.5" />
           {% for bar in ppsf_distribution_chart.bars %}
           <rect x="{{ bar.x }}" y="{{ bar.y }}" width="{{ bar.width }}" height="{{ bar.height }}" fill="#93c5fd" rx="3" ry="3">
@@ -266,6 +274,7 @@
           <text x="{{ tick.x }}" y="{{ ppsf_distribution_chart.height|add:-6 }}" text-anchor="middle" font-size="10" fill="#6b7280">{{ tick.label }}</text>
           {% endfor %}
         </svg>
+        {% endif %}
       </div>
     </div>
     {% endif %}

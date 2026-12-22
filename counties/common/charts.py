@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import statistics
 from collections.abc import Sequence
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from counties.common.contracts import ScoreComponent
@@ -83,18 +84,35 @@ def assessment_history_chart(rows: Sequence[dict[str, Any]]) -> dict[str, Any] |
     }
 
 
+def _to_the_cent(value: float) -> Decimal:
+    """``value`` as the templates' ``floatformat:2`` prints it, which rounds half a cent up."""
+    return Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _price_range_labels(bars: Sequence[dict[str, Any]]) -> list[str]:
+    """``"$120-$121"`` for each bar, in cents when whole dollars would repeat a price range."""
+    ends = [(f"{bar['low']:.0f}", f"{bar['high']:.0f}") for bar in bars]
+    if len(set(ends)) < len(ends) or any(low == high for low, high in ends):
+        ends = [(f"{bar['low']:.2f}", f"{bar['high']:.2f}") for bar in bars]
+    return [f"${low}-${high}" for low, high in ends]
+
+
 def ppsf_distribution_chart(
     comp_values: Sequence[float], subject_value: float | None, bins: int = 10
 ) -> dict[str, Any] | None:
-    """Histogram of comparable $/sqft with average and subject markers."""
+    """Histogram of comparable $/sqft with average and subject markers.
+
+    Comparables that all print as the same price have no range to draw, so they
+    get ``no_spread`` with their count and price in place of a layout.
+    """
     if not comp_values:
         return None
 
     values = sorted(comp_values)
     min_value = values[0]
     max_value = values[-1]
-    if max_value == min_value:
-        max_value = min_value + 1.0
+    if _to_the_cent(min_value) == _to_the_cent(max_value):
+        return {"no_spread": True, "comparable_count": len(values), "value": min_value}
 
     bin_count = max(4, min(12, bins))
     bin_size = (max_value - min_value) / bin_count
@@ -137,17 +155,14 @@ def ppsf_distribution_chart(
     if subject_value is not None:
         subject_x = round(max(0.0, min(1.0, (subject_value - min_value) / span)) * width, 2)
 
-    x_ticks: list[dict[str, Any]] = []
-    for idx in sorted({0, max(0, bin_count // 2), bin_count - 1}):
-        bar = bars[idx]
-        x_ticks.append(
-            {
-                "x": round(float(bar["x"]) + (bar_width / 2), 2),
-                "label": f"${bar['low']:.0f}-${bar['high']:.0f}",
-            }
-        )
+    tick_bars = [bars[idx] for idx in sorted({0, max(0, bin_count // 2), bin_count - 1})]
+    x_ticks = [
+        {"x": round(float(bar["x"]) + (bar_width / 2), 2), "label": label}
+        for bar, label in zip(tick_bars, _price_range_labels(tick_bars), strict=True)
+    ]
 
     return {
+        "no_spread": False,
         "bars": bars,
         "width": width,
         "height": chart_top + chart_height + chart_bottom,
