@@ -182,7 +182,7 @@ def _reconcile_dead_operations(operation: ImportOperation) -> None:
                 actor=operation.actor,
                 reason=DEAD_OPERATION_ERROR,
                 evidence=evidence,
-                result=OperationStatus.FAILED,
+                result=dead.status,
             )
     abandoned = _abandoned_candidates(operation.county).exclude(operation=operation)
     for pk in abandoned.values_list("pk", flat=True):

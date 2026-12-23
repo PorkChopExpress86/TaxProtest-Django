@@ -190,6 +190,34 @@ class DeadOperationReconciliationTests(TransactionTestCase):
         self.assertEqual((fenced.status, fenced.errors), ("failed", [RECOVERED]))
         self.assertIsNotNone(fenced.finished_at)
 
+    def test_a_publication_whose_worker_died_afterwards_stays_published(self):
+        """Its dataset is live, whatever stopped the worker before it recorded the ending."""
+        reconciled = ImportOperation.objects.create(
+            county="harris", intent="apply", status="published"
+        )
+        with county_writer(reconciled):
+            pass
+        next_operation("harris")
+        recovered = ImportOperation.objects.create(
+            county="brazos", intent="apply", status="published"
+        )
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_backend_pid()")
+            pid = cursor.fetchone()[0]
+        connection.close()
+        CountyWriter.objects.update_or_create(
+            county="brazos", defaults={"operation": recovered, "backend_pid": pid}
+        )
+        recover_writer(recovered, actor="operator", reason="Worker host lost")
+
+        for operation, error in ((reconciled, DEAD), (recovered, RECOVERED)):
+            with self.subTest(error):
+                operation.refresh_from_db()
+                self.assertEqual((operation.status, operation.errors), ("published", [error]))
+                self.assertIsNotNone(operation.finished_at)
+        entry = ImportAuditEntry.objects.get(operation=reconciled)
+        self.assertEqual((entry.kind, entry.result), ("operation_reconciliation", "published"))
+
     def test_recovering_a_preparation_leaves_its_candidate_to_the_next_writer(self):
         fenced, candidate = crashed_preparation("harris")
         with connection.cursor() as cursor:
