@@ -293,6 +293,9 @@ restart of the site, so time it as a release.
   release, or the Python tag does not name the version its digest runs.
 - Dependabot never proposes a new Python minor version or a new Debian release. Those are upgrades
   made by hand, below.
+- Dependabot may not report an image that was rebuilt with Debian security fixes under the same version
+  tag. To take one without waiting for the next Python or Rust release, follow the steps below, keep the
+  tag and change only the digest.
 
 ### Changing an image by hand
 
