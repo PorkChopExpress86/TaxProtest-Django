@@ -184,9 +184,10 @@ only from that year's own files:
 - **No hearing file posted:** the year loads its certified values. If an earlier download of the
   year's hearing file is on disk, it is used, with a warning.
 - **Hearing file download fails any other way:** an earlier download is used, with a warning.
-- **Hearing file is damaged, or its download fails and no earlier one can be used:** a year that
-  already has stored rows is skipped with a warning and keeps them. A year that has none loads its
-  certified values with a warning.
+- **Hearing file is damaged, its zip does not hold `arb_hearings_real.txt` at the top level, or its
+  download fails and no earlier one can be used:** a year that already has stored rows is skipped
+  with a warning and keeps them. A year that has none loads its certified values with a warning. A
+  file in a subfolder of the zip or under another spelling, such as capitals, is not read.
 - **No real-account file posted for the newest year:** the year is skipped with a warning and its
   stored rows stay. When only one year was requested, or when an older year's file is missing, the
   import fails.
