@@ -292,6 +292,13 @@ class HarrisAdapter(CountyAdapter):
         if readiness is None or "tax" not in readiness.ready:
             reasons = readiness.reasons["tax"] if readiness else ("Property not found",)
             return unavailable_tax_impact(year, *reasons)
+        # The record get_subject reads, so the tax rows are compared with the value reported.
+        published_value = (
+            PropertyRecord.objects.queryable()
+            .filter(account_number=key)
+            .values_list("value", flat=True)
+            .first()
+        )
         return calculate_tax_impact(
             account_number=key,
             tax_year=year,
@@ -300,6 +307,7 @@ class HarrisAdapter(CountyAdapter):
             non_levying=NON_LEVYING_UNITS,
             # HCAD's assessed value is market value, before any cap.
             assessed_value_is_taxed_basis=False,
+            published_value=published_value,
         )
 
     def capabilities(self, key: str) -> PropertyCapabilities:

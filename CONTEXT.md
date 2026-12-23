@@ -359,7 +359,9 @@ search-ready is residential and data-ready; comparable-ready adds coordinates;
 report-ready adds positive assessed value and living area within a qualifying
 pool of at least three comparables plus the subject; tax-impact-ready adds
 matching-year jurisdiction and exemption rows for the published source year and
-an adopted rate for every applicable levying unit.
+an adopted rate for every applicable levying unit. Tax-impact-ready does not
+promise tax totals: the report still withholds them when the tax rows are for
+another property value than the published one.
 _Avoid_: has location, data-ready flag alone, published year recorded
 
 **Harris readiness projection**:

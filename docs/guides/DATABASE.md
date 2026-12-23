@@ -274,8 +274,16 @@ output, and it says which side to replace:
   history again changes nothing. Publish newer property values with `etl_pipeline run --year 2026`.
 
 Neither the report nor the import compares the two while the published property values have no
-recorded source year, as after `load_hcad_real_acct`. No import compares the tax rows with the
-published property values.
+recorded source year, as after `load_hcad_real_acct`.
+
+No import compares the tax rows with the published property values, but the report does. A home whose
+value differs between the two shows no tax totals, and says why. Which side to replace:
+
+- **The tax rows are older:** load them again, as above.
+- **The property values are older, or were restored from earlier files:** loading the tax rows again
+  changes nothing. Publish newer property values with `etl_pipeline run --year 2026`.
+- **Both come from HCAD's newest files:** HCAD's tax file is behind its property file. Load it again,
+  as above, when HCAD posts a newer one.
 
 `download_hcad` stops at once with an error while another `download_hcad` is running.
 
