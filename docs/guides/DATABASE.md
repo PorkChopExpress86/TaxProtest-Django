@@ -195,8 +195,10 @@ only from that year's own files:
   real-account file with no rows for its year fails the import; a hearing file with none leaves the
   year's certified values, with a warning.
 
-Where a hearing has final values, its final market value is stored as `assessed_value`, which is
-market value for Harris, and its final appraised value as `appraised_value`.
+Where a hearing has both final values, its final market value is stored as `assessed_value`, which
+is market value for Harris, and its final appraised value as `appraised_value`. When its final market
+value is above the market value in the property file (`tot_mkt_val`), HCAD has lowered the value since
+the hearing, so the property file's values are stored instead. Both values always come from one file.
 
 Property values and the assessment history are loaded separately. After you publish new Harris
 property values, load the history of the same year, with both options set to that year:

@@ -54,8 +54,30 @@ class HearingValues(NamedTuple):
     #: After any cap, as HCAD's appraised values are.
     appraised: Decimal | None
 
+    @property
+    def is_complete(self) -> bool:
+        return self.market is not None and self.appraised is not None
+
 
 _NO_HEARING = HearingValues(None, None)
+
+
+def _hearing_is_current(
+    hearing: HearingValues,
+    market: Decimal | None,
+    assessed: Decimal | None,
+    appraised: Decimal | None,
+) -> bool:
+    """Whether a row takes both its values from the hearing, not from the property file.
+
+    A final market value above the property file's is an earlier value that HCAD has lowered
+    since: it was on 700 of the 702 such homes in the December 2026 files (#331).
+    """
+    if hearing.market is None or hearing.appraised is None:
+        return False
+    if assessed is None or appraised is None:
+        return True
+    return hearing.market <= (assessed if market is None else market)
 
 
 @dataclass
@@ -175,19 +197,23 @@ class AssessmentHistoryImporter:
             yield account_number, row
 
     def _load_hearing_values(self, path: Path, year: int) -> dict[str, HearingValues]:
-        """Return the final hearing values of each account with a hearing in ``year``."""
+        """Return the final hearing values of each account with a hearing in ``year``.
+
+        An account's last row with both values counts, or its last row when none has both.
+        """
         if not path.exists():
             return {}
         skipped: Counter[int] = Counter()
-        values = {
-            account_number: HearingValues(
+        values: dict[str, HearingValues] = {}
+        for account_number, row in self._iter_year_rows(
+            path, HEARING_REQUIRED, "Tax_Year", year, skipped
+        ):
+            hearing = HearingValues(
                 market=_parse_decimal(row.get("Final_Market_Value")),
                 appraised=_parse_decimal(row.get("Final_Appraised_Value")),
             )
-            for account_number, row in self._iter_year_rows(
-                path, HEARING_REQUIRED, "Tax_Year", year, skipped
-            )
-        }
+            if hearing.is_complete or not values.get(account_number, _NO_HEARING).is_complete:
+                values[account_number] = hearing
         if values:
             self._warn_of_skipped_rows(path, year, skipped)
         else:
@@ -211,22 +237,27 @@ class AssessmentHistoryImporter:
         year: int,
         hearing: HearingValues,
     ) -> AssessmentHistory:
-        """A hearing's final values replace the certified ones, wherever it has them.
+        """Take both values from the hearing, or both from the property file, never one of each.
 
-        ``assessed_value`` is market value for Harris: ``assessed_val`` equals ``tot_mkt_val``
-        on 99% of the 2026 real-account rows, so a hearing's final market value replaces it.
+        The hearing's final values are stored unless its final market value is above the property
+        file's, or it lacks one of the two. A property row that lacks one of its own takes the
+        hearing's. ``assessed_value`` is market value for Harris: ``assessed_val`` equals
+        ``tot_mkt_val`` on 99% of the 2026 real-account rows, so a hearing's final market value
+        replaces it. The two are compared by ``tot_mkt_val``, because ``assessed_val`` is not
+        market value for farm land.
         """
-        certified_value = _parse_decimal(row.get("assessed_val"))
-        certified_appraised = _parse_decimal(row.get("tot_appr_val"))
+        market = _parse_decimal(row.get("tot_mkt_val"))
+        assessed = _parse_decimal(row.get("assessed_val"))
+        appraised = _parse_decimal(row.get("tot_appr_val"))
+        if _hearing_is_current(hearing, market, assessed, appraised):
+            assessed, appraised = hearing
 
         return AssessmentHistory(
             account_number=account_number,
             tax_year=year,
-            assessed_value=hearing.market if hearing.market is not None else certified_value,
-            appraised_value=(
-                hearing.appraised if hearing.appraised is not None else certified_appraised
-            ),
-            market_value=_parse_decimal(row.get("tot_mkt_val")),
+            assessed_value=assessed,
+            appraised_value=appraised,
+            market_value=market,
             prior_appraised_value=_parse_decimal(row.get("prior_tot_appr_val")),
             prior_market_value=_parse_decimal(row.get("prior_tot_mkt_val")),
             new_construction_value=_parse_decimal(row.get("new_construction_val")),

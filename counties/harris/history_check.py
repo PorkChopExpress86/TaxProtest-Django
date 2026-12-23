@@ -22,7 +22,7 @@ from counties.harris.readiness import published_year
 from counties.harris.source_catalog import HarrisImportStage
 
 #: The share of searchable homes that may fail to match before the operator is told. Two loads
-#: of the same file differ by 0.11%, and the mismatch that prompted this check was 5.2% (#319).
+#: of the same files differ by 0.05%, and the mismatch that prompted this check was 5.2% (#319).
 #: It is not the 1% of ADR-0010, which limits coverage loss.
 WIDESPREAD_PERCENT = 1
 
