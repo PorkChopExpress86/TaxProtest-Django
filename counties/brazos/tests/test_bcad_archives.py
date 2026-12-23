@@ -30,6 +30,7 @@ from counties.brazos.models import (
 )
 from counties.brazos.parsers.pacs import ENTITY_INFO_DESCRIPTION
 from counties.brazos.portal import certified_archive_name
+from counties.brazos.tests.damaged_archives import write_undecodable_name_archive
 from counties.brazos.tests.test_import_brazos_assessment_history import _entity_info_line
 from counties.brazos.tests.test_load_brazos_gis import write_fixture_shapefile
 from counties.brazos.tests.test_property_coverage import write_pacs
@@ -487,3 +488,26 @@ class GisArchiveContentsTests(EnrichmentTestCase):
         self.stage_gis(NEWER_PARCELS, newer=True)
         self.apply()
         self.assertEqual(self.longitude(self.TARGET), NEWER_LONGITUDE)
+
+
+class UndecodableFileNameTests(EnrichmentTestCase):
+    """An archive with a file name that cannot be decoded is refused by name (#317)."""
+
+    def test_every_command_that_needs_the_archive_names_it(self):
+        cad = self.downloads / certified_archive_name(YEAR)
+        for command, year, archive in (
+            ("enrich_brazos_coordinates", self.TARGET, self.gis_archive),
+            ("load_brazos_gis", YEAR, self.gis_archive),
+            ("load_brazos_cad", YEAR, cad),
+            ("refresh_brazos_annual", YEAR, cad),
+        ):
+            with self.subTest(command):
+                self.activate_partial(year)
+                write_undecodable_name_archive(archive, "Parcels.shp", "content")
+
+                with self.assertRaisesMessage(CommandError, archive.name):
+                    self.run_command(command, "--year", str(year))
+
+                operation = ImportOperation.objects.latest("started_at")
+                self.assertEqual(operation.status, "failed")
+                self.assertIn(archive.name, operation.errors[0])
