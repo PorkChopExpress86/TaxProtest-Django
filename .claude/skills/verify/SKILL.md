@@ -52,9 +52,10 @@ no published postgres port, fixed throwaway credentials that override any `.env`
 ```
 
 - `up` builds the `tpverify-<checkout>-taxprotest-dev` image only if it is missing. Pass
-  `--build` after changing a lock in `requirements/`, the `Dockerfile` or the Rust code in
-  `crates/`; other source code is bind-mounted and needs no rebuild. Set `TAXPROTEST_DEV_IMAGE`
-  to use an image of another name; pass the same value to every `up`.
+  `--build` when an edit or a pull changed a lock in `requirements/`, `Cargo.lock`, the
+  `Dockerfile` or the Rust code in `crates/`; a plain `up` keeps the old image. Other source code
+  is bind-mounted and needs no rebuild. Set `TAXPROTEST_DEV_IMAGE` to use an image of another
+  name; pass the same value to every `up`.
 - `up` is slow on Windows, because Python reads every file over the Docker Desktop bind mount.
   Measured from an empty database with the image already built: 352 s (about 1 minute of
   imports, 1½ of migrations, 2 of seeding and reloader start). The first build in a checkout

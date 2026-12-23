@@ -67,8 +67,10 @@ verify() {
 
 first="$TEST_ROOT/First-Checkout"
 second="$TEST_ROOT/second-checkout"
+third="$TEST_ROOT/third-checkout"
 make_checkout "$first"
 make_checkout "$second"
+make_checkout "$third"
 # Other checkouts already use the shared tag.
 echo "$SHARED_IMAGE" >"$FAKE_STATE/images"
 
@@ -87,10 +89,11 @@ verify "$second" up
 [ "$built" = "tpverify-second-checkout-taxprotest-dev" ] || fail "a second checkout's up built '$built'"
 verify "$second" down
 
+# A checkout without an image of its own, so a check of the wrong name rebuilds every time.
 export TAXPROTEST_DEV_IMAGE=custom:tag
-verify "$second" up
+verify "$third" up
 [ "$built" = "custom:tag" ] || fail "TAXPROTEST_DEV_IMAGE did not name the image; up built '$built'"
-verify "$second" up
+verify "$third" up
 [ -z "$built" ] || fail "a second up rebuilt the image TAXPROTEST_DEV_IMAGE names"
 
 echo "verify.sh checks passed"
