@@ -1,5 +1,5 @@
-# Opt-in admin operator, run inside `manage.py shell` by `verify.sh seed-admin`. The account exists only
-# in this throwaway instance, which listens on 127.0.0.1. Each run resets its password.
+# Opt-in admin operator, run inside `manage.py shell` by `verify.sh seed-admin`. The account exists
+# only in this throwaway instance, which listens on 127.0.0.1. Each run resets its password.
 from django.contrib.auth import get_user_model
 
 USERNAME, PASSWORD = "verify-admin", "verify-only"

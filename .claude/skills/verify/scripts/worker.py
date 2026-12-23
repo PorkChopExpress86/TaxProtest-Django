@@ -15,10 +15,11 @@ from django.utils import autoreload  # noqa: E402
 
 
 def work() -> None:
+    # As in runserver: after a save that does not import, keep watching until the file is fixed.
+    autoreload.check_errors(django.setup)()
     from taxprotest.celery import app
 
     app.worker_main(["worker", "--pool=threads", "--concurrency=1", "--loglevel=info"])
 
 
-django.setup()
 autoreload.run_with_reloader(work)

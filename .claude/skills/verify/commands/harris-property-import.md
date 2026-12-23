@@ -36,11 +36,13 @@ value 410000, with last year as its requested year.
 After each import, compare these lines with what the change promises:
 
 - `exit`: the command's exit code.
-- `log`: the command's whole output. The helper prints it without the `[INFO]` lines.
+- `log`: the command's whole output, in a file of its own. The helper prints it without the `[INFO]`
+  lines.
 - `subject`: the published value and living area of `HT0000000001`.
 - `published`: the live candidate and its source year.
 - `operation`, `warnings` and `errors`: the last Import operation, the year it asked for, its
-  candidate's state and its stored messages.
+  candidate's state and its stored messages. An `apply`
+  prepares no candidate, so it shows `candidate None`: read `published` instead.
 
 To see the result as a user does, open `/similar/HT0000000001/`: it shows the living area.
 
@@ -49,8 +51,9 @@ To see the result as a user does, open `/similar/HT0000000001/`: it shows the li
 - **Stop before publishing:** after a published import, stage other values and run
   `$H import etl_pipeline run --prepare-only`. It exits 0 with its candidate `prepared`, and `subject`
   keeps the old values. `$H apply` applies the newest candidate, and `$H apply <start of its id>`
-  another. `subject` then has the new values. A second prepared candidate is now refused: `apply` exits
-  1 with "Published baseline changed". To prove the admin pages instead, use
+  another. `subject` then has the new values. To see a stale candidate refused, prepare two before
+  applying. Apply the newest, then run `$H apply <start of the older id>`: it exits 1 with "Published
+  baseline changed". To prove the admin pages instead, use
   [import admin](../features/import-admin.md).
 - **Some of the files:** name them after the area: `property`, `building`, `gis`.
 - **Another year:** give `stage` another year, and the import `ETL_DATA_YEAR` or `--year`.

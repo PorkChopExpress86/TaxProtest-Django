@@ -16,6 +16,7 @@ set -euo pipefail
 
 skill_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 root="$(cd "$skill_dir/../../.." && pwd)"
+# scripts/worktree-done finds a running instance by this project name: change both together.
 slug="$(basename "$root" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-')"
 project="tpverify-${slug}"
 port="${VERIFY_PORT:-18020}"

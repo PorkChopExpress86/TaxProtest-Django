@@ -1,13 +1,13 @@
 ---
 name: verify
-description: Launch a throwaway, seeded instance of the TaxProtest-Django web app (Harris and Brazos property search, comparables, protest report, CSV/PDF exports, import admin) and drive it in a browser or over HTTP to prove a change works the way a user sees it. Use after changing views, templates, adapters, similarity, exports or anything a page renders, after changing either county's history import or a Harris property import, or when asked to verify, demo or screenshot the app.
+description: Launch a throwaway, seeded instance of the TaxProtest-Django web app (Harris and Brazos property search, comparables, protest report, CSV/PDF exports, import admin) and drive it in a browser or over HTTP to prove a change works the way a user sees it. Use after changing views, templates, adapters, similarity, exports or anything a page renders, after changing either county's history import or a Harris property import, after changing how Django admin queues, reviews or applies an import, or when asked to verify, demo or screenshot the app.
 ---
 
 # Verify TaxProtest-Django
 
 The user surface is the Django web site: one shared set of pages per county (Harris at `/`,
-Brazos at `/brazos/`), rendered from `templates/counties/`. Operators have a second surface, management commands. For a
-change to one, launch the instance the same way, then follow its recipe in
+Brazos at `/brazos/`), rendered from `templates/counties/`. Operators have two more surfaces. Django admin is driven like the public pages, with its own recipe,
+[`features/import-admin.md`](features/import-admin.md). The other is management commands. For a change to one, launch the instance the same way, then follow its recipe in
 [`commands/`](commands/) in place of the Drive section:
 
 - [`import_brazos_assessment_history`](commands/brazos-history-import.md)

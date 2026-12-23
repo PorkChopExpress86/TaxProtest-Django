@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Remove a merged branch's worktree, its local branch and its branch on origin.
 #
-#   scripts/worktree-done <name>                      # the worktree's directory name or path
+#   scripts/worktree-done <name>                      # the worktree's directory name or full path
 #   scripts/worktree-done <name> --discard-ignored    # also delete the ignored files it lists
 #
 # Changes nothing unless every commit of the branch, here and on origin, is in origin/main, the
@@ -50,7 +50,8 @@ worktree="${matches[0]}"
 cd "$main"
 
 branch="$(git -C "$worktree" branch --show-current)"
-[ -n "$branch" ] || refuse "$worktree is on no branch; use: git worktree remove $worktree"
+[ -n "$branch" ] || refuse "$worktree is on no branch (detached, or in the middle of a rebase); \
+git worktree remove deletes its ignored files, and any commit no branch has is lost"
 [ "$branch" != main ] || refuse "$worktree is on main"
 
 git fetch --quiet origin || refuse "could not fetch origin"
@@ -64,12 +65,13 @@ for tip in "$commit" $pushed; do
   fi
 done
 
-changes="$(git -C "$worktree" status --porcelain)"
+# Named, because the setting status.showUntrackedFiles can hide untracked files.
+changes="$(git -C "$worktree" status --porcelain --untracked-files=normal)"
 if [ -n "$changes" ]; then
   echo "$changes" >&2
   refuse "$worktree has the uncommitted files above"
 fi
-ignored="$(git -C "$worktree" status --porcelain --ignored)"
+ignored="$(git -C "$worktree" status --porcelain --untracked-files=normal --ignored)"
 if [ -n "$ignored" ]; then
   echo "$ignored" >&2
   [ -n "$discard_ignored" ] ||

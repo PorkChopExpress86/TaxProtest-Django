@@ -22,7 +22,6 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 sources=/tmp/verify-harris-property
-log="${TMPDIR:-/tmp}/harris-property-import-$(basename "$(cd "$here/../../../.." && pwd)").log"
 
 usage() {
   sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -60,6 +59,7 @@ case "${1:-}" in
     esac
     echo "--- $*"
     status=0
+    log="$(mktemp "${TMPDIR:-/tmp}/harris-property-import-XXXXXX.log")"
     manage "$@" >"$log" 2>&1 || status=$?
     grep -v '^\[INFO\]' "$log" || true
     echo "log       $log"

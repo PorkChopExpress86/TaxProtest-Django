@@ -17,10 +17,12 @@ git config --global user.name test
 git config --global user.email test@example.invalid
 git config --global init.defaultBranch main
 
-# The fake docker knows the verify instance of the project in FAKE_INSTANCE.
+# The fake docker knows the verify instance of the project in FAKE_INSTANCE. FAKE_DOCKER is a command
+# it runs first, once the script has checked the branches.
 mkdir -p "$TEST_ROOT/bin"
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
+eval "${FAKE_DOCKER:-}"
 case "$*" in
     "ps -aq --filter label=com.docker.compose.project=${FAKE_INSTANCE:-none}") echo 0123456789ab ;;
     "ps -aq --filter "*) ;;
@@ -107,6 +109,10 @@ merge untracked
 echo notes >"$TEST_ROOT/wt/untracked/notes.txt"
 expect_refused untracked "uncommitted files" --discard-ignored
 
+git -C "$MAIN" config status.showUntrackedFiles no
+expect_refused untracked "uncommitted files"
+git -C "$MAIN" config --unset status.showUntrackedFiles
+
 make_worktree ignored
 merge ignored
 mkdir "$TEST_ROOT/wt/ignored/var"
@@ -119,7 +125,18 @@ expect_removed ignored --discard-ignored
 make_worktree Serving
 merge Serving
 FAKE_INSTANCE=tpverify-serving expect_refused Serving "verify instance"
+FAKE_DOCKER="exit 1" expect_refused Serving "could not ask Docker"
 expect_removed Serving
+
+# Someone pushes to the branch after its commits were checked: their commit stays on origin.
+make_worktree raced
+merge raced
+git -C "$TEST_ROOT/github" checkout --quiet raced
+git -C "$TEST_ROOT/github" commit --quiet --allow-empty -m "pushed meanwhile"
+if FAKE_DOCKER="git -C '$TEST_ROOT/github' push --quiet origin raced" run raced; then
+    fail "raced: the deletion on origin was not refused"
+fi
+has_pushed raced || fail "raced: a commit pushed during the run was deleted"
 
 make_worktree unreachable
 merge unreachable
@@ -137,12 +154,28 @@ merge own-copy
     fail "the worktree's own copy did not remove it"
 if has_worktree own-copy || has_local own-copy || has_pushed own-copy; then fail "own-copy remains"; fi
 
+# Two worktrees with one directory name: which is meant?
+make_worktree twin
+merge twin
+git -C "$MAIN" worktree add --quiet --no-track "$TEST_ROOT/wt2/twin" -b other-twin origin/main 2>/dev/null
+expect_refused twin "several worktrees"
+run "$TEST_ROOT/wt2/twin" || fail "twin by path: $(cat "$TEST_ROOT/output")"
+[ ! -d "$TEST_ROOT/wt2/twin" ] || fail "the twin named by its path is still there"
+has_worktree twin || fail "the other twin was removed"
+
 if run main; then fail "the main checkout was accepted"; fi
 grep -qF "no worktree 'main'" "$TEST_ROOT/output" || fail "main: $(cat "$TEST_ROOT/output")"
 git -C "$MAIN" worktree add --quiet --detach "$TEST_ROOT/wt/detached" 2>/dev/null
 if run detached; then fail "a detached worktree was accepted"; fi
 grep -qF "is on no branch" "$TEST_ROOT/output" || fail "detached: $(cat "$TEST_ROOT/output")"
 has_worktree detached || fail "the detached worktree was removed"
+# Main itself can be on a worktree while the main checkout is on something else.
+git -C "$MAIN" checkout --quiet --detach
+git -C "$MAIN" worktree add --quiet "$TEST_ROOT/wt/on-main" main 2>/dev/null
+if run on-main; then fail "a worktree on main was accepted"; fi
+grep -qF "is on main" "$TEST_ROOT/output" || fail "on-main: $(cat "$TEST_ROOT/output")"
+has_pushed main || fail "origin/main was deleted"
+
 status=0
 run || status=$?
 [ "$status" -eq 2 ] || fail "no argument exits $status, not 2"

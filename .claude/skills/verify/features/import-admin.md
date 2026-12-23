@@ -59,7 +59,7 @@ Preconditions:
   import" and "Trigger building import" buttons always download.
 - `scripts/harris-property-import.sh apply` applies a candidate without the pages. Use it for a
   sequence of imports, not as proof that the pages work.
-- The worker restarts when a source file changes, as `runserver` does, and an import it was running is
-  lost. Edit no code while a task runs.
+- The worker restarts when a source file changes, as `runserver` does, but first finishes the task it
+  is running, on the old code. Edit no code while a task runs.
 - The admin site's pages say "queued" also when the task then fails. The status and errors are in
   `Imports`.

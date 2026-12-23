@@ -98,6 +98,7 @@ scripts/worktree-done <name>
 
 It changes nothing when a commit of the branch, here or on GitHub, is not in `origin/main`, when the
 worktree holds uncommitted or ignored files, or when a verify instance runs from it, and says which.
+For ignored files you do not need, add `--discard-ignored`, which deletes them.
 Do not delete the branch by hand instead: `git branch -d` also deletes an unmerged branch once it has
 been pushed.
 
