@@ -99,7 +99,7 @@ class ImportAssessmentHistoryCommandTests(TestCase):
             hearing_dir = self.extract_root / str(year) / HEARING_DIR
             hearing_dir.mkdir(parents=True, exist_ok=True)
             (hearing_dir / "arb_hearings_real.txt").write_text(
-                "acct\tTax_Year\tHearing_Type\tScheduled_for_Date\tActual_Hearing_Date\tRelease_Date\tInitial_Appraised_Value\tFinal_Appraised_Value\n"
+                "acct\tTax_Year\tHearing_Type\tScheduled_for_Date\tActual_Hearing_Date\tRelease_Date\tInitial_Appraised_Value\tFinal_Appraised_Value\tFinal_Market_Value\n"
                 + "\n".join(hearing_rows)
                 + "\n",
                 encoding="utf-8",
@@ -198,11 +198,13 @@ class ImportAssessmentHistoryCommandTests(TestCase):
             Decimal("220000"),
         )
 
-    def test_import_command_prefers_hearing_final_value(self):
+    def test_import_command_prefers_the_final_values_of_a_hearing(self):
         self._write_year_files(
             2026,
             real_rows=["HIST300\t2026\t310000\t320000\t325000\t280000\t300000\t5000\tY\tY"],
-            hearing_rows=["HIST300\t2026\tI\t04/09/2026\t04/08/2026\t04/15/2026\t310000\t295000"],
+            hearing_rows=[
+                "HIST300\t2026\tI\t04/09/2026\t04/08/2026\t04/15/2026\t310000\t295000\t305000"
+            ],
         )
 
         call_command(
@@ -220,8 +222,9 @@ class ImportAssessmentHistoryCommandTests(TestCase):
         )
 
         history = AssessmentHistory.objects.get(account_number="HIST300", tax_year=2026)
-        self.assertEqual(history.assessed_value, Decimal("295000"))
-        self.assertEqual(history.appraised_value, Decimal("320000"))
+        # HCAD's assessed value is market value, and its appraised value is after any cap.
+        self.assertEqual(history.assessed_value, Decimal("305000"))
+        self.assertEqual(history.appraised_value, Decimal("295000"))
         self.assertEqual(history.market_value, Decimal("325000"))
         self.assertEqual(history.prior_appraised_value, Decimal("280000"))
         self.assertEqual(history.prior_market_value, Decimal("300000"))
@@ -232,7 +235,7 @@ class ImportAssessmentHistoryCommandTests(TestCase):
         self._write_year_files(
             2025,
             real_rows=["HIST300\t2025\t280000\t285000\t290000\t260000\t270000\t0\t\tN"],
-            hearing_rows=["HIST300\t2025\tI\t04/09/2025\t04/08/2025\t04/15/2025\t280000\t"],
+            hearing_rows=["HIST300\t2025\tI\t04/09/2025\t04/08/2025\t04/15/2025\t280000\t\t"],
         )
 
         call_command(
@@ -251,6 +254,25 @@ class ImportAssessmentHistoryCommandTests(TestCase):
 
         history = AssessmentHistory.objects.get(account_number="HIST300", tax_year=2025)
         self.assertEqual(history.assessed_value, Decimal("280000"))
+        self.assertEqual(history.appraised_value, Decimal("285000"))
+
+    def test_a_hearing_file_without_the_final_market_value_keeps_the_existing_year(self):
+        self._seed_history(2026, ["HIST300"])
+        self._write_year_files(
+            2026,
+            real_rows=["HIST300\t2026\t310000\t320000\t325000\t280000\t300000\t5000\tY\tY"],
+        )
+        hearing_dir = self.extract_root / "2026" / HEARING_DIR
+        hearing_dir.mkdir()
+        (hearing_dir / "arb_hearings_real.txt").write_text(
+            "acct\tTax_Year\tFinal_Appraised_Value\nHIST300\t2026\t295000\n", encoding="utf-8"
+        )
+
+        with self.assertRaisesMessage(SourceLayoutError, "Final_Market_Value"):
+            self._import(2026, 2026)
+
+        history = AssessmentHistory.objects.get(account_number="HIST300", tax_year=2026)
+        self.assertEqual(history.assessed_value, Decimal("100000"))
 
     def test_import_command_handles_hearing_only_accounts(self):
         PropertyRecord.objects.create(
@@ -264,7 +286,9 @@ class ImportAssessmentHistoryCommandTests(TestCase):
         self._write_year_files(
             2024,
             real_rows=["HIST300\t2024\t260000\t265000\t270000\t240000\t250000\t0\t\tN"],
-            hearing_rows=["HIST301\t2024\tI\t04/09/2024\t04/08/2024\t04/15/2024\t230000\t210000"],
+            hearing_rows=[
+                "HIST301\t2024\tI\t04/09/2024\t04/08/2024\t04/15/2024\t230000\t210000\t225000"
+            ],
         )
 
         call_command(
@@ -282,13 +306,16 @@ class ImportAssessmentHistoryCommandTests(TestCase):
         )
 
         hearing_only = AssessmentHistory.objects.get(account_number="HIST301", tax_year=2024)
-        self.assertEqual(hearing_only.assessed_value, Decimal("210000"))
+        self.assertEqual(hearing_only.assessed_value, Decimal("225000"))
+        self.assertEqual(hearing_only.appraised_value, Decimal("210000"))
 
     def test_import_command_is_idempotent_for_same_year_range(self):
         self._write_year_files(
             2026,
             real_rows=["HIST300\t2026\t310000\t320000\t325000\t280000\t300000\t5000\tY\tY"],
-            hearing_rows=["HIST300\t2026\tI\t04/09/2026\t04/08/2026\t04/15/2026\t310000\t295000"],
+            hearing_rows=[
+                "HIST300\t2026\tI\t04/09/2026\t04/08/2026\t04/15/2026\t310000\t295000\t295000"
+            ],
         )
 
         for _ in range(2):
@@ -320,7 +347,9 @@ class ImportAssessmentHistoryCommandTests(TestCase):
         self._write_year_files(
             2026,
             real_rows=["HIST300\t2026\t310000\t320000\t325000\t280000\t300000\t5000\tY\tY"],
-            hearing_rows=["HIST300\t2026\tI\t04/09/2026\t04/08/2026\t04/15/2026\t310000\t295000"],
+            hearing_rows=[
+                "HIST300\t2026\tI\t04/09/2026\t04/08/2026\t04/15/2026\t310000\t295000\t295000"
+            ],
         )
 
         call_command(

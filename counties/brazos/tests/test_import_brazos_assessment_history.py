@@ -1351,6 +1351,15 @@ class RerunOfALoadedYearTests(HistoryImportSequenceTestCase):
 
         self._assert_year_kept(operation, 2025, "source_extract_failed")
 
+    def test_a_rerun_with_an_undecodable_file_name_keeps_the_loaded_year(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        self._run_with(2025, 2025)
+        write_undecodable_name_archive(self._archive(2025), ENTITY_INFO_FILENAME, REAL_2025_ROW)
+
+        operation = self._run_with(2025, 2025)
+
+        self._assert_year_kept(operation, 2025, "source_extract_failed")
+
     def test_skip_extract_after_a_failed_extraction_keeps_the_loaded_year(self):
         self._stage_archive(2025, [REAL_2025_ROW])
         self._run_with(2025, 2025)
@@ -1542,6 +1551,33 @@ class UnextractableArchiveTests(HistoryImportSequenceTestCase):
         operation = self._run_with(2024, 2025)
 
         self._assert_only_failed_year(operation, failed=2024, loaded=2025)
+
+    def _stage_undecodable_name(self, year: int) -> None:
+        write_undecodable_name_archive(self._archive(year), ENTITY_INFO_FILENAME, REAL_2025_ROW)
+
+    def test_an_undecodable_file_name_fails_only_its_own_year(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        for failed, years in ((2024, (2024, 2025)), (2026, (2025, 2026))):
+            with self.subTest(failed=failed):
+                AssessmentHistory.objects.all().delete()
+                self._stage_undecodable_name(failed)
+
+                operation = self._run_with(*years)
+
+                self._assert_only_failed_year(operation, failed=failed, loaded=2025)
+                self.assertIn(certified_archive_name(failed), self.output.getvalue())
+
+    def test_a_dry_run_reports_an_undecodable_file_name_and_checks_the_other_year(self):
+        self._stage_undecodable_name(2024)
+        self._stage_archive(2025, [REAL_2025_ROW])
+
+        operation = self._run_with(2024, 2025, "--dry-run")
+
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertEqual(operation.warnings, ["History 2024: source_extract_failed (dry run)"])
+        self.assertIn("sanity check: 1/1 properties satisfy", self.output.getvalue())
+        self.assertFalse(BrazosHistoricalCoverage.objects.exists())
+        self.assertFalse(AssessmentHistory.objects.exists())
 
 
 class ReplacedArchiveTestCase(HistoryImportSequenceTestCase):

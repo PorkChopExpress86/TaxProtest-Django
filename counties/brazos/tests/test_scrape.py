@@ -95,7 +95,8 @@ class RequestedYearSelectionTests(SimpleTestCase):
             self.settings(
                 BCAD_DOWNLOAD_DIR=f"{tmp}/downloads", BCAD_EXTRACT_DIR=f"{tmp}/extracted"
             ),
-            patch("counties.brazos.cad_refresh.working_source_root", side_effect=lambda p: p),
+            patch("counties.brazos.cad_refresh.working_source_root", side_effect=lambda p, **_: p),
+            patch("counties.brazos.cad_refresh.warn_of_newer_version", return_value=None),
             patch("counties.brazos.cad_refresh.requests.get", return_value=response),
             patch("counties.brazos.cad_refresh.download_archive") as download,
         ):

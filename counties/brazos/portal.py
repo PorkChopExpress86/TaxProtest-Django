@@ -143,10 +143,10 @@ def extract_zip(
     that then falls back to ``7z`` finds nothing of an earlier archive there either. So pass
     only a folder the calling operation owns. A dry run, or a missing archive, leaves the folder alone.
 
-    Raises ``CommandError`` for a missing, corrupt or encrypted archive. Raises the bare
-    ``zipfile`` ``NotImplementedError`` for a compression method it can't
-    handle (e.g. DEFLATE64) -- callers old enough to hit that (today: just
-    ``import_brazos_assessment_history``) catch it themselves and fall back
+    Raises ``CommandError`` for a missing, corrupt or encrypted archive, or one with a file
+    name that cannot be decoded. Raises the bare ``zipfile`` ``NotImplementedError`` for a
+    compression method it can't handle (e.g. DEFLATE64) -- callers old enough to hit that
+    (today: just ``import_brazos_assessment_history``) catch it themselves and fall back
     to the system ``7z`` binary; forcing that fallback onto every caller would
     add an untriggered branch to the two that never reach years old enough to
     need it.
@@ -179,6 +179,10 @@ def extract_zip(
         raise CommandError(f"Archive is not a valid zip: {archive} ({exc})") from exc
     except zlib.error as exc:
         raise CommandError(f"Archive has corrupt compressed data: {archive} ({exc})") from exc
+    except UnicodeDecodeError as exc:
+        raise CommandError(
+            f"Archive holds a file name that cannot be decoded: {archive} ({exc})"
+        ) from exc
 
     log(f"Extracted into {extract_dir}")
 

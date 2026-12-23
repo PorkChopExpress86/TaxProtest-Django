@@ -183,12 +183,37 @@ only from that year's own files:
 
 - **No hearing file posted:** the year loads its certified values. If an earlier download of the
   year's hearing file is on disk, it is used, with a warning.
+- **Hearing file download fails any other way:** an earlier download is used, with a warning.
+- **Hearing file is damaged, or its download fails and no earlier one can be used:** a year that
+  already has stored rows is skipped with a warning and keeps them. A year that has none loads its
+  certified values with a warning.
 - **No real-account file posted for the newest year:** the year is skipped with a warning and its
   stored rows stay. When only one year was requested, or when an older year's file is missing, the
   import fails.
 - **Rows of another year in a file:** they are skipped, with a warning that counts them. A
   real-account file with no rows for its year fails the import; a hearing file with none leaves the
   year's certified values, with a warning.
+
+Where a hearing has final values, its final market value is stored as `assessed_value`, which is
+market value for Harris, and its final appraised value as `appraised_value`.
+
+`download_hcad` stops at once with an error while another `download_hcad` is running.
+
+### Which source files an import uses
+
+This holds for both counties. An import keeps its downloads in its own copy,
+`.imports/<operation id>/`, and never changes the download folder itself. The next import starts
+from the newest successful import's copy, file by file:
+
+- **A zip added, changed or removed in the download folder** since that import wins. To load another
+  version of a zip, put it there.
+- **Any other zip** is the copy's version, so a newer download is kept.
+- **Extracted files** are taken a whole folder at a time, from one side or the other.
+
+An import that failed, or whose candidate was rejected or superseded, supplies nothing. The one exception is
+`enrich_brazos_coordinates --apply` rejected only by its match-rate threshold: the next import uses
+its download. When a zip in use is older than one that such an import, or a copy since removed, had
+downloaded, the import records a warning with the path and SHA-256 of both.
 
 ---
 

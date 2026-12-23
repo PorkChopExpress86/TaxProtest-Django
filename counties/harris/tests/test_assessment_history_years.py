@@ -8,6 +8,7 @@ a loaded value names the year it came from.
 from __future__ import annotations
 
 import io
+import shutil
 import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -63,11 +64,16 @@ def real_accounts(*years: int) -> str:
 
 
 def hearings(*years: int) -> str:
-    """Return a hearing file holding each given year's own rows."""
+    """Return a hearing file holding each given year's own rows.
+
+    The appraised value is always 1 lower, so a test sees which of the two was stored.
+    """
     rows = [
-        f"{account}\t{year}\t{HEARD[year]}\n" for year in years for account in ("ACCT1", "HEARONLY")
+        f"{account}\t{year}\t{HEARD[year] - 1}\t{HEARD[year]}\n"
+        for year in years
+        for account in ("ACCT1", "HEARONLY")
     ]
-    return "".join(["acct\tTax_Year\tFinal_Appraised_Value\n", *rows])
+    return "".join(["acct\tTax_Year\tFinal_Appraised_Value\tFinal_Market_Value\n", *rows])
 
 
 class HcadSiteTestCase(HistorySourcesTestCase):
@@ -170,6 +176,12 @@ class UnpostedHearingFileTests(HcadSiteTestCase):
         self.assertEqual(self.values(), certified(2026))
         self.assertEqual(operation.evidence["years_without_hearing_file"], [])
         self.assertNotIn("No hearing file", self.output)
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertIn(
+            "Hearing Files for 2026 could not be downloaded and no earlier archive can be used; "
+            "importing the year without hearing values",
+            operation.warnings,
+        )
 
     def test_without_downloading_a_year_with_no_hearing_file_is_still_named(self):
         self.write_archive(2026, REAL_ACCOUNT, REAL_MEMBER, real_accounts(2026))
@@ -201,6 +213,131 @@ class UnpostedHearingFileTests(HcadSiteTestCase):
         self.assertEqual(
             set(self.requested),
             {self.url(2026, REAL_ACCOUNT), self.url(2026, HEARING)},
+        )
+
+
+class LostHearingFileTests(HcadSiteTestCase):
+    """A hearing download that fails never costs a stored year its hearing values (#313)."""
+
+    SKIPPED = (
+        "Hearing Files for 2025 could not be downloaded and no earlier archive can be used; "
+        "skipped 2025 and left its stored rows as they were"
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.post_real_accounts(2024, 2025, 2026)
+        self.post_hearings(2024, 2025, 2026)
+        self.download_and_import(start=2025, end=2025)
+        self.assertEqual(self.values(2025), heard(2025))
+        self.post(2025, REAL_ACCOUNT, real_accounts(2025).replace("490", "491"))
+        self.site[self.url(2025, HEARING)] = 503
+
+    def lose_the_downloaded_zip(self) -> None:
+        shutil.rmtree(self.download_root / ".imports" / str(self.operation.pk))
+
+    def test_a_stored_year_is_skipped_and_the_others_load(self):
+        self.lose_the_downloaded_zip()
+
+        operation = self.download_and_import(start=2024)
+
+        self.assertEqual(self.values(2024), heard(2024))
+        self.assertEqual(self.values(2025), heard(2025))
+        self.assertEqual(self.values(2026), heard(2026))
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertIn(self.SKIPPED, operation.warnings)
+        self.assertEqual(operation.evidence["rows_by_tax_year"], {"2024": 3, "2026": 3})
+        self.assertEqual(operation.evidence["years_processed"], 2)
+        self.assertEqual(
+            {source["selected_year"] for source in operation.evidence["sources"]}, {2024, 2026}
+        )
+
+    def test_the_only_requested_year_is_left_alone(self):
+        self.lose_the_downloaded_zip()
+        stored = list(AssessmentHistory.objects.values())
+
+        operation = self.download_and_import(start=2025, end=2025)
+
+        self.assertEqual(list(AssessmentHistory.objects.values()), stored)
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertIn(self.SKIPPED, operation.warnings)
+
+    def test_rows_of_another_year_or_county_do_not_make_a_year_stored(self):
+        self.lose_the_downloaded_zip()
+        AssessmentHistory.objects.filter(account_number="ACCT1").update(tax_year=2023)
+        AssessmentHistory.objects.filter(tax_year=2025).update(county="brazos")
+
+        operation = self.download_and_import(start=2025, end=2025)
+
+        self.assertEqual(self.values(2025), certified(2025) | {"ACCT2": Decimal("491")})
+        self.assertNotIn(self.SKIPPED, operation.warnings)
+
+    def test_an_earlier_zip_is_still_used(self):
+        operation = self.download_and_import(start=2025, end=2025)
+
+        self.assertEqual(self.values(2025), heard(2025) | {"ACCT2": Decimal("491")})
+        self.assertNotIn(self.SKIPPED, operation.warnings)
+
+    def test_an_earlier_zip_that_cannot_be_read_does_not_cost_the_stored_values(self):
+        self.lose_the_downloaded_zip()
+        self.write_archive(2025, HEARING, HEARING_MEMBER, "").write_bytes(b"not a zip")
+
+        operation = self.download_and_import(start=2025, end=2025)
+
+        self.assertEqual(self.values(2025), heard(2025))
+        self.assertIn(self.SKIPPED, operation.warnings)
+        self.assertTrue(
+            [text for text in operation.warnings if "could not be extracted from" in text]
+        )
+        self.assertFalse(
+            [text for text in operation.warnings if "importing the year without" in text]
+        )
+
+    def test_a_damaged_earlier_zip_does_not_cost_the_stored_values_after_a_404(self):
+        self.lose_the_downloaded_zip()
+        self.site[self.url(2025, HEARING)] = 404
+        self.write_archive(2025, HEARING, HEARING_MEMBER, "").write_bytes(b"not a zip")
+
+        operation = self.download_and_import(start=2025, end=2025)
+
+        self.assertEqual(self.values(2025), heard(2025))
+        self.assertNotIn(self.SKIPPED, operation.warnings)
+        self.assertEqual(operation.evidence["years_without_hearing_file"], [])
+        self.assertEqual(operation.status, "completed_with_warnings")
+
+    def test_a_download_that_brings_a_damaged_zip_does_not_cost_the_stored_values(self):
+        self.site[self.url(2025, HEARING)] = b"not a zip"
+
+        operation = self.download_and_import(start=2024)
+
+        self.assertEqual(self.values(2025), heard(2025))
+        self.assertEqual(self.values(2024), heard(2024))
+        self.assertEqual(self.values(2026), heard(2026))
+        self.assertEqual(operation.status, "completed_with_warnings")
+
+
+class RepeatedImportTests(HcadSiteTestCase):
+    def test_a_second_default_import_has_nothing_to_warn_about(self):
+        self.post_real_accounts(2026)
+        self.post_hearings(2026)
+
+        for _ in range(3):
+            operation = self.download_and_import()
+
+            self.assertEqual(self.values(), heard(2026))
+            self.assertEqual((operation.status, operation.warnings), ("completed", []))
+
+    def test_a_download_folder_that_someone_removed_still_warns(self):
+        self.post_real_accounts(2026)
+        first = self.download_and_import()
+        shutil.rmtree(self.download_root / ".imports" / str(first.pk))
+
+        operation = self.download_and_import()
+
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertEqual(
+            operation.warnings,
+            [f"Retained sources of {first.pk} are unavailable; copied the base root"],
         )
 
 
@@ -386,7 +523,7 @@ class RowsOfAnotherYearTests(HcadSiteTestCase):
 
     def test_a_row_with_no_year_of_its_own_belongs_to_the_requested_year(self):
         self.post(2026, REAL_ACCOUNT, "acct\tyr\tassessed_val\nACCT1\t\t500\nACCT2\t2026\t550\n")
-        self.post(2026, HEARING, "acct\tFinal_Appraised_Value\nACCT1\t95\n")
+        self.post(2026, HEARING, "acct\tFinal_Appraised_Value\tFinal_Market_Value\nACCT1\t94\t95\n")
 
         operation = self.download_and_import()
 

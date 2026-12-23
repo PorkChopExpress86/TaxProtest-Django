@@ -5,9 +5,12 @@ These tasks provide async versions of the ETL pipeline operations
 for use with Celery Beat scheduling and manual triggering.
 """
 
+import fcntl
 import logging
 import os
 import shutil
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -103,6 +106,31 @@ def ensure_extract_dir() -> str:
     return os.fspath(extract_dir)
 
 
+class DownloadInProgress(RuntimeError):
+    """Another HCAD download is writing to the same folders."""
+
+
+@contextmanager
+def sole_download(folder: Path) -> Iterator[None]:
+    """Keep other downloads out of ``folder`` for the block, or raise ``DownloadInProgress``.
+
+    The system releases the lock when its process ends, however it ends, so a killed download
+    never blocks the next one. The folder itself is locked, because a lock file in it would
+    become one of the sources that imports copy.
+    """
+    descriptor = os.open(folder, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise DownloadInProgress(
+                f"Another HCAD download is running in {folder}. Wait for it to end, then try again."
+            ) from exc
+        yield
+    finally:
+        os.close(descriptor)
+
+
 @shared_task(bind=True)
 def download_and_extract_hcad(self):
     """Download a set of HCAD ZIP files and extract them into the configured runtime dirs.
@@ -110,9 +138,15 @@ def download_and_extract_hcad(self):
     Records a DownloadRecord per file. Each downloaded archive's folder then holds exactly
     that archive's files, or does not exist because the archive could not be extracted: a
     required archive raises, and an optional one is reported as neither extracted nor skipped.
+
+    Raises ``DownloadInProgress``, having written nothing, while another run is under way.
     """
     download_dir = ensure_download_dir()
-    extract_root = ensure_extract_dir()
+    with sole_download(Path(download_dir)):
+        return _download_and_extract(download_dir, ensure_extract_dir())
+
+
+def _download_and_extract(download_dir: str, extract_root: str) -> list[dict[str, Any]]:
     results = []
     reference_year = datetime.now().year
 

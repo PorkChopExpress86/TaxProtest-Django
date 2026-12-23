@@ -84,7 +84,7 @@ from counties.brazos.stage_contract import (
     StageResult,
 )
 from counties.brazos.stage_reporting import SilentStageReporter, StageReporter
-from counties.common.import_writers import working_source_root
+from counties.common.import_writers import warn_of_newer_version, working_source_root
 from counties.common.models import ImportOperation
 
 logger = logging.getLogger("brazos_cad")
@@ -372,7 +372,7 @@ class GisRefreshStage:
         directories via ``working_source_root``.
         """
         download_dir = working_source_root(Path(settings.BCAD_DOWNLOAD_DIR))
-        extract_root = working_source_root(Path(settings.BCAD_EXTRACT_DIR)) / "gis"
+        extract_root = working_source_root(Path(settings.BCAD_EXTRACT_DIR), extracted=True) / "gis"
 
         if options.skip_download:
             source_year = self._selected_offline_source_year(
@@ -405,6 +405,9 @@ class GisRefreshStage:
                 )
         else:
             self._download(url, archive, force=options.force, dry_run=options.dry_run)
+        warning = warn_of_newer_version(archive)
+        if warning is not None:
+            self.stdout.write(self.style.WARNING(warning))
 
         if options.dry_run:
             if not options.skip_extract:
