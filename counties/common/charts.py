@@ -97,6 +97,18 @@ def _price_range_labels(bars: Sequence[dict[str, Any]]) -> list[str]:
     return [f"${low}-${high}" for low, high in ends]
 
 
+def _side_of_range(value: float | None, low: float, high: float) -> str | None:
+    """``"above"`` or ``"below"`` when ``value`` prints as a price outside ``low`` to ``high``."""
+    if value is None:
+        return None
+    price = _to_the_cent(value)
+    if price > _to_the_cent(high):
+        return "above"
+    if price < _to_the_cent(low):
+        return "below"
+    return None
+
+
 def ppsf_distribution_chart(
     comp_values: Sequence[float], subject_value: float | None, bins: int = 10
 ) -> dict[str, Any] | None:
@@ -104,6 +116,10 @@ def ppsf_distribution_chart(
 
     Comparables that all print as the same price have no range to draw, so they
     get ``no_spread`` with their count and price in place of a layout.
+
+    ``subject_side`` is ``"above"`` or ``"below"`` when the subject is priced outside
+    the comparables' range. The axis stays on the comparables, so the subject's
+    marker sits at that edge.
     """
     if not comp_values:
         return None
@@ -111,8 +127,14 @@ def ppsf_distribution_chart(
     values = sorted(comp_values)
     min_value = values[0]
     max_value = values[-1]
+    subject_side = _side_of_range(subject_value, min_value, max_value)
     if _to_the_cent(min_value) == _to_the_cent(max_value):
-        return {"no_spread": True, "comparable_count": len(values), "value": min_value}
+        return {
+            "no_spread": True,
+            "comparable_count": len(values),
+            "value": min_value,
+            "subject_side": subject_side,
+        }
 
     bin_count = max(4, min(12, bins))
     bin_size = (max_value - min_value) / bin_count
@@ -125,7 +147,10 @@ def ppsf_distribution_chart(
     bar_width = 32
     bar_gap = 6
     chart_height = 170
-    chart_top = 20
+    # The label of a subject outside the range is long enough to run into the
+    # average's, so the average drops to a row of its own below it.
+    average_drop = 14 if subject_side else 0
+    chart_top = 20 + average_drop
     chart_bottom = 34
     axis_y = chart_top + chart_height
 
@@ -171,7 +196,9 @@ def ppsf_distribution_chart(
         "max_value": round(max_value, 2),
         "average_value": round(average_value, 2),
         "average_x": average_x,
+        "average_drop": average_drop,
         "max_count": max_count,
         "subject_x": subject_x,
+        "subject_side": subject_side,
         "x_ticks": x_ticks,
     }
