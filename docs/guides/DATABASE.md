@@ -153,6 +153,27 @@ docker compose exec web python manage.py validate_data
 docker compose exec web python manage.py reconcile_property_data --apply
 ```
 
+`import_all_data` publishes at once when its candidate qualifies. Any other candidate is held for
+review, and the published data stays as it is.
+
+#### Review before publishing (Harris)
+
+To look at an import before it is published, stop at the prepared candidate:
+
+```bash
+docker compose exec web python manage.py etl_pipeline run --year 2026 --prepare-only
+```
+
+Then open the candidate under Import candidates in Django admin and apply it, which publishes it. A
+candidate that ends `awaiting_review` needs an approval first, and a `blocked` one cannot be
+applied. The "Re-download and run ETL pipeline" page in Django admin has the same choice as its
+"Prepare only" box.
+
+Apply it before anything else changes the published Harris data. Any publication in between,
+including a scheduled building or GIS import, makes the waiting candidate unusable, and so does a
+command that changes the published rows in place, such as `load_gis_data`. The candidate is then
+refused with "Published baseline changed" and must be prepared again.
+
 #### Which year an import loads (Harris)
 
 An import that is given no year chooses one itself. It uses the first of these that is there:

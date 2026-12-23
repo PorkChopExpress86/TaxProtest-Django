@@ -248,11 +248,13 @@ def _run_authoritative_import(
     plan: HarrisImportPlan | None = None,
     refresh_readiness: bool = True,
     validate_contract: bool | None = None,
+    prepare_only: bool = False,
     actor: str = "",
 ) -> tuple[dict[str, Any], ImportDisposition]:
     """Execute the authoritative modern ETL pipeline and propagate failures.
 
-    Returns the serialized result and the run's Import disposition.
+    Returns the serialized result and the run's Import disposition. Raises ``ValueError``,
+    having recorded nothing, for ``prepare_only`` with ``skip_load``.
     """
     from .etl_pipeline import (
         HarrisAcquisitionMode,
@@ -260,10 +262,16 @@ def _run_authoritative_import(
         HarrisExtractionMode,
         HarrisFailurePolicy,
         HarrisImportRequest,
+        HarrisLoadIntent,
+        HarrisPrepare,
         HarrisPreview,
         run_harris_import,
     )
 
+    if prepare_only and skip_load:
+        raise ValueError(
+            "prepare_only cannot be combined with skip_load, which prepares no candidate."
+        )
     if validate_contract is None:
         validate_contract = not skip_load
 
@@ -281,6 +289,14 @@ def _run_authoritative_import(
     else:
         reporter = None
 
+    load: HarrisLoadIntent
+    if skip_load:
+        load = HarrisPreview()
+    else:
+        load = (HarrisPrepare if prepare_only else HarrisApply)(
+            refresh_readiness=refresh_readiness,
+            validate_completeness=validate_contract,
+        )
     resolved_plan = plan or HarrisImportPlan.from_legacy_scope(scope or "full")
     request = HarrisImportRequest(
         actor=actor,
@@ -293,14 +309,7 @@ def _run_authoritative_import(
         extraction=(
             HarrisExtractionMode.REUSE_EXTRACTED if skip_extract else HarrisExtractionMode.EXTRACT
         ),
-        load=(
-            HarrisPreview()
-            if skip_load
-            else HarrisApply(
-                refresh_readiness=refresh_readiness,
-                validate_completeness=validate_contract,
-            )
-        ),
+        load=load,
         failure_policy=(HarrisFailurePolicy.STRICT if strict else HarrisFailurePolicy.BEST_EFFORT),
     )
     result = run_harris_import(request, reporter=reporter)
@@ -362,9 +371,13 @@ def run_etl_pipeline(
     refresh_readiness: bool = True,
     validate_contract: bool | None = None,
     actor: str = "",
+    prepare_only: bool = False,
 ):
     """
     Run the full ETL pipeline using the new modular system.
+
+    A candidate that qualifies is published at once, unless ``prepare_only``; any other is held
+    for review.
 
     Args:
         skip_download: Skip downloading files (use existing)
@@ -372,6 +385,8 @@ def run_etl_pipeline(
         skip_load: Skip loading to database (dry run)
         data_year: Override data year (default: the published source year for a building or
             GIS import, otherwise ``ETL_DATA_YEAR``, then the current year)
+        prepare_only: Stop at a prepared candidate, for an operator to review and apply. Raises
+            ``ValueError`` together with ``skip_load``, which prepares no candidate
 
     Returns:
         Dict with pipeline execution results
@@ -387,6 +402,7 @@ def run_etl_pipeline(
         strict=strict,
         refresh_readiness=refresh_readiness,
         validate_contract=validate_contract,
+        prepare_only=prepare_only,
         actor=actor,
     )
 

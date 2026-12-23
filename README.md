@@ -63,6 +63,9 @@ docker compose exec web python manage.py import_all_data
 docker compose exec web python manage.py validate_data
 ```
 
+`import_all_data` publishes at once when its candidate qualifies. To review the candidate first, see
+[Review before publishing](docs/guides/DATABASE.md#review-before-publishing-harris).
+
 Manual stages are available when you need to rerun one part of the import:
 
 ```bash
