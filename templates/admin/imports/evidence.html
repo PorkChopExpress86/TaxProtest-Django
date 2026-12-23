@@ -1,0 +1,24 @@
+{% load humanize %}
+{% for failure in summary.hard_failures %}<p class="errornote">Cannot be published: {{ failure }}</p>{% endfor %}
+{% if summary.review_reasons %}<p>Needs a coverage review because:</p>
+<ul>{% for reason in summary.review_reasons %}<li>{{ reason }}</li>{% endfor %}</ul>{% endif %}
+{% if summary.outcomes %}
+<table>
+<thead><tr><th>Outcome</th><th>Published now</th><th>This candidate</th><th>Added</th><th>Lost</th><th>Excluded</th></tr></thead>
+<tbody>{% for outcome in summary.outcomes %}
+<tr><th>{{ outcome.name }}{% if not outcome.supported %} (not supported{% if outcome.unavailable_reason %}: {{ outcome.unavailable_reason }}{% endif %}){% endif %}</th><td>{{ outcome.prior_ready|intcomma }}</td><td>{{ outcome.total_ready|intcomma }}</td><td>{{ outcome.added|intcomma }}</td><td>{{ outcome.lost|intcomma }}</td><td>{{ outcome.excluded|intcomma }}</td></tr>
+{% endfor %}</tbody>
+</table>
+{% for outcome in summary.outcomes %}{% if outcome.added or outcome.lost or outcome.excluded %}
+<h3>{{ outcome.name }}</h3>
+<ul>
+{% if outcome.lost %}<li>Lost, first {{ outcome.lost_sample|length }} of {{ outcome.lost|intcomma }}: {{ outcome.lost_sample|join:", " }}</li>{% endif %}
+{% if outcome.added %}<li>Added, first {{ outcome.added_sample|length }} of {{ outcome.added|intcomma }}: {{ outcome.added_sample|join:", " }}</li>{% endif %}
+{% for reason, count in outcome.exclusion_reasons %}<li>Excluded, {{ count|intcomma }}: {{ reason }}</li>{% endfor %}
+{% if outcome.more_reasons %}<li>{{ outcome.more_reasons|intcomma }} more exclusion reason{{ outcome.more_reasons|pluralize }}</li>{% endif %}
+</ul>
+{% endif %}{% endfor %}
+{% else %}<p>No coverage comparison recorded.</p>{% endif %}
+<p><a href="{% url 'admin:data_importcandidate_evidence' candidate.pk %}">Download the full evidence (JSON)</a>. It names every property and can be over 100 MB.</p>
+<h3>Other recorded evidence</h3>
+<pre style="max-height: 25em; overflow: auto">{{ summary.other }}</pre>
