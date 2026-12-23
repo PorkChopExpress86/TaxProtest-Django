@@ -1,6 +1,6 @@
 <nav class="bg-white shadow-lg border-b-2 border-blue-200">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div class="flex justify-between h-16">
+        <div class="flex flex-wrap justify-between gap-y-2 py-2 sm:flex-nowrap sm:h-16 sm:py-0">
             <div class="flex items-center">
                 <a href="/" class="flex items-center space-x-2">
                     <div class="w-8 h-8 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-lg flex items-center justify-center">
@@ -11,15 +11,15 @@
                     <span class="text-xl font-bold text-gray-800">Home Values</span>
                 </a>
             </div>
-            <div class="flex items-center space-x-4">
+            <div class="flex flex-wrap items-center sm:flex-nowrap sm:space-x-4">
                 <div class="flex items-center space-x-1 bg-gray-100 rounded-lg p-1">
                     <a href="{% url 'index' %}"
                        class="px-3 py-1.5 rounded-md text-sm font-medium transition-colors {% if request.resolver_match.url_name == 'index' %}bg-white text-blue-700 shadow-sm{% else %}text-gray-600 hover:text-blue-600{% endif %}">
-                        Harris County
+                        Harris<span class="sr-only sm:not-sr-only"> County</span>
                     </a>
                     <a href="{% url 'brazos_index' %}"
                        class="px-3 py-1.5 rounded-md text-sm font-medium transition-colors {% if request.resolver_match.url_name == 'brazos_index' %}bg-white text-blue-700 shadow-sm{% else %}text-gray-600 hover:text-blue-600{% endif %}">
-                        Brazos County
+                        Brazos<span class="sr-only sm:not-sr-only"> County</span>
                     </a>
                 </div>
                 <a href="{% url 'about' %}" class="text-gray-600 hover:text-blue-600 px-3 py-2 rounded-md text-sm font-medium transition-colors">About</a>
