@@ -296,68 +296,63 @@ class HarrisCompleteReadinessRuleTests(TestCase):
 class HarrisReportPoolTests(TestCase):
     """The pool query counts exactly the records the readiness rule counts."""
 
-    #: (assessed value, value, building area, living area of the first active building).
-    #: Zero falls back to the second figure of its pair, as an empty one does.
-    MEMBERS = (
-        (250000, None, None, 1800),
-        (0, 250000, None, 1800),
-        (None, 250000, 1800, 0),
-        (250000, -1, 1800, None),
-    )
-    OUTSIDERS = (
-        (-1, 250000, None, 1800),
-        (250000, None, 1800, -1),
-        (0, 0, 1800, 1800),
-        (None, None, 1800, 1800),
-        (250000, None, 0, 0),
-        (250000, None, None, None),
-    )
-
-    def pool_record(self, key, assessed, value, area, heat_area):
+    def pool_record(self, key, *, building=None, **record):
+        """A pool member by its $250,000 assessed value and 1,800 sqft building, but as changed."""
         prop = harris_property(key)
-        PropertyRecord.objects.filter(pk=prop.pk).update(
-            assessed_value=assessed, value=value, building_area=area
-        )
-        BuildingDetail.objects.filter(property=prop).update(heat_area=heat_area)
+        if record:
+            PropertyRecord.objects.filter(pk=prop.pk).update(**record)
+        if building:
+            BuildingDetail.objects.filter(property=prop).update(**building)
+        return prop
 
     def assert_report_ready(self, key, ready):
         self.assertEqual(adapter.capabilities(key).report_ready, ready)
         self.assertEqual(key in outcome_populations(None)["report"].eligible, ready)
 
+    def test_each_fallback_makes_a_member(self):
+        for key, facts in {
+            "ZERO-ASSESSED": {"assessed_value": 0, "value": 250000},
+            "NO-ASSESSED": {"assessed_value": None, "value": 250000},
+            "ZERO-HEAT-AREA": {"building": {"heat_area": 0}, "building_area": 1800},
+            "NO-HEAT-AREA": {"building": {"heat_area": None}, "building_area": 1800},
+        }.items():
+            self.pool_record(key, **facts)
+
+        self.assert_report_ready("ZERO-ASSESSED", True)
+
     def test_records_the_rule_rejects_never_fill_the_pool(self):
         for number in range(3):
             harris_property(f"MEMBER{number}")
-        for number, facts in enumerate(self.OUTSIDERS):
-            self.pool_record(f"OUTSIDER{number}", *facts)
+        for name, facts in {
+            "not residential": {"is_residential": False},
+            "not data-ready": {"is_data_ready": False},
+            "no latitude": {"latitude": None},
+            "no longitude": {"longitude": None},
+            "negative assessed value": {"assessed_value": -1, "value": 250000},
+            "no value": {"assessed_value": 0, "value": 0},
+            "negative living area": {"building": {"heat_area": -1}, "building_area": 1800},
+            "no living area": {"building": {"heat_area": 0}, "building_area": 0},
+            "only an inactive building": {"building": {"is_active": False}},
+        }.items():
+            with self.subTest(name):
+                outsider = self.pool_record("OUTSIDER", **facts)
 
+                self.assert_report_ready("MEMBER0", False)
+                outsider.delete()
+
+    def test_only_the_first_active_building_gives_the_living_area(self):
+        for number in range(3):
+            harris_property(f"MEMBER{number}")
+        prop = self.pool_record("FOURTH", building={"heat_area": 0})
+        BuildingDetail.objects.create(
+            property=prop, account_number="FOURTH", building_number=2, heat_area=1800
+        )
         self.assert_report_ready("MEMBER0", False)
 
-    def test_records_the_rule_rejects_never_hide_the_pool(self):
-        """They come first by id, so a query that let them in would stop before the members."""
-        for number, facts in enumerate(self.OUTSIDERS):
-            self.pool_record(f"OUTSIDER{number}", *facts)
-        for number, facts in enumerate(self.MEMBERS):
-            self.pool_record(f"MEMBER{number}", *facts)
-
-        for number in range(len(self.MEMBERS)):
-            with self.subTest(facts=self.MEMBERS[number]):
-                self.assert_report_ready(f"MEMBER{number}", True)
-
-    def test_an_active_building_decides_before_the_building_area(self):
-        """Only the first active building's living area counts, not a later one's."""
-        for number in range(4):
-            self.pool_record(f"MEMBER{number}", 250000, None, None, 0)
-            prop = PropertyRecord.objects.get(account_number=f"MEMBER{number}")
-            BuildingDetail.objects.create(
-                property=prop,
-                account_number=prop.account_number,
-                building_number=2,
-                heat_area=1800,
-                bedrooms=3,
-                bathrooms=2,
-            )
-
-        self.assert_report_ready("MEMBER0", False)
+        BuildingDetail.objects.filter(account_number="FOURTH", building_number=1).update(
+            is_active=False
+        )
+        self.assert_report_ready("MEMBER0", True)
 
 
 class HarrisReadinessQueryBoundTests(TestCase):

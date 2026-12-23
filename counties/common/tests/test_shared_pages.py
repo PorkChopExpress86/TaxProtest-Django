@@ -342,26 +342,25 @@ class PageCursorTests(TestCase):
     the rows of the one property it shows.
     """
 
+    #: A search that finds each county's report-ready subject.
+    SEARCHES = {"harris": {"street_name": "Shared"}, "brazos": {"owner_name": "TARGET"}}
+
     def test_no_page_opens_a_cursor_over_other_properties(self):
         for adapter, key, make_subject in REPORT_READY_SUBJECTS:
             make_subject()
             for _view, suffix, name in _ROUTES:
+                on_property = "<str:key>" in suffix
+                url = reverse(adapter.profile.url_name(name), args=[key] if on_property else [])
+                search = {} if on_property else self.SEARCHES[adapter.profile.slug]
                 with self.subTest(county=adapter.profile.slug, route=name):
-                    url = reverse(
-                        adapter.profile.url_name(name), args=[key] if "<str:key>" in suffix else []
-                    )
                     with CaptureQueriesContext(connection) as captured:
-                        self.client.get(url)
+                        response = self.client.get(url, search)
 
-                    self.assertTrue(captured.captured_queries)
-                    self.assertEqual(
-                        [
-                            query["sql"]
-                            for query in captured
-                            if query["sql"].startswith("DECLARE") and f"'{key}'" not in query["sql"]
-                        ],
-                        [],
-                    )
+                    self.assertEqual(response.status_code, 200)
+                    if not on_property:
+                        self.assertContains(response, key)
+                    cursors = [q["sql"] for q in captured if q["sql"].startswith("DECLARE")]
+                    self.assertEqual([sql for sql in cursors if f"'{key}'" not in sql], [])
 
 
 class UnchangedAssessmentHistoryTests(TestCase):

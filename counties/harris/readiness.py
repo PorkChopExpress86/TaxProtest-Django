@@ -248,10 +248,10 @@ def _nonzero(field: str) -> NullIf:
 def _report_pool_reached() -> bool:
     """Whether the report pool is large enough, reading only as many members as it needs.
 
-    The SQL restates ``HarrisRecordFacts.in_report_pool``, so that a LIMIT stops at members;
-    ``HarrisReportPoolTests`` holds the two to one answer. A server-side cursor is no
-    substitute: PostgreSQL plans it to return a large part of its rows, which took 170 ms
-    here on 1.2 million records.
+    The SQL restates ``_facts_for_chunk`` and ``HarrisRecordFacts.in_report_pool``, so that a
+    LIMIT stops at members; ``HarrisReportPoolTests`` holds the two to one answer. A
+    server-side cursor is no substitute: PostgreSQL plans it to return a large part of its
+    rows, which took 170 ms here on 1.2 million records.
     """
     first_heat_area = Subquery(
         BuildingDetail.objects.filter(account_number=OuterRef("account_number"), is_active=True)
