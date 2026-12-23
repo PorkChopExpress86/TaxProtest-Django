@@ -420,7 +420,7 @@ class SkipExtractTests(HistorySourcesTestCase):
 
         self.assertEqual(self.values(), heard(OLDER))
 
-    def test_an_unchanged_archive_whose_hearing_member_is_not_read_is_accepted(self):
+    def test_an_unchanged_archive_whose_hearing_member_is_not_read_loads_with_a_warning(self):
         # The importer reads only the exact name at the top of the folder.
         for member in (f"2026/{HEARING_MEMBER}", HEARING_MEMBER.upper()):
             with self.subTest(member=member):
@@ -431,7 +431,7 @@ class SkipExtractTests(HistorySourcesTestCase):
 
                 self.run_import("--skip-extract")
 
-                self.assertEqual(self.operation.status, "completed")
+                self.assertEqual(self.operation.status, "completed_with_warnings")
                 self.assertEqual(self.values(), certified(OLDER))
 
 
@@ -601,3 +601,84 @@ class DamagedArchiveTests(HistorySourcesTestCase):
                 self.assertEqual(self.values(), certified(OLDER))
                 stored = [*self.operation.warnings, *self.operation.errors]
                 self.assertTrue(any(archive.name in text for text in stored), stored)
+
+
+class HearingFileNotInArchiveTests(HistorySourcesTestCase):
+    """A readable hearing archive that does not hold its file never replaces stored values (#324)."""
+
+    #: The importer reads only the exact name at the top of the archive.
+    MEMBERS = (f"2026/{HEARING_MEMBER}", HEARING_MEMBER.upper(), "readme.txt")
+
+    SKIPPED = "skipped 2026 and left its stored rows as they were"
+    LOADED = "importing the year without hearing values"
+
+    def write_hearings_as(self, member: str) -> None:
+        self.write_archive(2026, HEARING, member, hearing_text(2026, NEWER))
+
+    def store_older_values(self) -> None:
+        self.write_real_accounts(2026, OLDER)
+        self.write_hearings(2026, OLDER)
+        self.run_import("--keep-extracted")
+        self.assertEqual(self.values(), heard(OLDER))
+
+    def assert_only_warning(self, outcome: str) -> None:
+        used = self.download_root / ".imports" / str(self.operation.pk) / "2026"
+        self.assertEqual(self.operation.status, "completed_with_warnings")
+        self.assertEqual(
+            self.operation.warnings,
+            [
+                f"Hearing Files for 2026 could not be read from {used / 'Hearing_files.zip'}, "
+                f"which holds no arb_hearings_real.txt at its top level; {outcome}"
+            ],
+        )
+
+    def test_a_stored_year_is_skipped_and_keeps_its_hearing_values(self):
+        for member in self.MEMBERS:
+            with self.subTest(member=member):
+                self.use_new_roots()
+                self.store_older_values()
+                self.write_real_accounts(2026, NEWER)
+                self.write_hearings_as(member)
+
+                self.run_import("--keep-extracted")
+
+                self.assertEqual(self.values(), heard(OLDER))
+                self.assert_only_warning(self.SKIPPED)
+
+                # The files extracted by that import now match the archives beside them.
+                self.run_import("--skip-extract")
+
+                self.assertEqual(self.values(), heard(OLDER))
+                self.assert_only_warning(self.SKIPPED)
+
+    def test_a_year_with_no_stored_rows_loads_its_certified_values(self):
+        for member in self.MEMBERS:
+            with self.subTest(member=member):
+                self.use_new_roots()
+                self.write_real_accounts(2026, NEWER)
+                self.write_hearings_as(member)
+
+                for flag in ("--keep-extracted", "--skip-extract"):
+                    AssessmentHistory.objects.all().delete()
+                    self.run_import(flag)
+
+                    self.assertEqual(self.values(), certified(NEWER))
+                    self.assert_only_warning(self.LOADED)
+                    # The year has a hearing archive, so it is not called a year without one.
+                    self.assertEqual(self.operation.evidence["years_without_hearing_file"], [])
+
+    def test_another_requested_year_still_loads_its_hearing_values(self):
+        for member in self.MEMBERS:
+            with self.subTest(member=member):
+                self.use_new_roots()
+                self.store_older_values()
+                for year in (2025, 2026):
+                    self.write_real_accounts(year, NEWER)
+                self.write_hearings(2025, NEWER)
+                self.write_hearings_as(member)
+
+                self.run_import(start=2025)
+
+                self.assertEqual(self.values(2025), heard(NEWER))
+                self.assertEqual(self.values(2026), heard(OLDER))
+                self.assert_only_warning(self.SKIPPED)
