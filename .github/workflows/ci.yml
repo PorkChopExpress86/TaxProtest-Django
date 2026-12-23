@@ -143,6 +143,7 @@ jobs:
 
       # The tests run in the development image, so they pass when a package the application needs
       # is missing from the runtime lock. This image holds its own copy of the code: no mount.
+      # The packages include hcad_fast, which the Rust image builds and the Python image must load.
       - name: Build production image
         run: docker build --build-arg SKIP_DATA_DOWNLOAD=1 -t production-check .
 

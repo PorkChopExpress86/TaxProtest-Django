@@ -1,9 +1,10 @@
 """GIS source stage for a Brazos annual property refresh.
 
-Unlike Harris's load_gis_data (lat/long only), this shapefile is the primary
-source for several PropertyAccount fields that don't exist anywhere in the
-fixed-width certified export: situs (physical) address, coordinates,
-state_class, living_area, year_built, and class_code. See
+Unlike Harris's load_gis_data (lat/long only), this shapefile is the source of
+several PropertyAccount fields: situs (physical) address, coordinates,
+state_class, living_area, year_built, and class_code. The certified export has
+state codes too, in APPRAISAL_INFO.TXT (see INFO_LAYOUT in parsers/pacs.py),
+but they are not loaded; state_class is this shapefile's. See
 docs/research/brazos-gis-parcel-shapefile.md (wayfinder tickets #4-#7) for the
 full field survey this command implements.
 
@@ -17,10 +18,10 @@ living_area/year_built/class_code/situs happened to match (those are
 structurally stable fields, which is why the mismatch was easy to miss until
 checked against dollar values specifically). assessed_value is instead
 rolled up in load_brazos_cad.py from APPRAISAL_ENTITY_INFO.TXT, which is
-genuinely tax_year-accurate. The certified total/land/improvement values are
-in APPRAISAL_INFO.TXT (see docs/research/brazos-values.md) but are not loaded
-yet, so total_value/land_value/improvement_value are left unpopulated rather
-than silently wrong; they must still not be taken from this shapefile.
+genuinely tax_year-accurate. total_value/land_value/improvement_value and the
+two cap amounts are the certified ones load_brazos_cad reads from
+APPRAISAL_INFO.TXT (see docs/research/brazos-values.md). This stage must not
+write any of them.
 
 This stage UPDATES existing PropertyAccount rows (via bulk_update, joined
 on prop_id + tax_year) rather than the delete-then-recreate pattern

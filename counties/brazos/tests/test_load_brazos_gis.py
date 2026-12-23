@@ -201,9 +201,8 @@ class LoadGisDataTests(TestCase):
         *next* tax year, not the target one). load_brazos_gis must never set
         total_value/land_value/improvement_value/assessed_value -- assessed_value
         is rolled up elsewhere (load_brazos_cad, from APPRAISAL_ENTITY_INFO.TXT).
-        The certified values for the other three are in APPRAISAL_INFO.TXT (see
-        docs/research/brazos-values.md) and are not loaded yet; they must still
-        not come from the shapefile."""
+        The other three are the certified values load_brazos_cad reads from
+        APPRAISAL_INFO.TXT (see docs/research/brazos-values.md)."""
         import tempfile
 
         PropertyAccount.objects.create(
@@ -223,6 +222,24 @@ class LoadGisDataTests(TestCase):
         # business overwriting a value rolled up from a different, more
         # reliable source.
         self.assertEqual(row.assessed_value, Decimal("242613"))
+
+    def test_certified_values_loaded_before_it_survive(self):
+        certified = {
+            "total_value": Decimal("676378"),
+            "land_value": Decimal("32376"),
+            "improvement_value": Decimal("206926"),
+            "homestead_cap_amount": Decimal("685"),
+            "circuit_breaker_cap_amount": Decimal("0"),
+        }
+        PropertyAccount.objects.create(prop_id="000000010013", tax_year=2025, **certified)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            shp_path = Path(tmp) / "parcels.shp"
+            self._write_fixture_shapefile(shp_path)
+            results = GisRefreshStage()._load(shp_path, 2025, dry_run=False)
+
+        self.assertEqual(results["matched"], 1)
+        self.assertEqual(PropertyAccount.objects.values(*certified).get(), certified)
 
     def test_does_not_touch_situs_city_or_zip(self):
         """Regression guard: addr_city/addr_state/addr_zip are MAILING fields

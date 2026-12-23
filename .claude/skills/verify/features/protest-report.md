@@ -14,6 +14,8 @@ chart, and the comparable table. They can download the same evidence as CSV or P
   numbers.
 - `protest-history`: the "Assessment History" table shows each year's value, change and cap
   status, or why the year has no record.
+- `protest-cap`: the Tax Impact card says whether a win at the comparable median would lower the
+  taxable value for this year, and if not why. The CSV's last column and the PDF state the same text.
 - `protest-csv`: "Download CSV" returns `text/csv`, one row per comparable, with score
   breakdowns.
 - `protest-pdf`: "Download PDF" returns `application/pdf`.
@@ -39,11 +41,18 @@ Preconditions:
   assessed values, the subject's $/sqft is not above the median.
 - **Distribution.** Harris draws the "Comparable $/Sqft Distribution" chart. At `?min_score=90`
   its one comparable leaves no spread, so the card shows a sentence instead: "The only comparable
-  is assessed at $162.79/sqft. Your home is at $159.09/sqft." Brazos shows that sentence at the
-  default minimum score, and the chart at 52.
+  is assessed at $162.79/sqft. Your home is at $159.09/sqft. That is below the only
+  comparable." Brazos shows a sentence like it at the default minimum score, and the chart at 52.
+  A home priced outside the comparables' range is marked at that edge of the chart, with its side
+  and price, such as "Your Home $175.00, above all comparables →".
 - **Notices.** The page says tax impact is unavailable until all matching-year jurisdiction,
   exemption and rate inputs are complete, and shows "Assessment history unavailable. Qualified
   property evidence remains available."
+- **Cap explanation.** The Harris seed records no taxed value (`PropertyRecord.value`), so its Tax
+  Impact card says "A win cannot be related to the taxable value for this year, because the
+  property record has no market or taxed value." To see a capped home, set `value` below
+  `assessed_value`, and add history rows whose latest `appraised_value` equals `value`, sits 10%
+  above the year before and has `cap_account="Y"`.
 - **CSV.** In the snapshot, the "Download CSV" link URL is `/protest/HT0000000001/export/?min_score=70`.
   `curl -s -D "$dir/protest.headers" -o "$dir/protest.csv" "http://127.0.0.1:18020/protest/HT0000000001/export/?min_score=70"`.
   The response is `200 text/csv`. The header row starts

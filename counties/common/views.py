@@ -256,6 +256,7 @@ def protest_analysis(request, key, *, adapter: CountyAdapter):
         "ppsf_distribution_chart": dossier.ppsf_distribution_chart,
         "tax_impact": dossier.tax_impact,
         "tax_totals_notice": dossier.tax_totals_notice,
+        "cap_explanation": dossier.cap_explanation,
         "comparable_shortfall": dossier.comparable_shortfall,
         "min_score": dossier.min_score,
         "min_score_floor": int(PROTEST_MIN_MIN_SCORE),

@@ -118,7 +118,7 @@ class DatasetHashContractTests(TransactionTestCase):
     def test_streamed_digest_matches_the_keyset_scan_and_its_pinned_bytes(self):
         tables = (PropertyAccount, PropertyJurisdictionExemption)
         scopes = {PropertyJurisdictionExemption: "AND county = 'brazos'"}
-        expected = {"sha256": "7b80ef8affb970b1fef4d329f2a52268dfcd986e790d48d320ecae7a96cf3618"}
+        expected = {"sha256": "4bb2289ba637f21a4cbe938bfa7b24aa5e12b7d36da52ed3fa6cbd1d0f4dfe27"}
 
         self.assertEqual(keyset_dataset_hash(tables, scopes), expected)
         self.assertEqual(compute_dataset_hash(tables, scope_filters=scopes), expected)

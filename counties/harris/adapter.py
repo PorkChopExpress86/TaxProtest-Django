@@ -223,6 +223,9 @@ class HarrisAdapter(CountyAdapter):
             features=format_feature_list(features),
             has_location=bool(prop.latitude and prop.longitude),
             tax_year=self.published_year(),
+            market_value=prop.assessed_value,
+            taxed_value=prop.value,
+            target_on_market_basis=True,
         )
 
     def find_comps(
@@ -287,6 +290,8 @@ class HarrisAdapter(CountyAdapter):
             median_assessed_value=median_assessed_value,
             county=COUNTY_SLUG,
             non_levying=NON_LEVYING_UNITS,
+            # HCAD's assessed value is market value, before any cap.
+            assessed_value_is_taxed_basis=False,
         )
 
     def capabilities(self, key: str) -> PropertyCapabilities:

@@ -66,6 +66,12 @@ Data files are distributed by HCAD as self-extracting ZIP archives:
 - `dscr`: Human-readable description (`Gunite Pool`, `Frame Detached Garage`, etc.).
 - `units`, `length`, `width`, `cond_cd`, `act_yr`, `asd_val`: Dimensions, quantity, condition, year built, and appraised value.
 
+### `jur_value.txt`, `jur_exempt.txt` & `jur_tax_dist_exempt_value_rate.txt` (Jurisdictions)
+- `appraised_val`, `taxable_val`: The value after any cap, and the value left after exemptions, per account and taxing unit. Both read `Pending` where HCAD has not set the value.
+- `exempt_cat`, `exempt_val`: Each exemption's dollar amount. HCAD folds over-65 and disability amounts into `RES`.
+- `prop`, `curr`: Proposed and adopted tax rates per $100 of value. `0.000000` means not adopted yet.
+- `exempt_cd`, `exempt_rate`: A percentage exemption's rate for the unit, as a fraction (`0.200000` = 20%). `0.000000` means HCAD publishes no percentage for it. HCAD applies the rate to the homesite share of the capped value, so an itemised amount can be smaller than the rate times the whole value.
+
 ---
 
 ## 4. Definitions & Business Rules

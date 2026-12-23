@@ -2,7 +2,8 @@
 
 Maps to the real BCAD certified-data files (verified against a real 2025
 export; see ``counties/brazos/parsers/pacs.py`` for the fixed-width field layout):
-  - APPRAISAL_INFO.TXT               -> PropertyAccount (mailing_* fields only)
+  - APPRAISAL_INFO.TXT               -> PropertyAccount (owner_name, mailing_*,
+    certified market/land/improvement values and cap amounts)
   - APPRAISAL_LAND_DETAIL.TXT        -> PropertyLand
   - APPRAISAL_IMPROVEMENT_INFO.TXT   -> PropertyImprovement
   - APPRAISAL_IMPROVEMENT_DETAIL.TXT -> PropertyImprovementDetail
@@ -18,7 +19,8 @@ export; see ``counties/brazos/parsers/pacs.py`` for the fixed-width field layout
     also rolls up PropertyAccount.assessed_value (see below)
 
 PropertyAccount.state_class/latitude/longitude/living_area/year_built/
-class_code/situs_* are NOT sourced from APPRAISAL_INFO.TXT (wayfinder ticket #5).
+class_code/situs_* are NOT sourced from APPRAISAL_INFO.TXT (wayfinder ticket #5),
+although that file does hold state codes (see INFO_LAYOUT in parsers/pacs.py).
 They're populated separately by ``load_brazos_gis`` from BCAD's GIS parcel
 shapefile (see docs/research/brazos-gis-parcel-shapefile.md, wayfinder
 tickets #4-#7), which is also the genuine property-location (situs) source
@@ -34,10 +36,9 @@ preliminary snapshot, not a frozen certified-year archive, so its dollar
 values don't actually match the target tax_year. assessed_value is instead
 rolled up in ``load_brazos_cad``'s entity-info step from
 APPRAISAL_ENTITY_INFO.TXT, which is genuinely tax_year-accurate.
-The certified total/land/improvement values are in APPRAISAL_INFO.TXT (see
-docs/research/brazos-values.md) but are not loaded yet, so
-total_value/land_value/improvement_value are intentionally left unpopulated.
-They must still not be taken from the GIS shapefile.
+total_value/land_value/improvement_value and the two cap amounts are certified
+values from APPRAISAL_INFO.TXT (see docs/research/brazos-values.md). Like
+assessed_value, they must not be taken from the GIS shapefile.
 
 ``is_residential`` is derived from ``state_class`` at GIS-ingest time only
 once that mapping has been verified for Brazos's own code vocabulary — not
@@ -207,14 +208,24 @@ class PropertyAccount(models.Model):
 
     owner_name = models.CharField(max_length=255, blank=True, db_index=True)
 
-    # total_value/land_value/improvement_value: the certified values are in
-    # APPRAISAL_INFO.TXT (see docs/research/brazos-values.md) but are not loaded
-    # yet, so these are intentionally left unpopulated. Do not fill them from the
-    # GIS shapefile: its market/Land_Val/Imprv_Val fields are
-    # current/preliminary, not certified-year -- see module docstring.
+    # Certified values from APPRAISAL_INFO.TXT, loaded by load_brazos_cad (see
+    # docs/research/brazos-values.md). Do not fill them from the GIS shapefile:
+    # its market/Land_Val/Imprv_Val fields are current/preliminary, not
+    # certified-year -- see module docstring.
+    # total_value is market value, before the agricultural deduction. land_value
+    # leaves out land valued for agriculture or timber, so on those properties
+    # land_value + improvement_value is less than total_value.
     total_value = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     land_value = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     improvement_value = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    # How much each cap took off this tax year's value, from the same file. Zero
+    # means that cap did not hold the value down.
+    homestead_cap_amount = models.DecimalField(
+        max_digits=14, decimal_places=2, null=True, blank=True
+    )
+    circuit_breaker_cap_amount = models.DecimalField(
+        max_digits=14, decimal_places=2, null=True, blank=True
+    )
     # Rolled up in load_brazos_cad's entity-info step from
     # APPRAISAL_ENTITY_INFO.TXT's assessed_val (genuinely tax_year-accurate)
     # -- NOT from the GIS shapefile. See module docstring.

@@ -9,7 +9,11 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from counties.common.models import ImportCandidate, ImportOperation
-from counties.common.tax_models import PropertyJurisdictionExemption, TaxUnitRate
+from counties.common.tax_models import (
+    AssessmentHistory,
+    PropertyJurisdictionExemption,
+    TaxUnitRate,
+)
 from counties.harris.adapter import adapter
 from counties.harris.etl_pipeline.candidate import outcome_populations
 from counties.harris.models import BuildingDetail, PropertyRecord
@@ -217,6 +221,53 @@ class HarrisCompleteReadinessRuleTests(TestCase):
         self.assertEqual(tax.warnings, [gap])
         response = self.client.get(reverse("protest_analysis", args=["TAX0"]))
         self.assertContains(response, gap)
+
+    def test_a_unit_without_a_base_never_shows_savings_above_the_capped_value(self):
+        """HCAD's assessed value is market value, which the owner of a capped home is not taxed on."""
+        AssessmentHistory.objects.create(
+            county="harris",
+            account_number="TAX0",
+            tax_year=2026,
+            assessed_value=Decimal("500000"),
+            appraised_value=Decimal("300000"),
+            market_value=Decimal("500000"),
+        )
+        PropertyJurisdictionExemption.objects.filter(account_number="TAX0").update(
+            taxable_value=None
+        )
+        tax = adapter.tax_impact("TAX0", 2026, Decimal("400000"))
+        self.assertEqual(tax.estimated_savings, Decimal("0"))
+        self.assertEqual(tax.completeness, "partial")
+        self.assertEqual(tax.current_tax_owed, Decimal("0"))
+        [unit] = tax.per_unit_breakdown
+        self.assertEqual(unit["warning"], "Missing taxable value")
+        self.assertIsNone(unit["current_taxable_value"])
+        self.assertIn("One or more units are missing current taxable/assessed value.", tax.warnings)
+        response = self.client.get(reverse("protest_analysis", args=["TAX0"]))
+        self.assertContains(response, "Tax totals unavailable until all applicable")
+
+    def test_one_unit_without_a_base_withholds_the_totals_of_the_others(self):
+        AssessmentHistory.objects.create(
+            county="harris",
+            account_number="TAX0",
+            tax_year=2026,
+            assessed_value=Decimal("500000"),
+        )
+        TaxUnitRate.objects.create(
+            county="harris", tax_year=2026, tax_unit_code="B", adopted_rate=Decimal("0.02")
+        )
+        PropertyJurisdictionExemption.objects.create(
+            county="harris",
+            tax_year=2026,
+            account_number="TAX0",
+            tax_unit_code="B",
+            taxable_value=None,
+        )
+        tax = adapter.tax_impact("TAX0", 2026, Decimal("400000"))
+        self.assertEqual(tax.completeness, "partial")
+        self.assertFalse(tax.may_show_totals)
+        self.assertEqual(tax.current_tax_owed, Decimal("2500.00"))
+        self.assertEqual(tax.estimated_savings, Decimal("0"))
 
     def test_dataset_gaps_name_what_has_not_been_imported(self):
         TaxUnitRate.objects.all().delete()

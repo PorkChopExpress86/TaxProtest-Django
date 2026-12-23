@@ -5,7 +5,7 @@
   "sources": [
     {
       "path": "{root}/extracted/.imports/{operation}/2026/APPRAISAL_INFO.TXT",
-      "sha256": "b9470fbb8966166bbda233afcdfe1dfa9cb736eb1e201785054fc8388d02c54f",
+      "sha256": "f5f32df3f145abf0ab5f19d97d97515500bdb49363c9910a102e0cf3c8c33a82",
       "source_url": null,
       "source_year": 2026,
       "stage": "cad",

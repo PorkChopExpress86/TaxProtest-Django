@@ -58,6 +58,15 @@ def circuit_breaker_in_force(tax_year: int) -> bool:
     return tax_year in CIRCUIT_BREAKER_YEARS
 
 
+def reports_cap(entry: AssessmentHistory) -> bool:
+    """Whether the county reports that a cap lowered this year's value.
+
+    ``cap_account`` means this in every county, however the county came by it. It never says
+    which cap: only ``evaluate_cap_status`` names one, and not for every county.
+    """
+    return str(entry.cap_account or "").strip().upper() == CAP_APPLIED_FLAG
+
+
 def _percent_change(current: Decimal | None, prior: Decimal | None) -> Decimal | None:
     if current is None or prior is None or prior <= 0:
         return None
@@ -96,7 +105,7 @@ def _applicable_cap(
     flag = str(entry.cap_account or "").strip().upper()
     if flag == NO_CAP_APPLIED_FLAG:
         return "none", None
-    if flag != CAP_APPLIED_FLAG:
+    if not reports_cap(entry):
         return "unknown", None
 
     # The assessed value is no substitute here: for a flagged row it is usually market value.

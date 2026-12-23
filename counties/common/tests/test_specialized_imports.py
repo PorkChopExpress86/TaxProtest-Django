@@ -22,6 +22,7 @@ from counties.brazos.tests.test_import_brazos_tax_rates import FIXTURE_HTML, _mo
 from counties.common.import_writers import WriterConflict
 from counties.common.models import CountyWriter, ImportOperation
 from counties.common.tax_models import AssessmentHistory, TaxUnitRate
+from counties.harris.assessment_history import SourceYearError
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
 from counties.harris.tests.test_import_hcad_jur_exempt import (
     EXEMPT_HEADER,
@@ -81,26 +82,24 @@ class SpecializedImportTests(TransactionTestCase):
                 self.assertContains(detail, text)
             self.assertNotContains(detail, "completed_with_warnings")
 
-    def test_history_source_year_evidence_does_not_invent_requested_year(self):
+    def test_history_refuses_a_file_of_another_year_and_records_no_invented_year(self):
         with tempfile.TemporaryDirectory() as root:
             source = Path(root) / "extracted" / "2026" / REAL_ACCT_DIR / "real_acct.txt"
             source.parent.mkdir(parents=True)
             source.write_text("acct\tyr\tassessed_val\nPRIOR\t2025\t250000\n")
-            call_command(
-                "import_assessment_history",
-                start_year=2026,
-                end_year=2026,
-                skip_download=True,
-                skip_extract=True,
-                extract_root=str(Path(root) / "extracted"),
-                download_root=str(Path(root) / "downloads"),
-            )
-            self.assertTrue(
-                AssessmentHistory.objects.filter(county="harris", tax_year=2025).exists()
-            )
+            with self.assertRaisesMessage(SourceYearError, "no rows for 2026, only for 2025"):
+                call_command(
+                    "import_assessment_history",
+                    start_year=2026,
+                    end_year=2026,
+                    skip_download=True,
+                    skip_extract=True,
+                    extract_root=str(Path(root) / "extracted"),
+                    download_root=str(Path(root) / "downloads"),
+                )
+            self.assertFalse(AssessmentHistory.objects.filter(county="harris").exists())
             operation = ImportOperation.objects.get(county="harris", intent="assessment_history")
-            self.assertEqual(operation.evidence["observed_source_years"], [2025])
-            self.assertEqual(operation.evidence["rows_by_tax_year"], {"2025": 1})
+            self.assertEqual(operation.status, "failed")
             self.assertIsNone(operation.evidence["sources"][0]["source_year"])
 
     def test_missing_jurisdiction_description_warning_is_retained_in_admin(self):

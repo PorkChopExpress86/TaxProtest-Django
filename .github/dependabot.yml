@@ -1,6 +1,7 @@
-# One monthly pull request for new GitHub Actions versions, and one for new Python packages in
-# the locks under requirements/. Merging either deploys to production like any other merge;
-# docs/guides/DEPLOYMENT.md, "Updating Python packages", says what to check first.
+# One monthly pull request for new GitHub Actions versions, one for new Python packages in the
+# locks under requirements/, and one for the base images in the Dockerfile. Merging any of them
+# deploys to production like any other merge; docs/guides/DEPLOYMENT.md, "Updating Python
+# packages" and "Updating the base images", says what to check first.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -28,3 +29,17 @@ updates:
       - dependency-name: ruff
       - dependency-name: django
         update-types: ["version-update:semver-major"]
+
+  # Reads the Dockerfile only: postgres and redis in docker-compose.yml are another ecosystem.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    # One pull request for both images: the Rust one builds the wheel the Python one runs.
+    groups:
+      base-images:
+        patterns: ["*"]
+    ignore:
+      # Python stays on 3.14 until someone chooses to upgrade: mypy.ini names the same version.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]

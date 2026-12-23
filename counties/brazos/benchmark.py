@@ -36,7 +36,7 @@ def write_complete_pacs_export(root: Path, year: int) -> None:
     extract_dir = root / "extracted" / str(year)
     extract_dir.mkdir(parents=True)
     files = {
-        INFO_DESCRIPTION.filename: _line(987, {(0, 12): prop_id, (17, 22): f"0{year}"}),
+        INFO_DESCRIPTION.filename: _line(9082, {(0, 12): prop_id, (17, 22): f"0{year}"}),
         LAND_DETAIL_DESCRIPTION.filename: _line(184, {(0, 12): prop_id, (12, 16): str(year)}),
         IMPROVEMENT_INFO_DESCRIPTION.filename: _line(
             49, {(0, 12): prop_id, (12, 16): str(year), (16, 28): "000000000001"}

@@ -27,8 +27,8 @@ Two things about this data are easy to get wrong, and both are load-bearing:
 2. **``taxable_val`` is already net of exemptions, and it is authoritative.**
    Storing that net figure as ``taxable_value`` would make
    ``calculate_tax_impact`` subtract the exemptions a *second* time, so the base
-   row stores the **gross** appraised value and a companion row carries the
-   reduction.
+   row stores the **gross** appraised value (after any cap) and a companion row
+   carries the reduction.
 
    That reduction is **derived** as ``appraised_val - taxable_val`` rather than
    summed from ``jur_exempt.txt``, because the two files disagree on about
@@ -37,9 +37,20 @@ Two things about this data are easy to get wrong, and both are load-bearing:
    reflect, and ~7k pairs show a reduction that is never itemised. Summing the
    itemised amounts would therefore report a current tax bill that contradicts
    HCAD's own. Deriving it instead makes ``calculate_tax_impact`` reproduce
-   ``taxable_val`` exactly, by construction -- while still applying the same
-   reduction to the median-comparable scenario, which is what keeps the
+   ``taxable_val`` exactly, by construction -- while still applying the
+   exemptions to the median-comparable scenario, which is what keeps the
    estimated-savings figure an apples-to-apples comparison on a homestead.
+
+   The reduction is split into a percentage and a fixed amount, because a
+   percentage exemption shrinks when the value falls and a fixed one does not.
+   Storing it all as one amount overstates savings. For a gross value ``a``, a
+   taxable value ``t`` and ``p``, the summed ``exempt_rate`` of the exemptions
+   ``jur_exempt.txt`` itemises for the pair (never more than ``(a - t) / a``),
+   the row stores ``p`` as the percentage and ``a - t / (1 - p)`` as the amount.
+   HCAD applies the percentage to the homesite share of the value only, so using
+   the full published rate can understate savings but never overstate them. The
+   reduction stays one amount when ``t`` is 0, when no rate is published for what
+   is itemised, or when ``p * a`` is at Texas's $5,000 minimum.
 
    ``jur_exempt.txt`` is still read, for the exemption *codes and descriptions*
    attached to the derived row. The size of the disagreement is reported on
@@ -52,9 +63,9 @@ Row shape written per (account, taxing unit):
     in both ``assessed_value`` and ``taxable_value``. This is the row
     ``_dedupe_units`` picks as the unit's basis (empty code sorts first).
   * where a reduction was applied, one **offset** row carrying it as
-    ``exemption_amount``, coded with whatever ``jur_exempt.txt`` itemises for
-    that pair (``RES``, ``HIS+RES``, ...) or ``EXEMPT`` when it itemises
-    nothing.
+    ``exemption_amount``, then ``exemption_percent`` of what is left, coded with
+    whatever ``jur_exempt.txt`` itemises for that pair (``RES``, ``HIS+RES``, ...)
+    or ``EXEMPT`` when it itemises nothing.
 
 Without ``--path``, ``Real_jur_exempt.zip`` in ``HCAD_DOWNLOAD_DIR`` is extracted and loaded.
 The ``Real_jur_exempt`` folder in ``HCAD_EXTRACT_DIR`` is loaded only when that archive is
@@ -111,6 +122,10 @@ RATE_DIVISOR = Decimal("100")
 #: Placeholder categories that mean "no exemption", not a real grant.
 NON_EXEMPTION_CATEGORIES = {"", "NONE"}
 
+#: Texas's minimum for a percentage homestead exemption (Tax Code 11.13(n)). At or below it
+#: the exemption no longer shrinks with the value, so it is a fixed amount.
+PERCENTAGE_EXEMPTION_MINIMUM = Decimal("5000")
+
 #: Columns COPY'd into the staging table, in order.
 STAGE_COLUMNS = (
     "account_number",
@@ -125,6 +140,7 @@ STAGE_COLUMNS = (
     "assessed_value",
     "source",
     "hcad_taxable",
+    "published_rate",
 )
 
 COPY_CHUNK_ROWS = 250_000
@@ -157,7 +173,7 @@ REQUIRED_COLUMNS = {
     VALUE_FILE: ("acct", "tax_district", "appraised_val", "taxable_val"),
     EXEMPT_FILE: ("acct", "tax_district", "exempt_cat", "exempt_val"),
     DESCRIPTION_FILE: ("exempt_cat", "exemption_dscr"),
-    RATE_FILE: ("RP_TYPE", "tax_dist", "name"),
+    RATE_FILE: ("RP_TYPE", "tax_dist", "name", "exempt_cd", "exempt_rate"),
 }
 
 
@@ -268,14 +284,16 @@ class Command(BaseCommand):
 
     def _load_rates(
         self, directory: Path, tax_year: int, rate_column: str, *, dry_run: bool
-    ) -> dict[str, str]:
-        """Upsert TaxUnitRate rows; return the tax_district -> name map.
+    ) -> tuple[dict[str, str], dict[tuple[str, str], Decimal]]:
+        """Upsert TaxUnitRate rows; return district names and percentage exemption rates.
 
-        The rate file has one row per (district, exemption code), so the rate
-        and name repeat; collapse to one row per district.
+        The rate file has one row per (district, exemption code), so the tax rate
+        and name repeat; collapse to one row per district. ``exempt_rate`` belongs to
+        the pair and is a fraction (0.200000 = 20%); 0 means it is not a percentage.
         """
         names: dict[str, str] = {}
         rates: dict[str, Decimal] = {}
+        exempt_rates: dict[tuple[str, str], Decimal] = {}
 
         for row in _read_rows(directory / RATE_FILE, rate_column):
             if _clean(row.get("RP_TYPE")).lower() != "real":
@@ -284,6 +302,10 @@ class Command(BaseCommand):
             if not code:
                 continue
             names.setdefault(code, _clean(row.get("name")))
+            exempt_rate = _decimal_or_none(row.get("exempt_rate"))
+            if exempt_rate is not None and exempt_rate > 0:
+                category = _clean(row.get("exempt_cd")).upper()
+                exempt_rates.setdefault((code, category), exempt_rate)
             if code in rates:
                 continue
             published = _decimal_or_none(row.get(rate_column))
@@ -296,7 +318,7 @@ class Command(BaseCommand):
             f"  {RATE_FILE}: {len(names):,} real taxing districts, {len(rates):,} with a rate"
         )
         if dry_run:
-            return names
+            return names, exempt_rates
 
         with transaction.atomic():
             TaxUnitRate.objects.filter(tax_year=tax_year, county=COUNTY).delete()
@@ -314,7 +336,7 @@ class Command(BaseCommand):
                 ],
                 batch_size=1000,
             )
-        return names
+        return names, exempt_rates
 
     def _load_descriptions(self, directory: Path) -> dict[str, str]:
         path = directory / DESCRIPTION_FILE
@@ -374,6 +396,7 @@ class Command(BaseCommand):
                 appraised,
                 SOURCE,
                 net_taxable,
+                None,
             )
 
     def _exemption_rows(
@@ -382,6 +405,7 @@ class Command(BaseCommand):
         tax_year: int,
         names: dict[str, str],
         descriptions: dict[str, str],
+        exempt_rates: dict[tuple[str, str], Decimal],
         accounts: set[str] | None,
     ) -> Iterator[tuple]:
         for row in _read_rows(directory / EXEMPT_FILE):
@@ -412,6 +436,7 @@ class Command(BaseCommand):
                 None,
                 SOURCE,
                 None,
+                exempt_rates.get((unit, category)),
             )
 
     # ------------------------------------------------------------------ staging
@@ -487,10 +512,11 @@ class Command(BaseCommand):
         return cursor.fetchone()
 
     def _verify_applied(self, cursor, tax_year: int) -> int:
-        """Post-insert check: stored gross minus stored exemptions == HCAD's net.
+        """Post-insert check: the stored rows reproduce HCAD's net to the cent.
 
-        True by construction, so a non-zero result means a bug in the INSERT,
-        not a quirk of the source data.
+        Repeats what ``calculate_tax_impact`` does with one offset row: subtract the
+        amount, apply the percentage, round to the cent. True by construction, so a
+        non-zero result means a bug in the INSERT, not a quirk of the source data.
         """
         cursor.execute(
             """
@@ -501,7 +527,10 @@ class Command(BaseCommand):
                     max(p.taxable_value) FILTER (WHERE p.exemption_code = '') AS gross,
                     coalesce(
                         sum(p.exemption_amount) FILTER (WHERE p.exemption_code <> ''), 0
-                    ) AS applied
+                    ) AS applied,
+                    coalesce(
+                        max(p.exemption_percent) FILTER (WHERE p.exemption_code <> ''), 0
+                    ) AS percent
                 FROM data_propertyjurisdictionexemption p
                 WHERE p.tax_year = %s AND p.county = %s
                 GROUP BY p.account_number, p.tax_unit_code
@@ -516,7 +545,8 @@ class Command(BaseCommand):
                 ORDER BY account_number, tax_unit_code
             ) h USING (account_number, tax_unit_code)
             WHERE h.hcad_taxable IS NOT NULL
-              AND greatest(s.gross - s.applied, 0) IS DISTINCT FROM h.hcad_taxable
+              AND round(greatest(s.gross - s.applied, 0) * (1 - s.percent / 100), 2)
+                  IS DISTINCT FROM h.hcad_taxable
             """,
             [tax_year, COUNTY],
         )
@@ -558,7 +588,9 @@ class Command(BaseCommand):
         # verification must not leave the rates behind without the rows they
         # apply to, which would silently change every account's tax figures.
         with fenced_write():
-            names = self._load_rates(directory, tax_year, options["rate_column"], dry_run=dry_run)
+            names, exempt_rates = self._load_rates(
+                directory, tax_year, options["rate_column"], dry_run=dry_run
+            )
             descriptions = self._load_descriptions(directory)
             self.stdout.write(f"  {DESCRIPTION_FILE}: {len(descriptions)} exemption codes")
             accounts = self._account_filter(all_accounts=options["all_accounts"])
@@ -581,7 +613,8 @@ class Command(BaseCommand):
                         taxable_value         NUMERIC(14, 2),
                         assessed_value        NUMERIC(14, 2),
                         source                VARCHAR(64),
-                        hcad_taxable          NUMERIC(14, 2)
+                        hcad_taxable          NUMERIC(14, 2),
+                        published_rate        NUMERIC
                     ) ON COMMIT DROP
                     """)
 
@@ -592,7 +625,9 @@ class Command(BaseCommand):
 
                 exempt_count = self._copy_into_stage(
                     cursor,
-                    self._exemption_rows(directory, tax_year, names, descriptions, accounts),
+                    self._exemption_rows(
+                        directory, tax_year, names, descriptions, exempt_rates, accounts
+                    ),
                 )
                 self.stdout.write(f"  {EXEMPT_FILE}: staged {exempt_count:,} exemption rows")
 
@@ -642,14 +677,19 @@ class Command(BaseCommand):
                 # Two rows per (account, taxing unit):
                 #
                 #   base       exemption_code='', taxable_value = gross appraised
-                #   applied    exemption_amount = gross - HCAD's taxable_val
+                #   applied    exemption_amount and exemption_percent, which together
+                #              turn gross into HCAD's taxable_val
                 #
                 # The offset is derived from taxable_val rather than summed from
                 # jur_exempt.txt because the two disagree on ~0.26% of pairs and
                 # taxable_val is the authoritative figure (see _itemisation_gaps).
-                # Deriving it also makes calculate_tax_impact reproduce HCAD's
-                # net exactly, by construction, while still applying the same
-                # reduction to the median-comparable scenario.
+                #
+                # ``share`` is the part of the value the percentage exemptions take: their
+                # published rates, but never more than HCAD took off, truncated to the six
+                # decimals that exemption_percent holds as a percentage. The amount is what
+                # is left once the percentage has been applied, so calculate_tax_impact
+                # still reproduces HCAD's net to the cent. Where no percentage applies, or
+                # it is at the statutory minimum, the whole reduction stays one amount.
                 #
                 # DISTINCT ON enforces the model's uniqueness key here rather
                 # than trusting the source files to be duplicate-free.
@@ -668,15 +708,39 @@ class Command(BaseCommand):
                             account_number,
                             tax_unit_code,
                             left(
-                                string_agg(DISTINCT exemption_code, '+' ORDER BY exemption_code),
-                                32
+                                string_agg(exemption_code, '+' ORDER BY exemption_code), 32
                             ) AS code,
                             left(
                                 string_agg(DISTINCT exemption_description, ' + '), 255
-                            ) AS descr
-                        FROM jur_exempt_stage
-                        WHERE exemption_code <> ''
+                            ) AS descr,
+                            sum(published_rate) AS published_rate
+                        FROM (
+                            SELECT DISTINCT ON (account_number, tax_unit_code, exemption_code)
+                                account_number, tax_unit_code, exemption_code,
+                                exemption_description, published_rate
+                            FROM jur_exempt_stage
+                            WHERE exemption_code <> ''
+                            ORDER BY account_number, tax_unit_code, exemption_code
+                        ) itemised
                         GROUP BY account_number, tax_unit_code
+                    ),
+                    reduced AS (
+                        SELECT
+                            b.*, c.code, c.descr,
+                            CASE WHEN b.net > 0 AND c.published_rate > 0 THEN
+                                trunc(
+                                    least(
+                                        c.published_rate,
+                                        div((b.gross - b.net) * 1000000, b.gross) / 1000000
+                                    ),
+                                    6
+                                )
+                            ELSE 0 END AS share
+                        FROM base b
+                        LEFT JOIN codes c
+                            ON c.account_number = b.account_number
+                           AND c.tax_unit_code = b.tax_unit_code
+                        WHERE b.net IS NOT NULL AND b.gross IS NOT NULL AND b.gross > b.net
                     )
                     INSERT INTO data_propertyjurisdictionexemption (
                         account_number, tax_year, county, tax_unit_code, tax_unit_name,
@@ -692,20 +756,27 @@ class Command(BaseCommand):
                     FROM base b
                     UNION ALL
                     SELECT
-                        b.account_number, b.tax_year, b.county, b.tax_unit_code, b.tax_unit_name,
-                        coalesce(c.code, 'EXEMPT'),
+                        r.account_number, r.tax_year, r.county, r.tax_unit_code, r.tax_unit_name,
+                        coalesce(r.code, 'EXEMPT'),
                         coalesce(
-                            c.descr, 'Exemption applied by HCAD (category not itemised)'
+                            r.descr, 'Exemption applied by HCAD (category not itemised)'
                         ),
-                        b.gross - b.net, NULL::numeric,
-                        NULL::numeric, NULL::numeric, b.source, %s, %s
-                    FROM base b
-                    LEFT JOIN codes c
-                        ON c.account_number = b.account_number
-                       AND c.tax_unit_code = b.tax_unit_code
-                    WHERE b.net IS NOT NULL AND b.gross IS NOT NULL AND b.gross > b.net
+                        CASE WHEN r.share * r.gross > %s
+                            THEN round(r.gross - r.net / (1 - r.share), 2)
+                            ELSE r.gross - r.net
+                        END,
+                        CASE WHEN r.share * r.gross > %s THEN r.share * 100 END,
+                        NULL::numeric, NULL::numeric, r.source, %s, %s
+                    FROM reduced r
                     """,
-                    [stamp, stamp, stamp, stamp],
+                    [
+                        stamp,
+                        stamp,
+                        PERCENTAGE_EXEMPTION_MINIMUM,
+                        PERCENTAGE_EXEMPTION_MINIMUM,
+                        stamp,
+                        stamp,
+                    ],
                 )
                 inserted = cursor.rowcount
                 operation.evidence.update(rows_deleted=deleted, rows_inserted=inserted)

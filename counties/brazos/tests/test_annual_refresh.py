@@ -217,7 +217,7 @@ class AnnualRefreshCommandTests(TestCase):
         extract_dir.mkdir(parents=True)
         (extract_dir / "APPRAISAL_INFO.TXT").write_text(
             self._line(
-                987,
+                9082,
                 {
                     (0, 12): "000000010013",
                     (17, 22): "2025",

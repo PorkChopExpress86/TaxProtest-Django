@@ -47,7 +47,7 @@ class PacsFileDescriptionTests(SimpleTestCase):
                 for description in PACS_FILE_DESCRIPTIONS
             ],
             [
-                ("APPRAISAL_INFO.TXT", 987),
+                ("APPRAISAL_INFO.TXT", 9082),
                 ("APPRAISAL_LAND_DETAIL.TXT", 154),
                 ("APPRAISAL_IMPROVEMENT_INFO.TXT", 49),
                 ("APPRAISAL_IMPROVEMENT_DETAIL.TXT", 622),

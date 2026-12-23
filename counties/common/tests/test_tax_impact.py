@@ -65,6 +65,25 @@ class TaxImpactCalculatorTests(TestCase):
         self.assertEqual(result.estimated_savings, Decimal("1450.00"))
         self.assertFalse(result.warnings)
 
+    def test_a_capped_base_saves_nothing_until_the_median_is_below_the_capped_value(self):
+        TaxUnitRate.objects.create(
+            tax_year=2026, tax_unit_code="U1", adopted_rate=Decimal("0.020000")
+        )
+        PropertyJurisdictionExemption.objects.create(
+            account_number="TAX001",
+            tax_year=2026,
+            tax_unit_code="U1",
+            taxable_value=Decimal("275000"),
+            exemption_code="",
+        )
+
+        for median, savings in (("400000", "0.00"), ("275000", "0.00"), ("274000", "20.00")):
+            with self.subTest(median=median):
+                result = calculate_tax_impact("TAX001", 2026, Decimal(median))
+
+                self.assertEqual(result.completeness, "complete")
+                self.assertEqual(result.estimated_savings, Decimal(savings))
+
     def test_partial_inputs_emit_warnings_and_partial_totals(self):
         TaxUnitRate.objects.create(
             tax_year=2026,

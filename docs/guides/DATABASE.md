@@ -95,11 +95,14 @@ Database tables use the `data_` prefix (app label `data`):
 Database tables use the `brazos_cad_` prefix (app label `brazos_cad`):
 
 #### `PropertyAccount` (`brazos_cad_propertyaccount`)
-- `prop_id` (PK, `IntegerField`): BCAD property identifier.
-- `geo_id` (`CharField(50)`): Geographic parcel ID.
-- `owner_name`, `situs_street_pre`, `situs_street`, `situs_city`, `situs_zip`.
-- `market_value`, `appraised_value`, `assessed_value`, `land_acres`.
-- `class_code`, `is_residential`, `latitude`, `longitude`.
+One row per `(prop_id, tax_year)`.
+- `prop_id` (`CharField(32)`): BCAD property identifier, 12 digits with leading zeros.
+- `owner_name`, `mailing_address`, `mailing_city`, `mailing_state`, `mailing_zip`: from the certified `APPRAISAL_INFO.TXT`.
+- `total_value`, `land_value`, `improvement_value`: certified market value and its land and improvement parts, from `APPRAISAL_INFO.TXT`. `total_value` is before the agricultural deduction. Land valued for agriculture or timber is in `total_value` but not in `land_value`.
+- `homestead_cap_amount`, `circuit_breaker_cap_amount`: dollars each cap took off this tax year's value, from `APPRAISAL_INFO.TXT`. Zero means that cap did not apply.
+- `assessed_value`: from the certified `APPRAISAL_ENTITY_INFO.TXT`, after the agricultural deduction and any cap.
+- `situs_address`, `state_class`, `class_code`, `living_area`, `year_built`, `latitude`, `longitude`: from the GIS parcel shapefile. No dollar value is taken from it.
+- `is_residential`: not derived yet, always `False`.
 
 #### `PropertyImprovement` & `PropertyBuildingCharacteristic`
 - Improvement type, state class, year built, living area, quality, condition, bedrooms, bathrooms, and second-floor flags.
@@ -118,6 +121,7 @@ Database tables use the `brazos_cad_` prefix (app label `brazos_cad`):
 - **Portal:** `https://download.hcad.org/data/` & `https://download.hcad.org/GIS/`
 - `Real_acct_owner.zip`: Accounts, owners, values (`real_acct.txt`).
 - `Real_building_land.zip`: Building characteristics (`building_res.txt`), extra features (`extra_features_detail1.txt`, `extra_features_detail2.txt`, `extra_features.txt`), room counts (`fixtures.txt`), land specs (`land.txt`).
+- `Hearing_files.zip`: Final hearing values for the assessment history (`arb_hearings_real.txt`).
 - `Real_jur_exempt.zip`: Tax rates and exemptions (`jur_tax_dist_exempt_value_rate.txt`, `jur_exempt.txt`).
 - `Parcels.zip`: GIS parcel boundary shapefiles (`ParcelsCity.shp`).
 
@@ -167,6 +171,20 @@ docker compose exec web python manage.py import_hcad_jur_exempt --tax-year 2025
 # Ingest multi-year historical assessment data
 docker compose exec web python manage.py import_assessment_history
 ```
+
+`import_assessment_history` reloads the current year and the four before it, or the range given by
+`--start-year` and `--end-year`. When HCAD has not posted a requested year's file, the other Harris
+downloads try a fallback, such as the year before's file. This command does not: it loads each year
+only from that year's own files:
+
+- **No hearing file posted:** the year loads its certified values. If an earlier download of the
+  year's hearing file is on disk, it is used, with a warning.
+- **No real-account file posted for the newest year:** the year is skipped with a warning and its
+  stored rows stay. When only one year was requested, or when an older year's file is missing, the
+  import fails.
+- **Rows of another year in a file:** they are skipped, with a warning that counts them. A
+  real-account file with no rows for its year fails the import; a hearing file with none leaves the
+  year's certified values, with a warning.
 
 ---
 

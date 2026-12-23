@@ -19,6 +19,12 @@ from counties.brazos.parsers.pacs import (
     parse_info_line,
     parse_land_detail_line,
 )
+from counties.brazos.tests.real_info_values import (
+    CIRCUIT_BREAKER_CAPPED_2025,
+    HOMESTEAD_CAPPED_2025,
+    UNCAPPED_2025,
+    RealInfoValues,
+)
 from counties.brazos.tests.real_land_rows import LAND_ROW_2025, LAND_ROWS_2026
 
 
@@ -180,6 +186,63 @@ class ParseInfoLineTests(SimpleTestCase):
         line = _line(9247, {(978, 983): "77845"})
         parsed = parse_info_line(line)
         self.assertEqual(parsed["mailing_zip"], "77845")
+
+    def _certified_values(self, real: RealInfoValues) -> dict[str, Decimal | None]:
+        parsed = parse_info_line(_line(9247, real.slices()))
+        return {
+            name: parsed[name]
+            for name in (
+                "total_value",
+                "land_value",
+                "improvement_value",
+                "homestead_cap_amount",
+                "circuit_breaker_cap_amount",
+            )
+        }
+
+    def test_real_certified_values_are_whole_dollars_with_components_added_together(self):
+        self.assertEqual(
+            self._certified_values(HOMESTEAD_CAPPED_2025),
+            {
+                "total_value": Decimal("676378"),
+                "land_value": Decimal("32376"),
+                "improvement_value": Decimal("206926"),
+                "homestead_cap_amount": Decimal("685"),
+                "circuit_breaker_cap_amount": Decimal("0"),
+            },
+        )
+        self.assertEqual(
+            self._certified_values(UNCAPPED_2025),
+            {
+                "total_value": Decimal("2237952"),
+                "land_value": Decimal("7542"),
+                "improvement_value": Decimal("1769730"),
+                "homestead_cap_amount": Decimal("0"),
+                "circuit_breaker_cap_amount": Decimal("0"),
+            },
+        )
+
+    def test_real_circuit_breaker_cap_and_non_homestead_land(self):
+        self.assertEqual(
+            self._certified_values(CIRCUIT_BREAKER_CAPPED_2025),
+            {
+                "total_value": Decimal("1625000"),
+                "land_value": Decimal("1625000"),
+                "improvement_value": Decimal("0"),
+                "homestead_cap_amount": Decimal("0"),
+                "circuit_breaker_cap_amount": Decimal("616669"),
+            },
+        )
+
+    def test_a_blank_component_leaves_its_total_unknown_rather_than_understated(self):
+        parsed = parse_info_line(
+            _line(9247, {(1810, 1825): "000000001625000", (1825, 1840): "000000000071255"})
+        )
+        self.assertIsNone(parsed["land_value"])
+        self.assertIsNone(parsed["improvement_value"])
+        self.assertIsNone(parsed["total_value"])
+        self.assertIsNone(parsed["homestead_cap_amount"])
+        self.assertIsNone(parsed["circuit_breaker_cap_amount"])
 
 
 class ParseEntityInfoLineTests(SimpleTestCase):

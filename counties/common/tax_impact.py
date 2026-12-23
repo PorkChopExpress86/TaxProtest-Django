@@ -132,7 +132,8 @@ def _apply_exemptions(
 
     For each record, in order, apply its fixed exemption amount and then its
     percent exemption, clamping the running taxable value at zero after each
-    step, to both the current and median bases. Fixed-before-percent is a
+    step and rounding a percent exemption's result to the cent, to both the
+    current and median bases. Fixed-before-percent is a
     deliberate sequencing choice; the zero-floor is a deliberate business
     rule -- this is Texas ARB math, not incidental plumbing. Returns the
     final current/median taxable values plus a before/after audit-trail entry
@@ -157,9 +158,12 @@ def _apply_exemptions(
                 median_taxable = max(ZERO, median_taxable - fixed)
         if percent is not None and percent > ZERO:
             pct = percent / ONE_HUNDRED
-            current_taxable = max(ZERO, current_taxable * (Decimal("1") - pct))
+            # A percentage can leave a fraction of a cent, which would drift from the
+            # district's own figure as units are added up. Rounding both scenarios the same
+            # way keeps a target at the current value from showing savings.
+            current_taxable = _money(max(ZERO, current_taxable * (Decimal("1") - pct)))
             if median_taxable is not None:
-                median_taxable = max(ZERO, median_taxable * (Decimal("1") - pct))
+                median_taxable = _money(max(ZERO, median_taxable * (Decimal("1") - pct)))
 
         exemptions_applied.append(
             {
@@ -184,6 +188,7 @@ def calculate_tax_impact(
     median_assessed_value: Decimal | float | int | None,
     county: str = "harris",
     non_levying: Mapping[str, str] | None = None,
+    assessed_value_is_taxed_basis: bool = False,
 ) -> TaxImpactResult:
     """Compute current-vs-median annual tax impact from imported tax data.
 
@@ -194,6 +199,13 @@ def calculate_tax_impact(
 
     ``non_levying`` maps the county's units that levy no ad valorem tax to the
     reason shown for them (ADR-0019); they need no rate and add no tax.
+
+    ``assessed_value_is_taxed_basis`` says whether the county's
+    ``AssessmentHistory.assessed_value`` is the value its owners are taxed on, after
+    any cap. Only then does it stand in for a unit's missing base. Otherwise that
+    unit's inputs are missing and the result is partial, because market value would
+    show savings that a capped owner cannot get.
+
     Without a median assessed value the result is partial and claims no savings.
     """
     non_levying = non_levying or {}
@@ -306,7 +318,7 @@ def calculate_tax_impact(
         total_rate += rate
 
         taxable_base = _to_decimal(unit.taxable_value)
-        if taxable_base is None:
+        if taxable_base is None and assessed_value_is_taxed_basis:
             taxable_base = current_assessed_value
 
         if taxable_base is None:
