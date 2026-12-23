@@ -92,10 +92,11 @@ The complete, source-backed package of comparable properties, equity math,
 tax impact estimates, and assessment-history availability notices required for
 an ARB hearing on one subject property. Every printed surface (report page,
 CSV, PDF) states the comparable count or truncation, tax completeness with its
-warnings, assessment-history availability, the cap explanation (whether a win at
-the comparable median would lower the taxable value for this year, and if not
-why), and any comparable shortfall, except that the CSV for a report with no
-comparables is a single notice-only row that states the count and shortfall only.
+warnings, assessment-history availability, any assessment history difference, the
+cap explanation (whether a win at the comparable median would lower the taxable
+value for this year, and if not why), and any comparable shortfall, except that
+the CSV for a report with no comparables is a single notice-only row that states
+the count and shortfall only.
 _Avoid_: report context, view data, protest tuple
 
 **Assessment history gap**:
@@ -105,6 +106,13 @@ after the earliest assessed one is always a gap. An older one is a gap only when
 the county recorded its coverage as unavailable, so years that may predate the
 property, such as before new construction, are not called gaps.
 _Avoid_: blank history year, missing history
+
+**Assessment history difference**:
+A report year for which the assessment history and the published property record
+both hold a value and the two are not equal. It does not show which of them is
+newer or right. The two are loaded separately, so a report states the difference
+and sends the reader to the appraisal district.
+_Avoid_: stale history, outdated history, assessment history gap, year mismatch
 
 **Comparable shortfall**:
 A Protest evidence dossier for a report-ready property that finds fewer than

@@ -209,6 +209,7 @@ def similar_properties(request, key, *, adapter: CountyAdapter):
         "columns": profile.comp_columns,
         "subject_percentile": dossier.subject_percentile,
         "assessment_history": dossier.history,
+        "history_notice": dossier.history_notice,
         "assessment_history_chart": dossier.assessment_history_chart,
         "recommendation": dossier.recommendation,
         "max_distance": dossier.max_distance,

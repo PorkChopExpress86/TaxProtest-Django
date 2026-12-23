@@ -13,6 +13,9 @@ can widen or narrow the search with radius, minimum score and result-count setti
 - `comps-settings`: "Search Radius", "Min Match Score" and "Max Results" with "Update Search"
   re-run the query.
 - `comps-score-details`: each row has an expandable "Score Details" breakdown.
+- `comps-history-notice`: above the assessment history, the notice the
+  [protest report](./protest-report.md) prints about it: no history, gaps, or a difference from the
+  property values.
 - `comps-not-found`: an unknown key returns 404.
 
 ## How to get to it (user POV)
@@ -46,6 +49,9 @@ Preconditions:
   `min_score=70` and 4 comparables remain; `HC0000000002` (54.6) is gone.
 - **Score details.** `browser_click` on the first row's "Score Details". The breakdown shows
   per-factor scores such as "Living Area" and "Distance".
+- **History notice.** Under the subject card, the page shows "Assessment history unavailable.
+  Qualified property evidence remains available.", although Harris has no history card. After
+  `verify.sh seed-history` the notice is the report's; see "History" there.
 - **Brazos.** From a Brazos search for `Owner`, click the `BT0000000001` row's "Similar". The
   heading shows "4 matching properties sorted…", and the first comparable is `BC0000000001`.
 - **Not found.** `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18020/similar/NOPE/`

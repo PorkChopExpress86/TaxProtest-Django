@@ -32,6 +32,7 @@ from counties.common.tax_evaluation import (
     CappedValueField,
     evaluate_assessment_history,
     history_availability_notice,
+    history_difference_notice,
 )
 from counties.common.tax_impact import TaxImpactResult, unavailable_tax_impact
 
@@ -46,7 +47,7 @@ MIN_COMPS_FOR_RECOMMENDATION = 3
 
 # Policy sentences. Each is stated here once and every surface reads it from the dossier
 # layer; the shortfall wording is ``ComparableShortfall``, the history notice is
-# ``ProtestEvidenceDossier.history_notice``, the withheld-totals sentence is
+# ``history_notice`` on both dossiers, the withheld-totals sentence is
 # ``ProtestEvidenceDossier.tax_totals_notice`` and the cap explanation is
 # ``ProtestEvidenceDossier.cap_explanation``.
 
@@ -268,6 +269,18 @@ def clamped_int(value: Any, default: int, lower: int, upper: int) -> int:
     return max(lower, min(upper, parsed))
 
 
+def _history_notice(subject: Subject, history: Sequence[Mapping[str, Any]]) -> str:
+    """Everything a surface says about the history as a whole, or ``""`` when there is nothing."""
+    gaps = history_availability_notice(history, subject.tax_year)
+    difference = history_difference_notice(
+        history,
+        subject.tax_year,
+        market_value=subject.market_value,
+        taxed_value=subject.taxed_value,
+    )
+    return ". ".join(notice for notice in (gaps, difference) if notice)
+
+
 @dataclass(frozen=True)
 class ComparablesDossier:
     """The comparables and similarity package for a subject property."""
@@ -277,6 +290,7 @@ class ComparablesDossier:
     subject_percentile: float | None
     recommendation: ProtestRecommendation | None
     history: Sequence[Mapping[str, Any]]
+    history_notice: str
     assessment_history_chart: Mapping[str, Any] | None
     max_distance: float
     max_results: int
@@ -362,6 +376,7 @@ def build_comparables_dossier(
         subject_percentile=percentile_of(subject_ppsf, population),
         recommendation=recommendation,
         history=history,
+        history_notice=_history_notice(subject, history),
         assessment_history_chart=assessment_history_chart(history),
         max_distance=effective_max_distance,
         max_results=effective_max_results,
@@ -540,7 +555,6 @@ def build_protest_dossier(
     comps = sort_comps_for_display(raw_comps)
     equity = summarize_equity(subject, comps)
     history = adapter.assessment_history(subject.key)
-    history_notice = history_availability_notice(history, subject.tax_year)
     tax_impact = adapter.tax_impact(subject.key, subject.tax_year, equity.median_assessed_value)
     if tax_impact is None:
         tax_impact = unavailable_tax_impact(subject.tax_year, NO_TAX_IMPACT_REASON)
@@ -550,7 +564,7 @@ def build_protest_dossier(
         comps=comps,
         equity=equity,
         history=history,
-        history_notice=history_notice,
+        history_notice=_history_notice(subject, history),
         tax_impact=tax_impact,
         comp_rows=protest_comp_rows(comps, equity.subject_value_per_sqft),
         min_score=effective_min_score,

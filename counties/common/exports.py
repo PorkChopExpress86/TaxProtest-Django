@@ -394,7 +394,7 @@ def _build_protest_pdf_doc(
             lines.append(f"Subject Value/Sqft: ${subject.value_per_sqft:,.2f}")
     lines.append(f"Property Source Year: {subject.tax_year or 'Not recorded'}")
     if history_notice:
-        lines.append(history_notice)
+        lines.extend(_notice_lines(history_notice))
 
     if history_rows:
         lines.append("")
