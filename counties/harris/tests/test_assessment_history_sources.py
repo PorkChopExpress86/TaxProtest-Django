@@ -36,6 +36,7 @@ from counties.harris.tests.damaged_archives import (
 REAL_ACCOUNT = HcadSourceId.REAL_ACCOUNT_OWNER
 HEARING = HcadSourceId.HEARING_FILES
 REAL_MEMBER = "real_acct.txt"
+REAL_ZIP = "Real_acct_owner.zip"
 HEARING_MEMBER = "arb_hearings_real.txt"
 
 OLDER = "older"
@@ -176,7 +177,9 @@ class HistorySourcesTestCase(TestCase):
         )
 
     def source_names(self) -> list[str]:
-        return sorted(Path(source["path"]).name for source in self.operation.evidence["sources"])
+        """Name the files of every loaded year; an import that skipped each year has none."""
+        sources = self.operation.evidence.get("sources", [])
+        return sorted(Path(source["path"]).name for source in sources)
 
 
 class ReplacedArchiveTests(HistorySourcesTestCase):
@@ -195,8 +198,10 @@ class ReplacedArchiveTests(HistorySourcesTestCase):
                 damage(self.write_hearings(2026, NEWER))
                 self.run_import()
 
-                self.assertEqual(self.values(), certified(NEWER))
-                self.assertNotIn(HEARING_MEMBER, self.source_names())
+                # A damaged archive keeps the stored rows; with none, the certified values load.
+                kept = damage is not deleted
+                self.assertEqual(self.values(), heard(OLDER) if kept else certified(NEWER))
+                self.assertEqual(self.source_names(), [] if kept else [REAL_ZIP, REAL_MEMBER])
 
     def test_older_files_in_the_base_extract_directory_never_load(self):
         for damage in (not_a_zip, wrong_checksum, zero_bytes, deleted):
@@ -210,6 +215,7 @@ class ReplacedArchiveTests(HistorySourcesTestCase):
                 damage(self.write_hearings(2026, NEWER))
 
                 for _ in range(2):
+                    AssessmentHistory.objects.all().delete()
                     self.run_import()
 
                     self.assertEqual(self.values(), certified(NEWER))
@@ -231,7 +237,7 @@ class ReplacedArchiveTests(HistorySourcesTestCase):
         self.run_import(start=2024)
 
         self.assertEqual(self.values(2024), heard(NEWER))
-        self.assertEqual(self.values(2025), certified(NEWER))
+        self.assertEqual(self.values(2025), heard(OLDER))
         self.assertEqual(self.values(2026), certified(NEWER))
 
     def test_an_unusable_real_account_archive_fails_and_keeps_the_loaded_rows(self):
@@ -489,6 +495,7 @@ class FailedHearingDownloadTests(HistorySourcesTestCase):
 
         for damage in (not_a_zip, wrong_checksum, zero_bytes, deleted, without_hearings):
             with self.subTest(damage=damage.__name__):
+                AssessmentHistory.objects.all().delete()
                 self.write_hearings(2026, OLDER)
                 damage(self.hearings)
 
@@ -544,20 +551,38 @@ class DamagedArchiveTests(HistorySourcesTestCase):
                         [text for text in operation.warnings if f"Hearing Files for {good}" in text]
                     )
 
-    def test_a_damaged_hearing_archive_never_loads_an_older_hearing_value(self):
-        for damage in (corrupt, encrypted):
-            with self.subTest(damage=damage.__name__):
-                self.use_new_roots()
-                self.write_real_accounts(2026, OLDER)
-                self.write_hearings(2026, OLDER)
-                self.run_import("--keep-extracted")
-                self.write_real_accounts(2026, NEWER)
-                damage(self.write_hearings(2026, NEWER))
+    def test_a_damaged_hearing_archive_never_costs_a_stored_year_its_hearing_values(self):
+        for damage in UNREADABLE:
+            for damaged, good in ((2025, 2026), (2026, 2025)):
+                with self.subTest(damage=damage.__name__, damaged=damaged):
+                    self.use_new_roots()
+                    for year in (2025, 2026):
+                        self.write_real_accounts(year, OLDER)
+                        self.write_hearings(year, OLDER)
+                    self.run_import("--keep-extracted", start=2025)
+                    for year in (2025, 2026):
+                        self.write_real_accounts(year, NEWER)
+                        self.write_hearings(year, NEWER)
+                    archive = self.archive_path(damaged, HEARING)
+                    damage(archive)
 
-                self.run_import()
+                    operation = self.run_import(start=2025)
 
-                self.assertEqual(self.values(), certified(NEWER))
-                self.assertNotIn(HEARING_MEMBER, self.source_names())
+                    self.assertEqual(self.values(good), heard(NEWER))
+                    self.assertEqual(self.values(damaged), heard(OLDER))
+                    self.assertEqual(operation.status, "completed_with_warnings")
+                    used = self.download_root / ".imports" / str(operation.pk) / str(damaged)
+                    self.assertIn(
+                        f"Hearing Files for {damaged} could not be extracted from "
+                        f"{used / archive.name}; "
+                        f"skipped {damaged} and left its stored rows as they were",
+                        operation.warnings,
+                    )
+                    self.assertEqual(operation.evidence["rows_by_tax_year"], {str(good): 2})
+                    self.assertEqual(
+                        {source["selected_year"] for source in operation.evidence["sources"]},
+                        {good},
+                    )
 
     def test_a_damaged_real_account_archive_fails_and_names_the_archive(self):
         for damage in (corrupt_member, encrypt_member):

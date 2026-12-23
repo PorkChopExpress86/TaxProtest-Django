@@ -262,6 +262,16 @@ class LostHearingFileTests(HcadSiteTestCase):
         self.assertEqual(operation.status, "completed_with_warnings")
         self.assertIn(self.SKIPPED, operation.warnings)
 
+    def test_rows_of_another_year_or_county_do_not_make_a_year_stored(self):
+        self.lose_the_downloaded_zip()
+        AssessmentHistory.objects.filter(account_number="ACCT1").update(tax_year=2023)
+        AssessmentHistory.objects.filter(tax_year=2025).update(county="brazos")
+
+        operation = self.download_and_import(start=2025, end=2025)
+
+        self.assertEqual(self.values(2025), certified(2025) | {"ACCT2": Decimal("491")})
+        self.assertNotIn(self.SKIPPED, operation.warnings)
+
     def test_an_earlier_zip_is_still_used(self):
         operation = self.download_and_import(start=2025, end=2025)
 
@@ -276,9 +286,34 @@ class LostHearingFileTests(HcadSiteTestCase):
 
         self.assertEqual(self.values(2025), heard(2025))
         self.assertIn(self.SKIPPED, operation.warnings)
+        self.assertTrue(
+            [text for text in operation.warnings if "could not be extracted from" in text]
+        )
         self.assertFalse(
             [text for text in operation.warnings if "importing the year without" in text]
         )
+
+    def test_a_damaged_earlier_zip_does_not_cost_the_stored_values_after_a_404(self):
+        self.lose_the_downloaded_zip()
+        self.site[self.url(2025, HEARING)] = 404
+        self.write_archive(2025, HEARING, HEARING_MEMBER, "").write_bytes(b"not a zip")
+
+        operation = self.download_and_import(start=2025, end=2025)
+
+        self.assertEqual(self.values(2025), heard(2025))
+        self.assertNotIn(self.SKIPPED, operation.warnings)
+        self.assertEqual(operation.evidence["years_without_hearing_file"], [])
+        self.assertEqual(operation.status, "completed_with_warnings")
+
+    def test_a_download_that_brings_a_damaged_zip_does_not_cost_the_stored_values(self):
+        self.site[self.url(2025, HEARING)] = b"not a zip"
+
+        operation = self.download_and_import(start=2024)
+
+        self.assertEqual(self.values(2025), heard(2025))
+        self.assertEqual(self.values(2024), heard(2024))
+        self.assertEqual(self.values(2026), heard(2026))
+        self.assertEqual(operation.status, "completed_with_warnings")
 
 
 class RepeatedImportTests(HcadSiteTestCase):

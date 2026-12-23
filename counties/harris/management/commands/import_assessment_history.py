@@ -64,10 +64,10 @@ class Command(BaseCommand):
             help=(
                 "Load the text files already extracted. A file that did not come from the zip "
                 "beside it, or whose zip cannot be read, stops the import. Without this option "
-                "only files extracted from the zips load: a hearing zip that cannot be read "
-                "leaves its year without hearing values, and of the text files placed by hand "
-                "with no zip beside them, a real-account file stops the import and a hearing "
-                "file is ignored."
+                "only files extracted from the zips load: a year whose hearing zip cannot be "
+                "read keeps its stored rows, or loads without hearing values if it has none, and "
+                "of the text files placed by hand with no zip beside them, a real-account file "
+                "stops the import and a hearing file is ignored."
             ),
         )
         parser.add_argument(
@@ -176,8 +176,8 @@ class Command(BaseCommand):
 
         A year is skipped when ``skip_if_not_posted`` is set and HCAD answers 404 for its
         real-account file, or when its rows are already stored and its hearing file is missing
-        only because the download failed: loading it could replace hearing values by certified
-        ones.
+        only because the download failed or the archive cannot be extracted: loading it could
+        replace hearing values by certified ones.
         """
         config = ETLConfig.from_env()
         config.download_dir = download_root / str(year)
@@ -237,31 +237,30 @@ class Command(BaseCommand):
                 raise CommandError(f"Failed to extract Real Account Owner for {year}")
 
         hearing_download = failed.get(HcadSourceId.HEARING_FILES)
+        hearings_lost = []
         if (
             hearing_download is not None
             and not hearing_download.not_found
             and not (config.extract_dir / HEARING_MEMBER).is_file()
         ):
-            stored = AssessmentHistory.objects.filter(county="harris", tax_year=year).exists()
-            self._operation.warnings.append(
-                f"{HISTORY_SOURCES[HcadSourceId.HEARING_FILES].label} for {year} could not be "
-                "downloaded and no earlier archive can be used; "
-                + (
-                    f"skipped {year} and left its stored rows as they were"
-                    if stored
-                    else "importing the year without hearing values"
-                )
-            )
-            if stored:
-                return False
-
+            hearings_lost.append("downloaded and no earlier archive can be used")
         for source in not_extracted:
             archive = extract_manager.get_archive_path(source)
             if archive.exists():
-                self._operation.warnings.append(
-                    f"{HISTORY_SOURCES[source.source_id].label} for {year} could not be "
-                    f"extracted from {archive}; importing the year without hearing values"
-                )
+                hearings_lost.append(f"extracted from {archive}")
+        if hearings_lost:
+            stored = AssessmentHistory.objects.filter(county="harris", tax_year=year).exists()
+            outcome = (
+                f"skipped {year} and left its stored rows as they were"
+                if stored
+                else "importing the year without hearing values"
+            )
+            label = HISTORY_SOURCES[HcadSourceId.HEARING_FILES].label
+            self._operation.warnings.extend(
+                f"{label} for {year} could not be {reason}; {outcome}" for reason in hearings_lost
+            )
+            if stored:
+                return False
 
         for source_id, result in failed.items():
             label, member_path = HISTORY_SOURCES[source_id]
