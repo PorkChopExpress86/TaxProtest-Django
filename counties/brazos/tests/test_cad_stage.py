@@ -31,6 +31,11 @@ from counties.brazos.models import (
 )
 from counties.brazos.parsers.pacs import iter_pacs_lines
 from counties.brazos.stage_contract import RefreshOptions
+from counties.brazos.tests.real_info_values import (
+    CIRCUIT_BREAKER_CAPPED_2025,
+    HOMESTEAD_CAPPED_2025,
+    RealInfoValues,
+)
 from counties.brazos.tests.real_land_rows import (
     LAND_ROW_2025,
     LAND_ROWS_2026,
@@ -60,10 +65,12 @@ def _info_line(
     owner: str = "DOE JANE",
     mailing_zip5: str = "77801",
     mailing_zip4: str = "1234",
+    values: RealInfoValues = HOMESTEAD_CAPPED_2025,
 ) -> str:
     return _fixed_line(
-        987,
+        9082,
         {
+            **values.slices(),
             (0, 12): prop_id,
             (17, 22): f"0{year}",
             (608, 678): owner,
@@ -451,6 +458,80 @@ class CadStageTests(TestCase):
         self.assertEqual(
             str(exc_info.exception),
             "CAD preflight failed PACS key/year integrity for APPRAISAL_LAND_DETAIL.TXT.",
+        )
+
+    def test_preflight_rejects_an_info_row_without_readable_certified_values(self):
+        """A row that stops before the last cap amount, or holds text in one, blocks the import."""
+        whole = _info_line(year=2025)
+        cases = {
+            "cut off": (
+                whole[:9081],
+                "CAD preflight failed PACS key/year integrity for APPRAISAL_INFO.TXT.",
+            ),
+            "not a number": (
+                whole[:9067] + "BAD".ljust(15),
+                "Malformed numeric circuit_breaker_cap_amount in APPRAISAL_INFO.TXT, row 1.",
+            ),
+        }
+        for name, (row, message) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                paths = _write_qualifying_six_file_source(root, year=2025)
+                paths["APPRAISAL_INFO.TXT"].write_text(row + "\r\n", encoding="latin-1")
+                operation = self._operation()
+                stage = CadRefreshStage()
+                with (
+                    county_writer(operation),
+                    self.settings(
+                        BCAD_DOWNLOAD_DIR=str(root / "downloads"),
+                        BCAD_EXTRACT_DIR=str(root / "extracted"),
+                    ),
+                    self.assertRaises(CommandError) as exc_info,
+                ):
+                    stage.inspect(stage.prepare(self._options(2025)), operation)
+
+                self.assertEqual(str(exc_info.exception), message)
+
+    def test_loads_real_certified_values_and_cap_amounts_onto_each_account(self):
+        stage = CadRefreshStage()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = _write_qualifying_six_file_source(root, year=2025)
+            paths["APPRAISAL_INFO.TXT"].write_text(
+                "".join(
+                    _info_line(prop_id=values.prop_id, year=2025, values=values) + "\r\n"
+                    for values in (HOMESTEAD_CAPPED_2025, CIRCUIT_BREAKER_CAPPED_2025)
+                ),
+                encoding="latin-1",
+            )
+            operation = self._operation()
+            with (
+                county_writer(operation),
+                self.settings(
+                    BCAD_DOWNLOAD_DIR=str(root / "downloads"),
+                    BCAD_EXTRACT_DIR=str(root / "extracted"),
+                ),
+            ):
+                preparation = stage.prepare(self._options(2025))
+                stage.inspect(preparation, operation)
+                stage.persist(preparation)
+
+        self.assertEqual(
+            list(
+                PropertyAccount.objects.order_by("prop_id").values_list(
+                    "total_value",
+                    "land_value",
+                    "improvement_value",
+                    "homestead_cap_amount",
+                    "circuit_breaker_cap_amount",
+                    # Still the entity file's figure, not the 675,693 or 1,008,331 of this file.
+                    "assessed_value",
+                )
+            ),
+            [
+                (676378, 32376, 206926, 685, 0, 250000),
+                (1625000, 1625000, 0, 0, 616669, None),
+            ],
         )
 
     def _search_page_after_loading(self, year: int, land_rows: Sequence[str]) -> HttpResponse:

@@ -95,11 +95,14 @@ Database tables use the `data_` prefix (app label `data`):
 Database tables use the `brazos_cad_` prefix (app label `brazos_cad`):
 
 #### `PropertyAccount` (`brazos_cad_propertyaccount`)
-- `prop_id` (PK, `IntegerField`): BCAD property identifier.
-- `geo_id` (`CharField(50)`): Geographic parcel ID.
-- `owner_name`, `situs_street_pre`, `situs_street`, `situs_city`, `situs_zip`.
-- `market_value`, `appraised_value`, `assessed_value`, `land_acres`.
-- `class_code`, `is_residential`, `latitude`, `longitude`.
+One row per `(prop_id, tax_year)`.
+- `prop_id` (`CharField(32)`): BCAD property identifier, 12 digits with leading zeros.
+- `owner_name`, `mailing_address`, `mailing_city`, `mailing_state`, `mailing_zip`: from the certified `APPRAISAL_INFO.TXT`.
+- `total_value`, `land_value`, `improvement_value`: certified market value and its land and improvement parts, from `APPRAISAL_INFO.TXT`. `total_value` is before the agricultural deduction. Land valued for agriculture or timber is in `total_value` but not in `land_value`.
+- `homestead_cap_amount`, `circuit_breaker_cap_amount`: dollars each cap took off this tax year's value, from `APPRAISAL_INFO.TXT`. Zero means that cap did not apply.
+- `assessed_value`: from the certified `APPRAISAL_ENTITY_INFO.TXT`, after the agricultural deduction and any cap.
+- `situs_address`, `state_class`, `class_code`, `living_area`, `year_built`, `latitude`, `longitude`: from the GIS parcel shapefile. No dollar value is taken from it.
+- `is_residential`: not derived yet, always `False`.
 
 #### `PropertyImprovement` & `PropertyBuildingCharacteristic`
 - Improvement type, state class, year built, living area, quality, condition, bedrooms, bathrooms, and second-floor flags.
