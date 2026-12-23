@@ -823,3 +823,143 @@ class ExemptionSplitTests(TestCase):
                 (Path(tmp) / name).write_text(text, encoding="latin-1")
             with self.assertRaisesRegex(SourceLayoutError, "exempt_cd, exempt_rate"):
                 call_command("import_hcad_jur_exempt", "--tax-year", "2025", "--path", tmp)
+
+
+class PartialUnitImportTests(TestCase):
+    """HCAD's ``pct_district`` below 1 means the unit covers part of the property (#312)."""
+
+    def _import(self, *values: str, exempt: tuple[str, ...] = ()) -> None:
+        """Load ``acct tax_district pct_district appraised_val taxable_val`` rows at 1%."""
+        rows = [value.split() for value in values]
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, header, lines in (
+                (
+                    "jur_tax_dist_exempt_value_rate.txt",
+                    RATE_HEADER,
+                    [
+                        f"Real\t{unit}\tUNIT {unit}\tRES\t1.0\t1.0\t0\t0.200000"
+                        for unit in sorted({row[1] for row in rows})
+                    ],
+                ),
+                ("jur_exemption_dscr.txt", DSCR_HEADER, ["RES\tResidential Homestead"]),
+                (
+                    "jur_value.txt",
+                    VALUE_HEADER,
+                    [
+                        f"{account}\t{unit}\tI\t{pct}\t{base}\t{taxable}"
+                        for account, unit, pct, base, taxable in (
+                            [cell.replace("_", " ") for cell in row] for row in rows
+                        )
+                    ],
+                ),
+                ("jur_exempt.txt", EXEMPT_HEADER, ["\t".join(row.split()) for row in exempt]),
+            ):
+                (Path(tmp) / name).write_text(
+                    "\n".join([header, *lines]) + "\n", encoding="latin-1"
+                )
+            call_command(
+                "import_hcad_jur_exempt", "--tax-year", "2025", "--path", tmp, "--all-accounts"
+            )
+
+    def _taxable(self, account: str, target: str) -> dict[str, tuple[Decimal, Decimal]]:
+        """Each unit's (current, target) taxable value from the shared calculation."""
+        return {
+            row["tax_unit_code"]: (row["current_taxable_value"], row["median_taxable_value"])
+            for row in calculate_tax_impact(account, 2025, Decimal(target)).per_unit_breakdown
+        }
+
+    def test_a_partial_unit_takes_its_share_of_the_target(self):
+        self._import(
+            "A1 001 1.0000 400000 400000",
+            "A1 255 0.3000 120000 120000",
+            "A1 257 0.7000 280000 280000",
+        )
+
+        self.assertEqual(
+            self._taxable("A1", "300000"),
+            {
+                "001": (Decimal("400000.00"), Decimal("300000.00")),
+                "255": (Decimal("120000.00"), Decimal("90000.00")),
+                "257": (Decimal("280000.00"), Decimal("210000.00")),
+            },
+        )
+
+    def test_a_property_partly_outside_the_county_has_no_unit_on_the_whole_of_it(self):
+        """The whole value then comes from the largest share, 442,680 / 47.6% = 930,000.
+
+        HCAD rounds the share to four decimals, so the whole value is taken from the top of
+        that range: the target's share can come out a little high, which never adds savings.
+        """
+        self._import("A1 019 0.4760 442680 342728", "A1 675 0.0011 1023 1023")
+
+        taxable = self._taxable("A1", "465000")
+
+        self.assertEqual([current for current, _ in taxable.values()], [342728, 1023])
+        # Half of the value, less the 99,952 exemption, is 121,388; 0.0011's own share is 511.50.
+        self.assertGreaterEqual(taxable["019"][1], Decimal("121388"))
+        self.assertLess(taxable["019"][1], Decimal("121412"))
+        self.assertGreaterEqual(taxable["675"][1], Decimal("511.50"))
+        self.assertLess(taxable["675"][1], Decimal("511.56"))
+        for current, target in self._taxable("A1", "930000").values():
+            self.assertGreaterEqual(target, current)
+
+    def test_the_share_is_the_one_hcads_values_show_when_the_rounded_one_differs(self):
+        self._import(
+            # HCAD publishes 0.0000 for units that cover the whole property, or a sliver of it.
+            "A1 001 1.0000 400000 400000",
+            "A1 014 0.0000 400000 400000",
+            "A1 389 0.0000 8 8",
+            "A1 040 0.0000 0 0",
+            # A share of 1.0000 can be rounded too; the whole value is the highest of them.
+            "A1 002 1.0000 399992 399992",
+        )
+
+        self.assertEqual(
+            self._taxable("A1", "300000"),
+            {
+                "001": (Decimal("400000.00"), Decimal("300000.00")),
+                "002": (Decimal("399992.00"), Decimal("300000.00")),
+                "014": (Decimal("400000.00"), Decimal("300000.00")),
+                "040": (Decimal("0.00"), Decimal("0.00")),
+                "389": (Decimal("8.00"), Decimal("6.00")),
+            },
+        )
+
+    def test_a_unit_whose_share_or_whole_value_is_unknown_takes_the_whole_target(self):
+        self._import(
+            "A1 001 1.0000 400000 400000",
+            "A1 002 _ 120000 120000",
+            "A2 001 1.0000 Not_Certified Not_Certified",
+            "A2 002 0.0000 0 0",
+        )
+
+        self.assertEqual(
+            self._taxable("A1", "300000")["002"], (Decimal("120000.00"), Decimal("300000.00"))
+        )
+        self.assertEqual(
+            self._taxable("A2", "300000"),
+            {"001": (None, None), "002": (Decimal("0.00"), Decimal("300000.00"))},
+        )
+
+    def test_one_propertys_whole_value_is_never_used_for_another(self):
+        self._import(
+            "A1 001 1.0000 400000 400000",
+            "A1 002 0.5000 200000 200000",
+            "A2 001 1.0000 800000 800000",
+            "A2 002 0.2500 200000 200000",
+        )
+
+        self.assertEqual(self._taxable("A1", "300000")["002"][1], Decimal("150000.00"))
+        self.assertEqual(self._taxable("A2", "300000")["002"][1], Decimal("75000.00"))
+
+    def test_an_exemption_comes_off_the_units_own_part(self):
+        self._import(
+            "A1 001 1.0000 400000 320000",
+            "A1 255 0.3000 120000 96000",
+            exempt=("A1 001 RES 80000", "A1 255 RES 24000"),
+        )
+
+        # The published 20% comes off 120,000 now, and off 60,000 at the target.
+        self.assertEqual(
+            self._taxable("A1", "200000")["255"], (Decimal("96000.00"), Decimal("48000.00"))
+        )

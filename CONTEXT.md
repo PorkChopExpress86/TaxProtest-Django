@@ -314,6 +314,11 @@ adopted rate and adds no tax. Only the county's evidence-backed list makes a uni
 non-levying (ADR-0019).
 _Avoid_: zero-rate unit, unit whose rate is missing
 
+**Partial unit**:
+A taxing unit that covers only part of a property, so its base is a share of the whole
+property's value. Tax impact takes the same share of a target value for it.
+_Avoid_: partial tax impact, unit whose exemptions lower its base
+
 **Brazos historical coverage**:
 The durable county-owned record of assessment-history years that independently
 pass or fail entity-information preflight, with availability and a failure
