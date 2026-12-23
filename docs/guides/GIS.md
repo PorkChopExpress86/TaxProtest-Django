@@ -126,11 +126,12 @@ properties = PropertyRecord.objects.filter(
 
 ### Distance Calculation
 
-Exact distances are computed in the database by the shared `nearby_properties` query in
+Exact distances are computed in the database by the shared `nearby_properties` search in
 `counties/common/similarity_math.py`. After each county's `find_similar_properties` applies its own
-pre-filters, the query adds a bounding box, annotates each candidate with a great-circle distance in
+pre-filters, the search adds a bounding box, annotates each candidate with a great-circle distance in
 miles (spherical law of cosines), keeps those within the search radius, orders them nearest first,
-and caps them at 2,000. There is no Python-side distance helper. See `docs/guides/SIMILARITY.md`.
+and caps them at 2,000. It tries a small radius before the full one: see step 3 of
+`docs/guides/SIMILARITY.md`. There is no Python-side distance helper.
 
 ---
 

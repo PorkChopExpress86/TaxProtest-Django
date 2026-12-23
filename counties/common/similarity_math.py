@@ -329,7 +329,7 @@ def score_from_components(
 
 
 # ---------------------------------------------------------------------------
-# Nearest-properties query
+# Nearest-properties search
 # ---------------------------------------------------------------------------
 
 # Most candidates one search scores. Read at call time so tests can lower it.

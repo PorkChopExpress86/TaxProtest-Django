@@ -278,7 +278,7 @@ def find_similar_properties(
     target_building = target.buildings.filter(is_active=True).first()  # type: ignore[attr-defined]
     target_features = list(target.extra_features.filter(is_active=True))  # type: ignore[attr-defined]
 
-    # Harris pre-filters; the shared query adds the radius, order and cap.
+    # Harris pre-filters; the shared search adds the radius, order and cap.
     candidates = PropertyRecord.objects.queryable().exclude(account_number=account_number)
 
     # Optional: filter by size if we have target building data

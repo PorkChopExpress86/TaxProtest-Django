@@ -378,7 +378,7 @@ def find_similar_properties(
 ) -> list[dict]:
     """Find Brazos properties similar to the given prop_id.
 
-    Candidates come from the shared nearest-properties query, pre-filtered
+    Candidates come from the shared nearest-properties search, pre-filtered
     here to the same tax year. Facts for the target and every candidate are
     loaded in bulk, so the query count does not grow with the candidates."""
     target = PropertyAccount.objects.filter(prop_id=prop_id, tax_year=tax_year).first()
