@@ -184,9 +184,10 @@ only from that year's own files:
 - **No hearing file posted:** the year loads its certified values. If an earlier download of the
   year's hearing file is on disk, it is used, with a warning.
 - **Hearing file download fails any other way:** an earlier download is used, with a warning.
-- **Hearing file is damaged, or its download fails and no earlier one can be used:** a year that
-  already has stored rows is skipped with a warning and keeps them. A year that has none loads its
-  certified values with a warning.
+- **Hearing file is damaged, its zip does not hold `arb_hearings_real.txt` at the top level, or its
+  download fails and no earlier one can be used:** a year that already has stored rows is skipped
+  with a warning and keeps them. A year that has none loads its certified values with a warning. A
+  file in a subfolder of the zip or under another spelling, such as capitals, is not read.
 - **No real-account file posted for the newest year:** the year is skipped with a warning and its
   stored rows stay. When only one year was requested, or when an older year's file is missing, the
   import fails.
@@ -194,8 +195,11 @@ only from that year's own files:
   real-account file with no rows for its year fails the import; a hearing file with none leaves the
   year's certified values, with a warning.
 
-Where a hearing has final values, its final market value is stored as `assessed_value`, which is
-market value for Harris, and its final appraised value as `appraised_value`.
+Where a hearing has both final values, its final market value is stored as `assessed_value`, which
+is market value for Harris, and its final appraised value as `appraised_value`. When its final market
+value is above the market value in the real-account file (`tot_mkt_val`), HCAD has lowered the value
+since the hearing, so the real-account file's values are stored instead. Both values always come from
+one file.
 
 Property values and the assessment history are loaded separately. After you publish new Harris
 property values, load the history of the same year, with both options set to that year:

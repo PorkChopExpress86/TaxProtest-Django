@@ -68,7 +68,9 @@ class Command(BaseCommand):
                 "only files extracted from the zips load: a year whose hearing zip cannot be "
                 "read keeps its stored rows, or loads without hearing values if it has none, and "
                 "of the text files placed by hand with no zip beside them, a real-account file "
-                "stops the import and a hearing file is ignored."
+                "stops the import and a hearing file is ignored. With or without this option, a "
+                f"year whose hearing zip does not hold {HEARING_MEMBER.name} at its top level "
+                "keeps its stored rows, or loads without hearing values if it has none."
             ),
         )
         parser.add_argument(
@@ -182,8 +184,9 @@ class Command(BaseCommand):
 
         A year is skipped when ``skip_if_not_posted`` is set and HCAD answers 404 for its
         real-account file, or when its rows are already stored and its hearing file is missing
-        only because the download failed or the archive cannot be extracted: loading it could
-        replace hearing values by certified ones.
+        only because the download failed, the archive cannot be extracted, or the archive does
+        not hold the file at its top level: loading it could replace hearing values by certified
+        ones.
         """
         config = ETLConfig.from_env()
         config.download_dir = download_root / str(year)
@@ -242,18 +245,24 @@ class Command(BaseCommand):
             if REQUIRED_SOURCE not in extracted:
                 raise CommandError(f"Failed to extract Real Account Owner for {year}")
 
-        hearing_download = failed.get(HcadSourceId.HEARING_FILES)
+        hearings = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(HcadSourceId.HEARING_FILES)
+        hearing_archive = extract_manager.get_archive_path(hearings)
+        has_hearing_file = (config.extract_dir / HEARING_MEMBER).is_file()
+        # A download that failed any way but a 404 does not show that HCAD has no file.
+        hearing_download = failed.get(hearings.source_id)
+        download_broke = hearing_download is not None and not hearing_download.not_found
         hearings_lost = []
-        if (
-            hearing_download is not None
-            and not hearing_download.not_found
-            and not (config.extract_dir / HEARING_MEMBER).is_file()
-        ):
+        if download_broke and not has_hearing_file:
             hearings_lost.append("downloaded and no earlier archive can be used")
         for source in not_extracted:
             archive = extract_manager.get_archive_path(source)
             if archive.exists():
                 hearings_lost.append(f"extracted from {archive}")
+        if not hearings_lost and hearing_archive.exists() and not has_hearing_file:
+            hearings_lost.append(
+                f"read from {hearing_archive}, "
+                f"which holds no {HEARING_MEMBER.name} at its top level"
+            )
         if hearings_lost:
             stored = AssessmentHistory.objects.filter(county="harris", tax_year=year).exists()
             outcome = (
@@ -261,7 +270,7 @@ class Command(BaseCommand):
                 if stored
                 else "importing the year without hearing values"
             )
-            label = HISTORY_SOURCES[HcadSourceId.HEARING_FILES].label
+            label = HISTORY_SOURCES[hearings.source_id].label
             self._operation.warnings.extend(
                 f"{label} for {year} could not be {reason}; {outcome}" for reason in hearings_lost
             )
@@ -277,14 +286,7 @@ class Command(BaseCommand):
                     f"using the earlier archive {archive}"
                 )
 
-        hearings = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(HcadSourceId.HEARING_FILES)
-        has_hearings = (
-            extract_manager.get_archive_path(hearings).exists()
-            or (config.extract_dir / HEARING_MEMBER).is_file()
-        )
-        # A download that failed any other way does not show that HCAD has no file.
-        download = failed.get(hearings.source_id)
-        if not has_hearings and (download is None or download.not_found):
+        if not hearing_archive.exists() and not has_hearing_file and not download_broke:
             self._operation.evidence["years_without_hearing_file"].append(year)
             self.stdout.write(f"No hearing file for {year}; loading its certified values.")
         return True

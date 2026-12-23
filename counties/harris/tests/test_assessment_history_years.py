@@ -305,6 +305,31 @@ class LostHearingFileTests(HcadSiteTestCase):
         self.assertEqual(operation.evidence["years_without_hearing_file"], [])
         self.assertEqual(operation.status, "completed_with_warnings")
 
+    def hearing_warnings(self) -> list[str]:
+        return [text for text in self.operation.warnings if "Hearing Files for 2025" in text]
+
+    def test_an_earlier_zip_without_the_hearing_file_does_not_cost_the_stored_values(self):
+        without_the_file = (
+            "Hearing Files for 2025 could not be read from {used}, which holds no "
+            "arb_hearings_real.txt at its top level; "
+            "skipped 2025 and left its stored rows as they were"
+        )
+        for answer, warning in ((503, self.SKIPPED), (404, without_the_file)):
+            with self.subTest(answer=answer):
+                self.lose_the_downloaded_zip()
+                self.site[self.url(2025, HEARING)] = answer
+                self.write_archive(2025, HEARING, f"2025/{HEARING_MEMBER}", hearings(2025))
+
+                operation = self.download_and_import(start=2025, end=2025)
+
+                self.assertEqual(self.values(2025), heard(2025))
+                self.assertEqual(operation.status, "completed_with_warnings")
+                used = self.download_root / ".imports" / str(operation.pk) / "2025"
+                self.assertEqual(
+                    self.hearing_warnings(), [warning.format(used=used / "Hearing_files.zip")]
+                )
+                self.assertEqual(operation.evidence["years_without_hearing_file"], [])
+
     def test_a_download_that_brings_a_damaged_zip_does_not_cost_the_stored_values(self):
         self.site[self.url(2025, HEARING)] = b"not a zip"
 
