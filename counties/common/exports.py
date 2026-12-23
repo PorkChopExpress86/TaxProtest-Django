@@ -209,6 +209,37 @@ PDF_LINES_PER_PAGE = 38
 #: Characters per line for a notice the PDF has to break itself: ``simple_pdf`` does not wrap.
 PDF_NOTICE_WIDTH = 80
 
+#: Points from the left margin, where ``simple_pdf`` starts a line, to a right margin as wide.
+PDF_TEXT_WIDTH = 468
+
+#: Each character's advance in the PDF's Helvetica, in thousandths of the font size (Adobe's
+#: published metrics). A character not listed counts as the widest.
+_HELVETICA_WIDTHS = {
+    character: width
+    for width, characters in (
+        (222, "'`ijl"),
+        (260, "|"),
+        (278, " !,./:;I[\\]ft"),
+        (333, "()-r"),
+        (334, "{}"),
+        (355, '"'),
+        (389, "*"),
+        (469, "^"),
+        (500, "Jckvsxyz"),
+        (556, "#$0123456789?L_abdeghnopqu"),
+        (584, "+<=>~"),
+        (611, "FTZ"),
+        (667, "&ABEKPSVXY"),
+        (722, "CDHNRUw"),
+        (778, "GOQ"),
+        (833, "Mm"),
+        (889, "%"),
+        (944, "W"),
+        (1015, "@"),
+    )
+    for character in characters
+}
+
 #: The most comparables the evidence PDF lists, so the report stays about one page. The
 #: renderer owns this layout policy; when the dossier holds more, the PDF says so.
 PDF_COMPARABLE_CAP = 10
@@ -281,6 +312,25 @@ def simple_pdf(lines: Sequence[str], lines_per_page: int = PDF_LINES_PER_PAGE) -
         f"startxref\n{xref_offset}\n%%EOF\n".encode("ascii")
     )
     return bytes(output)
+
+
+def _pdf_text_width(line: str) -> float:
+    """How many points wide ``simple_pdf`` prints ``line``, at its font size of 12."""
+    return sum(_HELVETICA_WIDTHS.get(character, 1015) for character in line) * 12 / 1000
+
+
+def _notice_lines(text: str) -> list[str]:
+    """``text`` broken into lines that stay inside the page.
+
+    ``PDF_NOTICE_WIDTH`` characters of a sentence fit, but as many capitals, as in a list of
+    taxing units, do not. Such a notice breaks sooner.
+    """
+    width = PDF_NOTICE_WIDTH
+    lines = textwrap.wrap(text, width)
+    while any(_pdf_text_width(line) > PDF_TEXT_WIDTH for line in lines):
+        width -= 1
+        lines = textwrap.wrap(text, width)
+    return lines
 
 
 def _history_heading(profile: CountyProfile) -> str:
@@ -383,11 +433,11 @@ def _build_protest_pdf_doc(
             ]
         )
     else:
-        lines.extend(textwrap.wrap(tax_totals_notice, PDF_NOTICE_WIDTH))
+        lines.extend(_notice_lines(tax_totals_notice))
     if cap_explanation:
-        lines.extend(textwrap.wrap(cap_explanation.text, PDF_NOTICE_WIDTH))
+        lines.extend(_notice_lines(cap_explanation.text))
     if tax_impact.warnings:
-        lines.append(f"Warnings: {' | '.join(tax_impact.warnings)}")
+        lines.extend(_notice_lines(f"Warnings: {' | '.join(tax_impact.warnings)}"))
 
     pdf_bytes = simple_pdf(lines)
     safe_key = str(subject.key).replace('"', "").replace("\\", "")

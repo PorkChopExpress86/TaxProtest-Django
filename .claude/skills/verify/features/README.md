@@ -18,6 +18,9 @@ instance. Read this index, then follow the matching feature file as the recipe.
   adapter change is proven in that county.
 - Target elements with Playwright role selectors on accessible names
   (`role=button[name="Search Properties"]`), not snapshot refs or CSS classes.
+- A change to a layout is also checked at 375, 768 and 1280 px (`browser_resize`). At each width
+  `document.documentElement.scrollWidth` equals the viewport's width: tables scroll inside their
+  cards, never the page.
 - Start each recipe from the county's search page, the way a user arrives. Use a typed URL only
   where the recipe says so, for downloads and status codes.
 - The pages only read data. The recipes that add rows, `verify.sh seed-history` and the Brazos

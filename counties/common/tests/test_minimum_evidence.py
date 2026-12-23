@@ -266,11 +266,13 @@ class PdfStatesMinimumEvidenceTests(MinimumEvidenceTestCase):
     def assert_states_tax_completeness(self, lines: list[str], county: County, scenario: Scenario):
         (tax_line,) = [line for line in lines if line.startswith("Tax Year Used: ")]
         self.assertTrue(tax_line.endswith(f"({scenario.tax})"), tax_line)
-        warnings = [line for line in lines if line.startswith("Warnings: ")]
-        expected = self.warnings(county, scenario)
-        self.assertEqual(warnings, [f"Warnings: {' | '.join(expected)}"] if expected else [])
-        # The PDF wraps the withheld-totals sentence over two lines, so read the joined text.
+        # The PDF wraps its notices over several lines, so read the joined text.
         text = " ".join(lines)
+        expected = self.warnings(county, scenario)
+        # The warnings end the report.
+        _, heading, warnings = text.partition("Warnings: ")
+        self.assertEqual(bool(heading), bool(expected))
+        self.assertEqual(warnings, " | ".join(expected))
         self.assertEqual(PAGE_TAX_UNAVAILABLE in text, scenario.tax != "complete")
         self.assertEqual(
             any(line.startswith("Current Taxes Owed: ") for line in lines),

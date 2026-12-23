@@ -160,3 +160,65 @@ class PpsfDistributionChartTests(SimpleTestCase):
                 chart = ppsf_distribution_chart(comp_values, home)
 
                 self.assertEqual(chart["subject_side"], side)
+
+
+class HomeLabelPlacementTests(SimpleTestCase):
+    """Where the "Your Home" label sits, for homes priced inside the comparables' range."""
+
+    # The widest each label was drawn at font size 11, centred on its x, across seven font
+    # stacks measured in Chromium for issue #315.
+    HOME_LABEL = 60.7
+    AVERAGE_LABEL = 20.4
+    #: The tallest glyph box, so two labels this far apart vertically do not touch.
+    ROW = 11
+
+    #: One average near the middle of the range, one near its low end, and one that only the
+    #: label of a home at the low end reaches, once it is held inside the chart.
+    COMPARABLES = ((120, 124, 130), (*[120] * 9, 130), (*[120] * 6, 130))
+
+    def _homes(self):
+        """A chart for homes a dime apart across each range, with both ends of it."""
+        for comp_values in self.COMPARABLES:
+            for dimes in range(1200, 1301):
+                yield comp_values, dimes / 10, ppsf_distribution_chart(comp_values, dimes / 10)
+
+    def _would_overlap(self, chart):
+        gap = abs(chart["subject_label_x"] - chart["average_x"])
+        return gap < (self.HOME_LABEL + self.AVERAGE_LABEL) / 2
+
+    def test_the_label_stays_inside_the_chart(self):
+        for comp_values, home, chart in self._homes():
+            with self.subTest(comparables=comp_values, home=home):
+                self.assertGreaterEqual(chart["subject_label_x"] - self.HOME_LABEL / 2, 0)
+                self.assertLessEqual(chart["subject_label_x"] + self.HOME_LABEL / 2, chart["width"])
+
+    def test_labels_that_would_overlap_are_on_separate_rows(self):
+        overlapping = 0
+        for comp_values, home, chart in self._homes():
+            if self._would_overlap(chart):
+                overlapping += 1
+                with self.subTest(comparables=comp_values, home=home):
+                    self.assertGreaterEqual(chart["average_drop"], self.ROW)
+        self.assertGreater(overlapping, 20)
+
+    def test_the_homes_line_starts_below_an_average_label_it_would_cross(self):
+        # The home's label is on the first row and the average's on the second.
+        crossing = ppsf_distribution_chart([120, 124, 130], 124.7)
+        beside = ppsf_distribution_chart([120, 124, 130], 125.5)
+
+        average_baseline = crossing["average_drop"] + 12
+        self.assertGreater(crossing["subject_line_top"], average_baseline)
+        self.assertEqual(beside["average_drop"], crossing["average_drop"])
+        self.assertLess(beside["subject_line_top"], average_baseline)
+
+    def test_a_home_clear_of_the_average_and_the_edges_keeps_one_row(self):
+        # The average, $124.67, is at x = 174.53.
+        for home, x in ((121.0, 37.4), (123.5, 130.9), (126.0, 224.4), (129.0, 336.6)):
+            with self.subTest(home=home):
+                chart = ppsf_distribution_chart([120, 124, 130], home)
+
+                self.assertEqual(chart["subject_x"], x)
+                self.assertEqual(chart["subject_label_x"], x)
+                self.assertEqual(chart["average_drop"], 0)
+                self.assertEqual(chart["subject_line_top"], 6)
+                self.assertEqual(chart["height"], 224)
