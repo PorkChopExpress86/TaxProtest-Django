@@ -36,6 +36,7 @@ value 410000, with last year as its requested year.
 After each import, compare these lines with what the change promises:
 
 - `exit`: the command's exit code.
+- `log`: the command's whole output. The helper prints it without the `[INFO]` lines.
 - `subject`: the published value and living area of `HT0000000001`.
 - `published`: the live candidate and its source year.
 - `operation`, `warnings` and `errors`: the last Import operation, the year it asked for, its
@@ -45,6 +46,12 @@ To see the result as a user does, open `/similar/HT0000000001/`: it shows the li
 
 ## Variations
 
+- **Stop before publishing:** after a published import, stage other values and run
+  `$H import etl_pipeline run --prepare-only`. It exits 0 with its candidate `prepared`, and `subject`
+  keeps the old values. `$H apply` applies the newest candidate, and `$H apply <start of its id>`
+  another. `subject` then has the new values. A second prepared candidate is now refused: `apply` exits
+  1 with "Published baseline changed". To prove the admin pages instead, use
+  [import admin](../features/import-admin.md).
 - **Some of the files:** name them after the area: `property`, `building`, `gis`.
 - **Another year:** give `stage` another year, and the import `ETL_DATA_YEAR` or `--year`.
 - **Flags** pass straight through, such as `--dry-run` or `--skip-contract-validation`.
