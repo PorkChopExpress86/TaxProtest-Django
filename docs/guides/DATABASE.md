@@ -255,7 +255,15 @@ docker compose exec web python manage.py download_hcad
 Check the `url` that `download_hcad` prints for `Real_jur_exempt.zip` before you go on.
 `download_hcad` asks for the current calendar year and falls back to the year before, and the year in
 the `url` must be the one you pass to `--tax-year`. A `url` of `null` means that this zip was not
-downloaded, so one already in the download folder is from an earlier download. Then load the tax rows:
+downloaded, so one already in the download folder is from an earlier download. Once HCAD has posted
+the next year's file, `download_hcad` fetches that one. Download the year you need instead, and check
+the url that this command prints:
+
+```bash
+docker compose exec web python manage.py etl_pipeline download --source "Real Jur Exempt" --year 2026
+```
+
+Then load the tax rows:
 
 ```bash
 docker compose exec web python manage.py import_hcad_jur_exempt --tax-year 2026
@@ -274,8 +282,16 @@ output, and it says which side to replace:
   history again changes nothing. Publish newer property values with `etl_pipeline run --year 2026`.
 
 Neither the report nor the import compares the two while the published property values have no
-recorded source year, as after `load_hcad_real_acct`. No import compares the tax rows with the
-published property values.
+recorded source year, as after `load_hcad_real_acct`.
+
+No import compares the tax rows with the published property values, but the report does. A home whose
+value differs between the two shows no tax totals, and says why. Which side to replace:
+
+- **The tax rows are older:** load them again, as above.
+- **The property values are older, or were restored from earlier files:** loading the tax rows again
+  changes nothing. Publish newer property values with `etl_pipeline run --year 2026`.
+- **Both come from HCAD's newest files:** HCAD's tax file is behind its property file. Load it again,
+  as above, when HCAD posts a newer one.
 
 `download_hcad` stops at once with an error while another `download_hcad` is running.
 
