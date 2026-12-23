@@ -132,7 +132,8 @@ def _apply_exemptions(
 
     For each record, in order, apply its fixed exemption amount and then its
     percent exemption, clamping the running taxable value at zero after each
-    step, to both the current and median bases. Fixed-before-percent is a
+    step and rounding a percent exemption's result to the cent, to both the
+    current and median bases. Fixed-before-percent is a
     deliberate sequencing choice; the zero-floor is a deliberate business
     rule -- this is Texas ARB math, not incidental plumbing. Returns the
     final current/median taxable values plus a before/after audit-trail entry
@@ -157,9 +158,12 @@ def _apply_exemptions(
                 median_taxable = max(ZERO, median_taxable - fixed)
         if percent is not None and percent > ZERO:
             pct = percent / ONE_HUNDRED
-            current_taxable = max(ZERO, current_taxable * (Decimal("1") - pct))
+            # A percentage can leave a fraction of a cent, which would drift from the
+            # district's own figure as units are added up. Rounding both scenarios the same
+            # way keeps a target at the current value from showing savings.
+            current_taxable = _money(max(ZERO, current_taxable * (Decimal("1") - pct)))
             if median_taxable is not None:
-                median_taxable = max(ZERO, median_taxable * (Decimal("1") - pct))
+                median_taxable = _money(max(ZERO, median_taxable * (Decimal("1") - pct)))
 
         exemptions_applied.append(
             {
@@ -340,9 +344,6 @@ def calculate_tax_impact(
             median_value,
             unit_records,
         )
-        # A district taxes a value in whole cents. A percentage leaves a fraction of one,
-        # which would drift from the district's own figure as units are added up.
-        current_taxable = _money(current_taxable)
 
         current_tax = current_taxable * rate
         median_tax = median_taxable * rate if median_taxable is not None else None

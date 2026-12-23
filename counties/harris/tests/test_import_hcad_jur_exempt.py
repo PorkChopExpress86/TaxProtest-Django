@@ -661,6 +661,18 @@ class ExemptionSplitTests(TestCase):
         # Each unit's rate is 1.0 per $100.
         self.assertEqual(result.current_tax_owed, Decimal("20000.60"))
 
+    def test_a_target_at_the_current_value_never_saves_a_cent(self):
+        """The split leaves 200,003.4981, and tax on it rounds down where HCAD's rounds up."""
+        self._import(
+            {"040": ("300001", "200003.50", {"RES": "51000"})}, {("040", "RES"): "0.170000"}
+        )
+
+        result = calculate_tax_impact(self.ACCOUNT, 2025, Decimal("300001"))
+
+        self.assertEqual(result.current_tax_owed, Decimal("2000.04"))
+        self.assertEqual(result.median_tax_owed, Decimal("2000.04"))
+        self.assertEqual(result.estimated_savings, Decimal("0.00"))
+
     def test_each_kind_of_exemption_follows_its_own_rule(self):
         self._import(
             {
