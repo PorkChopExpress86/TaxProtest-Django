@@ -16,6 +16,7 @@ from counties.common.analysis import (
     ProtestCompRow,
     ProtestEvidenceDossier,
 )
+from counties.common.cap_explanation import CapExplanation
 from counties.common.contracts import Column, CountyProfile, Subject
 from counties.common.tax_impact import TaxImpactResult
 
@@ -103,6 +104,7 @@ def _build_protest_csv_doc(
     tax_impact: TaxImpactResult,
     history_warning: str = "",
     comparable_shortfall: ComparableShortfall | None = None,
+    cap_explanation: CapExplanation | None = None,
 ) -> ExportDocument:
     buffer = io.StringIO()
     writer = csv.writer(buffer)
@@ -132,6 +134,7 @@ def _build_protest_csv_doc(
         "property_source_year",
         "assessment_history_availability",
         "comparable_shortfall",
+        "cap_explanation",
     ]
     writer.writerow(header)
     shortfall_text = comparable_shortfall.message if comparable_shortfall else ""
@@ -165,11 +168,14 @@ def _build_protest_csv_doc(
             subject.tax_year or "Not recorded",
             csv_safe_text(history_warning),
             shortfall_text,
+            cap_explanation.text if cap_explanation else "",
         ]
         writer.writerow(row)
     if not comp_rows and comparable_shortfall:
         # One notice-only row, so a file with no comparables still states the shortfall.
-        writer.writerow([""] * (len(header) - 1) + [shortfall_text])
+        writer.writerow(
+            [shortfall_text if name == "comparable_shortfall" else "" for name in header]
+        )
 
     safe_key = str(subject.key).replace('"', "").replace("\\", "")
     return ExportDocument(
@@ -187,6 +193,7 @@ def render_protest_csv(dossier: ProtestEvidenceDossier) -> ExportDocument:
         tax_impact=dossier.tax_impact,
         history_warning=dossier.history_notice,
         comparable_shortfall=dossier.comparable_shortfall,
+        cap_explanation=dossier.cap_explanation,
     )
 
 
@@ -304,6 +311,7 @@ def _build_protest_pdf_doc(
     tax_totals_notice: str,
     comparable_shortfall: ComparableShortfall | None = None,
     history_notice: str = "",
+    cap_explanation: CapExplanation | None = None,
 ) -> ExportDocument:
     assessed = subject.assessed_value
     lines = [
@@ -358,6 +366,8 @@ def _build_protest_pdf_doc(
         )
     else:
         lines.extend(textwrap.wrap(tax_totals_notice, PDF_NOTICE_WIDTH))
+    if cap_explanation:
+        lines.extend(textwrap.wrap(cap_explanation.text, PDF_NOTICE_WIDTH))
     if tax_impact.warnings:
         lines.append(f"Warnings: {' | '.join(tax_impact.warnings)}")
 
@@ -385,4 +395,5 @@ def render_protest_pdf(
         tax_totals_notice=dossier.tax_totals_notice,
         comparable_shortfall=dossier.comparable_shortfall,
         history_notice=dossier.history_notice,
+        cap_explanation=dossier.cap_explanation,
     )

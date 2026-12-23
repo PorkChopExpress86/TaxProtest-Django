@@ -92,9 +92,10 @@ The complete, source-backed package of comparable properties, equity math,
 tax impact estimates, and assessment-history availability notices required for
 an ARB hearing on one subject property. Every printed surface (report page,
 CSV, PDF) states the comparable count or truncation, tax completeness with its
-warnings, assessment-history availability, and any comparable shortfall, except
-that the CSV for a report with no comparables is a single notice-only row that
-states the count and shortfall only.
+warnings, assessment-history availability, the cap explanation (whether a win at
+the comparable median would lower the taxable value for this year, and if not
+why), and any comparable shortfall, except that the CSV for a report with no
+comparables is a single notice-only row that states the count and shortfall only.
 _Avoid_: report context, view data, protest tuple
 
 **Assessment history gap**:

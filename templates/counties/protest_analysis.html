@@ -140,7 +140,7 @@
         </p>
         {% if equity.estimated_savings %}
         <p class="mt-2 text-sm font-semibold text-amber-900">
-          Estimated equity protest savings:
+          Estimated value reduction at the comparable median:
           <span class="text-lg">{{ equity.estimated_savings|currency }}</span>
         </p>
         {% endif %}
@@ -203,6 +203,7 @@
         </div>
       </div>
       {% else %}<p class="px-6 py-5 text-sm text-amber-900">{{ tax_totals_notice }}</p>{% endif %}
+      <p id="cap-explanation" class="px-6 py-4 border-b border-gray-100 text-sm text-gray-900">{{ cap_explanation.text }}</p>
       {% if tax_impact.warnings %}
       <div class="px-6 py-3 border-b border-gray-100 bg-amber-50">
         {% for warning in tax_impact.warnings %}

@@ -21,6 +21,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
+from counties.common.cap_explanation import CapExplanation, explain_cap
 from counties.common.charts import (
     assessment_history_chart,
     ppsf_distribution_chart,
@@ -44,8 +45,9 @@ MIN_COMPS_FOR_RECOMMENDATION = 3
 
 # Policy sentences. Each is stated here once and every surface reads it from the dossier
 # layer; the shortfall wording is ``ComparableShortfall``, the history notice is
-# ``ProtestEvidenceDossier.history_notice`` and the withheld-totals sentence is
-# ``ProtestEvidenceDossier.tax_totals_notice``.
+# ``ProtestEvidenceDossier.history_notice``, the withheld-totals sentence is
+# ``ProtestEvidenceDossier.tax_totals_notice`` and the cap explanation is
+# ``ProtestEvidenceDossier.cap_explanation``.
 
 #: What an unavailable outcome says when the county's readiness gave no reason, so an
 #: unavailable outcome always carries one. Harris readiness persists an identical sentence
@@ -465,6 +467,8 @@ class ProtestEvidenceDossier:
     #: The other request parameters the comparables were found with (``min_score`` above).
     max_distance: float = PROTEST_MAX_DISTANCE
     max_results: int = PROTEST_MAX_COMPS
+    #: Whether a win at the comparable median would lower this year's taxable value, and why not.
+    cap_explanation: CapExplanation | None = None
 
     @property
     def comparable_count(self) -> int:
@@ -550,5 +554,14 @@ def build_protest_dossier(
         comparable_shortfall=comparable_shortfall(comps, effective_min_score),
         max_distance=PROTEST_MAX_DISTANCE,
         max_results=PROTEST_MAX_COMPS,
+        cap_explanation=explain_cap(
+            target=equity.median_assessed_value,
+            taxed_value=subject.taxed_value,
+            market_value=subject.market_value,
+            target_on_market_basis=subject.target_on_market_basis,
+            tax_year=subject.tax_year,
+            history=history,
+            tax_impact=tax_impact,
+        ),
     )
     return ProtestDossierOutcome(status=DossierStatus.READY, dossier=dossier, subject=subject)

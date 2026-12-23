@@ -23,6 +23,7 @@ from counties.common.tests.test_analysis import FakeAdapter
 from counties.common.tests.test_shared_route_characterization import (
     COUNTIES,
     CSV,
+    CSV_CAP_EXPLANATION,
     CSV_COMP_COLUMNS,
     CSV_HEADER,
     CSV_TAIL,
@@ -38,6 +39,7 @@ from counties.common.tests.test_shared_route_characterization import (
     evidence_comps,
     get,
     pdf_lines,
+    with_cap_explanation,
 )
 
 #: The sentence a null tax impact becomes. New wording introduced by ticket #113.
@@ -178,7 +180,7 @@ class NullTaxImpactRouteTests(TestCase):
                 response = self._respond(county, CSV)
 
                 tax = f"{self._tax_year(county)},missing,,,,{NO_TAX_IMPACT_REASON}"
-                tail = CSV_TAIL[county.slug]
+                tail = CSV_TAIL[county.slug] + CSV_CAP_EXPLANATION[county.slug]
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(
                     response.content.decode(),
@@ -197,11 +199,16 @@ class NullTaxImpactRouteTests(TestCase):
                     [
                         *PDF_HEAD[county.slug],
                         *PDF_COMPS,
-                        "",
-                        "Tax Impact (Estimated)",
-                        f"Tax Year Used: {year} (missing)",
-                        *PDF_TAX_UNAVAILABLE,
-                        f"Warnings: {NO_TAX_IMPACT_REASON}",
+                        *with_cap_explanation(
+                            [
+                                "",
+                                "Tax Impact (Estimated)",
+                                f"Tax Year Used: {year} (missing)",
+                                *PDF_TAX_UNAVAILABLE,
+                                f"Warnings: {NO_TAX_IMPACT_REASON}",
+                            ],
+                            county,
+                        ),
                     ],
                 )
 

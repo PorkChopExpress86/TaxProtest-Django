@@ -112,3 +112,17 @@ class EvaluateAssessmentHistoryTests(TestCase):
         self.assertIn("cap_status", rows[0])
         self.assertEqual(rows[1]["tax_year"], 2025)
         self.assertIsNone(rows[1]["increase_percent"])
+
+    def test_each_row_says_whether_the_county_reports_a_cap(self):
+        for county in ("harris", "brazos"):
+            for tax_year, flag in ((2026, "Y"), (2025, "N"), (2024, ""), (2023, "Pending")):
+                AssessmentHistory.objects.create(
+                    county=county, account_number="ACC123", tax_year=tax_year, cap_account=flag
+                )
+            with self.subTest(county=county):
+                rows = evaluate_assessment_history(county, "ACC123")
+
+                self.assertEqual(
+                    {row["tax_year"]: row["cap_reported"] for row in rows},
+                    {2026: True, 2025: False, 2024: False, 2023: False},
+                )

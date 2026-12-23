@@ -407,7 +407,8 @@ CSV_HEADER = (
     "year_built,quality_code,condition_code,assessed_value,value_per_sqft,"
     "delta_vs_subject_per_sqft,score_breakdown,tax_year_used,tax_impact_completeness,"
     "current_tax_owed,median_tax_owed,estimated_tax_savings,tax_impact_warnings,"
-    "property_source_year,assessment_history_availability,comparable_shortfall"
+    "property_source_year,assessment_history_availability,comparable_shortfall,"
+    "cap_explanation"
 )
 #: The comparable columns, address through score_breakdown, of ``evidence_comps``.
 CSV_COMP_COLUMNS = (
@@ -424,6 +425,21 @@ HISTORY_UNAVAILABLE = (
 CSV_TAIL = {
     "harris": f"Not recorded,{HISTORY_UNAVAILABLE},",
     "brazos": f"2025,{HISTORY_UNAVAILABLE},",
+}
+#: Ticket #293: the last CSV column and the PDF lines. The Harris fixture records no taxed value,
+#: and the Brazos median of ``evidence_comps``, $260,000, is below the subject's $300,000.
+CAP_EXPLANATION = {
+    "harris": [
+        "A win cannot be related to the taxable value for this year, because the property",
+        "record has no market or taxed value.",
+    ],
+    "brazos": [
+        "A win at the comparable median would lower the taxable value for this year,",
+        "before exemptions.",
+    ],
+}
+CSV_CAP_EXPLANATION = {
+    slug: ',"{}"'.format(" ".join(lines)) for slug, lines in CAP_EXPLANATION.items()
 }
 SHORTFALL_TWO = (
     "Comparable shortfall: only 2 comparables meet the minimum score of 70. "
@@ -577,6 +593,13 @@ PAGE_TAX_WARNINGS = {
 COMPLETENESS = ("complete", "partial", "missing")
 
 
+def with_cap_explanation(tax_lines: list[str], county: County) -> list[str]:
+    """The PDF's tax lines with the county's cap explanation after the totals, before warnings."""
+    warnings = [line for line in tax_lines if line.startswith("Warnings:")]
+    figures = tax_lines[: len(tax_lines) - len(warnings)]
+    return [*figures, *CAP_EXPLANATION[county.slug], *warnings]
+
+
 class TaxCompletenessTests(TestCase):
     """Tax completeness is a bare string, compared separately by the page, CSV and PDF.
 
@@ -649,7 +672,7 @@ class TaxCompletenessTests(TestCase):
                 with self.subTest(county=county.slug, tax=completeness):
                     response = self._respond(county, CSV, completeness)
 
-                    tail = CSV_TAIL[county.slug]
+                    tail = CSV_TAIL[county.slug] + CSV_CAP_EXPLANATION[county.slug]
                     tax = for_completeness(CSV_TAX, county, completeness)
                     self.assertEqual(response.status_code, 200)
                     self.assertEqual(
@@ -669,7 +692,9 @@ class TaxCompletenessTests(TestCase):
                         [
                             *PDF_HEAD[county.slug],
                             *PDF_COMPS,
-                            *for_completeness(PDF_TAX, county, completeness),
+                            *with_cap_explanation(
+                                for_completeness(PDF_TAX, county, completeness), county
+                            ),
                         ],
                     )
 
@@ -703,10 +728,14 @@ class ProtestCsvOutputTests(TestCase):
 
                 tax = for_completeness(CSV_TAX, county, "missing")
                 tail = CSV_TAIL[county.slug]
+                explanation = CSV_CAP_EXPLANATION[county.slug]
                 self.assertEqual(
                     response.content.decode(),
                     csv_text(
-                        *(f"{comp},{tax},{tail}{SHORTFALL_TWO}" for comp in CSV_COMP_COLUMNS[:2])
+                        *(
+                            f"{comp},{tax},{tail}{SHORTFALL_TWO}{explanation}"
+                            for comp in CSV_COMP_COLUMNS[:2]
+                        )
                     ),
                 )
 
@@ -715,7 +744,9 @@ class ProtestCsvOutputTests(TestCase):
             with self.subTest(county=county.slug):
                 response = get(self.client, county, CSV, county.key, [])
 
-                self.assertEqual(response.content.decode(), csv_text("," * 21 + SHORTFALL_NONE))
+                self.assertEqual(
+                    response.content.decode(), csv_text("," * 21 + SHORTFALL_NONE + ",")
+                )
 
 
 class ComparableCountTests(TestCase):
