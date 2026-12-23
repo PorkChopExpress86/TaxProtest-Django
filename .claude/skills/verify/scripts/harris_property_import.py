@@ -12,8 +12,11 @@ from pathlib import Path
 
 import geopandas as gpd
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from shapely.geometry import Point
 
+from counties.common import candidate_lifecycle
+from counties.common.import_review import ImportReviewRejected
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.harris.models import BuildingDetail, PropertyRecord
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
@@ -92,6 +95,19 @@ def stage(year: str, value: str, area: str, *sources: str) -> None:
     print(f"staged    {year} {' '.join(sources)}: {len(homes)} homes, {SUBJECT} {value} {area}")
 
 
+def apply(start: str = "") -> None:
+    """Apply the newest Harris candidate whose id begins with ``start``, as the admin page does."""
+    candidate = ImportCandidate.objects.filter(county="harris", pk__startswith=start).first()
+    if candidate is None:
+        raise SystemExit(f"no Harris candidate {start}")
+    operator = get_user_model().objects.get(username="verify-admin")
+    print("apply    ", str(candidate.pk)[:8], candidate.state)
+    try:
+        candidate_lifecycle.apply(candidate, user=operator, reason="Verification")
+    except ImportReviewRejected as exc:
+        raise SystemExit(f"refused   {exc}") from None
+
+
 def state() -> None:
     subject = PropertyRecord.objects.filter(account_number=SUBJECT)
     area = BuildingDetail.objects.filter(account_number=SUBJECT, is_active=True)
@@ -115,6 +131,8 @@ def state() -> None:
 if action == "stage":
     year, value, area, *chosen = arguments
     stage(year, value, area, *(chosen or ("property", "building", "gis")))
+elif action == "apply":
+    apply(*arguments)
 elif action == "state":
     state()
 else:

@@ -7,27 +7,30 @@
 #                                       # limits it to some of: property, building, gis
 #   harris-property-import.sh import COMMAND [flags]
 #                                       # run etl_pipeline run, import_all_data, import_building_data or
-#                                       # load_hcad_real_acct, then print the state it left
+#                                       # load_hcad_real_acct, then print the state it left. Its
+#                                       # [INFO] lines go only to the log file it names
+#   harris-property-import.sh apply [CANDIDATE]
+#                                       # apply a held candidate as the admin operator, then print the
+#                                       # state. CANDIDATE is an id or its start; default the newest
 #   harris-property-import.sh state     # the subject, the published candidate, the last operation
 #   harris-property-import.sh reset     # delete the synthetic sources and working copies
 #
-# "import" adds --skip-download, so nothing contacts HCAD. Sources live in the container at
-# /tmp/verify-harris-property, never in the checkout's counties/harris/var/, which is a bind
-# mount and can hold real downloads.
+# "import" adds --skip-download, so nothing contacts HCAD. compose.verify.yml points the instance's
+# HCAD directories at /tmp/verify-harris-property in the container, never at the checkout's
+# counties/harris/var/, which is a bind mount and can hold real downloads.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 sources=/tmp/verify-harris-property
 
 usage() {
-  sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit 2
 }
 
 manage() {
   "$here/verify.sh" exec env VERIFY_ARGS="${helper_args:-}" \
-    HCAD_DOWNLOAD_DIR="$sources/downloads" HCAD_EXTRACT_DIR="$sources/extracted" \
-    HCAD_LOG_DIR="$sources/logs" ${ETL_DATA_YEAR:+ETL_DATA_YEAR="$ETL_DATA_YEAR"} \
+    ${ETL_DATA_YEAR:+ETL_DATA_YEAR="$ETL_DATA_YEAR"} \
     python manage.py "$@"
 }
 
@@ -56,8 +59,19 @@ case "${1:-}" in
     esac
     echo "--- $*"
     status=0
-    manage "$@" || status=$?
+    log="$(mktemp "${TMPDIR:-/tmp}/harris-property-import-XXXXXX.log")"
+    manage "$@" >"$log" 2>&1 || status=$?
+    grep -v '^\[INFO\]' "$log" || true
+    echo "log       $log"
     echo "exit      $status"
+    helper state
+    exit "$status"
+    ;;
+  apply)
+    [[ $# -le 2 && "${2:-}" =~ ^[0-9a-f-]*$ ]] || usage
+    "$here/verify.sh" seed-admin >/dev/null
+    status=0
+    helper "$@" || status=$?
     helper state
     exit "$status"
     ;;

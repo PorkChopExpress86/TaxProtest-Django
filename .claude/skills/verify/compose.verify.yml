@@ -1,20 +1,33 @@
 # Overlay on docker-compose.yml for a throwaway verification instance.
 # scripts/verify.sh passes it with its own project name, so the postgres volume,
-# network and containers never touch the main taxprotest-* stack or its data.
+# redis, network and containers never touch the main taxprotest-* stack or its data.
 services:
   postgres:
     container_name: !reset null
     ports: !reset []
 
+  redis:
+    container_name: !reset null
+    ports: !reset []
+
   taxprotest-dev:
+    depends_on:
+      redis:
+        condition: service_healthy
     ports:
       - "127.0.0.1:${VERIFY_PORT:-18020}:8000"
     environment:
       - ALLOWED_HOSTS=localhost,127.0.0.1
+      # Where harris-property-import.sh stages its zips. An import that the admin site queues uses
+      # them too, and never the checkout's counties/harris/var/, which can hold real downloads.
+      - HCAD_DOWNLOAD_DIR=/tmp/verify-harris-property/downloads
+      - HCAD_EXTRACT_DIR=/tmp/verify-harris-property/extracted
+      - HCAD_LOG_DIR=/tmp/verify-harris-property/logs
     command:
       - sh
       - -c
       - >-
         python manage.py migrate --noinput &&
         python manage.py shell -c "exec(open('/app/.claude/skills/verify/scripts/seed.py').read())" &&
+        { python /app/.claude/skills/verify/scripts/worker.py & } &&
         exec python manage.py runserver --skip-checks 0.0.0.0:8000

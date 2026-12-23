@@ -90,23 +90,17 @@ new branch tracks `main`, and a bare `git push` aims at it. Push a new branch wi
 ## After the merge
 
 Once the branch is in `main` and deployed, remove its worktree and both copies of the branch. From the
-main checkout:
+main checkout, whose copy of the script outlives the worktree:
 
 ```bash
-git fetch origin
-git -C ../TaxProtest-Django-wt/<name> status --short --ignored
-git log --oneline origin/main..<name>
+scripts/worktree-done <name>
 ```
 
-`git status` lists uncommitted and ignored files: save any you need, because removing a worktree
-deletes the ignored ones without asking. `git log` must print nothing, because it lists commits that
-are not in `main`. If you started a verify instance there, run its `verify.sh down`. Then:
-
-```bash
-git worktree remove ../TaxProtest-Django-wt/<name>
-git branch -d <name>
-git push origin --delete <name>
-```
+It changes nothing when a commit of the branch, here or on GitHub, is not in `origin/main`, when the
+worktree holds uncommitted or ignored files, or when a verify instance runs from it, and says which.
+For ignored files you do not need, add `--discard-ignored`, which deletes them.
+Do not delete the branch by hand instead: `git branch -d` also deletes an unmerged branch once it has
+been pushed.
 
 Remove only your own worktree: another session can be using one that looks finished.
 
