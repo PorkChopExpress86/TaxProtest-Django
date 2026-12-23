@@ -91,11 +91,3 @@ live database container. Use `scripts/dc` instead. Plain Compose commands there 
   production data.
 - Merging to `main` deploys to production (`.github/workflows/deploy.yml`). Time a merge as a
   release; an evidence-changing merge follows the ADR-0024 release rule.
-
-<!-- vault-memory:start -->
-## Shared Project Memory
-
-Project memory ID: `taxprotest-django`.
-
-For substantial work, use the user-level `vault-memory` workflow when available: run its `resume` step before exploring the code, because it names the next actions and constraints. If this checkout is not mapped to the project ID above, ask once before registering it. At completion, record a concise handoff and update current state. If the workflow is unavailable, continue normally.
-<!-- vault-memory:end -->
