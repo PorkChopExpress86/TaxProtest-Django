@@ -50,7 +50,8 @@ def real_account_text(year: int, version: str) -> str:
 
 
 def hearing_text(year: int, version: str) -> str:
-    return f"acct\tTax_Year\tFinal_Appraised_Value\nACCT1\t{year}\t{HEARD[version]}\n"
+    header = "acct\tTax_Year\tFinal_Appraised_Value\tFinal_Market_Value\n"
+    return f"{header}ACCT1\t{year}\t1\t{HEARD[version]}\n"
 
 
 def certified(version: str) -> dict[str, Decimal]:

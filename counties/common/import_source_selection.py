@@ -115,7 +115,8 @@ class SourceSelection:
         if changed and not kept:
             return  # the base root replaces everything that copy held
         if prior.digests is None or not prior.path.exists():
-            self.unavailable = prior.operation
+            # A copy that was already empty when its operation ended has lost nothing.
+            self.unavailable = prior.operation if kept else None
             return
         if tree_digests(prior.path) != prior.digests:
             raise RuntimeError(

@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from django.db import transaction
 from django.db.models import Count
@@ -20,7 +20,7 @@ from counties.harris.source_catalog import (
 )
 
 REAL_ACCT_REQUIRED = ("acct", "assessed_val")
-HEARING_REQUIRED = ("acct", "Final_Appraised_Value")
+HEARING_REQUIRED = ("acct", "Final_Appraised_Value", "Final_Market_Value")
 
 
 # The hearing member path relative to a year root.
@@ -45,6 +45,17 @@ def _parse_int(value: Any) -> int | None:
         return int(str(value).strip())
     except (ValueError, TypeError):
         return None
+
+
+class HearingValues(NamedTuple):
+    """One account's values after its hearing; ``None`` where the file has none."""
+
+    market: Decimal | None
+    #: After any cap, as HCAD's appraised values are.
+    appraised: Decimal | None
+
+
+_NO_HEARING = HearingValues(None, None)
 
 
 @dataclass
@@ -73,19 +84,15 @@ class AssessmentHistoryImporter:
         self.warnings = [] if warnings is None else warnings
         self.counts = HistoryImportCounts()
 
-    def import_year_range(
-        self, start_year: int, end_year: int, extract_root: Path
-    ) -> HistoryImportCounts:
+    def import_years(self, years: list[int], extract_root: Path) -> HistoryImportCounts:
+        """Replace each given year's rows, all of the years or none; other years stay as they are."""
         counts = self.counts = HistoryImportCounts()
-        years = list(range(start_year, end_year + 1))
 
         with transaction.atomic():
             # county="harris": this importer reads HCAD snapshots only. AssessmentHistory
             # is now a shared table (see wayfinder ticket #9) — an unscoped delete here
-            # would also wipe Brazos's rows for the same tax-year range.
-            existing = AssessmentHistory.objects.filter(
-                tax_year__gte=start_year, tax_year__lte=end_year, county="harris"
-            )
+            # would also wipe Brazos's rows for the same tax years.
+            existing = AssessmentHistory.objects.filter(tax_year__in=years, county="harris")
             replacing = dict(existing.order_by().values_list("tax_year").annotate(rows=Count("id")))
             existing.delete()
 
@@ -121,10 +128,8 @@ class AssessmentHistoryImporter:
             real_acct_path, REAL_ACCT_REQUIRED, "yr", year, skipped
         ):
             in_real_accounts += 1
-            hearing_value = hearing_values.pop(account_number, None)
-            batch.append(
-                self._build_history_from_real_acct(account_number, row, year, hearing_value)
-            )
+            hearing = hearing_values.pop(account_number, _NO_HEARING)
+            batch.append(self._build_history_from_real_acct(account_number, row, year, hearing))
 
             if len(batch) >= self.batch_size:
                 AssessmentHistory.objects.bulk_create(batch, batch_size=self.batch_size)
@@ -135,8 +140,8 @@ class AssessmentHistoryImporter:
             raise SourceYearError(f"{_no_rows_message(real_acct_path, year, skipped)}.")
         self._warn_of_skipped_rows(real_acct_path, year, skipped)
 
-        for account_number, hearing_value in hearing_values.items():
-            batch.append(self._build_history_from_hearing_only(account_number, year, hearing_value))
+        for account_number, hearing in hearing_values.items():
+            batch.append(self._build_history_from_hearing_only(account_number, year, hearing))
             if len(batch) >= self.batch_size:
                 AssessmentHistory.objects.bulk_create(batch, batch_size=self.batch_size)
                 loaded += len(batch)
@@ -169,13 +174,16 @@ class AssessmentHistoryImporter:
                     continue
             yield account_number, row
 
-    def _load_hearing_values(self, path: Path, year: int) -> dict[str, Decimal | None]:
-        """Return the final hearing value of each account with a hearing in ``year``."""
+    def _load_hearing_values(self, path: Path, year: int) -> dict[str, HearingValues]:
+        """Return the final hearing values of each account with a hearing in ``year``."""
         if not path.exists():
             return {}
         skipped: Counter[int] = Counter()
         values = {
-            account_number: _parse_decimal(row.get("Final_Appraised_Value"))
+            account_number: HearingValues(
+                market=_parse_decimal(row.get("Final_Market_Value")),
+                appraised=_parse_decimal(row.get("Final_Appraised_Value")),
+            )
             for account_number, row in self._iter_year_rows(
                 path, HEARING_REQUIRED, "Tax_Year", year, skipped
             )
@@ -201,15 +209,23 @@ class AssessmentHistoryImporter:
         account_number: str,
         row: dict[str, str],
         year: int,
-        hearing_value: Decimal | None,
+        hearing: HearingValues,
     ) -> AssessmentHistory:
+        """A hearing's final values replace the certified ones, wherever it has them.
+
+        ``assessed_value`` is market value for Harris: ``assessed_val`` equals ``tot_mkt_val``
+        on 99% of the 2026 real-account rows, so a hearing's final market value replaces it.
+        """
         certified_value = _parse_decimal(row.get("assessed_val"))
+        certified_appraised = _parse_decimal(row.get("tot_appr_val"))
 
         return AssessmentHistory(
             account_number=account_number,
             tax_year=year,
-            assessed_value=hearing_value if hearing_value is not None else certified_value,
-            appraised_value=_parse_decimal(row.get("tot_appr_val")),
+            assessed_value=hearing.market if hearing.market is not None else certified_value,
+            appraised_value=(
+                hearing.appraised if hearing.appraised is not None else certified_appraised
+            ),
             market_value=_parse_decimal(row.get("tot_mkt_val")),
             prior_appraised_value=_parse_decimal(row.get("prior_tot_appr_val")),
             prior_market_value=_parse_decimal(row.get("prior_tot_mkt_val")),
@@ -218,13 +234,13 @@ class AssessmentHistoryImporter:
         )
 
     def _build_history_from_hearing_only(
-        self, account_number: str, year: int, hearing_value: Decimal | None
+        self, account_number: str, year: int, hearing: HearingValues
     ) -> AssessmentHistory:
         return AssessmentHistory(
             account_number=account_number,
             tax_year=year,
-            assessed_value=hearing_value,
-            appraised_value=hearing_value,
+            assessed_value=hearing.market,
+            appraised_value=hearing.appraised,
         )
 
 

@@ -698,3 +698,13 @@ class PriorImportStatusTests(SourceVersionTestCase):
             self._use_archive().warnings,
             [f"Retained sources of {prior.pk} are unavailable; copied the base root"],
         )
+
+    def test_a_copy_its_own_import_removed_is_no_loss(self):
+        self.use_new_root(**{"2025/x.txt": "placed by hand"})
+        with audited_operation(FAKE_COUNTY, "fixture"):
+            shutil.rmtree(working_source_root(self.root, extracted=True))
+
+        operation = self.run_import(extracted=True)
+
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
+        self.assertEqual(self.contents(self.copy_of(operation)), {"2025/x.txt": "placed by hand"})
