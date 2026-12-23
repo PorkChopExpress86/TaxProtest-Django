@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Remove a merged branch's worktree, its local branch and its branch on origin.
+#
+#   scripts/worktree-done <name>                      # the worktree's directory name or path
+#   scripts/worktree-done <name> --discard-ignored    # also delete the ignored files it lists
+#
+# Changes nothing unless every commit of the branch, here and on origin, is in origin/main, the
+# worktree has no uncommitted or ignored files, and no verify instance runs from it. `git branch -d`
+# is no such check: it deletes an unmerged branch once that branch has been pushed.
+#
+# It cannot tell whose worktree it is: remove only your own.
+set -euo pipefail
+
+usage() {
+  echo "usage: scripts/worktree-done <name> [--discard-ignored]" >&2
+  exit 2
+}
+
+refuse() {
+  echo "scripts/worktree-done: $1. Nothing was removed." >&2
+  exit 1
+}
+
+name=""
+discard_ignored=""
+for argument in "$@"; do
+  case "$argument" in
+    --discard-ignored) discard_ignored=1 ;;
+    -*) usage ;;
+    *)
+      [ -z "$name" ] || usage
+      name="${argument%/}"
+      ;;
+  esac
+done
+[ -n "$name" ] || usage
+
+cd "$(dirname "${BASH_SOURCE[0]}")"
+# The first entry is the main checkout, which is never removed.
+mapfile -t worktrees < <(git worktree list --porcelain | sed -n 's/^worktree //p')
+main="${worktrees[0]}"
+matches=()
+for path in "${worktrees[@]:1}"; do
+  if [ "$path" = "$name" ] || [ "$(basename "$path")" = "$name" ]; then matches+=("$path"); fi
+done
+[ "${#matches[@]}" -gt 0 ] || refuse "no worktree '$name' (see: git worktree list)"
+[ "${#matches[@]}" -eq 1 ] || refuse "several worktrees are named '$name'; give the full path"
+worktree="${matches[0]}"
+# From here on nothing runs inside the directory that is removed.
+cd "$main"
+
+branch="$(git -C "$worktree" branch --show-current)"
+[ -n "$branch" ] || refuse "$worktree is on no branch; use: git worktree remove $worktree"
+[ "$branch" != main ] || refuse "$worktree is on main"
+
+git fetch --quiet origin || refuse "could not fetch origin"
+commit="$(git rev-parse --verify "refs/heads/$branch")"
+# Asked of origin itself: the local copy outlives a branch that GitHub already deleted.
+pushed="$(git ls-remote origin "refs/heads/$branch" | cut -f1)" || refuse "could not read origin"
+for tip in "$commit" $pushed; do
+  if ! git merge-base --is-ancestor "$tip" refs/remotes/origin/main; then
+    git log --oneline "refs/remotes/origin/main..$tip" >&2
+    refuse "$branch has the commits above, which are not in origin/main"
+  fi
+done
+
+changes="$(git -C "$worktree" status --porcelain)"
+if [ -n "$changes" ]; then
+  echo "$changes" >&2
+  refuse "$worktree has the uncommitted files above"
+fi
+ignored="$(git -C "$worktree" status --porcelain --ignored)"
+if [ -n "$ignored" ]; then
+  echo "$ignored" >&2
+  [ -n "$discard_ignored" ] ||
+    refuse "$worktree has the ignored files above; save what you need, then add --discard-ignored"
+fi
+
+# Named as in .claude/skills/verify/scripts/verify.sh.
+slug="$(basename "$worktree" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-')"
+instance="$(docker ps -aq --filter "label=com.docker.compose.project=tpverify-$slug")" ||
+  refuse "could not ask Docker for a verify instance"
+[ -z "$instance" ] ||
+  refuse "a verify instance runs from it; run its .claude/skills/verify/scripts/verify.sh down"
+
+git worktree remove "$worktree"
+git branch --quiet -D "$branch"
+echo "removed worktree $worktree"
+echo "removed branch   $branch (was ${commit:0:12})"
+if [ -n "$pushed" ]; then
+  # Only while origin still has the commit that was checked.
+  git push --quiet --force-with-lease="$branch:$pushed" origin ":refs/heads/$branch"
+  echo "removed branch   origin/$branch"
+fi
