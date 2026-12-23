@@ -554,8 +554,9 @@ PDF_TAX = {
             "Tax Impact (Estimated)",
             "Tax Year Used: - (missing)",
             *PDF_TAX_UNAVAILABLE,
-            "Warnings: Published property source year is not recorded; "
-            "matching-year tax impact is unavailable.",
+            # Issue #315: warnings break over lines too, where one ran past the page edge.
+            "Warnings: Published property source year is not recorded; matching-year tax",
+            "impact is unavailable.",
         ],
         "brazos": [
             "",
@@ -596,9 +597,9 @@ COMPLETENESS = ("complete", "partial", "missing")
 
 def with_cap_explanation(tax_lines: list[str], county: County) -> list[str]:
     """The PDF's tax lines with the county's cap explanation after the totals, before warnings."""
-    warnings = [line for line in tax_lines if line.startswith("Warnings:")]
-    figures = tax_lines[: len(tax_lines) - len(warnings)]
-    return [*figures, *CAP_EXPLANATION[county.slug], *warnings]
+    starts = [index for index, line in enumerate(tax_lines) if line.startswith("Warnings:")]
+    end = starts[0] if starts else len(tax_lines)
+    return [*tax_lines[:end], *CAP_EXPLANATION[county.slug], *tax_lines[end:]]
 
 
 class TaxCompletenessTests(TestCase):

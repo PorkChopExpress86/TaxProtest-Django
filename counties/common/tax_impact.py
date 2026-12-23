@@ -10,6 +10,7 @@ from counties.common.tax_models import AssessmentHistory, PropertyJurisdictionEx
 MONEY_QUANT = Decimal("0.01")
 ZERO = Decimal("0")
 ONE_HUNDRED = Decimal("100")
+MISSING_BASE_WARNING = "One or more units are missing current taxable/assessed value."
 
 
 class TaxCompleteness(StrEnum):
@@ -123,6 +124,24 @@ def unavailable_tax_impact(tax_year: int | None, *warnings: str) -> TaxImpactRes
     )
 
 
+def _unit_share_of_target(
+    target: Decimal | None, unit_base: Decimal, unit: PropertyJurisdictionExemption
+) -> Decimal | None:
+    """The part of ``target`` that falls inside ``unit``.
+
+    A base row whose ``assessed_value`` is above its own base is a unit that covers part of
+    the property: it taxes the same share of the target as it does of the current value. Any
+    other base row takes the whole target, including one whose base is the higher figure.
+
+    Multiplying first keeps a target at the whole value equal to the unit's base, so it
+    never shows savings.
+    """
+    whole_value = _to_decimal(unit.assessed_value)
+    if target is None or whole_value is None or whole_value <= unit_base:
+        return target
+    return _money(target * unit_base / whole_value)
+
+
 def _apply_exemptions(
     current_base: Decimal,
     median_base: Decimal | None,
@@ -205,6 +224,10 @@ def calculate_tax_impact(
     any cap. Only then does it stand in for a unit's missing base. Otherwise that
     unit's inputs are missing and the result is partial, because market value would
     show savings that a capped owner cannot get.
+
+    A unit that covers part of the property has a base row whose ``assessed_value``, the
+    whole property's value, is above its ``taxable_value``, the part the unit covers. Its
+    target is reduced to the same share.
 
     Without a median assessed value the result is partial and claims no savings.
     """
@@ -315,7 +338,6 @@ def calculate_tax_impact(
             continue
 
         known_units += 1
-        total_rate += rate
 
         taxable_base = _to_decimal(unit.taxable_value)
         if taxable_base is None and assessed_value_is_taxed_basis:
@@ -323,7 +345,8 @@ def calculate_tax_impact(
 
         if taxable_base is None:
             missing_units += 1
-            warnings.append("One or more units are missing current taxable/assessed value.")
+            if MISSING_BASE_WARNING not in warnings:
+                warnings.append(MISSING_BASE_WARNING)
             breakdown.append(
                 {
                     "tax_unit_code": unit.tax_unit_code,
@@ -338,10 +361,12 @@ def calculate_tax_impact(
             )
             continue
 
+        total_rate += rate
+
         # Apply fixed + percent exemptions if present for each unit in deterministic order.
         current_taxable, median_taxable, exemptions_applied = _apply_exemptions(
             taxable_base,
-            median_value,
+            _unit_share_of_target(median_value, taxable_base, unit),
             unit_records,
         )
 

@@ -1,10 +1,15 @@
 """Durable operator evidence; source interpretation remains county-owned."""
 
 import uuid
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 from django.db import models
 
 from counties.common.tax_models import COUNTY_CHOICES
+
+if TYPE_CHECKING:
+    from counties.common.import_source_selection import SourceSelection
 
 
 class ImportOperation(models.Model):
@@ -26,9 +31,11 @@ class ImportOperation(models.Model):
     errors = models.JSONField(default=list)
 
     # In memory only, never persisted (ADR-0024): the candidate this operation prepared or
-    # applied, published or not, and the failure a committed publication suppressed.
+    # applied, published or not, the failure a committed publication suppressed, and what it
+    # selected for each folder it reads its sources from.
     touched_candidate: "ImportCandidate | None" = None
     post_publication_failure: str | None = None
+    source_selections: "dict[Path, SourceSelection] | None" = None
 
     class Meta:
         app_label = "data"

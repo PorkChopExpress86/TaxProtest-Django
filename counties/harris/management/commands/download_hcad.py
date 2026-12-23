@@ -2,7 +2,7 @@ import json
 
 from django.core.management.base import BaseCommand, CommandError
 
-from counties.harris.tasks_new import download_and_extract_hcad
+from counties.harris.tasks_new import DownloadInProgress, download_and_extract_hcad
 
 
 class Command(BaseCommand):
@@ -10,7 +10,10 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         self.stdout.write(self.style.WARNING("Starting HCAD download & extract..."))
-        res = download_and_extract_hcad.run()
+        try:
+            res = download_and_extract_hcad.run()
+        except DownloadInProgress as exc:
+            raise CommandError(str(exc)) from exc
         failed = [
             result["filename"]
             for result in res

@@ -13,6 +13,7 @@ from zipfile import BadZipFile, ZipFile
 
 from django.core.management.base import CommandError
 
+from counties.brazos.portal import verify_with_7z
 from counties.brazos.stage_contract import StagePreparation
 from counties.common.import_audit import record_sources
 from counties.common.models import ImportOperation
@@ -37,7 +38,7 @@ def retain_sources(
         return
     try:
         with ZipFile(archive) as zipped:
-            if zipped.testzip():
+            if not _is_intact(zipped, archive):
                 raise CommandError(f"Invalid archive integrity: {archive.name}")
             for path in paths:
                 if path == archive:
@@ -52,28 +53,58 @@ def retain_sources(
                     raise CommandError(
                         f"Cannot attribute selected input {path.name} to retained archive."
                     )
-                digest = hashlib.sha256()
-                with zipped.open(names[0]) as stream:
-                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                        digest.update(chunk)
                 expected = next(
                     source["sha256"]
                     for source in operation.evidence["sources"]
                     if source["path"] == str(path)
                 )
-                if digest.hexdigest() != expected:
+                if not _member_is_file(zipped, names[0], path, expected):
                     raise CommandError(f"Selected input {path.name} differs from retained archive.")
     except BadZipFile as exc:
         raise CommandError(f"Invalid source archive: {archive.name}") from exc
 
 
+def _is_intact(zipped: ZipFile, archive: Path) -> bool:
+    """Read every member and check it against its checksum."""
+    try:
+        return zipped.testzip() is None
+    except NotImplementedError:
+        verify_with_7z(archive)
+        return True
+
+
+def _member_is_file(zipped: ZipFile, member: str, path: Path, sha256: str) -> bool:
+    """Say whether an intact archive's member has the content of ``path``.
+
+    A member that ``zipfile`` cannot decompress, such as a DEFLATE64 one, is compared by the
+    size and CRC-32 that the archive records for it.
+    """
+    digest = hashlib.sha256()
+    try:
+        with zipped.open(member) as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except NotImplementedError:
+        info = zipped.getinfo(member)
+        return (info.file_size, info.CRC) == _size_and_checksum(path)
+    return digest.hexdigest() == sha256
+
+
+def _size_and_checksum(path: Path) -> tuple[int, int]:
+    size = checksum = 0
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            size += len(chunk)
+            checksum = zlib.crc32(chunk, checksum)
+    return size, checksum
+
+
 def came_from_archive(path: Path, archive: Path) -> bool:
     """Say whether ``archive`` holds a file with the size and CRC-32 of ``path``.
 
-    Only the archive's directory is read. ``retain_sources`` decompresses, which fails on a
-    DEFLATE64 archive such as BCAD's 2023 export. Names are not compared, because a file
-    placed by hand may have lost its timestamp prefix. An archive that cannot be read holds
-    nothing.
+    Only the archive's directory is read, where ``retain_sources`` decompresses every member.
+    Names are not compared, because a file placed by hand may have lost its timestamp prefix.
+    An archive that cannot be read holds nothing.
     """
     try:
         with ZipFile(archive) as zipped:
@@ -83,9 +114,4 @@ def came_from_archive(path: Path, archive: Path) -> bool:
     except (BadZipFile, NotImplementedError, OSError, ValueError):
         # ValueError covers a member name that cannot be decoded.
         return False
-    size = checksum = 0
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            size += len(chunk)
-            checksum = zlib.crc32(chunk, checksum)
-    return (size, checksum) in members
+    return _size_and_checksum(path) in members

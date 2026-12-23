@@ -129,7 +129,7 @@ def validate_harris_sources(
         archive = manager.get_archive_path(source)
         acquired = operation.evidence.get("acquired_sources", {}).get(source.filename, {})
         reused = None if acquired else reused_source(operation, config.download_dir)
-        if reused is not None:
+        if reused is not None and reused.supplied(archive):
             acquired = reused.prior.evidence.get("acquired_sources", {}).get(source.filename, {})
         if acquired:
             operation.evidence.setdefault("acquired_sources", {})[source.filename] = acquired

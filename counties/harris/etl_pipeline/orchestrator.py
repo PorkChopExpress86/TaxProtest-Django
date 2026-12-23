@@ -26,7 +26,11 @@ from counties.common.candidate_lifecycle import (
 )
 from counties.common.candidate_staging import DeferredIndexes, defer_secondary_indexes
 from counties.common.import_states import CandidateState, OperationStatus
-from counties.common.import_writers import fenced_write, working_source_root
+from counties.common.import_writers import (
+    fenced_write,
+    warn_of_newer_version,
+    working_source_root,
+)
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 from counties.harris.readiness import published_year
@@ -332,7 +336,9 @@ class _HarrisImportExecution:
         self.config.download_dir = working_source_root(
             self.config.download_dir, reuse=replay is None
         )
-        self.config.extract_dir = working_source_root(self.config.extract_dir, reuse=replay is None)
+        self.config.extract_dir = working_source_root(
+            self.config.extract_dir, reuse=replay is None, extracted=True
+        )
         if replay is not None:
             assert operation is not None
             replay.seed(self.config, sources, operation)
@@ -385,6 +391,11 @@ class _HarrisImportExecution:
                 download_result = self._execute_download(sources)
             if not self._record_stage(download_result, strict=strict):
                 return self._finish(started_at, HarrisImportStatus.FAILED, wrote_data=False)
+
+        acquired = self.operation.evidence.get("acquired_sources", {}) if self.operation else {}
+        for source in sources:
+            if source.filename not in acquired:
+                warn_of_newer_version(self.extract_manager.get_archive_path(source))
 
         if self.request.extraction is HarrisExtractionMode.EXTRACT:
             with fenced_write():

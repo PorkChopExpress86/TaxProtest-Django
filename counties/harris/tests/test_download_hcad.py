@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import io
 import json
+import multiprocessing
+import os
 import resource
+import signal
 import tempfile
+import time
 import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
@@ -18,6 +22,7 @@ from django.test import TestCase, override_settings
 from counties.common.tax_models import PropertyJurisdictionExemption, TaxUnitRate
 from counties.harris.etl_pipeline.extract import ZIP_READ_ERRORS
 from counties.harris.models import DownloadRecord
+from counties.harris.tasks_new import DownloadInProgress, download_and_extract_hcad, sole_download
 from counties.harris.tests.damaged_archives import (
     break_checksum,
     corrupt_member_part_way,
@@ -93,7 +98,9 @@ FAILURES: dict[str, tuple[Callable[[Path], None], Callable]] = {
 }
 
 
-class DownloadHcadTests(TestCase):
+class DownloadHcadTestCase(TestCase):
+    """Runs ``download_hcad`` over folders of its own, with HCAD's answers faked."""
+
     def setUp(self):
         self._start_empty()
 
@@ -110,6 +117,8 @@ class DownloadHcadTests(TestCase):
         self.addCleanup(settings.disable)
         #: What HCAD serves for an archive; ``None`` means it has none.
         self.served: dict[str, bytes | None] = {}
+        self.requested: list[str] = []
+        self.during_request: Callable[[str], None] = lambda url: None
         self.output = io.StringIO()
 
     def _serve(self, damage: Callable[[Path], None], *, archive: str = ARCHIVE) -> None:
@@ -119,6 +128,8 @@ class DownloadHcadTests(TestCase):
 
     def _download(self) -> None:
         def get(url, stream=True, timeout=300):
+            self.during_request(url)
+            self.requested.append(url)
             filename = url.rsplit("/", 1)[1]
             if filename.startswith("Parcels_"):
                 filename = "Parcels.zip"
@@ -160,6 +171,8 @@ class DownloadHcadTests(TestCase):
             **options,
         )
 
+
+class DownloadHcadTests(DownloadHcadTestCase):
     def test_an_optional_archive_that_cannot_be_extracted_leaves_no_folder(self):
         for failure in FAILURES:
             for older_folder in (False, True):
@@ -296,3 +309,65 @@ class DownloadHcadTests(TestCase):
             self._download()
 
         self.assertEqual(while_extracting, [False])
+
+
+def _hold_download(folder: Path, held) -> None:
+    with sole_download(folder):
+        held.set()
+        time.sleep(60)
+
+
+class ConcurrentDownloadTests(DownloadHcadTestCase):
+    """Two downloads never write to the same folders at once (#313)."""
+
+    def test_a_second_download_stops_at_once_and_the_first_one_finishes(self):
+        refused: list[tuple[Exception, int]] = []
+
+        def start_another(url: str) -> None:
+            if refused:
+                return
+            requested = len(self.requested)
+            for start in (self._download, download_and_extract_hcad.run):
+                with self.assertRaises((CommandError, DownloadInProgress)) as raised:
+                    start()
+                refused.append((raised.exception, len(self.requested) - requested))
+
+        self.during_request = start_another
+
+        self._download()
+
+        self.assertEqual(
+            [(type(error), requested) for error, requested in refused],
+            [(CommandError, 0), (DownloadInProgress, 0)],
+        )
+        for error, _ in refused:
+            self.assertIn("Another HCAD download is running", str(error))
+        self.assertEqual(self._extracted_folders(), sorted((FOLDER, *OTHER_FOLDERS)))
+
+    def test_a_finished_or_failed_download_does_not_stop_the_next(self):
+        self._download_failing("not a zip", archive="Real_acct_owner.zip")
+        self.served = {}
+
+        for _ in range(2):
+            self._download()
+            self.assertIn("Done.", self.output.getvalue())
+
+    def test_a_killed_download_does_not_stop_the_next(self):
+        self.downloads.mkdir()
+        fork = multiprocessing.get_context("fork")
+        held = fork.Event()
+        killed = fork.Process(target=_hold_download, args=(self.downloads, held))
+        killed.start()
+        self.assertTrue(held.wait(15))
+        with self.assertRaisesMessage(CommandError, "Another HCAD download is running"):
+            self._download()
+
+        os.kill(killed.pid, signal.SIGKILL)
+        killed.join(15)
+
+        self._download()
+        self.assertIn("Done.", self.output.getvalue())
+        self.assertEqual(
+            sorted(path.name for path in self.downloads.iterdir()),
+            sorted(f"{name}.zip" for name in (FOLDER, *OTHER_FOLDERS)),
+        )

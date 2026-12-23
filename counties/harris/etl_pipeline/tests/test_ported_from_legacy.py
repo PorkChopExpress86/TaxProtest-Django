@@ -4,7 +4,7 @@ integration tests didn't yet exercise.
 
 These cover:
 - Condo/multifamily/auxiliary state-class exclusion (not just A1 vs F1)
-- ``refresh_property_readiness`` three-tier logic (rooms + building + GIS)
+- ``refresh_property_readiness`` requiring a building with rooms, but not GIS
 - ``FixturesAggregator`` bedroom/bathroom counting + not-found tracking
 - ``load_gis_parcels`` account-map linking, non-residential exclusion,
   parcel-id clobbering, and centroid-before-reprojection CRS ordering

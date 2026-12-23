@@ -6,7 +6,11 @@ from datetime import datetime
 from django.core.management.base import BaseCommand, CommandError
 
 from counties.common.import_audit import audited_operation, record_sources
-from counties.common.import_writers import fenced_write, working_source_root
+from counties.common.import_writers import (
+    fenced_write,
+    warn_of_newer_version,
+    working_source_root,
+)
 from counties.harris.etl_pipeline import DownloadManager, ETLConfig, ExtractManager
 from counties.harris.etl_pipeline.gis_loader import (
     load_gis_parcels,
@@ -48,7 +52,7 @@ class Command(BaseCommand):
     def _handle(self, operation, *args, **options):
         config = ETLConfig.from_env()
         config.download_dir = working_source_root(config.download_dir)
-        config.extract_dir = working_source_root(config.extract_dir)
+        config.extract_dir = working_source_root(config.extract_dir, extracted=True)
         source = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(HcadSourceId.GIS_PARCELS)
         if options["url"] != source.url_template:
             source = replace(source, url_template=options["url"], fallback_url=None)
@@ -77,6 +81,10 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS(f"Extracted to {extract_result.extract_dir}"))
         else:
             self.stdout.write("Skipping download and extraction, using existing files...")
+            # The files extracted from it are used, so an older archive means older files.
+            warning = warn_of_newer_version(extract_manager.get_archive_path(source))
+            if warning is not None:
+                self.stdout.write(self.style.WARNING(warning))
 
         extract_dir = extract_manager.get_extract_path(source)
         shapefile = select_preferred_gis_shapefile(extract_dir)

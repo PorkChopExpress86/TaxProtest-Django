@@ -88,8 +88,40 @@ Every row of the 2025 and 2026 certified exports was checked:
 - `land_value` leaves out agricultural and timber market value, so on those properties
   `land_value + improvement_value` is less than `total_value`.
 - The circuit-breaker cap began in tax year 2024, and older exports have no field for it: the 2022
-  and 2023 records are 9,067 characters. CAD inspection refuses a file whose rows are too short to
-  hold it. Assessment history reads `APPRAISAL_ENTITY_INFO.TXT` and is not affected.
+  and 2023 records are 9,067 characters. CAD inspection refuses such an export and says that it
+  predates the field (#314). Assessment history reads `APPRAISAL_ENTITY_INFO.TXT` and is not affected.
+
+## Which entity row gives the assessed value (2026-12-22, #311)
+
+`APPRAISAL_ENTITY_INFO.TXT` has one row per property and taxing unit. A unit that covers only part
+of a property has only that part's market, appraised and assessed value. In 2025, property
+`000000010040` has $6,659 for the City of Bryan and $30,269 for the appraisal district and the
+county.
+
+`PropertyAccount.assessed_value` and the assessment history take the values from the appraisal
+district's row (`CAD`), else the county's (`G1`), else the row with the largest assessed value. The
+result was compared with the assessed value after the agricultural deduction, at 8618-8632 of
+`APPRAISAL_INFO.TXT`, on every property:
+
+| Properties whose assessed value matches | 2025 | 2026 |
+|---|---|---|
+| Real property (`R`) | 79,125 of 79,143 (99.98%) | 81,791 of 81,812 (99.97%) |
+| Mobile homes (`MH`) | 4,605 of 4,605 | 4,653 of 4,653 |
+| Personal property (`P`) | 9,220 of 9,220 | 9,797 of 9,797 |
+| Minerals (`MN`) | 53,410 of 56,257 (94.94%) | 33,211 of 36,115 (91.96%) |
+| All | 146,360 of 149,225 (98.08%) | 129,452 of 132,377 (97.79%) |
+| All, had the first row been used, as before | 142,314 (95.37%) | 126,659 (95.68%) |
+
+- The appraisal district and county rows never differ in assessed value in either year. In 2025, 35
+  personal property accounts have neither row; in 2026 every property has an appraisal district row.
+- The remaining mismatches are not caused by the choice of row: no other row of those properties has
+  a higher value.
+- On the 18 and 21 real properties, the row used holds the assessed value before the agricultural
+  deduction. On the minerals, the entity rows are lower than the property's own figure. The cause of
+  neither was established, and the entity file's value is loaded.
+- Some older exports have another unit's row above the appraisal district's: 147 properties in fire
+  district 4 (`F4`) in 2020, and property `000000010584` in `MD2` in 2019 to 2022. The county row
+  agrees with the appraisal district's on all of them, and the assessment history uses the latter.
 
 ## Original research note
 

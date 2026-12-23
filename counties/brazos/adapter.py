@@ -60,9 +60,10 @@ BRAZOS_PROFILE = CountyProfile(
         "Search Brazos Central Appraisal District (BCAD) property records by owner or address."
     ),
     search_notice=(
-        "Partial data: Brazos County coverage is smaller than Harris County's — situs address, "
-        "values, and building details come from BCAD's GIS parcel data, which doesn't cover every "
-        "property (roughly half of residential improvements have full bed/bath/quality detail). "
+        "Partial data: Brazos County coverage is smaller than Harris County's. Values and bedroom "
+        "and bathroom counts come from BCAD's certified export, which has those counts for roughly "
+        "half of residential improvements. Situs address, living area, class code, and location "
+        "come from BCAD's GIS parcel data, which doesn't cover every property. "
         "Comparable and report links are only shown for properties with the location data a "
         "comps analysis needs."
     ),

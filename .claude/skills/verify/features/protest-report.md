@@ -44,7 +44,9 @@ Preconditions:
   is assessed at $162.79/sqft. Your home is at $159.09/sqft. That is below the only
   comparable." Brazos shows a sentence like it at the default minimum score, and the chart at 52.
   A home priced outside the comparables' range is marked at that edge of the chart, with its side
-  and price, such as "Your Home $175.00, above all comparables →".
+  and price, such as "Your Home $175.00, above all comparables →". A home priced close to the
+  average has "Your Home" on a row above "Avg", and at either end of the range the label stays
+  inside the chart, beside its marker.
 - **Notices.** The page says tax impact is unavailable until all matching-year jurisdiction,
   exemption and rate inputs are complete, and shows "Assessment history unavailable. Qualified
   property evidence remains available."
@@ -61,6 +63,8 @@ Preconditions:
 - **PDF.** Fetch the "Download PDF" link URL (`/protest/HT0000000001/pdf/?min_score=70`) with
   `-D`/`-o "$dir/protest.pdf"`. The response is `200 application/pdf`, and the file starts with
   `%PDF`.
+  To see the layout, run `pdftoppm -png "$dir/protest.pdf" "$dir/protest"`: the Harris warning
+  breaks over two lines and nothing passes the right margin.
 - **Brazos.** Repeat from `/brazos/similar/BT0000000001/`. The report is at
   `/brazos/protest/BT0000000001/`, and its PDF returns `application/pdf`.
 

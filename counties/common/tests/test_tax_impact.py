@@ -146,6 +146,36 @@ class TaxImpactCalculatorTests(TestCase):
         result = calculate_tax_impact("TAX001", 2026, Decimal("250000"))
         self.assertEqual(result.effective_rate, Decimal("0.030000"))
 
+    def unit_without_a_base(self, code: str) -> None:
+        self.rated_unit(code, "0.010000")
+        PropertyJurisdictionExemption.objects.filter(tax_unit_code=code).update(taxable_value=None)
+
+    def test_effective_rate_leaves_out_a_rated_unit_that_was_not_priced(self):
+        self.rated_unit("U1", "0.020000")
+        self.unit_without_a_base("U2")
+
+        result = calculate_tax_impact("TAX001", 2026, Decimal("250000"))
+
+        self.assertEqual(result.completeness, "partial")
+        self.assertEqual(result.effective_rate, Decimal("0.020000"))
+
+    def test_units_without_a_base_warn_once_between_them(self):
+        self.unit_without_a_base("U1")
+        self.unit_without_a_base("U2")
+
+        result = calculate_tax_impact("TAX001", 2026, Decimal("250000"))
+
+        self.assertEqual(
+            result.warnings,
+            [
+                "One or more units are missing current taxable/assessed value.",
+                "Tax impact is partial because one or more required inputs were missing.",
+            ],
+        )
+        self.assertEqual(
+            [row["warning"] for row in result.per_unit_breakdown], ["Missing taxable value"] * 2
+        )
+
     def test_non_levying_units_need_no_rate_and_say_why(self):
         self.rated_unit()
         PropertyJurisdictionExemption.objects.create(
@@ -205,6 +235,80 @@ class TaxImpactCalculatorTests(TestCase):
         self.assertEqual(result.current_tax_owed, Decimal("5220.00"))
         self.assertEqual(result.median_tax_owed, Decimal("4320.00"))
         self.assertEqual(result.estimated_savings, Decimal("900.00"))
+
+
+class PartialUnitTests(TestCase):
+    """A unit that covers part of a property taxes the same part of the target."""
+
+    def unit(self, base: str | None, whole: str | None) -> None:
+        """One unit at 1% whose base is ``base`` of a property worth ``whole``."""
+        TaxUnitRate.objects.create(
+            tax_year=2026, tax_unit_code="U1", adopted_rate=Decimal("0.010000")
+        )
+        PropertyJurisdictionExemption.objects.create(
+            account_number="PART",
+            tax_year=2026,
+            tax_unit_code="U1",
+            taxable_value=base,
+            assessed_value=whole,
+            exemption_code="",
+        )
+
+    def taxable(self, target: str) -> tuple[object, object]:
+        [row] = calculate_tax_impact("PART", 2026, Decimal(target)).per_unit_breakdown
+        return row["current_taxable_value"], row["median_taxable_value"]
+
+    def test_the_target_is_reduced_by_the_units_share(self):
+        self.unit("120000", "400000")
+
+        result = calculate_tax_impact("PART", 2026, Decimal("300000"))
+
+        self.assertEqual(result.completeness, "complete")
+        # The unit covers 30%, so it taxes 90,000 of a 300,000 target.
+        self.assertEqual(result.current_tax_owed, Decimal("1200.00"))
+        self.assertEqual(result.median_tax_owed, Decimal("900.00"))
+        self.assertEqual(result.estimated_savings, Decimal("300.00"))
+
+    def test_exemptions_come_off_the_units_share_of_the_target(self):
+        self.unit("120000", "400000")
+        PropertyJurisdictionExemption.objects.create(
+            account_number="PART",
+            tax_year=2026,
+            tax_unit_code="U1",
+            exemption_code="RES",
+            exemption_amount=Decimal("20000"),
+            exemption_percent=Decimal("10"),
+        )
+
+        self.assertEqual(self.taxable("300000"), (Decimal("90000.00"), Decimal("63000.00")))
+
+    def test_a_target_at_the_whole_value_equals_the_units_base(self):
+        """A share that does not divide evenly must not show a cent of savings."""
+        self.unit("99999999999.97", "299999999999.99")
+
+        self.assertEqual(
+            self.taxable("299999999999.99"),
+            (Decimal("99999999999.97"), Decimal("99999999999.97")),
+        )
+
+    def test_a_unit_that_covers_none_of_the_property_taxes_none_of_the_target(self):
+        self.unit("0", "400000")
+
+        self.assertEqual(self.taxable("300000"), (Decimal("0.00"), Decimal("0.00")))
+
+    def test_a_unit_is_not_partial_unless_its_base_is_below_the_whole_value(self):
+        for name, base, whole in (
+            ("rows imported before the whole value was kept", "400000", "400000"),
+            ("whole value unknown", "400000", None),
+            ("base above the whole value", "400000", "350000"),
+            ("worth nothing", "0", "0"),
+        ):
+            with self.subTest(name):
+                PropertyJurisdictionExemption.objects.all().delete()
+                TaxUnitRate.objects.all().delete()
+                self.unit(base, whole)
+
+                self.assertEqual(self.taxable("300000"), (Decimal(base), Decimal("300000.00")))
 
 
 class TaxYearFallbackTests(TestCase):

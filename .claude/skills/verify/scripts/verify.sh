@@ -3,7 +3,7 @@
 # postgres volume, seeded data, Django runserver on 127.0.0.1:$VERIFY_PORT.
 #
 #   .claude/skills/verify/scripts/verify.sh up         # migrate, seed, serve; waits until usable
-#   .claude/skills/verify/scripts/verify.sh up --build # rebuild the image first (dependency/Dockerfile changes)
+#   .claude/skills/verify/scripts/verify.sh up --build # rebuild the image first (lock, Dockerfile or crates/ changes)
 #   .claude/skills/verify/scripts/verify.sh doctor     # read-only: is this instance worth driving?
 #   .claude/skills/verify/scripts/verify.sh seed-history   # add assessment history to the seeded subjects
 #   .claude/skills/verify/scripts/verify.sh evidence <name>   # make and print an evidence directory
@@ -24,6 +24,8 @@ base_url="http://127.0.0.1:${port}"
 export POSTGRES_USER=taxprotest POSTGRES_PASSWORD=verify POSTGRES_DB=taxprotest
 export DJANGO_SECRET_KEY=verify-only-not-a-secret
 export VERIFY_PORT="$port" SKIP_DATA_DOWNLOAD=1
+# An image of this checkout's own: docker-compose.yml's default tag is shared by every checkout.
+export TAXPROTEST_DEV_IMAGE="${TAXPROTEST_DEV_IMAGE:-${project}-taxprotest-dev}"
 
 compose() {
   docker compose -p "$project" --project-directory "$root" \
@@ -80,7 +82,7 @@ case "${1:-}" in
       exit 1
     fi
     build=()
-    if [ "${2:-}" = "--build" ] || ! docker image inspect "${project}-taxprotest-dev" >/dev/null 2>&1; then
+    if [ "${2:-}" = "--build" ] || ! docker image inspect "$TAXPROTEST_DEV_IMAGE" >/dev/null 2>&1; then
       build=(--build)
     fi
     compose up -d ${build[@]+"${build[@]}"} postgres taxprotest-dev

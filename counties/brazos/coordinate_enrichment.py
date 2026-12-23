@@ -22,6 +22,7 @@ from counties.brazos.stage_contract import GisSourcePayload, RefreshOptions, Sta
 from counties.brazos.stage_reporting import SilentStageReporter, StageReporter
 from counties.common.import_audit import audited_operation, record_sources
 from counties.common.import_source_digests import file_digest
+from counties.common.import_source_selection import SOURCES_REUSABLE
 from counties.common.import_states import OperationStatus
 from counties.common.import_writers import fenced_write
 from counties.common.models import ImportOperation
@@ -33,6 +34,8 @@ COORDINATE_FIELDS_UPDATED = (
     "coordinate_source",
     "coordinate_source_year",
 )
+
+BELOW_THRESHOLD = "Measured match rate is below the required threshold."
 
 CoordinateEnrichmentOutcome = ModelCoordinateEnrichmentOutcome
 
@@ -221,6 +224,9 @@ class BrazosCoordinateEnrichment:
             )
         except CoordinateEnrichmentRejected as exc:
             operation.evidence["measured"] = exc.report.evidence()
+            if exc.violations == (BELOW_THRESHOLD,):
+                # The source was read in full and is sound: a lower threshold would apply it.
+                operation.evidence[SOURCES_REUSABLE] = True
             raise
         operation.evidence["measured"] = report.evidence()
         operation.publication_before = {
@@ -401,7 +407,7 @@ class BrazosCoordinateEnrichment:
         if not report.matched_accounts:
             violations.append("Measured join has zero matched accounts.")
         if report.match_rate < minimum_match_rate:
-            violations.append("Measured match rate is below the required threshold.")
+            violations.append(BELOW_THRESHOLD)
         return tuple(violations)
 
     def _apply_measured_population(

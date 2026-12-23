@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import shutil
-import subprocess
 import tempfile
 import zipfile
 from collections.abc import Iterator
@@ -38,6 +37,7 @@ from counties.brazos.parsers.pacs import ENTITY_INFO_DESCRIPTION
 from counties.brazos.portal import BCAD_PORTAL_URL, certified_archive_name
 from counties.brazos.readiness import BrazosActiveSnapshotReadiness
 from counties.brazos.tests.damaged_archives import (
+    repack_as_deflate64,
     write_corrupt_compressed_archive,
     write_encrypted_archive,
     write_undecodable_name_archive,
@@ -98,6 +98,16 @@ REAL_2025_ROW = _entity_info_line(
     assessed_raw="000000000242613",
     market_raw="000000000676378",
     appraised_raw="000000000243298",
+)
+
+
+REAL_CAD_ROW = _entity_info_line(
+    "000000010040",
+    "02025",
+    "CAD",
+    assessed_raw="000000000030269",
+    market_raw="000000001614971",
+    appraised_raw="000000000030269",
 )
 
 
@@ -181,23 +191,76 @@ class RollUpYearTests(TestCase):
         self.assertEqual(rollup.market_value, Decimal("676378"))
         self.assertEqual(rollup.cap_account, "Y")
 
-    def test_first_entity_row_wins_not_a_pick(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = self._write(
-                tmp,
-                [
-                    _entity_info_line(
-                        "000000010013", "02025", "G1", assessed_raw="000000000242613"
-                    ),
-                    _entity_info_line(
-                        "000000010013", "02025", "S1", assessed_raw="000000000999999"
-                    ),
-                ],
+    def _roll_up_units(self, *units: tuple[str, int, int, int]) -> YearRollup:
+        """Roll up one property's rows, each a unit with its assessed, appraised and market value."""
+        lines = [
+            _entity_info_line(
+                "000000010040",
+                "02025",
+                unit,
+                assessed_raw=f"{assessed:015d}",
+                appraised_raw=f"{appraised:015d}",
+                market_raw=f"{market:015d}",
             )
-            rollups = Command()._roll_up_year(path, 2025, accounts=None).rollups
+            for unit, assessed, appraised, market in units
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write(tmp, lines)
+            [rollup] = Command()._roll_up_year(path, 2025, accounts=None).rollups
+        return rollup
 
-        [rollup] = rollups
-        self.assertEqual(rollup.assessed_value, Decimal("242613"))
+    def test_all_three_values_come_from_the_row_that_covers_the_whole_property(self):
+        """Real 2025 rows, in file order: the city's row covers 22% of the property."""
+        rollup = self._roll_up_units(
+            ("C1", 6659, 6659, 355294),
+            ("CAD", 30269, 30269, 1614971),
+            ("F4", 23610, 23610, 1259677),
+            ("G1", 30269, 30269, 1614971),
+        )
+
+        self.assertEqual(
+            (rollup.assessed_value, rollup.appraised_value, rollup.market_value),
+            (Decimal("30269"), Decimal("30269"), Decimal("1614971")),
+        )
+
+    def test_without_an_appraisal_district_row_the_county_row_is_used_else_the_largest(self):
+        county = self._roll_up_units(("C1", 900, 901, 902), ("G1", 200, 201, 202))
+        largest = self._roll_up_units(("C1", 10, 11, 12), ("S1", 30, 31, 32), ("F4", 20, 21, 22))
+
+        self.assertEqual((county.assessed_value, county.market_value), (200, 202))
+        self.assertEqual((largest.assessed_value, largest.market_value), (30, 32))
+
+    def test_a_row_without_an_assessed_value_is_used_only_if_no_row_has_one(self):
+        blank = _entity_info_line("000000010040", "02025", "CAD", assessed_raw=" " * 15)
+        county = _entity_info_line("000000010040", "02025", "G1", assessed_raw=f"{200:015d}")
+        for lines, expected in (([blank, county], 200), ([county, blank], 200), ([blank], None)):
+            with self.subTest(expected=expected, rows=len(lines)):
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = self._write(tmp, lines)
+                    [rollup] = Command()._roll_up_year(path, 2025, accounts=None).rollups
+                self.assertEqual(rollup.assessed_value, expected)
+
+    def test_malformed_values_are_counted_only_in_the_row_kept(self):
+        partial = _entity_info_line("000000010040", "02025", "C1", market_raw="NOT A NUMBER")
+        whole = _entity_info_line("000000010040", "02025", "CAD", appraised_raw="NOT A NUMBER")
+        for lines, expected in (([partial], 1), ([partial, REAL_CAD_ROW], 0), ([whole], 1)):
+            with self.subTest(expected=expected, rows=len(lines)):
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = self._write(tmp, lines)
+                    [rollup] = Command()._roll_up_year(path, 2025, accounts=None).rollups
+                self.assertEqual(rollup.malformed_values, expected)
+
+    def test_a_record_split_over_two_lines_is_read_as_one(self):
+        split = REAL_CAD_ROW[:80] + "\n" + REAL_CAD_ROW[81:]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write(tmp, [REAL_2025_ROW, split])
+            rollup = Command()._roll_up_year(path, 2025, accounts=None)
+
+        self.assertIsNone(rollup.rejection_category)
+        self.assertEqual(
+            [(r.account_number, r.assessed_value) for r in rollup.rollups],
+            [("000000010013", Decimal("242613")), ("000000010040", Decimal("30269"))],
+        )
 
     def test_scoped_accounts_excludes_unlisted_properties(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -274,54 +337,6 @@ class ResolveEntityInfoFileTests(SimpleTestCase):
 
         self.assertEqual(found.name, f"2025-07-23_002022_{ENTITY_INFO_FILENAME}")
         self.assertTrue(any("Multiple candidates" in message for message in logs.output))
-
-
-class ExtractFallbackTests(TestCase):
-    """BCAD's 2023 export uses DEFLATE64, which zipfile can't decompress."""
-
-    def test_falls_back_to_7z_when_zipfile_cannot_decompress(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            archive = Path(tmp) / "archive.zip"
-            archive.write_bytes(b"not a real zip, doesn't matter, we mock ZipFile")
-            extract_dir = Path(tmp) / "out"
-
-            with (
-                patch(
-                    "counties.brazos.portal.zipfile.ZipFile",
-                    side_effect=NotImplementedError("That compression method is not supported"),
-                ),
-                patch(
-                    "counties.brazos.management.commands.import_brazos_assessment_history."
-                    "Command._extract_with_7z"
-                ) as mock_7z,
-            ):
-                Command()._extract(archive, extract_dir, dry_run=False)
-
-            mock_7z.assert_called_once_with(archive, extract_dir)
-
-    def test_7z_missing_raises_a_clear_error(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            archive = Path(tmp) / "archive.zip"
-            extract_dir = Path(tmp) / "out"
-            with patch("shutil.which", return_value=None):
-                with self.assertRaises(CommandError) as ctx:
-                    Command._extract_with_7z(archive, extract_dir)
-        self.assertIn("Install p7zip-full", str(ctx.exception))
-
-    def test_7z_nonzero_exit_raises_with_stderr(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            archive = Path(tmp) / "archive.zip"
-            extract_dir = Path(tmp) / "out"
-            with (
-                patch("shutil.which", return_value="/usr/bin/7z"),
-                patch("subprocess.run") as mock_run,
-            ):
-                mock_run.return_value = MagicMock(
-                    returncode=2, stderr="ERROR: CRC failed", stdout=""
-                )
-                with self.assertRaises(CommandError) as ctx:
-                    Command._extract_with_7z(archive, extract_dir)
-        self.assertIn("CRC failed", str(ctx.exception))
 
 
 class ImportCommandTests(TestCase):
@@ -1351,6 +1366,15 @@ class RerunOfALoadedYearTests(HistoryImportSequenceTestCase):
 
         self._assert_year_kept(operation, 2025, "source_extract_failed")
 
+    def test_a_rerun_with_an_undecodable_file_name_keeps_the_loaded_year(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        self._run_with(2025, 2025)
+        write_undecodable_name_archive(self._archive(2025), ENTITY_INFO_FILENAME, REAL_2025_ROW)
+
+        operation = self._run_with(2025, 2025)
+
+        self._assert_year_kept(operation, 2025, "source_extract_failed")
+
     def test_skip_extract_after_a_failed_extraction_keeps_the_loaded_year(self):
         self._stage_archive(2025, [REAL_2025_ROW])
         self._run_with(2025, 2025)
@@ -1543,6 +1567,33 @@ class UnextractableArchiveTests(HistoryImportSequenceTestCase):
 
         self._assert_only_failed_year(operation, failed=2024, loaded=2025)
 
+    def _stage_undecodable_name(self, year: int) -> None:
+        write_undecodable_name_archive(self._archive(year), ENTITY_INFO_FILENAME, REAL_2025_ROW)
+
+    def test_an_undecodable_file_name_fails_only_its_own_year(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        for failed, years in ((2024, (2024, 2025)), (2026, (2025, 2026))):
+            with self.subTest(failed=failed):
+                AssessmentHistory.objects.all().delete()
+                self._stage_undecodable_name(failed)
+
+                operation = self._run_with(*years)
+
+                self._assert_only_failed_year(operation, failed=failed, loaded=2025)
+                self.assertIn(certified_archive_name(failed), self.output.getvalue())
+
+    def test_a_dry_run_reports_an_undecodable_file_name_and_checks_the_other_year(self):
+        self._stage_undecodable_name(2024)
+        self._stage_archive(2025, [REAL_2025_ROW])
+
+        operation = self._run_with(2024, 2025, "--dry-run")
+
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertEqual(operation.warnings, ["History 2024: source_extract_failed (dry run)"])
+        self.assertIn("sanity check: 1/1 properties satisfy", self.output.getvalue())
+        self.assertFalse(BrazosHistoricalCoverage.objects.exists())
+        self.assertFalse(AssessmentHistory.objects.exists())
+
 
 class ReplacedArchiveTestCase(HistoryImportSequenceTestCase):
     """Loads 2025 from one archive, then puts another in its place (#283)."""
@@ -1569,17 +1620,8 @@ class ReplacedArchiveTestCase(HistoryImportSequenceTestCase):
 
     def _stage_deflate64_member(self, member: str, *lines: str) -> None:
         """Replace the 2025 archive with a DEFLATE64 one, as BCAD's 2023 export is."""
-        with tempfile.TemporaryDirectory() as tmp:
-            source = Path(tmp) / member
-            source.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
-            self._archive(2025).unlink()
-            subprocess.run(
-                ["7z", "a", "-tzip", "-mm=Deflate64", str(self._archive(2025)), str(source)],
-                check=True,
-                capture_output=True,
-            )
-        with zipfile.ZipFile(self._archive(2025)) as zf:
-            self.assertEqual([info.compress_type for info in zf.infolist()], [9])
+        self._stage_member(member, *lines)
+        repack_as_deflate64(self._archive(2025))
 
     def _tree(self, root: Path) -> dict[str, bytes]:
         return {
@@ -1677,6 +1719,37 @@ class ReplacedArchiveTests(ReplacedArchiveTestCase):
 
         self._assert_newer_archive_loaded(operation, self.NESTED_SEPTEMBER)
         self.assertEqual(self._coverage(), ("available", ""))
+
+    def test_a_split_record_that_does_not_add_up_rejects_the_year_and_names_its_line(self):
+        broken = REAL_CAD_ROW[:80] + "\n" + REAL_CAD_ROW[90:]
+        self._stage_member(self.JULY, REAL_2025_ROW, broken, REAL_2025_ROW, REAL_2025_ROW)
+
+        operation = self._run_with(2025, 2025)
+
+        self.assertEqual(self._values(), [])
+        self.assertEqual(operation.warnings, ["History 2025: entity_info_truncated"])
+        self.assertIn(
+            "0 wrong-year row(s) and 2 wrong-length line(s), the first on line 2; continuing",
+            self.output.getvalue(),
+        )
+
+    def test_a_record_of_another_length_rejects_the_year_even_if_its_values_are_readable(self):
+        cases = {
+            "cut short after every field": REAL_CAD_ROW[:900],
+            "split, with a blank second piece that is too short": (
+                REAL_CAD_ROW[:900] + "\n" + " " * 100
+            ),
+            "too long": REAL_CAD_ROW + " ",
+        }
+        for name, row in cases.items():
+            with self.subTest(name):
+                self._stage_member(self.JULY, REAL_2025_ROW, row, REAL_2025_ROW, REAL_2025_ROW)
+
+                operation = self._run_with(2025, 2025)
+
+                self.assertEqual(self._values(), [])
+                self.assertEqual(operation.warnings, ["History 2025: entity_info_truncated"])
+                self.assertIn("the first on line 2", self.output.getvalue())
 
     def test_a_deflate64_archive_replaces_the_older_files_and_skip_extract_accepts_it(self):
         self._stage_member(self.SEPTEMBER, REAL_2025_ROW)

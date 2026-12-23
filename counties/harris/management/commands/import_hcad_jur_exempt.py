@@ -16,7 +16,7 @@ Source files (all tab-delimited with a header row, latin-1):
   jur_tax_dist_exempt_value_rate.txt  RP_TYPE, tax_dist, name, exempt_cd, prop,
                                       curr, exempt_val, exempt_rate
 
-Two things about this data are easy to get wrong, and both are load-bearing:
+Three things about this data are easy to get wrong, and all are load-bearing:
 
 1. **Rates are quoted per $100 of value.** HOUSTON ISD is published as
    ``0.878300``. ``calculate_tax_impact`` multiplies a taxable value by
@@ -57,10 +57,25 @@ Two things about this data are easy to get wrong, and both are load-bearing:
    every run (``_itemisation_gaps``), and the stored result is verified against
    ``taxable_val`` after insert (``_verify_applied``).
 
+3. **``appraised_val`` is the unit's part of the property, not always all of it.**
+   Where ``pct_district`` is below 1, ``appraised_val`` is that share of the whole
+   property's value, in the December 2026 export to within the share's rounding on 99.9%
+   of the rows that can be compared. A target value is for the whole property, so the
+   base row keeps the whole value as well and ``calculate_tax_impact`` reduces the
+   target to the unit's share.
+
+   The whole value is the ``appraised_val`` of the account's units with a share of
+   1.0000. A property that crosses the county line has none; its largest share then
+   gives ``appraised_val / (pct_district + 0.00005)``, the lowest value the rounded share
+   allows, so savings are never overstated. The unit's share is always its value over the
+   whole value, never ``pct_district`` itself: HCAD publishes 0.0000 for a few units that
+   cover the whole property.
+
 Row shape written per (account, taxing unit):
 
-  * one **base** row, ``exemption_code=""``, carrying the gross appraised value
-    in both ``assessed_value`` and ``taxable_value``. This is the row
+  * one **base** row, ``exemption_code=""``, carrying the unit's gross appraised value
+    in ``taxable_value``, and in ``assessed_value`` too unless the unit covers part of
+    the property, when that is the whole property's value. This is the row
     ``_dedupe_units`` picks as the unit's basis (empty code sorts first).
   * where a reduction was applied, one **offset** row carrying it as
     ``exemption_amount``, then ``exemption_percent`` of what is left, coded with
@@ -126,6 +141,9 @@ NON_EXEMPTION_CATEGORIES = {"", "NONE"}
 #: the exemption no longer shrinks with the value, so it is a fixed amount.
 PERCENTAGE_EXEMPTION_MINIMUM = Decimal("5000")
 
+#: The most that HCAD's four-decimal ``pct_district`` can differ from the share it rounds.
+PCT_DISTRICT_ROUNDING = Decimal("0.00005")
+
 #: Columns COPY'd into the staging table, in order.
 STAGE_COLUMNS = (
     "account_number",
@@ -141,6 +159,7 @@ STAGE_COLUMNS = (
     "source",
     "hcad_taxable",
     "published_rate",
+    "pct_district",
 )
 
 COPY_CHUNK_ROWS = 250_000
@@ -170,7 +189,7 @@ def _decimal_or_none(value: str | None) -> Decimal | None:
 
 #: Columns each file cannot be loaded without; the rate file also needs --rate-column.
 REQUIRED_COLUMNS = {
-    VALUE_FILE: ("acct", "tax_district", "appraised_val", "taxable_val"),
+    VALUE_FILE: ("acct", "tax_district", "pct_district", "appraised_val", "taxable_val"),
     EXEMPT_FILE: ("acct", "tax_district", "exempt_cat", "exempt_val"),
     DESCRIPTION_FILE: ("exempt_cat", "exemption_dscr"),
     RATE_FILE: ("RP_TYPE", "tax_dist", "name", "exempt_cd", "exempt_rate"),
@@ -235,7 +254,7 @@ class Command(BaseCommand):
         """
         extract_root = Path(settings.HCAD_EXTRACT_DIR)
         archive = Path(settings.HCAD_DOWNLOAD_DIR) / ARCHIVE_FILENAME
-        directory = working_source_root(extract_root) / EXTRACT_DIRNAME
+        directory = working_source_root(extract_root, extracted=True) / EXTRACT_DIRNAME
         if archive.exists():
             self._extract(archive, directory)
             return directory
@@ -397,6 +416,7 @@ class Command(BaseCommand):
                 SOURCE,
                 net_taxable,
                 None,
+                _decimal_or_none(row.get("pct_district")),
             )
 
     def _exemption_rows(
@@ -437,6 +457,7 @@ class Command(BaseCommand):
                 SOURCE,
                 None,
                 exempt_rates.get((unit, category)),
+                None,
             )
 
     # ------------------------------------------------------------------ staging
@@ -614,7 +635,8 @@ class Command(BaseCommand):
                         assessed_value        NUMERIC(14, 2),
                         source                VARCHAR(64),
                         hcad_taxable          NUMERIC(14, 2),
-                        published_rate        NUMERIC
+                        published_rate        NUMERIC,
+                        pct_district          NUMERIC
                     ) ON COMMIT DROP
                     """)
 
@@ -676,7 +698,8 @@ class Command(BaseCommand):
 
                 # Two rows per (account, taxing unit):
                 #
-                #   base       exemption_code='', taxable_value = gross appraised
+                #   base       exemption_code='', taxable_value = gross appraised,
+                #              assessed_value = the whole property's value
                 #   applied    exemption_amount and exemption_percent, which together
                 #              turn gross into HCAD's taxable_val
                 #
@@ -691,17 +714,41 @@ class Command(BaseCommand):
                 # still reproduces HCAD's net to the cent. Where no percentage applies, or
                 # it is at the statutory minimum, the whole reduction stays one amount.
                 #
+                # ``whole_value`` is what the property is worth across every unit. A base row
+                # below it is a unit covering part of the property, and calculate_tax_impact
+                # gives that unit the same share of the target. It is a window over the sorted
+                # units because a join on the account alone made this statement at least seven
+                # times slower on a sample of 32,000 accounts.
+                #
                 # DISTINCT ON enforces the model's uniqueness key here rather
                 # than trusting the source files to be duplicate-free.
                 cursor.execute(
                     """
-                    WITH base AS (
+                    WITH units AS (
                         SELECT DISTINCT ON (account_number, tax_unit_code)
                             account_number, tax_year, county, tax_unit_code, tax_unit_name,
-                            taxable_value AS gross, hcad_taxable AS net, source
+                            taxable_value AS gross, hcad_taxable AS net, source, pct_district
                         FROM jur_exempt_stage
                         WHERE exemption_code = ''
                         ORDER BY account_number, tax_unit_code
+                    ),
+                    largest AS (
+                        SELECT
+                            units.*,
+                            -- [share, value] of the account's largest share, then value.
+                            max(ARRAY[pct_district, gross]) FILTER (
+                                WHERE pct_district > 0 AND pct_district <= 1
+                                  AND gross IS NOT NULL
+                            ) OVER (PARTITION BY account_number) AS unit
+                        FROM units
+                    ),
+                    base AS (
+                        SELECT
+                            largest.*,
+                            CASE WHEN unit[1] = 1 THEN unit[2]
+                                ELSE trunc(unit[2] / (unit[1] + %s), 2)
+                            END AS whole_value
+                        FROM largest
                     ),
                     codes AS (
                         SELECT
@@ -752,7 +799,11 @@ class Command(BaseCommand):
                         b.account_number, b.tax_year, b.county, b.tax_unit_code, b.tax_unit_name,
                         '', '',
                         NULL::numeric, NULL::numeric,
-                        b.gross, b.gross, b.source, %s, %s
+                        b.gross,
+                        CASE WHEN b.pct_district < 1
+                            THEN greatest(b.gross, b.whole_value) ELSE b.gross
+                        END,
+                        b.source, %s, %s
                     FROM base b
                     UNION ALL
                     SELECT
@@ -770,6 +821,7 @@ class Command(BaseCommand):
                     FROM reduced r
                     """,
                     [
+                        PCT_DISTRICT_ROUNDING,
                         stamp,
                         stamp,
                         PERCENTAGE_EXEMPTION_MINIMUM,
