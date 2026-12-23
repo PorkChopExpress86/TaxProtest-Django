@@ -370,7 +370,8 @@ def run_etl_pipeline(
         skip_download: Skip downloading files (use existing)
         skip_extract: Skip extracting archives (use existing extracted files)
         skip_load: Skip loading to database (dry run)
-        data_year: Override data year (default: current year)
+        data_year: Override data year (default: the published source year for a building or
+            GIS import, otherwise ``ETL_DATA_YEAR``, then the current year)
 
     Returns:
         Dict with pipeline execution results
