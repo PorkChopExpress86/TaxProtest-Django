@@ -102,17 +102,21 @@ Preconditions:
   $381,701.35, so the verdict becomes "Potential Equity Protest Case" and the Tax Impact card, CSV
   and PDF show:
 
-  | `seed-tax` | Current tax | Tax at median | Savings | Cap explanation |
+  | `seed-tax` | Current tax | Tax at median | Savings | Cap explanation includes |
   |---|---|---|---|---|
-  | no values, or `500000 500000 500000 500000` | $10,000.00 | $7,634.03 | $2,365.97 | A win would lower the taxable value |
-  | `500000 370000 370000 400000` | $7,700.00 | $7,634.03 | $65.97 | One or more taxing units use a higher value |
-  | `500000 500000 500000 300000 300000` | $11,000.00 | $11,451.04 | $0.00 | A win would lower the taxable value, with no estimated tax saving |
-  | `500000 350000 350000 350000`, after `seed-history` | $7,000.00 | $7,634.03 | $0.00 | A cap holds the value, and a win may limit the increase next year |
+  | no values, or `500000 500000 500000 500000` | $10,000.00 | $7,634.03 | $2,365.97 | would lower the taxable value for this year |
+  | `500000 370000 370000 400000` | $7,700.00 | $7,634.03 | $65.97 | one or more taxing units use a higher value |
+  | `500000 500000 500000 300000 300000` | $11,000.00 | $11,451.04 | $0.00 | leave no estimated tax saving |
+  | `500000 350000 350000 350000`, after `seed-history` | $7,000.00 | $7,634.03 | $0.00 | may limit the increase next year |
+  | `500000 370000 400000 400000` | Withheld | Withheld | Withheld | already taxed on a value below market |
 
-  When no unit is on the taxed value, as after `500000 370000 400000 400000`, the tax totals are
-  withheld: the card says "Missing", its unit table is empty, and the only warning is "The tax records
-  for this year use a different property value than this report, so no tax estimate is shown. Confirm
-  the current values with the appraisal district." The CSV and PDF say the same.
+  `taxprotest/tests/test_verify_recipe.py` checks every row, so a change to these figures updates the
+  table too.
+
+  "Withheld" means that the three CSV cells are empty. The last row has no unit on the taxed value, so
+  the card says "Missing", its unit table is empty, and the only warning is "The tax records for this year use a different property value than this report, so
+  no tax estimate is shown. Confirm the current values with the appraisal district." The CSV and PDF say
+  the same.
 
   After `seed-history` these reports also print the "Difference" sentence for 2025, because the history
   has a market value of $350,000.

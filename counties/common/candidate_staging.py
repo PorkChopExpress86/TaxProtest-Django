@@ -140,10 +140,12 @@ def staged_candidate_schema(
             if cursor.fetchone()[0] is None:
                 sequence = connection.ops.quote_name(model._meta.db_table + "_id_seq")
                 cursor.execute(
-                    f"CREATE SEQUENCE {quoted_schema}.{sequence} OWNED BY {quoted_schema}.{table}.id"
+                    f"CREATE SEQUENCE {quoted_schema}.{sequence} OWNED BY "
+                    f"{quoted_schema}.{table}.id"
                 )
                 cursor.execute(
-                    f"ALTER TABLE {quoted_schema}.{table} ALTER COLUMN id SET DEFAULT nextval(%s::regclass)",
+                    f"ALTER TABLE {quoted_schema}.{table} ALTER COLUMN id SET DEFAULT "
+                    "nextval(%s::regclass)",
                     [f"{schema_name}.{model._meta.db_table}_id_seq"],
                 )
             _adopt_production_index_names(cursor, schema_name, model, temporary_names)
@@ -151,7 +153,8 @@ def staged_candidate_schema(
             if seed:
                 scope = scopes.get(model, "")
                 cursor.execute(
-                    f"INSERT INTO {quoted_schema}.{table} OVERRIDING SYSTEM VALUE SELECT * FROM public.{table}{scope}"
+                    f"INSERT INTO {quoted_schema}.{table} OVERRIDING SYSTEM VALUE SELECT * FROM "
+                    f"public.{table}{scope}"
                 )
             cursor.execute(
                 "SELECT setval(pg_get_serial_sequence(%s, 'id'), COALESCE((SELECT MAX(id) FROM "
@@ -168,8 +171,10 @@ def staged_candidate_schema(
                 name = _production_foreign_key_name(cursor, source_model, source_col, target_model)
                 constraint = f"CONSTRAINT {connection.ops.quote_name(name)} " if name else ""
                 cursor.execute(
-                    f"ALTER TABLE {quoted_schema}.{source_table} ADD {constraint}FOREIGN KEY ({quoted_source_col}) "
-                    f"REFERENCES {quoted_schema}.{target_table}({quoted_target_col}) DEFERRABLE INITIALLY DEFERRED"
+                    f"ALTER TABLE {quoted_schema}.{source_table} ADD {constraint}"
+                    f"FOREIGN KEY ({quoted_source_col}) "
+                    f"REFERENCES {quoted_schema}.{target_table}({quoted_target_col}) "
+                    "DEFERRABLE INITIALLY DEFERRED"
                 )
 
     with switch_search_path(schema_name):
@@ -221,12 +226,14 @@ def cutover_staged_tables(
                     if field.name != "id"
                 )
                 cursor.execute(
-                    f'INSERT INTO public.{table} ({columns}) SELECT {columns} FROM "{schema_name}".{table} WHERE county = %s',
+                    f"INSERT INTO public.{table} ({columns}) SELECT {columns} FROM "
+                    f'"{schema_name}".{table} WHERE county = %s',
                     [counties[model]],
                 )
                 continue
             cursor.execute(
-                f'INSERT INTO public.{table} OVERRIDING SYSTEM VALUE SELECT * FROM "{schema_name}".{table}'
+                f"INSERT INTO public.{table} OVERRIDING SYSTEM VALUE SELECT * FROM "
+                f'"{schema_name}".{table}'
             )
             _advance_sequence(cursor, "public", model)
         published = identity({model: schema_name for model in exchanged})
@@ -502,7 +509,8 @@ def _adopt_production_index_names(
         )
     for _, production, temporary in pairs:
         cursor.execute(
-            f"ALTER INDEX {quoted_schema}.{temporary} RENAME TO {connection.ops.quote_name(production)}"
+            f"ALTER INDEX {quoted_schema}.{temporary} RENAME TO "
+            f"{connection.ops.quote_name(production)}"
         )
 
 

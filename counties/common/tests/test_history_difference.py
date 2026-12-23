@@ -116,7 +116,7 @@ class SurfaceTestCase(TestCase):
 
 
 def harris_home(*, market: str = "500000", taxed: str = "500000", year: int | None = 2026) -> None:
-    """The Harris subject with these published values, and a matching history for the year before."""
+    """The Harris subject with these published values, and a matching history the year before."""
     HARRIS.make_subject()
     if year is not None:
         publish_year(year)

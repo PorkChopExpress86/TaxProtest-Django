@@ -26,7 +26,9 @@ class Command(BaseCommand):
         parser.add_argument(
             "--source-year",
             type=int,
-            help="Expected GIS source year. Required only when selecting a retained offline source.",
+            help=(
+                "Expected GIS source year. Required only when selecting a retained offline source."
+            ),
         )
         parser.add_argument("--force", action="store_true", help="Re-download the GIS archive.")
         parser.add_argument(
@@ -51,7 +53,10 @@ class Command(BaseCommand):
         parser.add_argument(
             "--keep-extracted",
             action="store_true",
-            help="Keep GIS extraction after a successful apply (analysis always retains it for review).",
+            help=(
+                "Keep GIS extraction after a successful apply (analysis always retains it for "
+                "review)."
+            ),
         )
 
     def handle(self, *args, **options):
@@ -120,10 +125,14 @@ class Command(BaseCommand):
         self.stdout.write(
             "Coordinate coverage: "
             f"source_year={report.source_year}; target_year={report.target_year}; "
-            f"source_records={report.source_records}; usable_coordinates={report.usable_coordinate_records}; "
-            f"distinct_source_ids={report.distinct_source_ids}; duplicate_source_ids={report.duplicate_source_ids}; "
+            f"source_records={report.source_records}; "
+            f"usable_coordinates={report.usable_coordinate_records}; "
+            f"distinct_source_ids={report.distinct_source_ids}; "
+            f"duplicate_source_ids={report.duplicate_source_ids}; "
             f"invalid_coordinate_records={report.invalid_coordinate_records}; "
-            f"target_accounts={report.target_accounts}; matched_accounts={report.matched_accounts}; "
+            f"target_accounts={report.target_accounts}; "
+            f"matched_accounts={report.matched_accounts}; "
             f"unmatched_target_accounts={report.unmatched_target_accounts}; "
-            f"unmatched_source_ids={report.unmatched_source_ids}; match_rate={report.match_rate:.4f}"
+            f"unmatched_source_ids={report.unmatched_source_ids}; "
+            f"match_rate={report.match_rate:.4f}"
         )

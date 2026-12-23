@@ -1,7 +1,8 @@
 """Management command to run complete data import via the modern ETL pipeline.
 
 Usage:
-    python manage.py import_all_data [--skip-download] [--skip-property] [--skip-building] [--skip-gis]
+    python manage.py import_all_data [--skip-download] [--skip-property]
+                                     [--skip-building] [--skip-gis]
 """
 
 from __future__ import annotations
@@ -61,7 +62,9 @@ class Command(BaseCommand):
         parser.add_argument(
             "--keep-extracted",
             action="store_true",
-            help="Accepted for compatibility; has no effect (a successful apply keeps its sources).",
+            help=(
+                "Accepted for compatibility; has no effect (a successful apply keeps its sources)."
+            ),
         )
 
     def handle(self, *args, **options):

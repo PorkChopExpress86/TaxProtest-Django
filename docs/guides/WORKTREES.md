@@ -9,7 +9,7 @@ Run every dev-container command through the checkout's own wrapper:
 
 ```bash
 scripts/dc pytest counties/brazos/tests -q
-scripts/dc fmt     # ruff check --fix . && black .
+scripts/dc fmt     # ruff --fix, then black; `check` reports long lines black cannot wrap
 scripts/dc check   # ruff, black --check, mypy, makemigrations --check in one container
 scripts/dc guards  # the source-text guard tests, after a deletion, move, or rename
 ```
@@ -62,7 +62,9 @@ scripts/dc python manage.py migrate
 ```
 
 To work with live data, run the command in the running stack on purpose, for example
-`docker compose exec web python manage.py ...`.
+`docker compose exec web python manage.py ...`. Run a check or a measurement under a time limit
+inside the container, as in `docker compose exec web timeout 60 python manage.py ...`: killing the
+client, as an agent's tool does when it stops a command, leaves the command running there.
 
 To remove a development Postgres and its data, for example after a definition change or when
 branches have left it with mismatched migrations, find its project and check that nothing is

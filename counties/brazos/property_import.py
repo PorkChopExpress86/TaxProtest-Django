@@ -445,7 +445,8 @@ class BrazosPropertyImport:
             )
         if active.tax_year != target_year or active.outcome != PropertyImportOutcome.PARTIAL:
             raise CommandError(
-                "GIS recovery requires the requested year to be the active Partial Brazos property snapshot."
+                "GIS recovery requires the requested year to be the active Partial Brazos "
+                "property snapshot."
             )
         preparation = self._prepare(
             gis, replace(options, tax_year=target_year, source_year=target_year)
@@ -503,7 +504,8 @@ class BrazosPropertyImport:
     def _validate_source_year(target_year: int, preparation: StagePreparation, label: str) -> None:
         if preparation.target_year != target_year or preparation.source_year != target_year:
             raise CommandError(
-                f"{label} source year {preparation.source_year} does not match requested year {target_year}."
+                f"{label} source year {preparation.source_year} does not match requested year "
+                f"{target_year}."
             )
 
     def _validate_cad(self, target_year: int, preparation: StagePreparation) -> None:

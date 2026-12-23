@@ -117,7 +117,8 @@ def import_disposition(operation: ImportOperation, *, subject: str) -> ImportDis
             incomplete=incomplete,
             notice=(
                 f"{subject} {held}{' (incomplete)' if incomplete else ''}; "
-                f"published data unchanged. {_candidate_and_operation(candidate_id, operation.pk)}. "
+                "published data unchanged. "
+                f"{_candidate_and_operation(candidate_id, operation.pk)}. "
                 f"Review in Django admin {_review_link()}."
             ),
         )

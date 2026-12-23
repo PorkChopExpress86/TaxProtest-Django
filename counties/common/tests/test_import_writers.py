@@ -402,7 +402,7 @@ class SourceVersionTestCase(TransactionTestCase):
 
 
 class ChangedBaseFileTests(SourceVersionTestCase):
-    """A base file that changed since the prior import wins; no other one displaces its copy (#318)."""
+    """A base file changed since the prior import wins; no other one displaces its copy (#318)."""
 
     BASE = {"a.zip": "a old", "2025/b.zip": "b old"}
     #: What the prior import downloads: a newer version, and an archive the base root lacks.

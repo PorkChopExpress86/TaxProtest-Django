@@ -50,7 +50,9 @@ class Command(BaseCommand):
         parser.add_argument(
             "--keep-extracted",
             action="store_true",
-            help="Accepted for compatibility; has no effect (a successful apply keeps its sources).",
+            help=(
+                "Accepted for compatibility; has no effect (a successful apply keeps its sources)."
+            ),
         )
 
     def handle(self, *args, **options):

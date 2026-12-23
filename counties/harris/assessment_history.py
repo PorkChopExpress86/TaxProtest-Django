@@ -107,7 +107,7 @@ class AssessmentHistoryImporter:
         self.counts = HistoryImportCounts()
 
     def import_years(self, years: list[int], extract_root: Path) -> HistoryImportCounts:
-        """Replace each given year's rows, all of the years or none; other years stay as they are."""
+        """Replace each given year's rows, all of the years or none; other years stay unchanged."""
         counts = self.counts = HistoryImportCounts()
 
         with transaction.atomic():

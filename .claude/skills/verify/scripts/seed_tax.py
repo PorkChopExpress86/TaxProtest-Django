@@ -29,5 +29,6 @@ for number, value in enumerate(units, start=1):
     )
 
 print(
-    f"verify-seed-tax: {ACCOUNT} {YEAR}, market {market}, taxed {taxed}, units {', '.join(map(str, units))}"
+    f"verify-seed-tax: {ACCOUNT} {YEAR}, market {market}, taxed {taxed}, units "
+    f"{', '.join(map(str, units))}"
 )

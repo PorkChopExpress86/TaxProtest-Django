@@ -173,7 +173,8 @@ def extract_zip(
     Whatever the folder held is removed first, so a file from an earlier archive is never
     read as if this one held it (#283). That happens before the archive is opened, so the
     ``7z`` fallback finds nothing of an earlier archive there either. So pass
-    only a folder the calling operation owns. A dry run, or a missing archive, leaves the folder alone.
+    only a folder the calling operation owns. A dry run, or a missing archive, leaves the
+    folder alone.
 
     Raises ``CommandError`` for a missing, corrupt or encrypted archive, or one with a file
     name that cannot be decoded. An archive ``zipfile`` can't decompress is extracted with

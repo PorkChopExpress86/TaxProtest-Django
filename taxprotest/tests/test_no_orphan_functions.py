@@ -347,7 +347,9 @@ class OrphanScannerTests(SimpleTestCase):
             "counties/app/tests/test_logic.py": "def helper():\n    pass\n",
             "counties/app/tests/support.py": "class Fake:\n    pass\n",
             "counties/app/conftest.py": "def fixture_like():\n    pass\n",
-            "counties/app/migrations/0001_initial.py": "def forwards(apps, schema_editor):\n    pass\n",
+            "counties/app/migrations/0001_initial.py": (
+                "def forwards(apps, schema_editor):\n    pass\n"
+            ),
             "scripts/tool.py": "def helper():\n    pass\n",
             "manage.py": "def main():\n    pass\n",
         }

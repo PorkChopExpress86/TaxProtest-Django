@@ -44,7 +44,7 @@ GIS_PORTAL_FIXTURE_HTML = """
 <a href="/wp-content/uploads/2024/03/PUBLIC_PARCEL_BOUNDARY.zip">Brazos County Monthly Shapefiles Download</a>
 <a href="/wp-content/uploads/2023/08/Map_Books-08-02-19.zip">Brazos County Map Book Download</a>
 </body></html>
-"""
+"""  # noqa: E501
 
 
 def _mock_response(html: str) -> MagicMock:

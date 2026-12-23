@@ -123,7 +123,10 @@ def main():
         )
 
     if save_res.returncode == 0:
-        msg = f"✓ Successfully backed up .env to Bitwarden!\n\nItem: {item_name}\nFolder: {target_folder}"
+        msg = (
+            "✓ Successfully backed up .env to Bitwarden!\n\n"
+            f"Item: {item_name}\nFolder: {target_folder}"
+        )
         zenity(["--info", f"--text={msg}"])
         print("SUCCESS")
     else:

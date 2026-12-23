@@ -76,7 +76,10 @@ class Command(BaseCommand):
         parser.add_argument(
             "--keep-extracted",
             action="store_true",
-            help="Keep uncompressed extracted data files on disk after loading (default: false, cleans up)",
+            help=(
+                "Keep uncompressed extracted data files on disk after loading (default: false, "
+                "cleans up)"
+            ),
         )
         parser.add_argument(
             "--download-root",
@@ -166,7 +169,8 @@ class Command(BaseCommand):
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"Imported {counts.records_loaded} assessment history rows for {counts.years_processed} year(s)."
+                f"Imported {counts.records_loaded} assessment history rows for "
+                f"{counts.years_processed} year(s)."
             )
         )
 

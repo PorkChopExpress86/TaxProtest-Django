@@ -1,4 +1,4 @@
-"""Synthetic sources and stored state for harris-property-import.sh; run through ``manage.py shell``.
+"""Synthetic sources and stored state for harris-property-import.sh, run in ``manage.py shell``.
 
 VERIFY_ARGS holds the action and its arguments, already checked by the script. The HCAD
 directories come from it too and lie inside the container, so nothing is written to the

@@ -95,7 +95,8 @@ class DownloadRecordAdmin(admin.ModelAdmin):
         request.session["etl_last_task_type"] = task_type
         messages.success(
             request,
-            f"{task_type} task queued (ID: {task.id}). This may take {duration_estimate} to complete.",
+            f"{task_type} task queued (ID: {task.id}). This may take {duration_estimate} to "
+            "complete.",
         )
         return HttpResponseRedirect(changelist_url)
 
@@ -154,7 +155,8 @@ class DownloadRecordAdmin(admin.ModelAdmin):
                 messages.success(
                     request,
                     f"Queued ETL pipeline task {task.id} "
-                    f"(skip_download={skip_download}, skip_extract={skip_extract}, skip_load={skip_load}).",
+                    f"(skip_download={skip_download}, skip_extract={skip_extract}, "
+                    f"skip_load={skip_load}).",
                 )
                 return HttpResponseRedirect(changelist_url)
         else:
