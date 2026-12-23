@@ -9,7 +9,7 @@ from typing import NamedTuple
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from counties.common.import_audit import audited_operation, record_sources
+from counties.common.import_audit import audited_operation, record_history_check, record_sources
 from counties.common.import_source_digests import file_digest
 from counties.common.import_writers import (
     fenced_write,
@@ -23,6 +23,7 @@ from counties.harris.etl_pipeline.config import DataSource
 from counties.harris.etl_pipeline.download import DownloadResult
 from counties.harris.etl_pipeline.extract import ZIP_READ_ERRORS
 from counties.harris.etl_pipeline.logging import ETLLogger
+from counties.harris.history_check import check_imported_history
 from counties.harris.source_catalog import (
     DEFAULT_HCAD_SOURCE_CATALOG,
     REAL_ACCT_MEMBER_PATH,
@@ -150,6 +151,9 @@ class Command(BaseCommand):
             observed_source_years=sorted(counts.source_years),
             rows_by_tax_year=counts.tax_year_counts,
         )
+        mismatch = record_history_check(operation, lambda: check_imported_history(years_to_load))
+        if mismatch:
+            self.stdout.write(self.style.WARNING(mismatch))
 
         if not skip_extract and not keep_extracted and extract_root.exists():
             with fenced_write():

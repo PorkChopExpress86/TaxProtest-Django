@@ -121,6 +121,7 @@ class ImportOperationAdmin(admin.ModelAdmin):
         "requested_year",
         "status",
         "errors",
+        "stored_warnings",
         "county_writer",
         "started_at",
     )
@@ -211,6 +212,13 @@ class ImportOperationAdmin(admin.ModelAdmin):
             return super().changelist_view(request, extra_context=extra_context)
         finally:
             _WRITER_STATUS_CACHE.reset(token)
+
+    @admin.display(description="Warnings")
+    def stored_warnings(self, obj):
+        # A column of sentences otherwise shrinks to its longest word, one word to a line.
+        return format_html_join(
+            "", '<p style="min-width: 20em">{}</p>', ((text,) for text in obj.warnings)
+        )
 
     @admin.display(description="County writer")
     def county_writer(self, obj):

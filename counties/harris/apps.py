@@ -14,6 +14,7 @@ class HarrisConfig(AppConfig):
         # Models are importable only once the app registry is ready.
         from counties.common.county_registry import CountyRegistration, register
         from counties.harris.etl_pipeline.candidate import HarrisCandidatePort, source_roots
+        from counties.harris.history_check import check_published_candidate
 
         register(
             CountyRegistration(
@@ -22,5 +23,6 @@ class HarrisConfig(AppConfig):
                 writer_lock_key=742101,  # every running process must agree; never change
                 warning_logger="etl_orchestrator",
                 source_roots=source_roots,
+                history_check=check_published_candidate,
             )
         )

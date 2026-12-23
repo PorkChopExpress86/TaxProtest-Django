@@ -1,6 +1,9 @@
 """Publication behaves identically through the shared Candidate lifecycle for every county."""
 
+import json
 import threading
+from contextlib import contextmanager
+from dataclasses import replace
 
 from django.db import close_old_connections, connection
 from django.test import TransactionTestCase
@@ -8,15 +11,17 @@ from django.urls import reverse
 
 from counties.common.candidate_lifecycle import publish
 from counties.common.candidate_ports import published_identity
+from counties.common.county_registry import isolated_registrations, register, registration_for
 from counties.common.import_audit import audited_operation
 from counties.common.import_review import ImportReviewRejected
 from counties.common.import_writers import WriterConflict, county_writer
-from counties.common.models import ImportAuditEntry, ImportOperation
+from counties.common.models import ImportAuditEntry, ImportCandidate, ImportOperation
 from counties.common.tests.candidate_contract import (
     BrazosCandidateContract,
     HarrisCandidateContract,
 )
 
+HISTORY_WARNING = "The history does not match."
 AUDIT_EVIDENCE = {"before", "after", "review_id", "operation_id", "source_years", "county"}
 
 
@@ -29,6 +34,13 @@ class PublicationContract:
         operation.refresh_from_db()
         self.candidate.refresh_from_db()
         return operation
+
+    @contextmanager
+    def history_check(self, check):
+        """Register the county with ``check`` as its history check, for the block."""
+        with isolated_registrations():
+            register(replace(registration_for(self.county), history_check=check))
+            yield
 
     def test_first_import_requires_review_authorization(self):
         with self.assertRaisesMessage(ImportReviewRejected, "Coverage review approval"):
@@ -122,6 +134,97 @@ class PublicationContract:
             self.publish()
         self.assertEqual(observed, [["PUBLISHED"], "rejected"])
         self.assertEqual(self.candidate.state, "published")
+
+    def test_a_history_check_reads_the_committed_publication_and_its_text_is_a_warning(self):
+        self.approve()
+        committed = []
+
+        def observe(pk):
+            try:
+                committed.append(ImportCandidate.objects.get(pk=pk).state)
+            finally:
+                connection.close()
+
+        def check(candidate):
+            thread = threading.Thread(target=observe, args=(candidate.pk,))
+            thread.start()
+            thread.join(20)
+            return HISTORY_WARNING
+
+        with self.history_check(check):
+            applied = self.publish()
+            repeated = self.publish()
+
+        self.assertEqual(committed, ["published"])
+        self.assertEqual(applied.status, "published")
+        self.assertEqual(applied.warnings, [HISTORY_WARNING])
+        self.assertEqual((repeated.status, repeated.warnings), ("already_applied", []))
+
+    def test_a_history_warning_is_in_no_evidence_a_review_is_bound_to(self):
+        self.approve()
+        preparing = self.candidate.operation
+        preparing.refresh_from_db()
+        before = (self.candidate.evidence, preparing.evidence)
+
+        with self.history_check(lambda candidate: HISTORY_WARNING):
+            applied = self.publish()
+
+        self.assertEqual(applied.warnings, [HISTORY_WARNING])
+        preparing.refresh_from_db()
+        self.assertEqual((self.candidate.evidence, preparing.evidence), before)
+        self.assertNotIn(HISTORY_WARNING, json.dumps(applied.evidence))
+        self.assertEqual(
+            applied.publication_after,
+            published_identity(self.county) | {"candidate_id": str(self.candidate.pk)},
+        )
+        self.assertNotIn(HISTORY_WARNING, json.dumps(published_identity(self.county)))
+
+    def test_a_county_without_a_history_check_publishes_with_no_warning(self):
+        self.approve()
+        with self.history_check(None):
+            applied = self.publish()
+
+        self.assertEqual((applied.status, applied.warnings), ("published", []))
+
+    def test_a_history_check_with_nothing_to_say_leaves_no_warning(self):
+        self.approve()
+        checked = []
+        with self.history_check(lambda candidate: checked.append(candidate.pk)):
+            applied = self.publish()
+
+        self.assertEqual(checked, [self.candidate.pk])
+        self.assertEqual((applied.status, applied.warnings), ("published", []))
+
+    def test_a_history_check_that_fails_leaves_the_publication_and_stores_the_failure(self):
+        self.approve()
+
+        def fail(candidate):
+            raise RuntimeError("Check broke")
+
+        with self.history_check(fail):
+            applied = self.publish()
+
+        self.assert_published_with(applied, "Check broke")
+
+    def test_a_history_check_whose_sql_fails_leaves_the_publication_and_stores_the_failure(self):
+        self.approve()
+
+        def fail(candidate):
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1 / 0")
+
+        with self.history_check(fail):
+            applied = self.publish()
+
+        self.assert_published_with(applied, "division by zero")
+
+    def assert_published_with(self, applied, failure):
+        self.assertEqual(applied.status, "published")
+        self.assertNotIn("post_publication_failure", applied.evidence)
+        self.assertEqual(self.candidate.state, "published")
+        self.assertNotEqual(self.published_keys(), ["PUBLISHED"])
+        (warning,) = applied.warnings
+        self.assertIn(f"The assessment history check failed: {failure}", warning)
 
 
 class HarrisPublicationContractTests(

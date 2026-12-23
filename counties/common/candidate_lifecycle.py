@@ -2,7 +2,8 @@
 
 Every entry point runs inside an Import operation: ``prepare`` and ``publish`` inside
 the county runner's, ``apply`` and ``recover`` inside their own. County behaviour is
-reached only through the county candidate port registered for the county (ADR-0018).
+reached only through the county candidate port registered for the county (ADR-0018), and
+through the registration's history check once a publication has committed (ADR-0022).
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -29,7 +31,7 @@ from counties.common.candidate_transitions import (
     source_year_from_evidence,
 )
 from counties.common.county_registry import registration_for
-from counties.common.import_audit import audited_operation
+from counties.common.import_audit import audited_operation, record_history_check
 from counties.common.import_coverage import compare_coverage
 from counties.common.import_recovery import (
     ReplayRejected,
@@ -319,9 +321,13 @@ def publish(
     identity takes the staged content digest that authorization just verified. When any
     table has its rows replaced, that digest is read from the exact relations the cutover
     makes live, before the exchange locks out shared reads.
+
+    The county's history check, if it has one, runs after the publication has committed. It
+    can only add a warning to ``operation``.
     """
     county = operation.county
-    tables = registration_for(county).port.tables
+    registration = registration_for(county)
+    tables = registration.port.tables
     operation.evidence["application_reason"] = reason
     try:
         with fenced_write():
@@ -385,6 +391,8 @@ def publish(
         # The cutover and its audit rolled back, so no publication was observed.
         operation.evidence.pop("qualified_publication", None)
         raise
+    if registration.history_check is not None:
+        record_history_check(operation, partial(registration.history_check, candidate))
     return candidate
 
 

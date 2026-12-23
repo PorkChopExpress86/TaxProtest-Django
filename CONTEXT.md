@@ -217,14 +217,19 @@ _Avoid_: partial success, partial publication
 The shared preparation, qualification, review, publication, and recovery of a
 county property candidate inside an Import operation. It asks each county only
 through its registered county candidate port and never interprets county sources.
+After a publication it also stores what the county's history check says, if the
+County registration has one.
 _Avoid_: import framework, shared ETL, cross-county importer
 
 **County registration**:
 The one declaration a county makes so shared Import operation code can reach
 the county facts it cannot derive: its county candidate port, writer
-reservation identity, warning source, and managed source locations. It declares
-facts only, never sources, parsing, readiness, or a runner. An unregistered
-county is rejected before any Import operation is recorded.
+reservation identity, warning source, and managed source locations. It may also
+give a history check: a reader that says after a publication whether the
+published values match the county's assessment history, and that cannot change or
+stop the publication. It declares facts and readers only, never sources, parsing,
+readiness, or a runner. An unregistered county is rejected before any Import
+operation is recorded.
 _Avoid_: county config, county plugin, ETL registry
 
 **Candidate staging**:

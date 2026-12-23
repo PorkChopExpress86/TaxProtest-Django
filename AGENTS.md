@@ -47,8 +47,9 @@ Check `git status` first and preserve unrelated work, runtime data, databases, a
   task names and `beat_schedule` synchronized when moving task code.
 - Candidate preparation, publication, admin apply, and recovery run through the shared Candidate
   lifecycle (ADR-0018). Shared lifecycle, review, recovery, and admin code reach county behavior
-  only through the registered county candidate port: never branch on a county name or import
-  county modules there. Before changing lifecycle, import writer, audit or review code in
+  only through the registered county candidate port and, after a publication, the registration's
+  optional history check, whose text becomes a warning (ADR-0022): never branch on a county name or
+  import county modules there. Before changing lifecycle, import writer, audit or review code in
   `counties/common/`, read `.agents/skills/candidate-lifecycle-verification/SKILL.md`.
 - `refresh_brazos_annual` is the only year-matched certified CAD-plus-GIS publication path.
   `enrich_brazos_coordinates` is a separately thresholded, coordinate-only fallback that preserves

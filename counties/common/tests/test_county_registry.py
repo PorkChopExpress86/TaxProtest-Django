@@ -68,6 +68,11 @@ class RegistryTests(SimpleTestCase):
     def test_both_counties_register_from_their_app_configuration(self):
         self.assertEqual(registered_slugs(), ("brazos", "harris"))
 
+    def test_only_harris_checks_its_history_after_a_publication(self):
+        self.assertIsNotNone(registration_for("harris").history_check)
+        self.assertIsNone(registration_for("brazos").history_check)
+        self.assertIsNone(fake_county_registration().history_check)
+
     def test_an_unregistered_county_is_unknown(self):
         with self.assertRaises(UnknownCounty):
             registration_for(FAKE_COUNTY)
@@ -101,6 +106,7 @@ class MalformedRegistrationTests(SimpleTestCase):
             "lock key outside the advisory range": {"writer_lock_key": 2**31},
             "empty warning logger": {"warning_logger": ""},
             "source roots as a path, not a reader": {"source_roots": "/downloads"},
+            "history check as text, not a reader": {"history_check": "warn"},
         }
         for case, overrides in malformed.items():
             with self.subTest(case), self.assertRaises(InvalidRegistration):

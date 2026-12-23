@@ -3,8 +3,9 @@
 Each county makes one registration from its ``AppConfig.ready()``: its unchanged
 county candidate port (ADR-0018) plus the facts shared code cannot derive, namely
 its writer lock key, its warning logger, and a reader for its managed source roots
-(ADR-0022). A registration declares facts and pure readers only; it never holds
-sources, parsing, readiness, or a runner.
+(ADR-0022). A county may also give one reader that compares its published values with
+its assessment history after a publication. A registration declares facts and pure
+readers only; it never holds sources, parsing, readiness, or a runner.
 
 This is a leaf module: at runtime it imports only the standard library, so every
 shared Import module can import it without a cycle.
@@ -21,6 +22,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from counties.common.candidate_ports import CandidatePort
+    from counties.common.models import ImportCandidate
 
 # County columns hold at most 16 characters; candidate schemas are ``<slug>_candidate_<hex>``.
 _SLUG = re.compile(r"[a-z_]{1,16}")
@@ -44,6 +46,9 @@ class CountyRegistration:
     writer_lock_key: int  # declared and frozen, never derived from the slug
     warning_logger: str
     source_roots: Callable[[], tuple[Path, ...]]  # read from settings on every call
+    # Given the candidate just published, says how its values fail to match the county's
+    # assessment history, or returns None. It cannot change or stop the publication.
+    history_check: Callable[[ImportCandidate], str | None] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.slug, str) or not _SLUG.fullmatch(self.slug):
@@ -62,6 +67,8 @@ class CountyRegistration:
             raise InvalidRegistration(f"{self.slug}: warning logger must be a logger name")
         if not callable(self.source_roots):
             raise InvalidRegistration(f"{self.slug}: source roots must be a reader")
+        if self.history_check is not None and not callable(self.history_check):
+            raise InvalidRegistration(f"{self.slug}: history check must be a reader or None")
 
 
 _REGISTRATIONS: dict[str, CountyRegistration] = {}

@@ -343,7 +343,15 @@ class HarrisPublicationTests(TransactionTestCase):
             )
             operation = ImportOperation.objects.get(pk=applied.operation_id)
             self.assertEqual(operation.status, "published")
-            self.assertEqual(operation.warnings, ["Reporting failed after publication"])
+            self.assertEqual(
+                operation.warnings,
+                [
+                    "No 2026 assessment history is loaded, so 1 of 1 searchable homes (100.00%) "
+                    "do not match the published property values. Load it: python manage.py "
+                    "import_assessment_history --start-year 2026 --end-year 2026",
+                    "Reporting failed after publication",
+                ],
+            )
             self.assertEqual(PropertyRecord.objects.get().address, "")
 
     def test_preview_and_prepare_cannot_apply_a_candidate(self):
