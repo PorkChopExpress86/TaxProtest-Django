@@ -23,8 +23,8 @@ instance. Read this index, then follow the matching feature file as the recipe.
   cards, never the page.
 - Start each recipe from the county's search page, the way a user arrives. Use a typed URL only
   where the recipe says so, for downloads and status codes.
-- The pages only read data. The recipes that add rows, `verify.sh seed-history`,
-  `verify.sh seed-tax` and the two history imports, are undone by `verify.sh down` and `up`.
+- The public pages only read data. The recipes that change rows, `verify.sh seed-history`,
+  `seed-tax` and `seed-admin`, the imports and [import admin](./import-admin.md), are undone by `verify.sh down` and `up`.
 
 ## Proof and skip reporting
 
@@ -53,3 +53,5 @@ order: `Sub-features`, `How to get to it (user POV)`, `Driving it with Playwrigh
   minimum-criteria guard.
 - [Comparables](./comparables.md): the similar-properties page, ranking, and search settings.
 - [Protest report](./protest-report.md): the protest analysis page and its CSV/PDF downloads.
+- [Import admin](./import-admin.md): queue a Harris import in Django admin, then review and apply its
+  candidate.

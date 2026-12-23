@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Throwaway verification instance of this checkout: own Compose project, own
-# postgres volume, seeded data, Django runserver on 127.0.0.1:$VERIFY_PORT.
+# postgres volume, seeded data, Django runserver on 127.0.0.1:$VERIFY_PORT and a Celery worker.
 #
 #   .claude/skills/verify/scripts/verify.sh up         # migrate, seed, serve; waits until usable
 #   .claude/skills/verify/scripts/verify.sh doctor     # read-only: is this instance worth driving?
 #   .claude/skills/verify/scripts/verify.sh seed-history   # add assessment history to the seeded subjects
 #   .claude/skills/verify/scripts/verify.sh seed-tax [<market> <taxed> <unit value>...]
 #                                                      # add tax rows to the Harris subject
+#   .claude/skills/verify/scripts/verify.sh seed-admin # add an admin user and print its login
 #   .claude/skills/verify/scripts/verify.sh evidence <name>   # make and print an evidence directory
-#   .claude/skills/verify/scripts/verify.sh logs       # runserver + seed output
+#   .claude/skills/verify/scripts/verify.sh logs       # seed, runserver and worker output
 #   .claude/skills/verify/scripts/verify.sh exec <command...>    # run a command in the instance's app container
 #   .claude/skills/verify/scripts/verify.sh down       # remove this instance and its database; keeps evidence
 set -euo pipefail
@@ -70,6 +71,11 @@ doctor() {
   expect_200 "$health" "/healthz/ (database reachable)" || ok=1
   expect_200 "$index" "/" || ok=1
   expect_200 "$similar" "/similar/HT0000000001/ (seeded subject)" || ok=1
+  if compose exec -T taxprotest-dev celery -A taxprotest inspect ping --timeout 5 >/dev/null 2>&1; then
+    echo "ok    the Celery worker answers"
+  else
+    echo "FAIL  the Celery worker does not answer, so admin tasks stay queued (see: verify.sh logs)"; ok=1
+  fi
   git -C "$root" log -1 --format='info  checkout HEAD %h %s' || true
   return "$ok"
 }
@@ -83,7 +89,7 @@ case "${1:-}" in
     # The image for this checkout's Dockerfile, locks and crates/, built here when it is missing.
     TAXPROTEST_DEV_IMAGE="$("$root/scripts/dc" image)"
     export TAXPROTEST_DEV_IMAGE
-    compose up -d postgres taxprotest-dev
+    compose up -d postgres redis taxprotest-dev
     echo "Waiting for migrate + seed + runserver on $base_url (minutes on a Windows bind mount) ..."
     deadline=$((SECONDS + 900))
     while [ "$SECONDS" -lt "$deadline" ]; do
@@ -120,6 +126,10 @@ case "${1:-}" in
       python manage.py shell -v 0 -c \
       "exec(open('/app/.claude/skills/verify/scripts/seed_tax.py').read())"
     ;;
+  seed-admin)
+    compose exec -T taxprotest-dev python manage.py shell -v 0 -c \
+      "exec(open('/app/.claude/skills/verify/scripts/seed_admin.py').read())"
+    ;;
   evidence)
     name="${2:?usage: verify.sh evidence <name>}"
     # Under the main checkout, so that removing a worktree does not delete its proofs.
@@ -141,7 +151,7 @@ case "${1:-}" in
     echo "$base_url"
     ;;
   *)
-    sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac
