@@ -371,8 +371,8 @@ def parse_entity_info_line(line: str) -> EntityInfoRow:
 # Do not take any of them from the GIS parcel shapefile, whose dollar values are not
 # certified-year.
 #
-# The circuit-breaker cap amount is not in exports before 2024: the 2022 record is
-# 9,067 chars and the 2023 record 9,068. Inspection refuses such a file as too short.
+# The circuit-breaker cap amount is not in exports before 2024: the 2022 and 2023
+# records are 9,067 chars. Inspection refuses such a file as too short.
 #
 # latitude/longitude/living_area/year_built/class_code/situs_* come from the shapefile
 # (see load_brazos_gis), and so does state_class, although this file has state codes too:
