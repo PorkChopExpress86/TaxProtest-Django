@@ -56,6 +56,9 @@ year's row.
 ## Gotchas
 
 - `--skip-extract` needs the files an earlier import extracted from the same zips, so run
-  `import --keep-extracted` first. After a new `stage` it refuses them, which is correct.
-- After a `reset`, the next import warns that the earlier retained sources are unavailable and that
-  it copied the base root. The recipe causes that warning, not the change.
+  `import --keep-extracted` first. After a `stage` that changes a file's contents it refuses them,
+  which is correct. A zip that is absent (`none`) is not checked, so the hearing file extracted
+  earlier still loads.
+- After a `reset`, the next import warns that the earlier retained sources are unavailable if the
+  last import kept its extracted files (`--keep-extracted` or `--skip-extract`). The recipe causes
+  that warning, not the change.
