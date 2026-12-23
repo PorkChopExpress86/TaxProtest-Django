@@ -1,6 +1,7 @@
 """Harris publication through authoritative imports and admin requests."""
 
 import csv
+import html
 import io
 import tempfile
 import threading
@@ -400,7 +401,9 @@ class HarrisPublicationTests(TransactionTestCase):
             page = self.client.get(
                 reverse("admin:data_importcandidate_review", args=[result.candidate_id])
             )
-            self.assertContains(page, "&#x27;merged_accounts&#x27;: [&#x27;P100&#x27;]")
+            self.assertRegex(
+                html.unescape(page.content.decode()), r'"merged_accounts": \[\s*"P100"\s*\]'
+            )
 
     def test_database_failure_preserves_previous_rows_and_candidate(self):
         self.baseline()

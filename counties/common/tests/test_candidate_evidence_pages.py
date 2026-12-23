@@ -87,6 +87,7 @@ class CandidateEvidencePageTests(TestCase):
         self.assertContains(page, "… 1,234 more")
         self.assertContains(page, "&quot;…&quot;: &quot;5 more&quot;")
         self.assertNotContains(page, f"entry {ENTRY_LIMIT}&quot;")
+        self.assertNotContains(page, f"key {ENTRY_LIMIT}&quot;")
 
     def test_a_hard_failure_is_shown(self):
         self.candidate.evidence["coverage"] = compare_coverage(

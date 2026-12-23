@@ -20,4 +20,5 @@
 {% endif %}{% endfor %}
 {% else %}<p>No coverage comparison recorded.</p>{% endif %}
 <p><a href="{% url 'admin:data_importcandidate_evidence' candidate.pk %}">Download the full evidence (JSON)</a>. It names every property and can be over 100 MB.</p>
-<details><summary>Other recorded evidence</summary><pre>{{ summary.other }}</pre></details>
+<h3>Other recorded evidence</h3>
+<pre style="max-height: 25em; overflow: auto">{{ summary.other }}</pre>
