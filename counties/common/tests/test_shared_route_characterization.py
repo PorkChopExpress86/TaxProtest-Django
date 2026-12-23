@@ -384,7 +384,8 @@ def pdf_lines(response) -> list[str]:
 def pdf_history_lines(response) -> list[str]:
     """The Assessment History lines of a protest PDF, without the heading."""
     lines = pdf_lines(response)
-    start = lines.index("Assessment History") + 1
+    heading = next(line for line in lines if line.startswith("Assessment History"))
+    start = lines.index(heading) + 1
     return lines[start : lines.index("", start)]
 
 
@@ -509,7 +510,7 @@ PDF_HEAD = {
         "Property Source Year: 2025",
         HISTORY_UNAVAILABLE,
         "",
-        "Assessment History",
+        "Assessment History (assessed value is after any cap)",
         "2025: Not yet assessed",
         "2024: Not yet assessed",
         "2023: Not yet assessed",

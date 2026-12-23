@@ -384,6 +384,14 @@ class HistoryYearWithNoRecordTests(TestCase):
             appraised_value=Decimal("250000"),
         )
 
+    def test_page_shows_dashes_for_the_changes_and_capped_value_of_a_year_with_no_record(self):
+        response = self.client.get(reverse("brazos_protest_analysis", args=[self.KEY]))
+
+        cells_after_the_first_value = {row[0]: row[2:] for row in page_history_rows(response)}
+        for year in ("2024", "2023", "2022"):
+            with self.subTest(year=year):
+                self.assertEqual(cells_after_the_first_value[year], ["\N{EN DASH}"] * 4)
+
     def test_page_shows_a_dash_for_the_cap_status_of_a_year_with_no_record(self):
         response = self.client.get(reverse("brazos_protest_analysis", args=[self.KEY]))
 
@@ -404,11 +412,11 @@ class HistoryYearWithNoRecordTests(TestCase):
         self.assertEqual(
             pdf_history_lines(response),
             [
-                "2025: $300,000, YoY -, Needs review",
+                "2025: Assessed $300,000, YoY -, Capped $300,000, YoY -, Needs review",
                 "2024: Not yet assessed",
                 "2023: Unavailable: BCAD's records for this year did not pass data checks.",
                 "2022: Unavailable: BCAD's certified records for this year could not be",
                 "    retrieved.",
-                "2021: -, YoY -, Needs review",
+                "2021: Assessed -, YoY -, Capped -, YoY -, Needs review",
             ],
         )

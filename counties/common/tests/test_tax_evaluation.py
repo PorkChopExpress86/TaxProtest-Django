@@ -113,6 +113,23 @@ class EvaluateAssessmentHistoryTests(TestCase):
         self.assertEqual(rows[1]["tax_year"], 2025)
         self.assertIsNone(rows[1]["increase_percent"])
 
+    def test_a_county_that_names_no_capped_value_column_gets_no_capped_value_or_change(self):
+        for tax_year, value in ((2026, "110000"), (2025, "100000")):
+            AssessmentHistory.objects.create(
+                county="harris",
+                account_number="ACC123",
+                tax_year=tax_year,
+                assessed_value=Decimal(value),
+                appraised_value=Decimal(value),
+                market_value=Decimal(value),
+            )
+
+        row = evaluate_assessment_history("harris", "ACC123")[0]
+
+        self.assertIsNone(row["capped_value"])
+        self.assertIsNone(row["capped_increase_percent"])
+        self.assertEqual(row["cap_status"]["increase_percent"], Decimal("10.00"))
+
     def test_each_row_says_whether_the_county_reports_a_cap(self):
         for county in ("harris", "brazos"):
             for tax_year, flag in ((2026, "Y"), (2025, "N"), (2024, ""), (2023, "Pending")):

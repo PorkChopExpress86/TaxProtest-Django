@@ -12,8 +12,8 @@ chart, and the comparable table. They can download the same evidence as CSV or P
   70.
 - `protest-notices`: missing tax or history inputs show "unavailable" notices instead of
   numbers.
-- `protest-history`: the "Assessment History" table shows each year's value, change and cap
-  status, or why the year has no record.
+- `protest-history`: the "Assessment History" table shows each year's value, capped
+  value, their changes and cap status, or why the year has no record.
 - `protest-cap`: the Tax Impact card says whether a win at the comparable median would lower the
   taxable value for this year, and if not why. The CSV's last column and the PDF state the same text.
 - `protest-csv`: "Download CSV" returns `text/csv`, one row per comparable, with score
@@ -67,19 +67,23 @@ Preconditions:
 - **History.** Do this last: it replaces the history notice above. Run `verify.sh seed-history`
   and reload both reports. The PDF states the same years.
 
-  | County | Year | Assessed value | YoY change | Cap status |
-  |---|---|---|---|---|
-  | Harris | 2025 | $350,000 | 20.00% | Within cap, limit 20% |
-  | Harris | 2024 | $291,667 | 4.17% | No cap applied |
-  | Harris | 2023 | $280,000 | – | No cap applied |
-  | Brazos | 2025 | $300,000 | 7.14% | Needs review |
-  | Brazos | 2024 | $280,000 | – | Needs review |
-  | Brazos | 2023 | Unavailable: did not pass data checks | – | – |
-  | Brazos | 2022 | Unavailable: could not be retrieved | – | – |
-  | Brazos | 2021 | Not yet assessed | – | – |
+  | County | Year | First value | Its YoY change | Capped value | Its YoY change | Cap status |
+  |---|---|---|---|---|---|---|
+  | Harris | 2025 | $350,000 | 20.00% | $350,000 | 20.00% | Within cap, limit 20% |
+  | Harris | 2024 | $291,667 | 4.17% | $291,667 | 4.17% | No cap applied |
+  | Harris | 2023 | $280,000 | – | $280,000 | – | No cap applied |
+  | Brazos | 2025 | $300,000 | 7.14% | $300,000 | 7.14% | Needs review |
+  | Brazos | 2024 | $280,000 | – | $280,000 | – | Needs review |
+  | Brazos | 2023 | Unavailable: did not pass data checks | – | – | – | – |
+  | Brazos | 2022 | Unavailable: could not be retrieved | – | – | – | – |
+  | Brazos | 2021 | Not yet assessed | – | – | – | – |
+
+  The first value is headed "Market Value" for Harris and "Assessed Value (after any cap)" for
+  Brazos, where it always equals the capped value. The Harris seed gives both the same amount; to
+  see them differ, raise the 2025 row's `assessed_value`.
 
   The Brazos notice becomes "Assessment history gaps: 2022, 2023", and the Harris one goes away.
-  The comparables page shows the same table without the last two columns, so reload it too for a
+  The comparables page shows the same table with only the year and the first value, so reload it too for a
   change to the shared history partial.
 
 ## Gotchas

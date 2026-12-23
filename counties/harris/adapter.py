@@ -107,6 +107,8 @@ HARRIS_PROFILE = CountyProfile(
     ),
     export_text_filters=("first_name", "last_name", "address", "street_name"),
     export_zip_filter="zip_code",
+    # HCAD's assessed value is market value, before any cap.
+    history_value_kind="Market",
 )
 
 
@@ -276,7 +278,13 @@ class HarrisAdapter(CountyAdapter):
     # -- enrichment ---------------------------------------------------------
 
     def assessment_history(self, key: str, limit: int = 5) -> list[dict[str, Any]]:
-        return assessment_history_rows(key, county=COUNTY_SLUG, limit=limit)
+        return assessment_history_rows(
+            key,
+            county=COUNTY_SLUG,
+            limit=limit,
+            # HCAD's appraised value is after any cap. Its assessed value is market value.
+            capped_value_field="appraised_value",
+        )
 
     def tax_impact(self, key: str, tax_year: int | None, median_assessed_value: Decimal | None):
         year = tax_year or self.published_year()

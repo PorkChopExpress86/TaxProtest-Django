@@ -226,6 +226,11 @@ class CountyProfile:
     supports_search_export: bool = True
     #: Whether this county's source data distinguishes typed statutory caps (e.g. Harris).
     has_typed_cap_flag: bool = False
+    #: The word before "Value" that says what this county's assessed value is in the assessment
+    #: history. "Market" where it is market value.
+    history_value_kind: str = "Assessed"
+    #: What that kind leaves unsaid, such as "after any cap". Shown in brackets beside it.
+    history_value_note: str = ""
 
     def url_name(self, view: str) -> str:
         """Reverse-able URL name for one of this county's pages."""

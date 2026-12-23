@@ -88,6 +88,8 @@ BRAZOS_PROFILE = CountyProfile(
     ),
     export_text_filters=("owner_name", "address"),
     export_zip_filter="zip_code",
+    # BCAD's assessed value already has any cap taken off, so it is never market value.
+    history_value_note="after any cap",
 )
 
 
