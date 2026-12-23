@@ -287,6 +287,8 @@ class HarrisAdapter(CountyAdapter):
             median_assessed_value=median_assessed_value,
             county=COUNTY_SLUG,
             non_levying=NON_LEVYING_UNITS,
+            # HCAD's assessed value is market value, before any cap.
+            assessed_value_is_taxed_basis=False,
         )
 
     def capabilities(self, key: str) -> PropertyCapabilities:
