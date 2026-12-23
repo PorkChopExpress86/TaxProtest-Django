@@ -36,9 +36,17 @@ ALREADY_BELOW = (
     "The comparable median is not below the market value, so the comparables do not support a "
     "reduction."
 )
+DIRECT = (
+    "A win at the comparable median would lower the taxable value for this year, before "
+    "exemptions."
+)
 UNITS_DIFFER = (
-    "The tax records for at least one taxing unit use a higher value than the property record, "
-    "so a win at the comparable median may lower the tax for that unit only."
+    "The tax records for one or more taxing units use a higher value than the property record, "
+    "so a win at the comparable median may lower the tax for those units. Confirm the current "
+    "values with the appraisal district."
+)
+NO_TAX_SAVING_NOTE = (
+    "Exemptions, rounding or a different value in the tax records leave no estimated tax saving."
 )
 NOT_BELOW_TAXED_VALUE = (
     "The comparable median is not below the value this property is already taxed on, so a win "
@@ -217,26 +225,56 @@ class HarrisIdenticalComparablesTests(TestCase):
         self.assertEqual(page_explanation(response), ALREADY_BELOW)
 
 
+def harris_units(*bases: str) -> None:
+    """One 2026 taxing unit per base, all at the same rate, on SHARED001."""
+    for number, base in enumerate(bases):
+        code = f"U{number}"
+        TaxUnitRate.objects.create(
+            county="harris", tax_year=2026, tax_unit_code=code, adopted_rate=Decimal("0.01")
+        )
+        PropertyJurisdictionExemption.objects.create(
+            county="harris",
+            account_number=HARRIS.key,
+            tax_year=2026,
+            tax_unit_code=code,
+            taxable_value=Decimal(base),
+        )
+
+
 class HarrisUnitsWithDifferentBasesTests(SurfaceTestCase):
+    """Tax rows that hold another value than the property record, for one unit or for all (#332)."""
+
+    #: Medians of $290,000 and $480,000 for the 2,000 sqft subject.
+    MEDIAN_290K = comparables_at(145, 145, 145)
+    MEDIAN_480K = comparables_at(240, 240, 240)
+
     def test_a_unit_on_a_higher_base_is_named_although_total_savings_are_zero(self):
         capped_harris_subject("300000")
-        for code, base in (("A", "300000"), ("B", "500000")):
-            TaxUnitRate.objects.create(
-                county="harris", tax_year=2026, tax_unit_code=code, adopted_rate=Decimal("0.01")
-            )
-            PropertyJurisdictionExemption.objects.create(
-                county="harris",
-                account_number=HARRIS.key,
-                tax_year=2026,
-                tax_unit_code=code,
-                taxable_value=Decimal(base),
-            )
+        harris_units("300000", "500000")
 
         page = get(self.client, HARRIS, REPORT, HARRIS.key, MEDIAN_400K)
 
         self.assertTrue(page.context["tax_impact"].may_show_totals)
         self.assertEqual(page.context["tax_impact"].estimated_savings, Decimal("0.00"))
         self.assert_every_surface_states(HARRIS, MEDIAN_400K, UNITS_DIFFER)
+
+    def test_every_unit_on_a_higher_base_is_worded_like_one(self):
+        capped_harris_subject("275000")
+        harris_units("300000", "300000")
+
+        self.assert_every_surface_states(HARRIS, self.MEDIAN_290K, UNITS_DIFFER)
+
+    def test_one_unit_on_the_property_record_value_and_one_higher(self):
+        capped_harris_subject("275000")
+        harris_units("275000", "300000")
+
+        self.assert_every_surface_states(HARRIS, self.MEDIAN_290K, UNITS_DIFFER)
+
+    def test_every_unit_below_the_median_leaves_no_saving_on_an_uncapped_home(self):
+        capped_harris_subject("500000", cap="N")
+        harris_units("470000", "470000")
+
+        self.assert_every_surface_states(HARRIS, self.MEDIAN_480K, f"{DIRECT} {NO_TAX_SAVING_NOTE}")
 
 
 class BrazosTests(SurfaceTestCase):

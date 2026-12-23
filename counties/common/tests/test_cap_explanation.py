@@ -34,8 +34,9 @@ DIRECT = (
     "exemptions."
 )
 UNITS_DIFFER = (
-    "The tax records for at least one taxing unit use a higher value than the property record, "
-    "so a win at the comparable median may lower the tax for that unit only."
+    "The tax records for one or more taxing units use a higher value than the property record, "
+    "so a win at the comparable median may lower the tax for those units. Confirm the current "
+    "values with the appraisal district."
 )
 NOT_BELOW_TAXED_VALUE = (
     "The comparable median is not below the value this property is already taxed on, so a win "
@@ -61,7 +62,7 @@ BLOCKED_CAP_ENDS_2026 = (
 COUNTY_CAP_NOTE = "County records show that a value cap lowered that value."
 NOT_BELOW_TAXED_VALUE_CAPPED = f"{NOT_BELOW_TAXED_VALUE} {COUNTY_CAP_NOTE}"
 NO_TAX_SAVING_NOTE = (
-    "Exemptions, rounding or differences between taxing units leave no estimated tax saving."
+    "Exemptions, rounding or a different value in the tax records leave no estimated tax saving."
 )
 MEDIAN_TAX_NOTE = (
     "The tax shown at the median ignores this, so the bill would stay at the current amount."
