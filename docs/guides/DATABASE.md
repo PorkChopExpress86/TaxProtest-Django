@@ -197,6 +197,25 @@ only from that year's own files:
 Where a hearing has final values, its final market value is stored as `assessed_value`, which is
 market value for Harris, and its final appraised value as `appraised_value`.
 
+Property values and the assessment history are loaded separately. After you publish new Harris
+property values, load the history of the same year, with both options set to that year:
+
+```bash
+docker compose exec web python manage.py import_assessment_history --start-year 2026 --end-year 2026
+```
+
+A report whose two values for its year differ says so. When more than 1% of the searchable homes do
+not match, the import that published the property values, or loaded the history, stores a warning. It
+is in the Warnings column of Imports in Django admin and in the command's output, and it says which
+side to replace:
+
+- **The history was loaded first, or there is none for the year:** load it as above.
+- **The property values were loaded first, or were restored from earlier files:** loading the
+  history again changes nothing. Publish newer property values with `etl_pipeline run --year 2026`.
+
+Neither the report nor the import compares anything while the published property values have no
+recorded source year, as after `load_hcad_real_acct`.
+
 `download_hcad` stops at once with an error while another `download_hcad` is running.
 
 ### Which source files an import uses

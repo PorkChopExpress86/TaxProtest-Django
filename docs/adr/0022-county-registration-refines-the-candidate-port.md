@@ -19,6 +19,18 @@ framework that ADR-0018 rejects. Shared lifecycle, review, recovery, retention,
 and writer code read county facts only through it and hold no county names. An
 unregistered county is rejected before any Import operation is recorded.
 
+A registration may also give one optional reader, its history check (added for
+#319). After a publication has committed, shared code hands it the candidate just
+published; it compares the county's published values with its assessment history
+and returns a text or nothing. Shared code stores the text as a warning on the
+Import operation and nowhere else, because reviews are bound to the evidence. The
+check cannot change or stop a publication: one that fails is stored as a warning
+too. It is not a fourth question on the candidate port, because the port's answers
+decide qualification and this one decides nothing: it is optional, and its text
+enters no evidence, review or binding. Shared code cannot make the comparison
+itself, because each county keeps its values in its own columns. Harris has one;
+Brazos has none.
+
 Writer lock keys are declared, unique, and frozen (742101 for Harris, 742102 for
 Brazos); they are never derived from the slug. Warning logger names and
 retention's deletion reach stay as they are: retention still deletes only

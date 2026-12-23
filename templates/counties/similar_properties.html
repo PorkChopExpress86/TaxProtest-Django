@@ -89,6 +89,7 @@
       </div>
     </div>
 
+    {% if history_notice %}<p class="mb-6 rounded-lg bg-amber-50 p-4 text-sm text-amber-900">{{ history_notice }}</p>{% endif %}
     {% if assessment_history %}
     <div class="bg-white border border-gray-200 rounded-xl mb-8 shadow-sm overflow-hidden">
       <div class="flex items-center justify-between px-6 py-4 border-b border-gray-100">

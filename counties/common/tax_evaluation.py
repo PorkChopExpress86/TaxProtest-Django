@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Literal
 
+from counties.common.cap_explanation import to_the_cent
 from counties.common.cap_status import evaluate_cap_status, reports_cap
 from counties.common.tax_impact import TaxImpactResult
 from counties.common.tax_models import AssessmentHistory
@@ -47,6 +48,43 @@ def history_availability_notice(
         if year not in years and (year > min(years) or year in unavailable)
     ]
     return "Assessment history gaps: " + ", ".join(map(str, gaps)) if gaps else ""
+
+
+def _differ(published: Any, stored: Any) -> bool:
+    """Whether two values are both on record and unequal to the cent. Zero is a value."""
+    if published is None or stored is None:
+        return False
+    return to_the_cent(published) != to_the_cent(stored)
+
+
+def history_difference_notice(
+    history: Sequence[Mapping[str, Any]],
+    source_year: int | None,
+    *,
+    market_value: Any,
+    taxed_value: Any,
+) -> str:
+    """Name an assessment history difference in ``source_year``, or return ``""``.
+
+    ``market_value`` and ``taxed_value`` are the published property record's; a county that
+    records no market value gives ``None``. Harris keeps market value in the history's
+    ``assessed_value``, so that is what ``market_value`` is compared with. The history's own
+    ``market_value`` is on no page. Without a recorded source year nothing is compared, because
+    the newest row may belong to another year. A row with no assessed value is a gap, not a
+    difference.
+    """
+    row = next((row for row in history if row["tax_year"] == source_year), None)
+    if row is None or row.get("assessed_value") is None:
+        return ""
+    if not (
+        _differ(market_value, row["assessed_value"])
+        or _differ(taxed_value, row.get("capped_value"))
+    ):
+        return ""
+    return (
+        f"The {source_year} values in the assessment history differ from the property values "
+        "used in this report. Confirm the current values with the appraisal district."
+    )
 
 
 def _capped_increase_percent(
@@ -117,5 +155,6 @@ __all__ = [
     "TaxImpactResult",
     "evaluate_assessment_history",
     "history_availability_notice",
+    "history_difference_notice",
     "year_over_year_percent",
 ]

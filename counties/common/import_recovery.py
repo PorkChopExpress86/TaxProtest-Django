@@ -37,6 +37,11 @@ def requested_replay(request):
     )
 
 
+def is_recovered(candidate) -> bool:
+    """Whether dataset recovery made ``candidate`` by replaying an earlier one's sources."""
+    return "recovery" in candidate.operation.evidence
+
+
 def replay_binding(candidate):
     return hashlib.sha256(
         json.dumps(

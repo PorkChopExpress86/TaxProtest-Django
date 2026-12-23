@@ -1,9 +1,10 @@
 """Audit/ownership primitives; county callers select and interpret their sources."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -30,6 +31,23 @@ def record_sources(operation: ImportOperation, paths: list[Path], **identity) ->
         if not is_source_file(path):
             continue
         sources.append({"path": str(path), "sha256": file_digest(path), **identity})
+
+
+def record_history_check(operation: ImportOperation, check: Callable[[], str | None]) -> str | None:
+    """Store what ``check`` says about the assessment history as a warning, and return it.
+
+    The rows it reads are already committed, so a check that fails never fails the
+    operation: the failure is the warning. Its own transaction keeps a failed query from
+    spoiling one around it.
+    """
+    try:
+        with transaction.atomic():
+            warning = check()
+    except Exception as exc:
+        warning = f"The assessment history check failed: {exc}"
+    if warning:
+        operation.warnings.append(warning)
+    return warning
 
 
 @contextmanager
@@ -164,7 +182,7 @@ def _reconcile_dead_operations(operation: ImportOperation) -> None:
                 actor=operation.actor,
                 reason=DEAD_OPERATION_ERROR,
                 evidence=evidence,
-                result=OperationStatus.FAILED,
+                result=dead.status,
             )
     abandoned = _abandoned_candidates(operation.county).exclude(operation=operation)
     for pk in abandoned.values_list("pk", flat=True):

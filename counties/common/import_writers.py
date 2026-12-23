@@ -255,8 +255,12 @@ def _lock_held(county: str, pid: int | None) -> bool:
 
 
 def fail_operation(operation: ImportOperation, error: str) -> None:
-    """Record that an unfinished operation's worker stopped before it could end it."""
-    operation.status = OperationStatus.FAILED
+    """Record that an unfinished operation's worker stopped before it could end it.
+
+    One that had already committed a publication stays published, because its dataset is live.
+    """
+    if operation.status != OperationStatus.PUBLISHED:
+        operation.status = OperationStatus.FAILED
     operation.errors.append(error)
     operation.finished_at = timezone.now()
     operation.save(update_fields=["status", "errors", "finished_at"])

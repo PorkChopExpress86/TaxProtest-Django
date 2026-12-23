@@ -14,6 +14,8 @@ chart, and the comparable table. They can download the same evidence as CSV or P
   numbers.
 - `protest-history`: the "Assessment History" table shows each year's value, capped
   value, their changes and cap status, or why the year has no record.
+- `protest-difference`: when the report year's value in the history is not the property record's, the
+  page, CSV and PDF say so in the history notice.
 - `protest-cap`: the Tax Impact card says whether a win at the comparable median would lower the
   taxable value for this year, and if not why. The CSV's last column and the PDF state the same text.
 - `protest-csv`: "Download CSV" returns `text/csv`, one row per comparable, with score
@@ -90,11 +92,17 @@ Preconditions:
   The comparables page shows the same table with only the year and the first value, so reload it too for a
   change to the shared history partial.
 
+- **Difference.** After `seed-history`, change the Brazos 2025 row's `assessed_value`, for example to
+  310000, and reload. The Brazos report, its CSV and PDF, and its comparables page then print
+  "Assessment history gaps: 2022, 2023. The 2025 values in the assessment history differ from the
+  property values used in this report. Confirm the current values with the appraisal district." The
+  Harris seed records no source year, so Harris prints no such sentence whatever its rows hold.
+
 ## Gotchas
 
 - Before `seed-history`, Harris has no history table, and Brazos shows five "Not yet assessed"
   years under the "unavailable" notice.
-- The seed has no source year, tax rates or exemptions, so the Tax Impact numbers are always
+- The seed has no Harris source year, tax rates or exemptions, so the Tax Impact numbers are always
   "unavailable" here. A change to them can't be proven until `scripts/seed.py` seeds those inputs.
   Report it as failed for that reason; don't skip it silently.
 - The CSV and PDF links carry the page's `min_score`. Fetch the URL from the snapshot rather than

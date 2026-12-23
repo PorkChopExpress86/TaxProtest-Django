@@ -30,6 +30,7 @@ from counties.harris.etl_pipeline import (
     HarrisPreview,
     run_harris_import,
 )
+from counties.harris.management.commands._stored_warnings import write_stored_warnings
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG
 
 
@@ -334,10 +335,12 @@ class Command(BaseCommand):
             if stage_result.error:
                 self.stdout.write(self.style.ERROR(f"      Error: {stage_result.error}"))
 
-        if result.errors:
+        printed_errors = result.errors[:5]
+        write_stored_warnings(self, result.operation_id, printed_errors=printed_errors)
+        if printed_errors:
             self.stdout.write("")
             self.stdout.write(self.style.ERROR("Errors:"))
-            for error in result.errors[:5]:
+            for error in printed_errors:
                 self.stdout.write(self.style.ERROR(f"  - {error}"))
 
         disposition = disposition_for(result.operation_id, subject="Harris import")

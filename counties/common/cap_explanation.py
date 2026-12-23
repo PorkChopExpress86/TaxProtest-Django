@@ -109,8 +109,8 @@ def _explanation(case: CapCase, *added: str) -> CapExplanation:
     return CapExplanation(case, " ".join([_TEXT[case], *added]))
 
 
-def _cents(value: Decimal | float | None) -> Decimal | None:
-    """``value`` to the cent, so a target built from floats can equal a stored value."""
+def to_the_cent(value: Decimal | float | None) -> Decimal | None:
+    """``value`` to the cent, so a value built from floats can equal a stored one."""
     if value is None:
         return None
     return Decimal(str(value)).quantize(CENT, rounding=ROUND_HALF_UP)
@@ -141,7 +141,7 @@ def _known_cap(row: Mapping[str, Any], taxed: Decimal) -> Mapping[str, Any] | No
     cap_status = row.get("cap_status")
     if (
         row.get("cap_reported")
-        and _cents(row.get("appraised_value")) == taxed
+        and to_the_cent(row.get("appraised_value")) == taxed
         and cap_status
         and cap_status["status"] == "within_limit"
         and cap_status["limit_percent"] is not None
@@ -167,7 +167,7 @@ def explain_cap(
     cap; only a market-basis target is compared with ``market_value``. ``taxed_value`` is the
     value before exemptions. ``history`` is the rows ``evaluate_assessment_history`` returns.
     """
-    median, taxed, market = _cents(target), _cents(taxed_value), _cents(market_value)
+    median, taxed, market = to_the_cent(target), to_the_cent(taxed_value), to_the_cent(market_value)
     if taxed is None or (target_on_market_basis and market is None):
         return _explanation(CapCase.MISSING)
     if median is None:
@@ -196,7 +196,7 @@ def explain_cap(
     year = row["tax_year"]
     if cap["cap_type"] == "circuit_breaker" and not circuit_breaker_in_force(year + 1):
         return _explanation(CapCase.BLOCKED, _CAP_ENDS.format(year=year), *median_tax_note)
-    ceiling = _cents(taxed * (1 + cap["limit_percent"] / ONE_HUNDRED))
+    ceiling = to_the_cent(taxed * (1 + cap["limit_percent"] / ONE_HUNDRED))
     if ceiling is not None and median >= ceiling:
         short_note = [_MEDIAN_TAX_IGNORES_THIS_SHORT] if median_tax_rises else []
         return _explanation(CapCase.COSMETIC, *short_note)
