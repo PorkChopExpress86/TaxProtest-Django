@@ -52,7 +52,8 @@ from a single record.
 
 A year whose file has any row for another tax year (a blank or all-zero year
 included) is recorded as unavailable coverage (``entity_info_year_mismatch``),
-as is one with any line too short for the layout (``entity_info_truncated``);
+as is one with any line too short for the layout, or not of its file's one record
+length (``entity_info_truncated``);
 the year mismatch is the one recorded when a year has both. Nothing else about
 the file is held to the CAD stage's whole-file strictness: historical years use
 older layouts, and each year passes or fails on its own (ADR-0004, ADR-0012).
@@ -62,13 +63,6 @@ its history rows, so a year that loaded earlier is not left showing old values
 leaves a year that is already available, and its rows, as they were. That
 includes ``--skip-extract`` for a year with no extracted files (#254), or whose
 extracted entity file did not come from the archive on disk (#283).
-
-One more real-world wrinkle, confirmed while loading 2021-2025: BCAD's 2023
-certified export is DEFLATE64-compressed, which Python's zipfile has never
-supported (``NotImplementedError``, a long-standing stdlib gap -- not
-specific to this archive or this project's handling of it). ``_extract``
-falls back to the system ``7z`` binary (``p7zip-full``, added to the
-Dockerfile) for exactly the archives that trip this.
 
 Usage:
     python manage.py import_brazos_assessment_history
@@ -97,7 +91,7 @@ from counties.brazos.models import (
 )
 from counties.brazos.parsers.pacs import (
     ENTITY_INFO_DESCRIPTION,
-    iter_pacs_lines,
+    iter_pacs_records,
     malformed_numeric_fields,
 )
 from counties.brazos.portal import (
@@ -193,8 +187,11 @@ class EntityInfoRollup:
     rollups: list[YearRollup]
     #: Rows whose tax year is not the requested year, a blank or all-zero year included.
     year_mismatch: int
-    #: Lines shorter than ``ENTITY_INFO_DESCRIPTION.minimum_length``.
+    #: Lines shorter than ``ENTITY_INFO_DESCRIPTION.minimum_length``, or whose length is not
+    #: the one the file's records have.
     truncated: int
+    #: Where the file's first rejected row or line is, if it has one.
+    first_rejected_line: int | None = None
 
     @property
     def rejection_category(self) -> HistoricalCoverageFailure | None:
@@ -328,48 +325,12 @@ class Command(BaseCommand):
         )
 
     def _extract(self, archive: Path, extract_dir: Path, *, dry_run: bool) -> None:
-        try:
-            extract_zip(
-                archive,
-                extract_dir,
-                dry_run=dry_run,
-                log=lambda msg: self.stdout.write(f"  {msg}"),
-            )
-        except NotImplementedError:
-            # Confirmed real: BCAD's 2023 certified export uses DEFLATE64
-            # compression, which Python's zipfile has never supported (a
-            # long-standing stdlib gap, not a bug in this archive). `7z`
-            # (p7zip-full, see Dockerfile) does support it.
-            self.stdout.write(
-                "  zipfile can't decompress this archive (likely DEFLATE64) -- "
-                "falling back to 7z"
-            )
-            self._extract_with_7z(archive, extract_dir)
-
-    @staticmethod
-    def _extract_with_7z(archive: Path, extract_dir: Path) -> None:
-        import shutil
-        import subprocess
-
-        if shutil.which("7z") is None:
-            raise CommandError(
-                f"{archive} needs `7z` to extract (zipfile doesn't support its "
-                "compression method) but `7z` isn't installed. Install p7zip-full."
-            )
-        try:
-            result = subprocess.run(
-                ["7z", "x", f"-o{extract_dir}", "-y", str(archive)],
-                capture_output=True,
-                text=True,
-                timeout=300,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise CommandError(f"7z timed out extracting {archive}") from exc
-        if result.returncode != 0:
-            raise CommandError(
-                f"7z failed to extract {archive} (exit {result.returncode}): "
-                f"{result.stderr.strip() or result.stdout.strip()}"
-            )
+        extract_zip(
+            archive,
+            extract_dir,
+            dry_run=dry_run,
+            log=lambda msg: self.stdout.write(f"  {msg}"),
+        )
 
     @staticmethod
     def _resolve_entity_info_file(extract_dir: Path) -> Path | None:
@@ -383,10 +344,6 @@ class Command(BaseCommand):
 
     # ------------------------------------------------------------------ parse
 
-    @staticmethod
-    def _iter_lines(path: Path) -> Iterator[str]:
-        return iter_pacs_lines(path)
-
     def _roll_up_year(
         self, entity_info_path: Path, tax_year: int, accounts: set[str] | None
     ) -> EntityInfoRollup:
@@ -394,16 +351,20 @@ class Command(BaseCommand):
         kept_ranks: dict[str, tuple[bool, int, Decimal]] = {}
         mismatched = 0
         truncated = 0
+        first_rejected_line = None
         skipped_unscoped = 0
 
-        for line in self._iter_lines(entity_info_path):
-            if len(line) < ENTITY_INFO_DESCRIPTION.minimum_length:
+        for record in iter_pacs_records(entity_info_path):
+            line = record.text
+            if not record.is_whole or len(line) < ENTITY_INFO_DESCRIPTION.minimum_length:
                 truncated += 1
+                first_rejected_line = first_rejected_line or record.line_number
                 continue
             fields = ENTITY_INFO_DESCRIPTION.parse_fn(line)
             # A blank or all-zero year parses to None, which is not the requested year either.
             if fields.get("tax_year") != tax_year:
                 mismatched += 1
+                first_rejected_line = first_rejected_line or record.line_number
                 continue
 
             prop_id = fields["prop_id"]
@@ -435,7 +396,12 @@ class Command(BaseCommand):
                 f"  scoped to already-ingested accounts: kept {len(kept):,}, "
                 f"skipped {skipped_unscoped:,} not in PropertyAccount"
             )
-        return EntityInfoRollup(list(kept.values()), year_mismatch=mismatched, truncated=truncated)
+        return EntityInfoRollup(
+            list(kept.values()),
+            year_mismatch=mismatched,
+            truncated=truncated,
+            first_rejected_line=first_rejected_line,
+        )
 
     def _verify_sane_order(self, tax_year: int, rollups: list[YearRollup]) -> None:
         # A row with a malformed value is checkable and fails: otherwise a year
@@ -757,7 +723,8 @@ class Command(BaseCommand):
                         self.style.WARNING(
                             f"  entity information for {year} has "
                             f"{rollup.year_mismatch:,} wrong-year row(s) and "
-                            f"{rollup.truncated:,} truncated line(s); continuing"
+                            f"{rollup.truncated:,} wrong-length line(s), the first on "
+                            f"line {rollup.first_rejected_line:,}; continuing"
                         )
                     )
                     continue

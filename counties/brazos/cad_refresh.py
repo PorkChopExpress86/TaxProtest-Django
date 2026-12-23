@@ -71,7 +71,8 @@ from counties.brazos.parsers.pacs import (
     PACS_FILE_DESCRIPTIONS,
     EntityInfoRow,
     PacsFileDescription,
-    iter_pacs_lines,
+    iter_pacs_records,
+    predates_circuit_breaker,
     row_fingerprint,
 )
 from counties.brazos.portal import (
@@ -300,10 +301,6 @@ class CadRefreshStage:
 
     # ------------------------------------------------------------------ ingest
 
-    @staticmethod
-    def _iter_lines(text_file: Path) -> Iterator[str]:
-        return iter_pacs_lines(text_file)
-
     def _iter_unique_records(
         self, text_file: Path, parse_fn: Callable[[str], _Record]
     ) -> Iterator[_Record]:
@@ -319,8 +316,8 @@ class CadRefreshStage:
         """
         seen: set[bytes] = set()
         duplicates = 0
-        for line in self._iter_lines(text_file):
-            fields = parse_fn(line)
+        for source_record in iter_pacs_records(text_file):
+            fields = parse_fn(source_record.text)
             # A digest keeps memory flat on the ~670k-row entity file.
             fingerprint = row_fingerprint(fields)
             if fingerprint in seen:
@@ -780,7 +777,20 @@ def inspect_cad(operation: ImportOperation, preparation: StagePreparation) -> St
         filename = description.filename
         seen = {}
         count = duplicate = 0
-        for number, line in enumerate(iter_pacs_lines(payload.text_files[filename]), 1):
+        for number, record in enumerate(iter_pacs_records(payload.text_files[filename]), 1):
+            line = record.text
+            if not record.is_whole:
+                raise CommandError(
+                    f"CAD preflight failed PACS record length for {filename}, line "
+                    f"{record.line_number}: {len(line):,} characters, but the file's records "
+                    f"have {record.record_length:,}."
+                )
+            if description is INFO_DESCRIPTION and predates_circuit_breaker(len(line)):
+                raise CommandError(
+                    "This certified export predates the circuit-breaker cap field: the records "
+                    f"in {filename} have {len(line):,} characters and end before it. "
+                    "Property data can be loaded only from the 2024 export or a later one."
+                )
             if len(line) < description.minimum_length:
                 raise CommandError(f"CAD preflight failed PACS key/year integrity for {filename}.")
             try:

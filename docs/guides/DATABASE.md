@@ -207,6 +207,22 @@ docker compose exec web python manage.py validate_brazos_against_source
 `load_brazos_cad` and `load_brazos_gis` remain available for targeted source
 recovery. They do not publish a complete annual property snapshot on their own.
 
+**Supported years.** BCAD offers certified exports from 2016 on:
+
+- **Property data** (`refresh_brazos_annual`, `load_brazos_cad`): 2024 and later. Exports before 2024
+  have no circuit-breaker cap amount and are refused with a message that says so. Only one year is
+  active at a time (ADR-0005), so past years are not needed here.
+- **Assessment history** (`import_brazos_assessment_history`): older years too. It reads another file
+  and checks each year on its own.
+
+**Unusual exports:**
+
+- **DEFLATE64 compression**, as in the 2023 export: every Brazos import extracts such an archive with
+  `7z`, because Python cannot.
+- **A record split over several lines** by a line break inside a field, as in the 2024 export: the
+  pieces are read as one record when they add up exactly to the length of the file's other records.
+  Otherwise the file is refused and the message names the line.
+
 ---
 
 ## 5. ETL Pipeline Architecture

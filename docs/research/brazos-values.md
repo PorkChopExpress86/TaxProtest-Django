@@ -88,8 +88,8 @@ Every row of the 2025 and 2026 certified exports was checked:
 - `land_value` leaves out agricultural and timber market value, so on those properties
   `land_value + improvement_value` is less than `total_value`.
 - The circuit-breaker cap began in tax year 2024, and older exports have no field for it: the 2022
-  and 2023 records are 9,067 characters. CAD inspection refuses a file whose rows are too short to
-  hold it. Assessment history reads `APPRAISAL_ENTITY_INFO.TXT` and is not affected.
+  and 2023 records are 9,067 characters. CAD inspection refuses such an export and says that it
+  predates the field (#314). Assessment history reads `APPRAISAL_ENTITY_INFO.TXT` and is not affected.
 
 ## Which entity row gives the assessed value (2026-12-22, #311)
 
