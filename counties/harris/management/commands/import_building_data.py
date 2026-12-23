@@ -8,7 +8,12 @@ from counties.harris.tasks_new import _run_authoritative_import, run_etl_pipelin
 
 
 class Command(BaseCommand):
-    help = "Import Harris building data through the authoritative translated-row pipeline"
+    help = (
+        "Import Harris building data through the authoritative translated-row pipeline. A "
+        "candidate that qualifies is published at once; any other is held for review. To review "
+        "the candidate before it is published, use etl_pipeline run --prepare-only --scope "
+        "building-only instead, which imports no GIS coordinates."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(

@@ -26,6 +26,11 @@ class ETLPipelineAdminForm(forms.Form):
         required=False,
         help_text="Leave blank to use the pipeline's configured default year.",
     )
+    prepare_only = forms.BooleanField(
+        label="Prepare only",
+        required=False,
+        help_text="Stop at a prepared candidate. Review and apply it under Import candidates.",
+    )
     skip_download = forms.BooleanField(
         label="Skip download",
         required=False,
@@ -41,6 +46,16 @@ class ETLPipelineAdminForm(forms.Form):
         required=False,
         help_text="Run download/extract stages only; do not write to the database.",
     )
+
+    def clean(self) -> dict[str, Any]:
+        cleaned = super().clean() or {}
+        if cleaned.get("prepare_only") and cleaned.get("skip_load"):
+            # On the field, because the page prints no non-field errors.
+            self.add_error(
+                "prepare_only",
+                "Prepare only cannot be combined with Skip load, which prepares no candidate.",
+            )
+        return cleaned
 
 
 @admin.register(DownloadRecord)
@@ -143,10 +158,12 @@ class DownloadRecordAdmin(admin.ModelAdmin):
                 skip_download = form.cleaned_data.get("skip_download", False)
                 skip_extract = form.cleaned_data.get("skip_extract", False)
                 skip_load = form.cleaned_data.get("skip_load", False)
+                prepare_only = form.cleaned_data.get("prepare_only", False)
                 task = cast(Any, run_etl_pipeline).delay(
                     skip_download=skip_download,
                     skip_extract=skip_extract,
                     skip_load=skip_load,
+                    prepare_only=prepare_only,
                     data_year=data_year,
                     actor=request.user.get_username(),
                 )
@@ -156,7 +173,7 @@ class DownloadRecordAdmin(admin.ModelAdmin):
                     request,
                     f"Queued ETL pipeline task {task.id} "
                     f"(skip_download={skip_download}, skip_extract={skip_extract}, "
-                    f"skip_load={skip_load}).",
+                    f"skip_load={skip_load}, prepare_only={prepare_only}).",
                 )
                 return HttpResponseRedirect(changelist_url)
         else:

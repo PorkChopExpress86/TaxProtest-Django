@@ -4,17 +4,22 @@ These pins hold today's exit behaviour, printed text (with its style) and serial
 Celery result keys before adapters classify through the Import disposition (ADR-0023).
 """
 
+import re
 import tempfile
+from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from django.core.management import call_command
+from django.contrib.auth import get_user_model
+from django.core.management import ManagementUtility, call_command
 from django.core.management.base import CommandError
 from django.db import connection
-from django.test import TransactionTestCase
+from django.test import SimpleTestCase, TransactionTestCase
+from django.urls import reverse
 
 from counties.common.models import ImportCandidate, ImportOperation
+from counties.harris.etl_pipeline.completeness import CompletenessReport
 from counties.harris.etl_pipeline.tests.test_harris_import import (
     _runtime_settings,
     _write_property_source,
@@ -235,6 +240,116 @@ class ETLPipelineRunResultTests(HarrisImportResultTestCase):
         self.assertEqual(lines[-1], success("Pipeline completed successfully!"))
 
 
+class ETLPipelinePrepareOnlyTests(HarrisImportResultTestCase):
+    def setUp(self):
+        super().setUp()
+        self.publish_baseline("P100")
+        self.write_full_sources()
+
+    def pass_completeness(self):
+        # The small source files hold none of the optional facts that completeness counts.
+        self.enterContext(
+            patch(
+                "counties.harris.etl_pipeline.orchestrator.check_harris_completeness",
+                return_value=CompletenessReport(lines=(), failures=()),
+            )
+        )
+
+    def last_finished(self, status, state):
+        """Like ``finished``, for a test that runs more than one import."""
+        operation = ImportOperation.objects.latest("started_at")
+        candidate = ImportCandidate.objects.get(pk=operation.evidence["candidate_id"])
+        self.assertEqual((operation.status, candidate.state), (status, state))
+        return operation, candidate
+
+    def published_facts(self):
+        return (
+            PropertyRecord.objects.values().get(),
+            BuildingDetail.objects.values().get(),
+        )
+
+    def test_a_qualified_candidate_stays_prepared_and_published_data_is_unchanged(self):
+        self.pass_completeness()
+        for scope in ("full", "building-only"):
+            with self.subTest(scope):
+                before = self.published_facts()
+
+                lines = self.call("etl_pipeline", "run", *REUSE, "--scope", scope, "--prepare-only")
+
+                operation, candidate = self.last_finished("prepared", "prepared")
+                self.assertIn("  Status: prepared", lines)
+                self.assertEqual(lines[-1], warning(self.held("prepared", operation, candidate)))
+                self.assertEqual(self.published_facts(), before)
+
+    def test_the_prepared_candidate_can_be_applied_in_admin(self):
+        self.pass_completeness()
+        self.call("etl_pipeline", "run", *REUSE, "--prepare-only")
+        _, candidate = self.finished("prepared", "prepared")
+        self.client.force_login(get_user_model().objects.create_superuser("operator"))
+
+        response = self.client.post(
+            reverse("admin:data_importcandidate_apply", args=[candidate.pk]),
+            {"reason": "Reviewed the prepared candidate"},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        candidate.refresh_from_db()
+        self.assertEqual(candidate.state, "published")
+        self.assertNotEqual(PropertyRecord.objects.get().address, "Old address")
+
+    def test_the_same_run_without_the_option_publishes(self):
+        self.pass_completeness()
+
+        lines = self.call("etl_pipeline", "run", *REUSE)
+
+        self.finished("published", "published")
+        self.assertEqual(lines[-1], success("Pipeline completed successfully!"))
+
+    def test_a_dry_run_option_is_refused_before_an_operation_is_recorded(self):
+        for option in ("--dry-run", "--skip-load"):
+            with self.subTest(option):
+                _, lines = self.call_failing(
+                    CommandError,
+                    "--prepare-only cannot be combined with --dry-run or --skip-load, "
+                    "which prepare no candidate.",
+                    "etl_pipeline",
+                    "run",
+                    *REUSE,
+                    "--prepare-only",
+                    option,
+                )
+
+                self.assertEqual(lines, [])
+                self.assertFalse(ImportOperation.objects.exists())
+
+    def test_an_incomplete_best_effort_run_prints_the_same_with_and_without_the_option(self):
+        def printed(*options):
+            lines = self.call("etl_pipeline", "run", *REUSE, "--allow-partial", *options)
+            operation, candidate = self.last_finished("partial", "blocked")
+            self.assertEqual(
+                lines[-1], warning(self.held("blocked (incomplete)", operation, candidate))
+            )
+            # Only the stage durations and the ids in the notice differ between two runs.
+            return [re.sub(r"\d+\.\ds$", "0.0s", line) for line in lines[:-1]]
+
+        self.assertEqual(printed("--prepare-only"), printed())
+
+    def test_a_strict_incomplete_run_still_fails(self):
+        raised, lines = self.call_failing(
+            CommandError,
+            "Pipeline execution failed",
+            "etl_pipeline",
+            "run",
+            *REUSE,
+            "--prepare-only",
+        )
+
+        self.assertEqual(raised.returncode, 1)
+        self.finished("failed", "blocked")
+        self.assertEqual(lines[-1], error(f"  - {VALIDATION_GAP}"))
+        self.assert_no_held_notice(lines)
+
+
 class LoadHcadRealAcctResultTests(HarrisImportResultTestCase):
     @staticmethod
     def summary(status, applied, operation, candidate):
@@ -336,6 +451,41 @@ class ImportBuildingDataResultTests(HarrisImportResultTestCase):
         self.assertEqual(
             lines, [self.START, success("Authoritative building import completed (completed).")]
         )
+
+
+class PublishingHelpTests(SimpleTestCase):
+    def help_of(self, *command):
+        """The command's ``--help``, printed wide so that wrapping splits no option name."""
+        output = StringIO()
+        with (
+            patch.dict("os.environ", {"COLUMNS": "1000"}),
+            redirect_stdout(output),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            ManagementUtility(["manage.py", *command, "--help"]).execute()
+        self.assertEqual(raised.exception.code, 0)
+        return " ".join(output.getvalue().split())
+
+    def test_each_command_says_that_a_qualified_candidate_is_published(self):
+        for command in (
+            ("etl_pipeline", "run"),
+            ("import_all_data",),
+            ("import_building_data",),
+            ("load_hcad_real_acct",),
+        ):
+            with self.subTest(command):
+                text = self.help_of(*command)
+
+                self.assertIn(
+                    "A candidate that qualifies is published at once; any other is held for review",
+                    text,
+                )
+                self.assertIn("--prepare-only", text)
+                if command[0] != "etl_pipeline":
+                    self.assertIn("etl_pipeline run --prepare-only", text)
+
+    def test_the_property_file_help_says_that_the_alternative_reads_no_named_file(self):
+        self.assertIn("not a file you name", self.help_of("load_hcad_real_acct"))
 
 
 class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
@@ -445,3 +595,52 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
         self.assertEqual(
             self.last_state, {"state": "SUCCESS", "meta": {"step": "Pipeline completed"}}
         )
+
+    def test_prepare_only_holds_a_qualified_candidate_and_the_task_succeeds(self):
+        self.publish_baseline("P100")
+        self.write_full_sources()
+
+        result = self.run_task(validate_contract=False, prepare_only=True)
+
+        operation, candidate = self.finished("prepared", "prepared")
+        self.assert_serialized(result, operation, candidate, status="prepared", wrote_data=False)
+        self.assertEqual(PropertyRecord.objects.get().address, "Old address")
+        self.assertEqual(
+            self.last_state,
+            {
+                "state": "SUCCESS",
+                "meta": {"step": self.held("prepared", operation, candidate), **result},
+            },
+        )
+
+    def test_prepare_only_keeps_the_completeness_and_readiness_options(self):
+        self.publish_baseline("P100")
+        self.write_full_sources()
+
+        # Without a value for validate_contract, the completeness check runs, as when applying.
+        with self.assertRaisesMessage(RuntimeError, VALIDATION_GAP):
+            self.run_task(prepare_only=True)
+        for refresh_readiness, ready in ((True, 1), (False, 0)):
+            with self.subTest(refresh_readiness=refresh_readiness):
+                result = self.run_task(
+                    prepare_only=True, validate_contract=False, refresh_readiness=refresh_readiness
+                )
+
+                candidate = ImportCandidate.objects.get(pk=result["candidate_id"])
+                self.assertEqual(candidate.evidence["population"]["ready"], ready)
+
+    def test_prepare_only_with_skip_load_is_refused_before_an_operation_is_recorded(self):
+        self.write_full_sources()
+
+        with (
+            patch.object(run_etl_pipeline, "update_state") as update_state,
+            self.assertRaisesMessage(
+                ValueError, "prepare_only cannot be combined with skip_load, which prepares no"
+            ),
+        ):
+            run_etl_pipeline.run(
+                skip_download=True, skip_extract=True, skip_load=True, prepare_only=True
+            )
+
+        update_state.assert_not_called()
+        self.assertFalse(ImportOperation.objects.exists())

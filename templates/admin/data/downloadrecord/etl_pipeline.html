@@ -18,6 +18,10 @@
             Use it when you want to fetch fresh HCAD files and run the pipeline end to end.
         </p>
         <p>
+            A run is published at once when its candidate qualifies. To review the candidate first,
+            tick &ldquo;Prepare only&rdquo;.
+        </p>
+        <p>
             The task runs in the background. After submitting, the status panel below will
             update automatically every few seconds.
         </p>
@@ -34,6 +38,16 @@
                         {{ form.data_year }}
                         {% if form.data_year.help_text %}
                         <div class="help">{{ form.data_year.help_text }}</div>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="form-row{% if form.prepare_only.errors %} errors{% endif %}">
+                    <div>
+                        {{ form.prepare_only.errors }}
+                        {{ form.prepare_only }}
+                        {{ form.prepare_only.label_tag }}
+                        {% if form.prepare_only.help_text %}
+                        <div class="help">{{ form.prepare_only.help_text }}</div>
                         {% endif %}
                     </div>
                 </div>

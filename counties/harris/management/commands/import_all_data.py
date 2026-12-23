@@ -23,7 +23,11 @@ from counties.harris.management.commands._stored_warnings import write_stored_wa
 
 
 class Command(BaseCommand):
-    help = "Run complete data import via the authoritative modern ETL pipeline"
+    help = (
+        "Run complete data import via the authoritative modern ETL pipeline. A candidate that "
+        "qualifies is published at once; any other is held for review. To review the candidate "
+        "before it is published, use etl_pipeline run --prepare-only instead."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(

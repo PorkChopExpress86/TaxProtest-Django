@@ -27,6 +27,8 @@ from counties.harris.etl_pipeline import (
     HarrisFailurePolicy,
     HarrisImportPlan,
     HarrisImportRequest,
+    HarrisLoadIntent,
+    HarrisPrepare,
     HarrisPreview,
     InvalidHarrisImportRequest,
     resolve_data_year,
@@ -75,7 +77,16 @@ class Command(BaseCommand):
         )
 
         # Run command (full pipeline)
-        run_parser = subparsers.add_parser("run", help="Run the full ETL pipeline")
+        run_parser = subparsers.add_parser(
+            "run",
+            help="Run the full ETL pipeline, and publish its candidate if it qualifies",
+            # The help above shows only in the parent command's list.
+            description=(
+                "Run the full ETL pipeline. A candidate that qualifies is published at once; any "
+                "other is held for review. To review the candidate before it is published, use "
+                "--prepare-only."
+            ),
+        )
         run_parser.add_argument(
             "--skip-download",
             action="store_true",
@@ -103,6 +114,15 @@ class Command(BaseCommand):
             "--dry-run",
             action="store_true",
             help="Transform-only feasibility run (no database writes or readiness refresh)",
+        )
+        run_parser.add_argument(
+            "--prepare-only",
+            action="store_true",
+            help=(
+                "Stop at a prepared candidate, for any scope. Review and apply it in Django admin "
+                "under Import candidates. Cannot be combined with --dry-run or --skip-load, which "
+                "prepare no candidate."
+            ),
         )
         run_parser.add_argument(
             "--scope",
@@ -289,6 +309,13 @@ class Command(BaseCommand):
 
     def handle_run(self, config: ETLConfig, options: dict):
         """Handle run command (full pipeline)."""
+        preview = bool(options.get("skip_load") or options.get("dry_run"))
+        prepare_only = bool(options.get("prepare_only"))
+        if preview and prepare_only:
+            raise CommandError(
+                "--prepare-only cannot be combined with --dry-run or --skip-load, which prepare "
+                "no candidate."
+            )
         scope = options.get("scope", "full")
         if options.get("property_only"):
             scope = "property-only"
@@ -300,7 +327,13 @@ class Command(BaseCommand):
             data_year = resolve_data_year(plan, options.get("year"))
         except InvalidHarrisImportRequest as exc:
             raise CommandError(str(exc)) from exc
-        preview = bool(options.get("skip_load") or options.get("dry_run"))
+        load: HarrisLoadIntent
+        if preview:
+            load = HarrisPreview()
+        elif prepare_only:
+            load = HarrisPrepare()
+        else:
+            load = HarrisApply()
         self.stdout.write(
             self.style.WARNING(
                 f"Starting ETL pipeline (year={data_year}, "
@@ -322,7 +355,7 @@ class Command(BaseCommand):
                 if options.get("skip_extract")
                 else HarrisExtractionMode.EXTRACT
             ),
-            load=HarrisPreview() if preview else HarrisApply(),
+            load=load,
             failure_policy=(
                 HarrisFailurePolicy.STRICT
                 if options.get("strict", True)

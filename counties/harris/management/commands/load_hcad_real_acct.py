@@ -22,7 +22,12 @@ def default_real_acct_path() -> Path:
 
 
 class Command(BaseCommand):
-    help = "Load HCAD Real Account (real_acct.txt) into PropertyRecord table."
+    help = (
+        "Load HCAD Real Account (real_acct.txt) into PropertyRecord table. A candidate that "
+        "qualifies is published at once; any other is held for review. To review a candidate "
+        "before it is published, use etl_pipeline run --prepare-only instead: a full import that "
+        "uses HCAD's downloaded files, not a file you name."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument("--actor", default="")
