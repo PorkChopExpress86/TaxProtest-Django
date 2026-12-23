@@ -11,7 +11,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 
-from django.db.models import OuterRef, Q, QuerySet, Subquery
+from django.db.models import DecimalField, OuterRef, Subquery, Value
+from django.db.models.functions import Coalesce, NullIf
 
 from counties.common.analysis import MIN_COMPS_FOR_RECOMMENDATION
 from counties.common.import_coverage import OutcomePopulation
@@ -151,14 +152,12 @@ def readiness(
     )
 
 
-def _record_facts(
-    rows: Iterable[tuple], *, chunk_size: int = _CHUNK
-) -> Iterator[HarrisRecordFacts]:
+def _record_facts(rows: Iterable[tuple]) -> Iterator[HarrisRecordFacts]:
     """Translate record rows plus each account's first active building into facts."""
     chunk: list[tuple] = []
     for row in rows:
         chunk.append(row)
-        if len(chunk) == chunk_size:
+        if len(chunk) == _CHUNK:
             yield from _facts_for_chunk(chunk)
             chunk = []
     if chunk:
@@ -241,45 +240,42 @@ def _exemption_facts(
     return accounts, unrated
 
 
-def _report_pool_reached(rows: QuerySet) -> bool:
-    """Whether the report pool is large enough, reading only until it is."""
-    found = 0
-    for record in _record_facts(rows.iterator(chunk_size=_POOL_SIZE), chunk_size=_POOL_SIZE):
-        if record.in_report_pool:
-            found += 1
-            if found >= _POOL_SIZE:
-                return True
-    return False
+def _nonzero(field: str) -> NullIf:
+    """``field``, or NULL when it is zero, so ``Coalesce`` falls back as ``or`` does."""
+    return NullIf(field, Value(0, output_field=DecimalField()))
+
+
+def _report_pool_reached() -> bool:
+    """Whether the report pool is large enough, reading only as many members as it needs.
+
+    The SQL restates ``_facts_for_chunk`` and ``HarrisRecordFacts.in_report_pool``, so that a
+    LIMIT stops at members; ``HarrisReportPoolTests`` holds the two to one answer. A
+    server-side cursor is no substitute: PostgreSQL plans it to return a large part of its
+    rows, which took 170 ms here on 1.2 million records.
+    """
+    first_heat_area = Subquery(
+        BuildingDetail.objects.filter(account_number=OuterRef("account_number"), is_active=True)
+        .order_by("id")
+        .values("heat_area")[:1]
+    )
+    members = (
+        PropertyRecord.objects.queryable()
+        .filter(latitude__isnull=False, longitude__isnull=False)
+        .annotate(_heat_area=first_heat_area)
+        .annotate(
+            _appraised=Coalesce(_nonzero("assessed_value"), "value"),
+            _living_area=Coalesce(_nonzero("_heat_area"), "building_area"),
+        )
+        .filter(_appraised__gt=0, _living_area__gt=0)
+    )
+    return members.order_by("id").values("pk")[:_POOL_SIZE].count() >= _POOL_SIZE
 
 
 class HarrisReadinessProjection:
     """Resolve the readiness of one published Harris property with bounded queries."""
 
     def dataset_facts(self) -> HarrisDatasetFacts:
-        # Necessary conditions for positive equity inputs keep the scan to likely
-        # pool members; the rule itself still decides membership.
-        first_heat_area = Subquery(
-            BuildingDetail.objects.filter(
-                account_number=OuterRef("account_number"),
-                is_active=True,
-            )
-            .order_by("id")
-            .values("heat_area")[:1]
-        )
-        pool = (
-            PropertyRecord.objects.queryable()
-            .annotate(first_heat_area=first_heat_area)
-            .filter(
-                Q(assessed_value__gt=0) | Q(value__gt=0),
-                Q(building_area__gt=0) | Q(first_heat_area__gt=0),
-                latitude__isnull=False,
-                longitude__isnull=False,
-            )
-        )
-        return _dataset_facts(
-            published_year(),
-            _report_pool_reached(pool.order_by("id").values_list(*_RECORD_FIELDS)),
-        )
+        return _dataset_facts(published_year(), _report_pool_reached())
 
     def project(self, account_number: str) -> HarrisReadiness | None:
         row = (

@@ -14,7 +14,9 @@ from decimal import Decimal
 from inspect import unwrap
 from unittest.mock import patch
 
+from django.db import connection
 from django.test import SimpleTestCase, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import NoReverseMatch, resolve, reverse
 
 from counties.brazos.adapter import adapter as brazos_adapter
@@ -331,6 +333,34 @@ class HarrisPagesStillUseTheirOwnLabelsTests(TestCase):
             self.client.get(reverse("brazos_index")),
             "Values and bedroom and bathroom counts come from BCAD&#x27;s certified export",
         )
+
+
+class PageCursorTests(TestCase):
+    """A server-side cursor is planned to return many rows, however few are read from it.
+
+    So a page that needs a few rows asks for them with a LIMIT, and opens a cursor only on
+    the rows of the one property it shows.
+    """
+
+    #: A search that finds each county's report-ready subject.
+    SEARCHES = {"harris": {"street_name": "Shared"}, "brazos": {"owner_name": "TARGET"}}
+
+    def test_no_page_opens_a_cursor_over_other_properties(self):
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+            for _view, suffix, name in _ROUTES:
+                on_property = "<str:key>" in suffix
+                url = reverse(adapter.profile.url_name(name), args=[key] if on_property else [])
+                search = {} if on_property else self.SEARCHES[adapter.profile.slug]
+                with self.subTest(county=adapter.profile.slug, route=name):
+                    with CaptureQueriesContext(connection) as captured:
+                        response = self.client.get(url, search)
+
+                    self.assertEqual(response.status_code, 200)
+                    if not on_property:
+                        self.assertContains(response, key)
+                    cursors = [q["sql"] for q in captured if q["sql"].startswith("DECLARE")]
+                    self.assertEqual([sql for sql in cursors if f"'{key}'" not in sql], [])
 
 
 class UnchangedAssessmentHistoryTests(TestCase):
