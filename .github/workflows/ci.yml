@@ -124,6 +124,11 @@ jobs:
           bash -n scripts/dc
           bash scripts/tests/test_dc.sh
 
+      - name: Validate verify helper
+        run: |
+          bash -n .claude/skills/verify/scripts/verify.sh
+          bash scripts/tests/test_verify.sh
+
       - name: Validate CI waiter
         run: bash scripts/tests/test_ci_wait.sh
 
