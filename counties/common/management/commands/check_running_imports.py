@@ -1,0 +1,52 @@
+"""Say whether an import is running, so a deploy does not cut one off.
+
+``scripts/deploy.sh`` asks the running site, which still has the revision before the deploy, so
+keep the command's name and exit codes stable.
+"""
+
+from __future__ import annotations
+
+from django.core.management.base import BaseCommand, CommandError
+
+from counties.common.county_registry import registered_slugs
+from counties.common.import_states import CandidateState
+from counties.common.import_writers import writer_status
+from counties.common.models import CountyWriter, ImportCandidate
+
+IMPORT_RUNNING_EXIT_CODE = 3
+
+WAITING_STATES = (
+    CandidateState.APPROVED,
+    CandidateState.AWAITING_REVIEW,
+    CandidateState.PREPARED,
+)
+
+
+class Command(BaseCommand):
+    help = (
+        "List the candidates waiting for an operator, then exit "
+        f"{IMPORT_RUNNING_EXIT_CODE} when an import is running and 0 when none is."
+    )
+
+    def handle(self, *args, **options):
+        for candidate in ImportCandidate.objects.filter(state__in=WAITING_STATES).order_by(
+            "county", "state", "created_at"
+        ):
+            self.stdout.write(
+                f"{candidate.county} candidate {candidate.state} {candidate.pk}, "
+                f"prepared {candidate.created_at:%Y-%m-%d}"
+            )
+
+        running = [
+            f"{writer.county} {writer.operation.intent} {writer.operation_id}, "
+            f"started {writer.operation.started_at:%Y-%m-%d %H:%M %Z}"
+            for writer in CountyWriter.objects.filter(
+                county__in=registered_slugs(), operation__isnull=False
+            ).select_related("operation")
+            if writer_status(writer.county).startswith("Active writer")
+        ]
+        if running:
+            raise CommandError(
+                f"An import is running: {'; '.join(running)}", returncode=IMPORT_RUNNING_EXIT_CODE
+            )
+        self.stdout.write("No import is running.")

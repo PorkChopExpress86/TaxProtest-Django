@@ -19,6 +19,13 @@ Order is part of a contract. When a refactor changes the order a collection is b
 in, check every stored list, warning and message that follows it, including failure paths
 (ADR-0024).
 
+## Advice in messages
+
+A message that tells the operator what to do is checked by doing it. List the states that print
+the message, follow its advice in each one, and report a state where the advice fails or loads
+something other than it says. (#335: "name the year: --year 2026" also appears with
+`--skip-download` when only the kept parcels file is of 2026, and fails there.)
+
 ## Checks that guard production
 
 For a check that protects production or data, remove each protection in turn and confirm the

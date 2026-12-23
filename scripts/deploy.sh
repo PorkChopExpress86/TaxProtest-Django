@@ -13,6 +13,11 @@ readonly STATE_FILE_NAME="last-complete-revision"
 # A full image with baked HCAD data can take roughly eleven minutes to start.
 readonly READINESS_ATTEMPTS=180
 readonly READINESS_DELAY_SECONDS=5
+# Ten minutes. .github/workflows/deploy.yml allows for it in timeout-minutes.
+readonly IMPORT_CHECK_ATTEMPTS=20
+readonly IMPORT_CHECK_DELAY_SECONDS=30
+# What check_running_imports exits with while an import is running.
+readonly IMPORT_RUNNING_STATUS=3
 
 FULL_PATTERNS=(
     '^docker-compose\.yml$'
@@ -211,6 +216,35 @@ classify_revision_range() {
     fi
 }
 
+# A full deploy replaces the code under a running import and then kills its container, so let
+# the import end first. A site that cannot answer may need this very deploy, so it goes ahead.
+wait_for_running_imports() {
+    local attempt
+    local status
+
+    echo "==> Checking for a running import"
+    for ((attempt = 1; attempt <= IMPORT_CHECK_ATTEMPTS; attempt++)); do
+        status=0
+        docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T web \
+            python manage.py check_running_imports < /dev/null || status=$?
+        case "$status" in
+            0)
+                return
+                ;;
+            "$IMPORT_RUNNING_STATUS")
+                echo "    waiting for it to end (check $attempt/$IMPORT_CHECK_ATTEMPTS)"
+                ;;
+            *)
+                echo "==> Warning: cannot tell whether an import is running (exit $status); deploying anyway." >&2
+                return
+                ;;
+        esac
+        sleep "$IMPORT_CHECK_DELAY_SECONDS"
+    done
+
+    die "an import is still running; nothing was changed. Re-run this Deploy run when it has ended."
+}
+
 wait_for_readiness() {
     local attempt
 
@@ -306,6 +340,11 @@ plan_deployment() {
     fi
     if ! worktree_is_clean && [[ -z "$force_full_reason" ]]; then
         force_full_reason="modified-checkout"
+    fi
+
+    # Containers run the checkout itself, so this comes before it changes.
+    if [[ -n "$force_full_reason" || "$(classify_revision_range "$from_revision" "$target_revision" 2>/dev/null)" == "FULL" ]]; then
+        wait_for_running_imports
     fi
 
     synchronize_checkout "$target_revision"

@@ -1,0 +1,62 @@
+# Harris property imports
+
+`etl_pipeline run`, `import_all_data`, `import_building_data` and `load_hcad_real_acct` load HCAD's
+property, building and parcel files, and publish them as one dataset when they qualify. Their bugs
+show in what a **second** import does to the published dataset. Prove a change with the sequence it
+affects, and compare it with "Harris County Production Path" in `docs/guides/DATABASE.md`.
+
+`scripts/harris-property-import.sh` stages synthetic zips for the seeded homes, runs the real
+command and prints the state it left. The files pass the real completeness check, and nothing
+contacts HCAD. Its sources stay inside the container.
+
+## Sequence
+
+Start from a new instance (`verify.sh down`, then `up`), without `seed-tax`: it makes a published
+candidate that has no files.
+
+This is what January looks like: last year is published, and HCAD has not posted the new year.
+
+```bash
+H=.claude/skills/verify/scripts/harris-property-import.sh
+dir="$(.claude/skills/verify/scripts/verify.sh evidence harris-property-import)"
+last=$(($(date +%Y) - 1))
+{
+  $H stage $last 410000 2300                       # year, subject's value, subject's living area
+  ETL_DATA_YEAR=$last $H import import_all_data    # publishes last year
+  $H import import_all_data                        # asks for this year and is refused
+  $H stage $last 1 2400 building                   # a new building file only
+  $H import etl_pipeline run --scope building-only # follows the published year
+} 2>&1 | tee "$dir/transcript.txt"
+```
+
+The first import publishes value 410000 and living area 2300. The second exits 1, its first error
+starts "This import is for", and the subject keeps both. The third publishes living area 2400 beside
+value 410000, with last year as its requested year.
+
+After each import, compare these lines with what the change promises:
+
+- `exit`: the command's exit code.
+- `subject`: the published value and living area of `HT0000000001`.
+- `published`: the live candidate and its source year.
+- `operation`, `warnings` and `errors`: the last Import operation, the year it asked for, its
+  candidate's state and its stored messages.
+
+To see the result as a user does, open `/similar/HT0000000001/`: it shows the living area.
+
+## Variations
+
+- **Some of the files:** name them after the area: `property`, `building`, `gis`.
+- **Another year:** give `stage` another year, and the import `ETL_DATA_YEAR` or `--year`.
+- **Flags** pass straight through, such as `--dry-run` or `--skip-contract-validation`.
+- **A property file by itself:** `import load_hcad_real_acct <path>`, a path inside the container.
+- **A running import:** `python manage.py check_running_imports` through `verify.sh exec`, while
+  another shell runs an import.
+- **Fresh sources:** `reset` deletes the staged zips and working copies. The published rows stay.
+
+## Gotchas
+
+- Staged zips count as placed by hand, so they have no recorded year. Only the rows of the property
+  file show theirs: a building file of any year loads as the year the import asks for.
+- `import_building_data` gets `--skip-download`, which also skips extracting. It loads the building
+  files that the last successful import extracted, not a newly staged zip.
+- Every full import warns that no assessment history is loaded. The seed has none.

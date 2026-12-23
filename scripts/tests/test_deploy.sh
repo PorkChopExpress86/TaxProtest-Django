@@ -132,6 +132,17 @@ printf '%s\n' "$*" >> "${FAKE_DOCKER_LOG:?}"
 if [[ "$1" == "compose" && "$2" == "version" ]]; then
     exit 0
 fi
+if [[ " $* " == *" check_running_imports "* ]]; then
+    # Each check takes the next line of import-statuses; the last one repeats.
+    state="${FAKE_GIT_STATE:?}"
+    cat "$state/head" >> "$state/heads-at-import-check"
+    [[ -e "$state/import-statuses" ]] || exit 0
+    status="$(head -n 1 "$state/import-statuses")"
+    if (($(wc -l < "$state/import-statuses") > 1)); then
+        sed -i 1d "$state/import-statuses"
+    fi
+    exit "$status"
+fi
 if [[ " $* " == *" exec "* ]]; then
     exit "${FAKE_READINESS_STATUS:-0}"
 fi
@@ -303,6 +314,54 @@ test_runtime_script_or_compose_change_forces_full_rebuild() {
     done
 }
 
+prepare_import_case() {
+    prepare_case "$1" "counties/harris/etl_pipeline/orchestrator.py"
+    mkdir -p "$CASE_PROJECT/.deploy-state"
+    printf '%s\n' "$SOURCE_REVISION" > "$CASE_PROJECT/.deploy-state/last-complete-revision"
+    shift
+    printf '%s\n' "$@" > "$CASE_STATE/import-statuses"
+}
+
+count_import_checks() {
+    grep -c " exec -T web python manage.py check_running_imports$" "$CASE_LOG" || true
+}
+
+test_deploy_waits_for_a_running_import_before_changing_the_checkout() {
+    prepare_import_case "import-ends" 3 3 0
+
+    run_deploy
+
+    [[ "$(count_import_checks)" == 3 ]] || fail "expected three import checks"
+    [[ "$(sort -u "$CASE_STATE/heads-at-import-check")" == "$SOURCE_REVISION" ]] ||
+        fail "the checkout changed while an import was running"
+    assert_file_contains "$CASE_LOG" "compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build"
+    assert_file_contains "$CASE_PROJECT/.deploy-state/last-complete-revision" "$TARGET_REVISION"
+}
+
+test_an_import_that_does_not_end_stops_the_deploy() {
+    prepare_import_case "import-goes-on" 3
+
+    if run_deploy 2> "$CASE_STATE/errors"; then
+        fail "expected the deploy to stop"
+    fi
+
+    assert_file_contains_text "$CASE_STATE/errors" "an import is still running"
+    assert_file_contains "$CASE_STATE/head" "$SOURCE_REVISION"
+    assert_file_does_not_contain "$CASE_LOG" " up -d --build"
+    assert_file_contains "$CASE_PROJECT/.deploy-state/last-complete-revision" "$SOURCE_REVISION"
+}
+
+# A site that is down, or runs a revision without the command, still gets its deploy.
+test_a_check_that_cannot_answer_does_not_stop_the_deploy() {
+    prepare_import_case "import-unknown" 1
+
+    run_deploy 2> "$CASE_STATE/errors"
+
+    [[ "$(count_import_checks)" == 1 ]] || fail "expected one import check"
+    assert_file_contains_text "$CASE_STATE/errors" "cannot tell whether an import is running"
+    assert_file_contains "$CASE_LOG" "compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build"
+}
+
 test_missing_state_forces_full_rebuild
 test_docs_only_change_skips_rebuild_and_advances_state
 test_former_partial_path_now_forces_full_rebuild
@@ -315,4 +374,7 @@ test_crates_change_forces_full_rebuild
 test_lock_change_forces_full_rebuild
 test_developer_tooling_change_skips_rebuild
 test_runtime_script_or_compose_change_forces_full_rebuild
+test_deploy_waits_for_a_running_import_before_changing_the_checkout
+test_an_import_that_does_not_end_stops_the_deploy
+test_a_check_that_cannot_answer_does_not_stop_the_deploy
 echo "PASS: deployment module behavior"
