@@ -58,7 +58,7 @@ no published postgres port, fixed throwaway credentials that override any `.env`
   pass the same value to every `up`.
 - `up` is slow on Windows, because Python reads every file over the Docker Desktop bind mount.
   Measured from an empty database with the image already built: 352 s (about 1 minute of
-  imports, 1½ of migrations, 2 of seeding and reloader start). The first build in a checkout
+  imports, 1½ of migrations, 2 of seeding and reloader start). Building a missing image
   adds 3–4 minutes. Run it in the background there; it waits up to 15 minutes.
 - On Linux `up` takes under a minute once Docker has the image layers cached. Run it in the
   foreground and chain `doctor`.

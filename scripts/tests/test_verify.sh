@@ -24,7 +24,7 @@ export SHARED_IMAGE
 
 # The fake docker keeps the images it built in FAKE_STATE/images, one per line, and appends every
 # build to FAKE_STATE/builds. Like Compose, `build` builds the service's image and `up` builds one that
-# is missing. The fake server answers once an `up` ran.
+# is missing, then records in FAKE_STATE/up the image it runs. The fake server answers once an `up` ran.
 mkdir -p "$TEST_ROOT/bin"
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
@@ -37,7 +37,7 @@ case " $* " in
         if ! grep -qxF -- "$image" "$FAKE_STATE/images"; then
             echo "$image" | tee -a "$FAKE_STATE/images" >>"$FAKE_STATE/builds"
         fi
-        touch "$FAKE_STATE/up"
+        echo "$image" >"$FAKE_STATE/up"
         ;;
     *" down "*) rm -f "$FAKE_STATE/up" ;;
 esac
@@ -82,6 +82,8 @@ echo "$SHARED_IMAGE" >"$FAKE_STATE/images"
 verify "$first" up
 first_image="$built"
 [[ "$first_image" == taxprotest-django-taxprotest-dev:inputs-* ]] || fail "the first up built '$built'"
+running="$(cat "$FAKE_STATE/up")"
+[ "$running" = "$first_image" ] || fail "the first up ran '$running', not '$first_image'"
 verify "$first" up
 [ -z "$built" ] || fail "a second up rebuilt '$built'"
 verify "$first" down

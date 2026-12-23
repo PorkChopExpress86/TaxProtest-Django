@@ -87,8 +87,8 @@ new branch tracks `main`, and a bare `git push` aims at it. Push a new branch wi
 
 ## After the merge
 
-Once the branch is merged, and deployed if it went to `main`, remove its worktree and both copies of
-the branch. From the main checkout:
+Once the branch is in `main` and deployed, remove its worktree and both copies of the branch. From the
+main checkout:
 
 ```bash
 git fetch origin
@@ -96,8 +96,8 @@ git -C ../TaxProtest-Django-wt/<name> status --short --ignored
 git log --oneline origin/main..<name>
 ```
 
-The first command lists uncommitted and ignored files: save any you need, because removing a worktree
-deletes the ignored ones without asking. The second must print nothing, because it lists commits that
+`git status` lists uncommitted and ignored files: save any you need, because removing a worktree
+deletes the ignored ones without asking. `git log` must print nothing, because it lists commits that
 are not in `main`. If you started a verify instance there, run its `verify.sh down`. Then:
 
 ```bash
