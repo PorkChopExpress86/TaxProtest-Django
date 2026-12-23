@@ -241,6 +241,17 @@ class ExtractZipTests(SimpleTestCase):
         self.assertIn(str(archive), str(ctx.exception))
         self.assertIn("Install p7zip-full", str(ctx.exception))
 
+    def test_7z_running_out_of_time_names_the_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = self._deflate64_archive(Path(tmp))
+            with (
+                patch("counties.brazos.portal.SEVEN_ZIP_TIMEOUT", 0),
+                self.assertRaises(CommandError) as ctx,
+            ):
+                extract_zip(archive, Path(tmp) / "out", dry_run=False, log=lambda _: None)
+
+        self.assertEqual(str(ctx.exception), f"7z timed out trying to extract {archive}")
+
     def test_a_dry_run_never_extracts_with_7z(self):
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / "newer-format.zip"
