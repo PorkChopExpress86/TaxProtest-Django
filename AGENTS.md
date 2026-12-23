@@ -91,5 +91,6 @@ live database container. Use `scripts/dc` instead. Plain Compose commands there 
 - Use environment variables and `taxprotest/runtime_paths.py`; never hardcode credentials or
   production data.
 - Merging to `main` deploys to production (`.github/workflows/deploy.yml`). Time a merge as a
-  release; an evidence-changing merge follows the ADR-0024 release rule. On the live site,
-  `python manage.py check_running_imports` lists a running import and the waiting candidates.
+  release; an evidence-changing merge follows the ADR-0024 release rule. To check that rule, run
+  `python manage.py check_running_imports` on the live site: it lists each candidate that can still
+  be published, with its state.

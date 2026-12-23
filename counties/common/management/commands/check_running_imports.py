@@ -15,7 +15,8 @@ from counties.common.models import CountyWriter, ImportCandidate
 
 IMPORT_RUNNING_EXIT_CODE = 3
 
-WAITING_STATES = (
+# Blocked candidates are held too, but each failed import leaves one and none can be published.
+PUBLISHABLE_STATES = (
     CandidateState.APPROVED,
     CandidateState.AWAITING_REVIEW,
     CandidateState.PREPARED,
@@ -24,12 +25,12 @@ WAITING_STATES = (
 
 class Command(BaseCommand):
     help = (
-        "List the candidates waiting for an operator, then exit "
+        "List the candidates that can still be published (not the blocked ones), then exit "
         f"{IMPORT_RUNNING_EXIT_CODE} when an import is running and 0 when none is."
     )
 
     def handle(self, *args, **options):
-        for candidate in ImportCandidate.objects.filter(state__in=WAITING_STATES).order_by(
+        for candidate in ImportCandidate.objects.filter(state__in=PUBLISHABLE_STATES).order_by(
             "county", "state", "created_at"
         ):
             self.stdout.write(

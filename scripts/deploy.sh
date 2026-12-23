@@ -216,33 +216,48 @@ classify_revision_range() {
     fi
 }
 
+# Ask the web container, then the worker, whether an import is running: either can see all of
+# them. Returns 0, IMPORT_RUNNING_STATUS, or another status when neither can answer.
+ask_for_running_import() {
+    local service
+    local status
+
+    for service in web worker; do
+        status=0
+        docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T "$service" \
+            python manage.py check_running_imports < /dev/null || status=$?
+        if ((status == 0 || status == IMPORT_RUNNING_STATUS)); then
+            break
+        fi
+    done
+    return "$status"
+}
+
 # A full deploy replaces the code under a running import and then kills its container, so let
-# the import end first. A site that cannot answer may need this very deploy, so it goes ahead.
+# the import end first. A site that cannot answer may need this very deploy, so it goes ahead,
+# but not once an import was seen: then only a clear answer that it ended will do.
 wait_for_running_imports() {
     local attempt
     local status
+    local seen=false
 
     echo "==> Checking for a running import"
     for ((attempt = 1; attempt <= IMPORT_CHECK_ATTEMPTS; attempt++)); do
         status=0
-        docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T web \
-            python manage.py check_running_imports < /dev/null || status=$?
-        case "$status" in
-            0)
-                return
-                ;;
-            "$IMPORT_RUNNING_STATUS")
-                echo "    waiting for it to end (check $attempt/$IMPORT_CHECK_ATTEMPTS)"
-                ;;
-            *)
-                echo "==> Warning: cannot tell whether an import is running (exit $status); deploying anyway." >&2
-                return
-                ;;
-        esac
+        ask_for_running_import || status=$?
+        if ((status == 0)); then
+            return
+        elif ((status == IMPORT_RUNNING_STATUS)); then
+            seen=true
+        elif [[ "$seen" == false ]]; then
+            echo "==> Warning: cannot tell whether an import is running (exit $status); deploying anyway." >&2
+            return
+        fi
+        echo "    waiting for it to end (check $attempt/$IMPORT_CHECK_ATTEMPTS)"
         sleep "$IMPORT_CHECK_DELAY_SECONDS"
     done
 
-    die "an import is still running; nothing was changed. Re-run this Deploy run when it has ended."
+    die "a running import did not end in time; nothing was changed. When it has ended, run the CI workflow on main by hand to deploy."
 }
 
 wait_for_readiness() {

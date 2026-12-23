@@ -134,7 +134,11 @@ if [[ "$1" == "compose" && "$2" == "version" ]]; then
 fi
 if [[ " $* " == *" check_running_imports "* ]]; then
     # Each check takes the next line of import-statuses; the last one repeats.
+    # The worker answers only when worker-import-status exists.
     state="${FAKE_GIT_STATE:?}"
+    if [[ " $* " == *" worker "* ]]; then
+        exit "$(cat "$state/worker-import-status" 2>/dev/null || echo 1)"
+    fi
     cat "$state/head" >> "$state/heads-at-import-check"
     [[ -e "$state/import-statuses" ]] || exit 0
     status="$(head -n 1 "$state/import-statuses")"
@@ -322,6 +326,15 @@ prepare_import_case() {
     printf '%s\n' "$@" > "$CASE_STATE/import-statuses"
 }
 
+assert_deploy_stops() {
+    if run_deploy 2> "$CASE_STATE/errors"; then
+        fail "expected the deploy to stop"
+    fi
+    assert_file_contains_text "$CASE_STATE/errors" "a running import did not end in time"
+    assert_file_contains "$CASE_STATE/head" "$SOURCE_REVISION"
+    assert_file_does_not_contain "$CASE_LOG" " up -d --build"
+}
+
 count_import_checks() {
     grep -c " exec -T web python manage.py check_running_imports$" "$CASE_LOG" || true
 }
@@ -340,15 +353,30 @@ test_deploy_waits_for_a_running_import_before_changing_the_checkout() {
 
 test_an_import_that_does_not_end_stops_the_deploy() {
     prepare_import_case "import-goes-on" 3
-
-    if run_deploy 2> "$CASE_STATE/errors"; then
-        fail "expected the deploy to stop"
-    fi
-
-    assert_file_contains_text "$CASE_STATE/errors" "an import is still running"
-    assert_file_contains "$CASE_STATE/head" "$SOURCE_REVISION"
-    assert_file_does_not_contain "$CASE_LOG" " up -d --build"
+    assert_deploy_stops
     assert_file_contains "$CASE_PROJECT/.deploy-state/last-complete-revision" "$SOURCE_REVISION"
+}
+
+# Only the missing deployment state makes this docs-only change a full rebuild.
+test_a_forced_full_rebuild_waits_too() {
+    prepare_case "forced-import" "docs/release-notes.md"
+    echo 3 > "$CASE_STATE/import-statuses"
+    assert_deploy_stops
+}
+
+test_a_failed_check_does_not_end_the_wait_for_an_import_that_was_seen() {
+    prepare_import_case "import-seen" 3 1
+    assert_deploy_stops
+
+    prepare_import_case "import-seen-ends" 3 1 0
+    run_deploy
+    assert_file_contains "$CASE_LOG" "compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build"
+}
+
+test_the_worker_answers_when_web_is_down() {
+    prepare_import_case "web-down" 1
+    echo 3 > "$CASE_STATE/worker-import-status"
+    assert_deploy_stops
 }
 
 # A site that is down, or runs a revision without the command, still gets its deploy.
@@ -376,5 +404,8 @@ test_developer_tooling_change_skips_rebuild
 test_runtime_script_or_compose_change_forces_full_rebuild
 test_deploy_waits_for_a_running_import_before_changing_the_checkout
 test_an_import_that_does_not_end_stops_the_deploy
+test_a_forced_full_rebuild_waits_too
+test_a_failed_check_does_not_end_the_wait_for_an_import_that_was_seen
+test_the_worker_answers_when_web_is_down
 test_a_check_that_cannot_answer_does_not_stop_the_deploy
 echo "PASS: deployment module behavior"

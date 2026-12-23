@@ -48,15 +48,23 @@ To see the result as a user does, open `/similar/HT0000000001/`: it shows the li
 - **Some of the files:** name them after the area: `property`, `building`, `gis`.
 - **Another year:** give `stage` another year, and the import `ETL_DATA_YEAR` or `--year`.
 - **Flags** pass straight through, such as `--dry-run` or `--skip-contract-validation`.
-- **A property file by itself:** `import load_hcad_real_acct <path>`, a path inside the container.
+- **A property file by itself:** `ETL_DATA_YEAR=<staged year> $H import load_hcad_real_acct <path>`,
+  after a full import of the staged zips. Find that import's copy of the file with
+  `verify.sh exec sh -c 'ls -t /tmp/verify-harris-property/extracted/.imports/*/*/real_acct.txt | head -1'`.
+  The command exits 0 with its candidate `blocked` and the published data unchanged, because the file has no
+  buildings.
 - **A running import:** `python manage.py check_running_imports` through `verify.sh exec`, while
   another shell runs an import.
-- **Fresh sources:** `reset` deletes the staged zips and working copies. The published rows stay.
+- **Fresh sources:** `reset` deletes the staged zips and the files kept for the published candidate.
+  The published rows stay, so stage all three files and run a full import next: a building or GIS
+  import fails without the kept files.
 
 ## Gotchas
 
 - Staged zips count as placed by hand, so they have no recorded year. Only the rows of the property
   file show theirs: a building file of any year loads as the year the import asks for.
-- `import_building_data` gets `--skip-download`, which also skips extracting. It loads the building
-  files that the last successful import extracted, not a newly staged zip.
+- `import_building_data` gets `--skip-download`, which also skips extracting: it loads the building
+  files that the last successful import extracted. After a new building zip is staged it is refused
+  with "extracted content does not match the retained archive", which is correct. Load that zip with
+  `etl_pipeline run --scope building-only`.
 - Every full import warns that no assessment history is loaded. The seed has none.

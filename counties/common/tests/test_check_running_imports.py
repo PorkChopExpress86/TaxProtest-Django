@@ -38,15 +38,15 @@ class CheckRunningImportsTests(TransactionTestCase):
 
         self.assertIn("No import is running.", self.check())
 
-    def test_candidates_that_wait_for_an_operator_are_listed(self):
+    def test_only_candidates_that_can_still_be_published_are_listed(self):
         for state in CandidateState:
             operation = ImportOperation.objects.create(county="harris", intent="full")
             ImportCandidate.objects.create(
                 county="harris", operation=operation, state=state, storage_schema=f"c_{state}"
             )
 
-        waiting = [line for line in self.check().splitlines() if "candidate" in line]
+        listed = [line for line in self.check().splitlines() if "candidate" in line]
 
         self.assertEqual(
-            [line.split()[2] for line in waiting], ["approved", "awaiting_review", "prepared"]
+            [line.split()[2] for line in listed], ["approved", "awaiting_review", "prepared"]
         )
