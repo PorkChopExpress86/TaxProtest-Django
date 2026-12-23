@@ -325,6 +325,13 @@ class HarrisPagesStillUseTheirOwnLabelsTests(TestCase):
         harris = self.client.get(reverse("index"))
         self.assertNotContains(harris, "Partial data")
 
+    def test_brazos_search_says_its_values_come_from_the_certified_export(self):
+        # The GIS shapefile's dollar values are not certified, so none is ever loaded.
+        self.assertContains(
+            self.client.get(reverse("brazos_index")),
+            "Values and bedroom and bathroom counts come from BCAD&#x27;s certified export",
+        )
+
 
 class UnchangedAssessmentHistoryTests(TestCase):
     """A history that never changed shows its one real value on the chart, in both counties."""
