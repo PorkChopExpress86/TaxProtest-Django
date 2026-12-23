@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from django.core.management import CommandError, call_command
+from django.db import DatabaseError
 from django.test import TransactionTestCase
 
 from counties.common.candidate_lifecycle import apply
@@ -81,6 +82,23 @@ class CheckRunningImportsTests(TransactionTestCase):
         lines = {line.split()[3].rstrip(","): line for line in self.listed()}
         self.assertTrue(lines[str(old.pk)].endswith(", out of date: cannot be published"))
         self.assertNotIn("out of date", lines[str(current.pk)])
+
+    def test_a_list_that_fails_never_hides_a_running_import(self):
+        """A deploy reads any exit code but 0 and 3 as "cannot tell" and goes ahead."""
+        self.candidate("prepared")
+        port = "counties.harris.etl_pipeline.candidate.HarrisCandidatePort.published"
+
+        with patch(port, side_effect=DatabaseError("no such column")):
+            self.assertEqual(
+                listing(), "Candidates could not be listed: no such column\nNo import is running.\n"
+            )
+            with (
+                audited_operation("brazos", "full"),
+                self.assertRaises(CommandError) as raised,
+            ):
+                listing()
+
+        self.assertEqual(raised.exception.returncode, 3)
 
     def test_the_whole_dataset_is_never_read(self):
         """Each check of a waiting deploy runs this, and hashing the live rows takes 20 seconds."""

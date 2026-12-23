@@ -93,4 +93,5 @@ live database container. Use `scripts/dc` instead. Plain Compose commands there 
 - Merging to `main` deploys to production (`.github/workflows/deploy.yml`). Time a merge as a
   release; an evidence-changing merge follows the ADR-0024 release rule. To check that rule, run
   `python manage.py check_running_imports` on the live site: it lists each prepared, awaiting-review
-  or approved candidate, and marks the ones that are out of date.
+  or approved candidate, and marks those that a later publication left out of date. An unmarked one
+  can still be refused, when a command changed the live rows in place.

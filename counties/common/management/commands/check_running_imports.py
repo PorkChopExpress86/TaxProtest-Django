@@ -41,14 +41,11 @@ class Command(BaseCommand):
     )
 
     def handle(self, *args, **options):
-        for candidate in ImportCandidate.objects.filter(
-            county__in=registered_slugs(), state__in=PUBLISHABLE_STATES
-        ).order_by("county", "state", "created_at"):
-            mark = ", out of date: cannot be published" if out_of_date(candidate) else ""
-            self.stdout.write(
-                f"{candidate.county} candidate {candidate.state} {candidate.pk}, "
-                f"prepared {candidate.created_at:%Y-%m-%d}{mark}"
-            )
+        # The list is for information: a failure in it must not change the answer about imports.
+        try:
+            self.list_candidates()
+        except Exception as exc:
+            self.stdout.write(f"Candidates could not be listed: {exc}")
 
         running = [
             f"{writer.county} {writer.operation.intent} {writer.operation_id}, "
@@ -63,3 +60,15 @@ class Command(BaseCommand):
                 f"An import is running: {'; '.join(running)}", returncode=IMPORT_RUNNING_EXIT_CODE
             )
         self.stdout.write("No import is running.")
+
+    def list_candidates(self) -> None:
+        for candidate in (
+            ImportCandidate.objects.filter(state__in=PUBLISHABLE_STATES)
+            .only("county", "state", "created_at", "baseline")
+            .order_by("county", "state", "created_at")
+        ):
+            mark = ", out of date: cannot be published" if out_of_date(candidate) else ""
+            self.stdout.write(
+                f"{candidate.county} candidate {candidate.state} {candidate.pk}, "
+                f"prepared {candidate.created_at:%Y-%m-%d}{mark}"
+            )
