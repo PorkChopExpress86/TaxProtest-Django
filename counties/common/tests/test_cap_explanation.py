@@ -1,5 +1,6 @@
-"""The cap explanation: which case a report states, and that every surface states it (#293).
+"""The cap explanation: which case a report states, and its text (#293).
 
+That every surface prints it is tested in ``test_cap_explanation_surfaces.py``.
 The sentences are written out here as literals from the ticket, not read back from the code
 under test.
 """
@@ -267,7 +268,8 @@ class KnownCapTests(CapExplanationTestCase):
             ("another appraised value", [history_row(appraised="275000.01")]),
             ("no appraised value", [{**history_row(), "appraised_value": None}]),
             ("over the limit", [history_row(status="over_limit")]),
-            ("no limit", [history_row(status="unknown", limit_percent=None)]),
+            ("no cap identified", [history_row(status="unknown", limit_percent=None)]),
+            ("no limit", [history_row(limit_percent=None)]),
             ("no cap status", [{**history_row(), "cap_status": None}]),
             ("only a year and a value", [{"tax_year": 2026, "assessed_value": 275000}]),
         ):
