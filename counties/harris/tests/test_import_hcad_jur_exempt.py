@@ -8,6 +8,7 @@ exemptions stack to zero out a district.
 
 from __future__ import annotations
 
+import random
 import shutil
 import tempfile
 import zipfile
@@ -16,6 +17,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from django.core.management import CommandError, call_command
+from django.db import connection
 from django.test import TestCase, override_settings
 
 from counties.common.tax_impact import calculate_tax_impact
@@ -581,3 +583,231 @@ class TaxImpactEndToEndTests(TestCase):
         self.assertEqual(applied["fixed_amount"], Decimal("188573.00"))
         self.assertEqual(applied["before_current"], Decimal("693903.00"))
         self.assertEqual(applied["after_current"], Decimal("505330.00"))
+
+
+class ExemptionSplitTests(TestCase):
+    """A percentage exemption shrinks with the value; a fixed one does not (#302)."""
+
+    ACCOUNT = "0000000000009"
+
+    def _import(
+        self,
+        units: dict[str, tuple[str, str, dict[str, str]]],
+        rates: dict[tuple[str, str], str],
+    ) -> None:
+        """Load one account from ``unit: (capped value, taxable value, itemised amounts)``.
+
+        ``rates`` holds the published ``exempt_rate`` by (unit, exemption code).
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, header, rows in (
+                (
+                    "jur_tax_dist_exempt_value_rate.txt",
+                    RATE_HEADER,
+                    [f"Real\t{unit}\tUNIT {unit}\tTOT\t1.0\t1.0\t0\t1.000000" for unit in units]
+                    + [
+                        f"Real\t{unit}\tUNIT {unit}\t{code}\t1.0\t1.0\t0\t{rate}"
+                        for (unit, code), rate in rates.items()
+                    ],
+                ),
+                ("jur_exemption_dscr.txt", DSCR_HEADER, ["RES\tResidential Homestead"]),
+                (
+                    "jur_value.txt",
+                    VALUE_HEADER,
+                    [
+                        f"{self.ACCOUNT}\t{unit}\tI\t1.0000\t{capped}\t{taxable}"
+                        for unit, (capped, taxable, _) in units.items()
+                    ],
+                ),
+                (
+                    "jur_exempt.txt",
+                    EXEMPT_HEADER,
+                    [
+                        f"{self.ACCOUNT}\t{unit}\t{code}\t{amount}"
+                        for unit, (_, _, itemised) in units.items()
+                        for code, amount in (itemised or {"NONE": ""}).items()
+                    ],
+                ),
+            ):
+                (Path(tmp) / name).write_text("\n".join([header, *rows]) + "\n", encoding="latin-1")
+            call_command(
+                "import_hcad_jur_exempt", "--tax-year", "2025", "--path", tmp, "--all-accounts"
+            )
+
+    def _taxable(self, target: str) -> dict[str, tuple[Decimal, Decimal]]:
+        """Each unit's (current, target) taxable value from the shared calculation."""
+        result = calculate_tax_impact(self.ACCOUNT, 2025, Decimal(target))
+        self.assertEqual(result.completeness, "complete")
+        return {
+            row["tax_unit_code"]: (row["current_taxable_value"], row["median_taxable_value"])
+            for row in result.per_unit_breakdown
+        }
+
+    def test_a_percentage_exemption_shrinks_with_the_target_value(self):
+        self._import({"040": ("300000", "240000", {"RES": "60000"})}, {("040", "RES"): "0.200000"})
+
+        self.assertEqual(
+            self._taxable("200000"), {"040": (Decimal("240000.00"), Decimal("160000.00"))}
+        )
+
+    def test_the_current_value_is_hcads_to_the_cent_over_every_unit(self):
+        """No amount in whole cents splits these values exactly, and the remainders add up."""
+        units = {f"{n:03}": ("300001", "200006", {"RES": "51000"}) for n in range(100, 110)}
+        self._import(units, {(unit, "RES"): "0.170000" for unit in units})
+
+        result = calculate_tax_impact(self.ACCOUNT, 2025, Decimal("250000"))
+
+        self.assertEqual(result.taxable_value_used, Decimal("2000060.00"))
+        # Each unit's rate is 1.0 per $100.
+        self.assertEqual(result.current_tax_owed, Decimal("20000.60"))
+
+    def test_each_kind_of_exemption_follows_its_own_rule(self):
+        self._import(
+            {
+                # unit: (capped value, taxable value, itemised amounts)
+                "NON": ("300000", "300000", {}),
+                "FIX": ("300000", "160000", {"RES": "140000"}),
+                "PCT": ("300000", "240000", {"RES": "60000"}),
+                # 20% plus $50,000 for over-65, which HCAD folds into RES or itemises as V14.
+                "FLD": ("300000", "190000", {"RES": "110000"}),
+                "TWO": ("300000", "190000", {"RES": "60000", "V14": "50000"}),
+                # Two percentages: 20% and 10%.
+                "SUM": ("300000", "210000", {"RES": "60000", "HIS": "30000"}),
+                # Only half the value is the homesite, so 20% takes 10% of the whole.
+                "HLF": ("300000", "270000", {"RES": "30000"}),
+                # HCAD took the value off, but itemises nothing.
+                "UNX": ("300000", "240000", {}),
+                # The published percentage is for another code.
+                "OTH": ("300000", "240000", {"V14": "60000"}),
+                # A category itemised at nothing is not in effect.
+                "ZER": ("300000", "240000", {"RES": "0", "V14": "60000"}),
+                # The property pays this unit nothing.
+                "ALL": ("300000", "0", {"TOT": "300000"}),
+            },
+            {
+                (unit, "RES"): "0.200000"
+                for unit in ("PCT", "FLD", "TWO", "SUM", "HLF", "UNX", "OTH", "ZER")
+            }
+            | {("SUM", "HIS"): "0.100000", ("FIX", "RES"): "0.000000"},
+        )
+
+        self.assertEqual(
+            self._taxable("200000"),
+            {
+                "NON": (Decimal("300000.00"), Decimal("200000.00")),
+                "FIX": (Decimal("160000.00"), Decimal("60000.00")),
+                "PCT": (Decimal("240000.00"), Decimal("160000.00")),
+                "FLD": (Decimal("190000.00"), Decimal("110000.00")),
+                "TWO": (Decimal("190000.00"), Decimal("110000.00")),
+                "SUM": (Decimal("210000.00"), Decimal("140000.00")),
+                "HLF": (Decimal("270000.00"), Decimal("180000.00")),
+                "UNX": (Decimal("240000.00"), Decimal("140000.00")),
+                "OTH": (Decimal("240000.00"), Decimal("140000.00")),
+                "ZER": (Decimal("240000.00"), Decimal("140000.00")),
+                "ALL": (Decimal("0.00"), Decimal("0.00")),
+            },
+        )
+
+    def _offset(self, unit: str) -> tuple[Decimal | None, Decimal | None]:
+        offset = PropertyJurisdictionExemption.objects.exclude(exemption_code="").get(
+            tax_unit_code=unit
+        )
+        return offset.exemption_amount, offset.exemption_percent
+
+    def test_a_split_is_stored_on_the_one_offset_row(self):
+        self._import(
+            {
+                "MIX": ("300000", "190000", {"RES": "110000"}),
+                # 100,000 / 300,000 is truncated, never rounded up, to 33.3333%.
+                "CLP": ("300000", "200000", {"RES": "100000"}),
+                # 200,000 / 300,000 would round up to 66.6667%.
+                "TRN": ("300000", "100000", {"RES": "200000"}),
+                "ALL": ("300000", "0", {"TOT": "300000"}),
+            },
+            {("MIX", "RES"): "0.2", ("CLP", "RES"): "1.0", ("TRN", "RES"): "1.0"},
+        )
+
+        self.assertEqual(
+            PropertyJurisdictionExemption.objects.exclude(exemption_code="").count(), 4
+        )
+        # 190,000 / 0.8 = 237,500, which is 62,500 below the capped value.
+        self.assertEqual(self._offset("MIX"), (Decimal("62500.00"), Decimal("20.0000")))
+        # 200,000 / 0.666667 = 299,999.85.
+        self.assertEqual(self._offset("CLP"), (Decimal("0.15"), Decimal("33.3333")))
+        # 100,000 / 0.333334 = 299,999.40.
+        self.assertEqual(self._offset("TRN"), (Decimal("0.60"), Decimal("66.6666")))
+        self.assertEqual(self._offset("ALL"), (Decimal("300000.00"), None))
+
+    def test_a_percentage_at_the_statutory_minimum_is_a_fixed_amount(self):
+        self._import(
+            {
+                # 20% of 24,000 is under $5,000, so the owner gets $5,000.
+                "LOW": ("24000", "19000", {"RES": "5000"}),
+                "MIN": ("25000", "20000", {"RES": "5000"}),
+                "OVR": ("25010", "20008", {"RES": "5002"}),
+            },
+            {(unit, "RES"): "0.200000" for unit in ("LOW", "MIN", "OVR")},
+        )
+
+        self.assertEqual(self._offset("LOW"), (Decimal("5000.00"), None))
+        self.assertEqual(self._offset("MIN"), (Decimal("5000.00"), None))
+        self.assertEqual(self._offset("OVR"), (Decimal("0.00"), Decimal("20.0000")))
+
+    def test_every_split_matches_hcad_and_never_saves_more_than_a_fixed_amount(self):
+        rng = random.Random(302)
+        published = ["0.010000", "0.035000", "0.050000", "0.170000", "0.200000", "0.600000", "1.0"]
+        units: dict[str, tuple[str, str, dict[str, str]]] = {}
+        rates: dict[tuple[str, str], str] = {}
+        for number in range(400):
+            capped = Decimal(rng.randint(1, 10 ** rng.randint(3, 11)))
+            taxable = Decimal(rng.randint(0, int(capped)))
+            if number % 4 == 0:  # The files hold whole dollars; the columns hold cents.
+                capped += Decimal(rng.randint(0, 99)) / 100
+                taxable = min(capped, taxable + Decimal(rng.randint(0, 99)) / 100)
+            unit = f"{number:03}"
+            units[unit] = (str(capped), str(taxable), {"RES": "1"})
+            rates[(unit, "RES")] = rng.choice(published)
+        # The import checks itself too, and refuses to commit a value that is off.
+        self._import(units, rates)
+
+        below_everything = Decimal("500")
+        for unit, (current, target) in self._taxable(str(below_everything)).items():
+            capped, taxable = (Decimal(value) for value in units[unit][:2])
+            with self.subTest(unit=unit, capped=capped, taxable=taxable, rate=rates[(unit, "RES")]):
+                self.assertEqual(current, taxable)
+                if capped < below_everything:
+                    continue
+                # A fixed amount saves the whole drop in value; a percentage saves less.
+                fixed = max(Decimal("0"), taxable - (capped - below_everything))
+                self.assertGreaterEqual(target, fixed)
+                self.assertLessEqual(target, below_everything)
+
+    def test_verification_catches_a_split_that_is_off_by_a_cent(self):
+        self._import({"040": ("300000", "240000", {"RES": "60000"})}, {("040", "RES"): "0.200000"})
+        offset = PropertyJurisdictionExemption.objects.exclude(exemption_code="").get()
+        good = (offset.exemption_amount, offset.exemption_percent)
+        cases = {
+            "as stored": (good, 0),
+            "amount a cent high": ((good[0] + Decimal("0.01"), good[1]), 1),
+            "percentage a step high": ((good[0], good[1] + Decimal("0.0001")), 1),
+            "percentage a step low": ((good[0], good[1] - Decimal("0.0001")), 1),
+            "percentage dropped": ((good[0], None), 1),
+        }
+        for name, ((amount, percent), wrong) in cases.items():
+            with self.subTest(name), connection.cursor() as cursor:
+                PropertyJurisdictionExemption.objects.filter(pk=offset.pk).update(
+                    exemption_amount=amount, exemption_percent=percent
+                )
+                self.assertEqual(Command()._verify_applied(cursor, 2025), wrong)
+
+    def test_a_rate_file_without_exemption_rates_is_refused(self):
+        """Without them every percentage would be stored as fixed and overstate savings."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in (
+                ("jur_tax_dist_exempt_value_rate.txt", "RP_TYPE\ttax_dist\tname\tprop\tcurr\n"),
+                ("jur_value.txt", VALUE_HEADER + "\n"),
+                ("jur_exempt.txt", EXEMPT_HEADER + "\n"),
+            ):
+                (Path(tmp) / name).write_text(text, encoding="latin-1")
+            with self.assertRaisesRegex(SourceLayoutError, "exempt_cd, exempt_rate"):
+                call_command("import_hcad_jur_exempt", "--tax-year", "2025", "--path", tmp)

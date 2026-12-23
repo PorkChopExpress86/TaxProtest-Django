@@ -55,7 +55,7 @@ Check `git status` first and preserve unrelated work, runtime data, databases, a
   the actual GIS source year.
 - Tax rates are stored as fractions (`0.00878300` means `0.878300%`). A
   `PropertyJurisdictionExemption` base row stores gross value; companion exemption rows store the
-  reductions. Do not pre-net the base value.
+  reductions, a fixed amount and then a percentage of what is left. Do not pre-net the base value.
 - `AssessmentHistory.cap_account` is county-specific source data, not a portable boolean. Use
   `counties/common/cap_status.py`; do not infer a cap type for counties without a typed source flag.
 

@@ -340,6 +340,9 @@ def calculate_tax_impact(
             median_value,
             unit_records,
         )
+        # A district taxes a value in whole cents. A percentage leaves a fraction of one,
+        # which would drift from the district's own figure as units are added up.
+        current_taxable = _money(current_taxable)
 
         current_tax = current_taxable * rate
         median_tax = median_taxable * rate if median_taxable is not None else None
