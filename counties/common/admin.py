@@ -4,12 +4,17 @@ from urllib.parse import urlencode
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
+from django.db.models import TextField
+from django.db.models.functions import Cast
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect
+from django.template.loader import render_to_string
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
 from django.utils.html import format_html_join
 
 from counties.common import tasks
+from counties.common.evidence_summary import evidence_summary
 from counties.common.import_recovery import replay_binding
 from counties.common.import_retention import cleanup_sources, source_availability
 from counties.common.import_review import (
@@ -320,12 +325,43 @@ class ImportCandidateAdmin(admin.ModelAdmin):
     change_form_template = "admin/imports/candidate.html"
     list_display = ("id", "county", "state", "created_at")
     list_filter = ("county", "state")
+    exclude = ("evidence",)  # ``recorded_evidence`` shows it shortened.
     readonly_fields = (
-        *tuple(field.name for field in ImportCandidate._meta.fields),
+        *tuple(field.name for field in ImportCandidate._meta.fields if field.name != "evidence"),
+        "recorded_evidence",
         "review_history",
         "retained_sources",
     )
     actions = None
+
+    def get_queryset(self, request):
+        # The list shows no evidence, and reading every candidate's takes hundreds of megabytes.
+        return super().get_queryset(request).defer("evidence")
+
+    @admin.display(description="Qualification and coverage evidence")
+    def recorded_evidence(self, obj):
+        return render_to_string(
+            "admin/imports/evidence.html",
+            {"candidate": obj, "summary": evidence_summary(obj.evidence)},
+        )
+
+    def evidence_view(self, request, candidate_id):
+        """Download the evidence exactly as stored, without parsing it."""
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+        candidate = get_object_or_404(
+            ImportCandidate.objects.defer("evidence").annotate(
+                evidence_text=Cast("evidence", TextField())
+            ),
+            pk=candidate_id,
+        )
+        return HttpResponse(
+            candidate.evidence_text,
+            content_type="application/json",
+            headers={
+                "Content-Disposition": f'attachment; filename="candidate-{candidate.pk}.json"'
+            },
+        )
 
     @admin.display(description="Retained source availability")
     def retained_sources(self, obj):
@@ -342,6 +378,11 @@ class ImportCandidateAdmin(admin.ModelAdmin):
                 "<uuid:candidate_id>/review/",
                 self.admin_site.admin_view(self.review_view),
                 name="data_importcandidate_review",
+            ),
+            path(
+                "<uuid:candidate_id>/evidence/",
+                self.admin_site.admin_view(self.evidence_view),
+                name="data_importcandidate_evidence",
             ),
         ] + super().get_urls()
 
@@ -402,6 +443,7 @@ class ImportCandidateAdmin(admin.ModelAdmin):
                 "opts": self.model._meta,
                 "title": "Review exact import candidate",
                 "candidate": candidate,
+                "summary": evidence_summary(candidate.evidence),
                 "form": form,
                 "review_error": review_error,
             },
@@ -429,6 +471,7 @@ class ImportCandidateAdmin(admin.ModelAdmin):
                 "opts": self.model._meta,
                 "title": "Apply exact qualified candidate",
                 "candidate": candidate,
+                "summary": evidence_summary(candidate.evidence),
                 "form": form,
             },
         )
