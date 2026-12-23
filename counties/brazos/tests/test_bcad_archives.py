@@ -36,7 +36,10 @@ from counties.brazos.models import (
 )
 from counties.brazos.parsers.pacs import ENTITY_INFO_DESCRIPTION
 from counties.brazos.portal import certified_archive_name
-from counties.brazos.tests.damaged_archives import write_undecodable_name_archive
+from counties.brazos.tests.damaged_archives import (
+    repack_as_deflate64,
+    write_undecodable_name_archive,
+)
 from counties.brazos.tests.test_import_brazos_assessment_history import _entity_info_line
 from counties.brazos.tests.test_load_brazos_gis import write_fixture_shapefile
 from counties.brazos.tests.test_property_coverage import write_pacs
@@ -240,6 +243,59 @@ class CertifiedArchiveReplacedTests(BcadArchiveTestCase):
 
                 account = PropertyAccount.objects.get(prop_id=PROP_ID, tax_year=YEAR)
                 self.assertEqual(account.assessed_value, NEWER_VALUE)
+
+
+class Deflate64ArchiveTests(BcadArchiveTestCase):
+    """Property imports read archives that ``zipfile`` cannot decompress (#314)."""
+
+    def _stage_deflate64_archives(self) -> None:
+        self.stage_cad(JULY, assessed=NEWER_VALUE)
+        self.stage_gis(NEWER_PARCELS, newer=True)
+        repack_as_deflate64(self.downloads / certified_archive_name(YEAR))
+        repack_as_deflate64(self.gis_archive)
+
+    def test_an_annual_refresh_publishes_deflate64_archives(self):
+        self._stage_deflate64_archives()
+
+        self.publish("refresh_brazos_annual")
+
+        account = PropertyAccount.objects.get(prop_id=PROP_ID, tax_year=YEAR)
+        self.assertEqual(account.assessed_value, NEWER_VALUE)
+        self.assertEqual(self.longitude(YEAR), NEWER_LONGITUDE)
+
+    def test_skip_extract_refuses_files_a_deflate64_archive_does_not_hold(self):
+        self.stage_cad(JULY, assessed=OLDER_VALUE)
+        export = self.extracted / str(YEAR)
+        with zipfile.ZipFile(self.downloads / certified_archive_name(YEAR)) as archive:
+            archive.extractall(export)
+        self.stage_cad(JULY, assessed=NEWER_VALUE)
+        repack_as_deflate64(self.downloads / certified_archive_name(YEAR))
+
+        with self.assertRaisesMessage(
+            CommandError,
+            f"Selected input {JULY}{ENTITY_INFO_DESCRIPTION.filename} differs from retained archive",
+        ):
+            self.run_command("load_brazos_cad", "--year", str(YEAR), "--skip-extract")
+
+        self.assertFalse(PropertyAccount.objects.exists())
+
+    def test_a_damaged_deflate64_archive_is_refused_when_its_files_were_extracted_before(self):
+        self.stage_cad(JULY, assessed=NEWER_VALUE)
+        archive = self.downloads / certified_archive_name(YEAR)
+        with zipfile.ZipFile(archive) as contents:
+            contents.extractall(self.extracted / str(YEAR))
+        repack_as_deflate64(archive)
+        with zipfile.ZipFile(archive) as contents:
+            member = max(contents.infolist(), key=lambda info: info.compress_size)
+        data = bytearray(archive.read_bytes())
+        start = member.header_offset + 30 + len(member.filename)
+        data[start : start + 8] = b"\xff" * 8
+        archive.write_bytes(data)
+
+        with self.assertRaisesMessage(CommandError, archive.name):
+            self.run_command("load_brazos_cad", "--year", str(YEAR), "--skip-extract")
+
+        self.assertFalse(PropertyAccount.objects.exists())
 
 
 class EnrichmentTestCase(BcadArchiveTestCase):

@@ -29,8 +29,8 @@ from counties.brazos.models import (
     PropertyLand,
     SnapshotOutcome,
 )
-from counties.brazos.parsers.pacs import iter_pacs_lines
-from counties.brazos.stage_contract import RefreshOptions
+from counties.brazos.parsers.pacs import iter_pacs_records
+from counties.brazos.stage_contract import RefreshOptions, StagePreparation, StageResult
 from counties.brazos.tests.real_info_values import (
     CIRCUIT_BREAKER_CAPPED_2025,
     HOMESTEAD_CAPPED_2025,
@@ -492,6 +492,78 @@ class CadStageTests(TestCase):
 
                 self.assertEqual(str(exc_info.exception), message)
 
+    def _inspect_info(
+        self, root: Path, year: int, info: str
+    ) -> tuple[CadRefreshStage, StagePreparation, StageResult]:
+        """Inspect a qualifying source whose APPRAISAL_INFO.TXT holds ``info``."""
+        stage = CadRefreshStage()
+        paths = _write_qualifying_six_file_source(root, year=year)
+        paths["APPRAISAL_INFO.TXT"].write_bytes(info.encode("latin-1"))
+        operation = self._operation()
+        with (
+            county_writer(operation),
+            self.settings(
+                BCAD_DOWNLOAD_DIR=str(root / "downloads"),
+                BCAD_EXTRACT_DIR=str(root / "extracted"),
+            ),
+        ):
+            preparation = stage.prepare(self._options(year))
+            return stage, preparation, stage.inspect(preparation, operation)
+
+    def _split_info_record(self) -> str:
+        """A 2024-width row broken where the real 2024 export's one split row is."""
+        row = _info_line(year=2024).ljust(9247)
+        return row[:717] + "\n" + row[718:4585] + "\n" + row[4586:]
+
+    def test_loads_a_record_that_line_breaks_split_over_three_lines(self):
+        other = _info_line(prop_id="000000010014", year=2024).ljust(9247)
+        content = f"{other}\r\n{self._split_info_record()}\r\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            stage, preparation, inspection = self._inspect_info(Path(tmp), 2024, content)
+            stage.persist(preparation)
+
+        self.assertEqual(inspection.metrics["APPRAISAL_INFO.TXT"], 2)
+        account = PropertyAccount.objects.get(prop_id=PROP_ID)
+        self.assertEqual((account.owner_name, account.mailing_city), ("DOE JANE", "BRYAN"))
+        self.assertEqual((account.total_value, account.circuit_breaker_cap_amount), (676378, 0))
+
+    def test_preflight_names_the_line_of_a_record_that_cannot_be_joined(self):
+        whole = _info_line(prop_id="000000010014", year=2024).ljust(9247)
+        last = _info_line(prop_id="000000010015", year=2024).ljust(9247)
+        split = self._split_info_record()
+        cases = {
+            "a piece is one character short": (split[:4500] + split[4501:], "717"),
+            "the last piece is missing": (split[:4585], "717"),
+            "one short line, long enough for every field": (whole[:9100], "9,100"),
+            "a line is too long": (whole + " ", "9,248"),
+        }
+        for name, (broken, length) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                content = "".join(f"{row}\r\n" for row in (whole, "", broken, last))
+                with self.assertRaises(CommandError) as exc_info:
+                    self._inspect_info(Path(tmp), 2024, content)
+
+                self.assertEqual(
+                    str(exc_info.exception),
+                    f"CAD preflight failed PACS record length for APPRAISAL_INFO.TXT, line 3: "
+                    f"{length} characters, but the file's records have 9,247.",
+                )
+
+    def test_preflight_says_when_an_export_predates_the_circuit_breaker_field(self):
+        # The records of the 2016 and 2017 exports, and of the 2021 to 2023 ones.
+        for length in (8602, 9067):
+            with self.subTest(length=length), tempfile.TemporaryDirectory() as tmp:
+                row = _info_line(year=2022)[:length]
+                with self.assertRaises(CommandError) as exc_info:
+                    self._inspect_info(Path(tmp), 2022, f"{row}\r\n")
+
+                self.assertEqual(
+                    str(exc_info.exception),
+                    f"This certified export predates the circuit-breaker cap field: the records "
+                    f"in APPRAISAL_INFO.TXT have {length:,} characters and end before it. "
+                    "Property data can be loaded only from the 2024 export or a later one.",
+                )
+
     def test_loads_real_certified_values_and_cap_amounts_onto_each_account(self):
         stage = CadRefreshStage()
         with tempfile.TemporaryDirectory() as tmp:
@@ -624,9 +696,9 @@ class CadStageTests(TestCase):
         stage = CadRefreshStage()
         reads: list[str] = []
 
-        def recording_iter_pacs_lines(path: Path):
+        def recording_iter_pacs_records(path: Path):
             reads.append(path.name)
-            return iter_pacs_lines(path)
+            return iter_pacs_records(path)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -640,8 +712,8 @@ class CadStageTests(TestCase):
                     BCAD_EXTRACT_DIR=str(root / "extracted"),
                 ),
                 patch(
-                    "counties.brazos.cad_refresh.iter_pacs_lines",
-                    side_effect=recording_iter_pacs_lines,
+                    "counties.brazos.cad_refresh.iter_pacs_records",
+                    side_effect=recording_iter_pacs_records,
                 ),
             ):
                 preparation = stage.prepare(self._options())

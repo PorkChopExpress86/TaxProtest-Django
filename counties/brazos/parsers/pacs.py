@@ -29,11 +29,13 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections import Counter, deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from itertools import islice
 from pathlib import Path
-from typing import Any, TypedDict, cast
+from typing import Any, NamedTuple, TextIO, TypedDict, cast
 
 #: Every reader of a PACS ``APPRAISAL_*.TXT`` file decodes with this. Offsets
 #: in the layouts below are byte positions: each file in the real 2026 export
@@ -44,13 +46,75 @@ from typing import Any, TypedDict, cast
 PACS_ENCODING = "latin-1"
 
 
-def iter_pacs_lines(path: Path) -> Iterator[str]:
-    """Yield each non-blank line of a PACS file without its line terminator."""
-    with path.open("r", encoding=PACS_ENCODING, newline="") as fh:
-        for line in fh:
-            line = line.rstrip("\r\n")
-            if line.strip():
-                yield line
+#: How many of a file's first lines show its record length. In every real export (2016 to
+#: 2026) all records of a file have one length.
+_RECORD_LENGTH_SAMPLE = 1000
+
+
+class PacsRecord(NamedTuple):
+    """One record of a PACS file, without the line terminator that ends it."""
+
+    #: The line the record starts on, counted from 1.
+    line_number: int
+    #: Holds any line breaks inside the record, so every field keeps its position.
+    text: str
+    #: The length the file's records have. This one's own differs if it is not whole.
+    record_length: int
+
+    @property
+    def is_whole(self) -> bool:
+        return len(self.text) == self.record_length
+
+
+def _open_pacs(path: Path) -> TextIO:
+    # newline="" keeps the terminators, which count toward a split record's length.
+    return path.open("r", encoding=PACS_ENCODING, newline="")
+
+
+def _file_record_length(path: Path) -> int:
+    """The commonest length of a file's first lines, the longest of those that tie."""
+    with _open_pacs(path) as fh:
+        lengths = Counter(
+            len(line.rstrip("\r\n")) for line in islice(fh, _RECORD_LENGTH_SAMPLE) if line.strip()
+        )
+    return max(lengths, key=lambda length: (lengths[length], length), default=0)
+
+
+def iter_pacs_records(path: Path) -> Iterator[PacsRecord]:
+    """Yield each record of a PACS file, skipping blank lines between records.
+
+    A line break typed into a field splits its record over several lines, as in one
+    APPRAISAL_INFO.TXT record of the 2024 export. The pieces are joined only when they
+    add up exactly to the file's record length, their line breaks included. Any other
+    line of another length is yielded alone, and ``is_whole`` is then false.
+    """
+    record_length = _file_record_length(path)
+    with _open_pacs(path) as fh:
+        numbered = enumerate(fh, 1)
+        # Lines read to complete a record that did not add up, to be read again.
+        unread: deque[tuple[int, str]] = deque()
+        while (first := _next_line(unread, numbered)) is not None:
+            line_number, joined = first
+            if not joined.strip():
+                continue
+            text = joined.rstrip("\r\n")
+            following: list[tuple[int, str]] = []
+            while len(text) < record_length:
+                if (piece := _next_line(unread, numbered)) is None:
+                    break
+                following.append(piece)
+                text = joined + piece[1].rstrip("\r\n")
+                joined += piece[1]
+            if following and len(text) != record_length:
+                unread.extendleft(reversed(following))
+                text = first[1].rstrip("\r\n")
+            yield PacsRecord(line_number, text, record_length)
+
+
+def _next_line(
+    unread: deque[tuple[int, str]], numbered: Iterator[tuple[int, str]]
+) -> tuple[int, str] | None:
+    return unread.popleft() if unread else next(numbered, None)
 
 
 @dataclass(frozen=True)
@@ -290,26 +354,22 @@ def parse_improvement_detail_attr_line(line: str) -> dict[str, Any]:
 # The ab/en/fr/ht/pro/pc/so/ex366/ch exemption types (APPRAISAL_INFO.TXT,
 # byte 2723-2731) are unverified entirely and not sourced from any file.
 #
-# market_value/appraised_value (issue #13, multi-year assessment history):
-# property-wide values, NOT per-entity like assessed_value/taxable_value
-# above -- confirmed consistent across every entity row for a property on
-# both a live-cross-checked 2025 export (78,508/79,537 = 98.7% consistent;
-# 100% satisfy market >= appraised >= assessed on a 20k-row sample matched
-# against the already-verified PropertyAccount.assessed_value) and an
-# independently downloaded 2022 export, whose APPRAISAL_ENTITY_INFO.TXT is a
-# different record length (2,614 vs 2025's 2,750 bytes -- the format has
-# grown over time) but has these same fields at these same offsets
-# (59,658/59,824 = 99.7% sane-ordered on a 300k-row scan). APPRAISAL_INFO.TXT
+# market_value/appraised_value/assessed_value cover only the part of the property
+# that lies in the row's entity. Most properties lie wholly in each of their
+# entities, so their rows agree; the rest need the row that covers the whole
+# property (tax_units.whole_property_rank, #311). The 2022 export's record length
+# differs (2,614 vs 2025's 2,750 bytes -- the format has grown over time), but it
+# has these same fields at these same offsets. APPRAISAL_INFO.TXT
 # also has property-wide appraised and assessed values, in whole dollars, and
 # they do reconcile with this file. The assessed value at 1946-1960 (1-based,
 # inclusive) is before the agricultural deduction; the one at 8618-8632 is after
-# it and matches this file on about 99% of agricultural rows. Neither is loaded
-# (see docs/research/brazos-values.md).
+# it and matches the whole-property row here on all but about 20 real properties a
+# year. Neither is loaded (see docs/research/brazos-values.md).
 #
 # appraised_value > assessed_value indicates a value-capping reduction
-# applied that year (uniform across every entity, unlike the entity-specific
-# hs_amt/ov65_amt/dp_amt exemptions that separately reduce taxable_value) --
-# used as this county's cap_account signal for AssessmentHistory.
+# applied that year (unlike the entity-specific hs_amt/ov65_amt/dp_amt exemptions
+# that separately reduce taxable_value) -- used as this county's cap_account
+# signal for AssessmentHistory.
 ENTITY_INFO_LAYOUT: tuple[FieldSpec, ...] = (
     FieldSpec("prop_id", 0, 12, _text),
     FieldSpec("tax_year", 12, 17, _int_or_none),
@@ -371,8 +431,9 @@ def parse_entity_info_line(line: str) -> EntityInfoRow:
 # Do not take any of them from the GIS parcel shapefile, whose dollar values are not
 # certified-year.
 #
-# The circuit-breaker cap amount is not in exports before 2024: the 2022 and 2023
-# records are 9,067 chars. Inspection refuses such a file as too short.
+# The circuit-breaker cap amount is not in exports before 2024: the 2021 to 2023
+# records are 9,067 chars and the 2016 to 2020 ones shorter. Inspection refuses such an
+# export (predates_circuit_breaker).
 #
 # latitude/longitude/living_area/year_built/class_code/situs_* come from the shapefile
 # (see load_brazos_gis), and so does state_class, although this file has state codes too:
@@ -399,6 +460,13 @@ INFO_LAYOUT: tuple[FieldSpec, ...] = (
     FieldSpec("total_value", 4213, 4227, _money_flat),
     FieldSpec("circuit_breaker_cap_amount", 9067, 9082, _money_flat),
 )
+
+
+def predates_circuit_breaker(record_length: int) -> bool:
+    """Whether APPRAISAL_INFO.TXT records of this length end before the circuit-breaker cap
+    amount but hold every other field, as those of the exports before 2024 do."""
+    *older_fields, circuit_breaker = INFO_LAYOUT
+    return max(field.end for field in older_fields) <= record_length <= circuit_breaker.start
 
 
 def _component_total(first: Decimal | None, second: Decimal | None) -> Decimal | None:

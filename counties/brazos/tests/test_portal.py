@@ -13,9 +13,9 @@ from django.test import SimpleTestCase
 
 from counties.brazos.portal import download_archive, extract_zip, resolve_timestamped_file
 from counties.brazos.tests.damaged_archives import (
+    repack_as_deflate64,
     write_corrupt_compressed_archive,
     write_encrypted_archive,
-    write_unsupported_compression_archive,
 )
 
 FULL_ARCHIVE = b"complete archive bytes"
@@ -196,13 +196,75 @@ class ExtractZipTests(SimpleTestCase):
 
         self.assertIn(str(archive), str(ctx.exception))
 
-    def test_unsupported_compression_raises_not_implemented_error(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            archive = Path(tmp) / "deflate64.zip"
-            write_unsupported_compression_archive(archive, "data.txt")
+    def _deflate64_archive(self, root: Path, content: bytes = b"rows " * 5000) -> Path:
+        archive = root / "deflate64.zip"
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("2023 EXPORT/data.txt", content)
+        repack_as_deflate64(archive)
+        return archive
 
-            with self.assertRaises(NotImplementedError):
+    def test_an_archive_only_7z_can_decompress_is_extracted_with_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = self._deflate64_archive(Path(tmp))
+            messages: list[str] = []
+
+            extract_zip(archive, Path(tmp) / "out", dry_run=False, log=messages.append)
+
+            extracted = (Path(tmp) / "out" / "2023 EXPORT" / "data.txt").read_bytes()
+        self.assertEqual(extracted, b"rows " * 5000)
+        self.assertIn("falling back to 7z", messages[0])
+
+    def test_an_archive_neither_zipfile_nor_7z_can_read_names_the_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = self._deflate64_archive(Path(tmp))
+            member = "2023 EXPORT/data.txt"
+            with zipfile.ZipFile(archive) as zf:
+                start = zf.getinfo(member).header_offset + 30 + len(member)
+            data = bytearray(archive.read_bytes())
+            data[start : start + 8] = b"\xff" * 8
+            archive.write_bytes(data)
+
+            with self.assertRaises(CommandError) as ctx:
                 extract_zip(archive, Path(tmp) / "out", dry_run=False, log=lambda _: None)
+
+        self.assertIn(f"7z failed to extract {archive}", str(ctx.exception))
+
+    def test_a_missing_7z_says_what_to_install(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = self._deflate64_archive(Path(tmp))
+            with (
+                patch("counties.brazos.portal.shutil.which", return_value=None),
+                self.assertRaises(CommandError) as ctx,
+            ):
+                extract_zip(archive, Path(tmp) / "out", dry_run=False, log=lambda _: None)
+
+        self.assertIn(str(archive), str(ctx.exception))
+        self.assertIn("Install p7zip-full", str(ctx.exception))
+
+    def test_7z_running_out_of_time_names_the_archive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = self._deflate64_archive(Path(tmp))
+            with (
+                patch("counties.brazos.portal.SEVEN_ZIP_TIMEOUT", 0),
+                self.assertRaises(CommandError) as ctx,
+            ):
+                extract_zip(archive, Path(tmp) / "out", dry_run=False, log=lambda _: None)
+
+        self.assertEqual(str(ctx.exception), f"7z timed out trying to extract {archive}")
+
+    def test_a_dry_run_never_extracts_with_7z(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "newer-format.zip"
+            with zipfile.ZipFile(archive, "w") as zf:
+                zf.writestr("data.txt", "rows")
+            data = bytearray(archive.read_bytes())
+            # The zip version a reader needs: ``zipfile`` refuses this one when it opens it.
+            data[data.rindex(b"PK\x01\x02") + 6] = 200
+            archive.write_bytes(data)
+
+            extract_zip(archive, Path(tmp) / "out", dry_run=True, log=lambda _: None)
+
+            self.assertFalse((Path(tmp) / "out").exists())
 
     def test_zip_slip_traversal_raises_command_error_without_writing(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -239,22 +301,20 @@ class ExtractZipTests(SimpleTestCase):
         self.assertEqual(self._files(extract_dir), ["data.txt"])
 
     def test_an_archive_zipfile_cannot_read_still_leaves_no_older_file(self):
-        for write_archive, error in (
-            (lambda path: path.write_bytes(b"not a zip"), CommandError),
-            # The caller's 7z fallback extracts into the same folder.
-            (
-                lambda path: write_unsupported_compression_archive(path, "data.txt"),
-                NotImplementedError,
-            ),
-        ):
-            with self.subTest(error=error.__name__):
-                archive, extract_dir = self._folder_with_an_older_file()
-                write_archive(archive)
+        archive, extract_dir = self._folder_with_an_older_file()
+        archive.write_bytes(b"not a zip")
 
-                with self.assertRaises(error):
-                    extract_zip(archive, extract_dir, dry_run=False, log=lambda _: None)
+        with self.assertRaises(CommandError):
+            extract_zip(archive, extract_dir, dry_run=False, log=lambda _: None)
+        self.assertEqual(self._files(extract_dir), [])
 
-                self.assertNotIn("older layout/data.txt", self._files(extract_dir))
+        archive, extract_dir = self._folder_with_an_older_file()
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("data.txt", "newer " * 5000)
+        repack_as_deflate64(archive)
+
+        extract_zip(archive, extract_dir, dry_run=False, log=lambda _: None)
+        self.assertEqual(self._files(extract_dir), ["data.txt"])
 
     def test_a_dry_run_or_a_missing_archive_leaves_the_folder_alone(self):
         archive, extract_dir = self._folder_with_an_older_file()

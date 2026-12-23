@@ -102,7 +102,7 @@ One row per `(prop_id, tax_year)`.
 - `owner_name`, `mailing_address`, `mailing_city`, `mailing_state`, `mailing_zip`: from the certified `APPRAISAL_INFO.TXT`.
 - `total_value`, `land_value`, `improvement_value`: certified market value and its land and improvement parts, from `APPRAISAL_INFO.TXT`. `total_value` is before the agricultural deduction. Land valued for agriculture or timber is in `total_value` but not in `land_value`.
 - `homestead_cap_amount`, `circuit_breaker_cap_amount`: dollars each cap took off this tax year's value, from `APPRAISAL_INFO.TXT`. Zero means that cap did not apply.
-- `assessed_value`: from the certified `APPRAISAL_ENTITY_INFO.TXT`, after the agricultural deduction and any cap.
+- `assessed_value`: from the certified `APPRAISAL_ENTITY_INFO.TXT`, after the agricultural deduction and any cap. That file has one row per taxing unit, and a unit that covers part of a property has only that part's value. The appraisal district's row is used, else the county's, else the largest.
 - `situs_address`, `state_class`, `class_code`, `living_area`, `year_built`, `latitude`, `longitude`: from the GIS parcel shapefile. No dollar value is taken from it.
 - `is_residential`: not derived yet, always `False`.
 
@@ -235,6 +235,22 @@ docker compose exec web python manage.py validate_brazos_against_source
 
 `load_brazos_cad` and `load_brazos_gis` remain available for targeted source
 recovery. They do not publish a complete annual property snapshot on their own.
+
+**Supported years.** BCAD offers certified exports from 2016 on:
+
+- **Property data** (`refresh_brazos_annual`, `load_brazos_cad`): 2024 and later. Exports before 2024
+  have no circuit-breaker cap amount and are refused with a message that says so. Only one year is
+  active at a time (ADR-0005), so past years are not needed here.
+- **Assessment history** (`import_brazos_assessment_history`): older years too. It reads another file
+  and checks each year on its own.
+
+**Unusual exports:**
+
+- **DEFLATE64 compression**, as in the 2023 export: every Brazos import extracts such an archive with
+  `7z`, because Python cannot.
+- **A record split over several lines** by a line break inside a field, as in the 2024 export: the
+  pieces are read as one record when they add up exactly to the length of the file's other records.
+  Otherwise the file is refused and the message names the line.
 
 ---
 

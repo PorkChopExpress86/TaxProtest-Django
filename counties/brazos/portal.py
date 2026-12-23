@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 import re
 import shutil
+import subprocess
 import zipfile
 import zlib
 from collections.abc import Callable
@@ -41,6 +42,7 @@ logger = logging.getLogger("brazos_cad")
 
 USER_AGENT = "TaxProtest-Django/1.0 (+brazos_cad loader)"
 DOWNLOAD_TIMEOUT = 300  # seconds
+SEVEN_ZIP_TIMEOUT = 300  # seconds
 YEAR_RE = re.compile(r"(19|20)\d{2}")
 ZIP_RE = re.compile(r"\.zip$", re.IGNORECASE)
 #: The prefix BCAD gives an export file's name, "YYYY-MM-DD_HHMMSS_".
@@ -129,6 +131,36 @@ def download_archive(
     return destination
 
 
+def _run_7z(action: str, archive: Path, *arguments: str) -> None:
+    """Run ``7z`` on an archive, raising ``CommandError`` that names it if that fails."""
+    if shutil.which("7z") is None:
+        raise CommandError(
+            f"{archive} needs `7z` to {action} (zipfile doesn't support its "
+            "compression method) but `7z` isn't installed. Install p7zip-full."
+        )
+    try:
+        result = subprocess.run(
+            ["7z", *arguments, str(archive)],
+            stdin=subprocess.DEVNULL,  # A password prompt then fails instead of waiting.
+            capture_output=True,
+            text=True,
+            errors="replace",  # 7z prints member names, which can be undecodable.
+            timeout=SEVEN_ZIP_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise CommandError(f"7z timed out trying to {action} {archive}") from exc
+    if result.returncode != 0:
+        raise CommandError(
+            f"7z failed to {action} {archive} (exit {result.returncode}): "
+            f"{result.stderr.strip() or result.stdout.strip()}"
+        )
+
+
+def verify_with_7z(archive: Path) -> None:
+    """Read every member of an archive ``zipfile`` can't decompress, checking its checksum."""
+    _run_7z("verify", archive, "t")
+
+
 def extract_zip(
     archive: Path,
     extract_dir: Path,
@@ -139,17 +171,14 @@ def extract_zip(
     """Replace ``extract_dir`` with the contents of a zip archive.
 
     Whatever the folder held is removed first, so a file from an earlier archive is never
-    read as if this one held it (#283). That happens before the archive is opened: a caller
-    that then falls back to ``7z`` finds nothing of an earlier archive there either. So pass
+    read as if this one held it (#283). That happens before the archive is opened, so the
+    ``7z`` fallback finds nothing of an earlier archive there either. So pass
     only a folder the calling operation owns. A dry run, or a missing archive, leaves the folder alone.
 
     Raises ``CommandError`` for a missing, corrupt or encrypted archive, or one with a file
-    name that cannot be decoded. Raises the bare ``zipfile`` ``NotImplementedError`` for a
-    compression method it can't handle (e.g. DEFLATE64) -- callers old enough to hit that
-    (today: just ``import_brazos_assessment_history``) catch it themselves and fall back
-    to the system ``7z`` binary; forcing that fallback onto every caller would
-    add an untriggered branch to the two that never reach years old enough to
-    need it.
+    name that cannot be decoded. An archive ``zipfile`` can't decompress is extracted with
+    the system ``7z`` binary instead (#314): BCAD's 2023 certified export uses DEFLATE64,
+    which ``zipfile`` has never supported, and a later export could too.
     """
     if not archive.exists():
         raise CommandError(f"Archive not found: {archive}")
@@ -175,6 +204,11 @@ def extract_zip(
                 log(f"[dry-run] would extract {len(infos)} files into {extract_dir}")
                 return
             zf.extractall(extract_dir)
+    except NotImplementedError:
+        log("zipfile can't decompress this archive (likely DEFLATE64) -- falling back to 7z")
+        if dry_run:
+            return
+        _run_7z("extract", archive, "x", f"-o{extract_dir}", "-y")
     except zipfile.BadZipFile as exc:
         raise CommandError(f"Archive is not a valid zip: {archive} ({exc})") from exc
     except zlib.error as exc:

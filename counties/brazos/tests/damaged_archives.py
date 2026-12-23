@@ -1,7 +1,9 @@
-"""Write zips that ``zipfile`` cannot open, or cannot extract a member of (#263, #283)."""
+"""Write zips that ``zipfile`` cannot open, or cannot extract a member of (#263, #283, #314)."""
 
 from __future__ import annotations
 
+import subprocess
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -31,15 +33,21 @@ def write_encrypted_archive(archive: Path, member: str) -> None:
     archive.write_bytes(data)
 
 
-def write_unsupported_compression_archive(archive: Path, member: str) -> None:
-    """Write a zip marked as DEFLATE64, which ``zipfile`` cannot decompress."""
-    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr(member, "some text")
-    data = bytearray(archive.read_bytes())
-    # The compression method, in the local header and the directory entry.
-    data[8] = 9
-    data[data.rindex(b"PK\x01\x02") + 10] = 9
-    archive.write_bytes(data)
+def repack_as_deflate64(archive: Path) -> None:
+    """Compress a zip's members again with DEFLATE64, as BCAD's 2023 export is."""
+    with tempfile.TemporaryDirectory() as tmp:
+        with zipfile.ZipFile(archive) as zf:
+            zf.extractall(tmp)
+        archive.unlink()
+        subprocess.run(
+            ["7z", "a", "-tzip", "-mm=Deflate64", str(archive.resolve()), "."],
+            check=True,
+            capture_output=True,
+            cwd=tmp,
+        )
+    with zipfile.ZipFile(archive) as zf:
+        # 7z stores a member that compression would not make smaller.
+        assert 9 in {info.compress_type for info in zf.infolist()}
 
 
 def write_undecodable_name_archive(archive: Path, member: str, content: str) -> None:
