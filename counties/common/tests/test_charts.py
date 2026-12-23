@@ -172,8 +172,9 @@ class HomeLabelPlacementTests(SimpleTestCase):
     #: The tallest glyph box, so two labels this far apart vertically do not touch.
     ROW = 11
 
-    #: One average near the middle of the range, and one near its low end.
-    COMPARABLES = ((120, 124, 130), (*[120] * 9, 130))
+    #: One average near the middle of the range, one near its low end, and one that only the
+    #: label of a home at the low end reaches, once it is held inside the chart.
+    COMPARABLES = ((120, 124, 130), (*[120] * 9, 130), (*[120] * 6, 130))
 
     def _homes(self):
         """A chart for homes a dime apart across each range, with both ends of it."""

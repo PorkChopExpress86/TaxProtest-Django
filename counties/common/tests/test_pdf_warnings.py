@@ -73,6 +73,12 @@ class PdfWarningWrapTests(SimpleTestCase):
         # A W is 11.3 points wide at 12 points, so 41 of them fill the 468.
         self.assertEqual(max(line.count("W") for line in lines), 41)
 
+    def test_a_character_without_a_known_width_counts_as_the_widest(self):
+        lines = self.warning_lines("\u00c9" * 200)
+
+        # The widest is 12.18 points, so 38 of them fill the 468.
+        self.assertEqual(max(line.count("\u00c9") for line in lines), 38)
+
     def test_many_warnings_run_onto_a_second_page_within_the_line_budget(self):
         pages = self.pages(*SENTENCES * 6)
 
