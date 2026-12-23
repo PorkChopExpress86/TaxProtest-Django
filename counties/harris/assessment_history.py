@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -53,11 +55,22 @@ class HistoryImportCounts:
     source_years: set[int] = field(default_factory=set)
 
 
-class AssessmentHistoryImporter:
-    """Import year-aware assessed value history from HCAD snapshots."""
+class SourceYearError(RuntimeError):
+    """A year's real-account file holds only other years' rows."""
 
-    def __init__(self, *, batch_size: int = 5000):
+
+class AssessmentHistoryImporter:
+    """Import year-aware assessed value history from HCAD snapshots.
+
+    A row that carries another year than the one being loaded is never loaded; a row that
+    carries no year belongs to the year being loaded. ``warnings`` receives a message for each
+    file whose rows are partly skipped and each hearing file with no rows for its year. The
+    caller's own list keeps them when a later year fails the import.
+    """
+
+    def __init__(self, *, batch_size: int = 5000, warnings: list[str] | None = None):
         self.batch_size = batch_size
+        self.warnings = [] if warnings is None else warnings
         self.counts = HistoryImportCounts()
 
     def import_year_range(
@@ -85,6 +98,7 @@ class AssessmentHistoryImporter:
                     replacing=replacing.get(year, 0),
                     staged=loaded,
                 )
+                counts.tax_year_counts[year] = loaded
                 counts.records_loaded += loaded
                 counts.years_processed += 1
 
@@ -97,36 +111,32 @@ class AssessmentHistoryImporter:
         if not real_acct_path.exists():
             raise FileNotFoundError(f"Missing real account file for {year}: {real_acct_path}")
 
-        hearing_rows = self._load_hearing_rows(hearing_path, year) if hearing_path.exists() else {}
+        hearing_values = self._load_hearing_values(hearing_path, year)
+        skipped: Counter[int] = Counter()
+        in_real_accounts = 0
         loaded = 0
         batch: list[AssessmentHistory] = []
 
-        for row in iter_dict_rows(real_acct_path, REAL_ACCT_REQUIRED):
-            account_number = str(row.get("acct", "")).strip()
-            if not account_number:
-                continue
-
-            hearing = hearing_rows.pop(account_number, None)
-            history = self._build_history_from_real_acct(account_number, row, year, hearing)
-            observed_year = _parse_int(row.get("yr"))
-            if observed_year is not None:
-                self.counts.source_years.add(observed_year)
-            self.counts.tax_year_counts[history.tax_year] = (
-                self.counts.tax_year_counts.get(history.tax_year, 0) + 1
+        for account_number, row in self._iter_year_rows(
+            real_acct_path, REAL_ACCT_REQUIRED, "yr", year, skipped
+        ):
+            in_real_accounts += 1
+            hearing_value = hearing_values.pop(account_number, None)
+            batch.append(
+                self._build_history_from_real_acct(account_number, row, year, hearing_value)
             )
-            batch.append(history)
 
             if len(batch) >= self.batch_size:
                 AssessmentHistory.objects.bulk_create(batch, batch_size=self.batch_size)
                 loaded += len(batch)
                 batch.clear()
 
-        for account_number, hearing in hearing_rows.items():
-            history = self._build_history_from_hearing_only(account_number, year, hearing)
-            self.counts.tax_year_counts[history.tax_year] = (
-                self.counts.tax_year_counts.get(history.tax_year, 0) + 1
-            )
-            batch.append(history)
+        if skipped and not in_real_accounts:
+            raise SourceYearError(f"{_no_rows_message(real_acct_path, year, skipped)}.")
+        self._warn_of_skipped_rows(real_acct_path, year, skipped)
+
+        for account_number, hearing_value in hearing_values.items():
+            batch.append(self._build_history_from_hearing_only(account_number, year, hearing_value))
             if len(batch) >= self.batch_size:
                 AssessmentHistory.objects.bulk_create(batch, batch_size=self.batch_size)
                 loaded += len(batch)
@@ -138,46 +148,67 @@ class AssessmentHistoryImporter:
 
         return loaded
 
-    def _load_hearing_rows(
-        self, hearing_path: Path, default_year: int
-    ) -> dict[str, dict[str, Any]]:
-        rows: dict[str, dict[str, Any]] = {}
-        for row in iter_dict_rows(hearing_path, HEARING_REQUIRED):
+    def _iter_year_rows(
+        self,
+        path: Path,
+        required: tuple[str, ...],
+        year_column: str,
+        year: int,
+        skipped: Counter[int],
+    ) -> Iterator[tuple[str, dict[str, str]]]:
+        """Yield each account and row for ``year``, counting other years' rows in ``skipped``."""
+        for row in iter_dict_rows(path, required):
             account_number = str(row.get("acct", "")).strip()
             if not account_number:
                 continue
-            tax_year = _parse_int(row.get("Tax_Year")) or default_year
-            observed_year = _parse_int(row.get("Tax_Year"))
-            if observed_year is not None:
-                self.counts.source_years.add(observed_year)
-            rows[account_number] = {
-                "tax_year": tax_year,
-                "final_appraised_value": _parse_decimal(row.get("Final_Appraised_Value")),
-            }
-        return rows
+            row_year = _parse_int(row.get(year_column))
+            if row_year:
+                self.counts.source_years.add(row_year)
+                if row_year != year:
+                    skipped[row_year] += 1
+                    continue
+            yield account_number, row
+
+    def _load_hearing_values(self, path: Path, year: int) -> dict[str, Decimal | None]:
+        """Return the final hearing value of each account with a hearing in ``year``."""
+        if not path.exists():
+            return {}
+        skipped: Counter[int] = Counter()
+        values = {
+            account_number: _parse_decimal(row.get("Final_Appraised_Value"))
+            for account_number, row in self._iter_year_rows(
+                path, HEARING_REQUIRED, "Tax_Year", year, skipped
+            )
+        }
+        if values:
+            self._warn_of_skipped_rows(path, year, skipped)
+        else:
+            self.warnings.append(
+                f"{_no_rows_message(path, year, skipped)}; "
+                "importing the year without hearing values"
+            )
+        return values
+
+    def _warn_of_skipped_rows(self, path: Path, year: int, skipped: Counter[int]) -> None:
+        if skipped:
+            self.warnings.append(
+                f"{path.name} for {year}: skipped {skipped.total():,} row(s) for another year "
+                f"({_year_list(skipped)})"
+            )
 
     def _build_history_from_real_acct(
         self,
         account_number: str,
-        row: dict[str, Any],
-        default_year: int,
-        hearing: dict[str, Any] | None,
+        row: dict[str, str],
+        year: int,
+        hearing_value: Decimal | None,
     ) -> AssessmentHistory:
         certified_value = _parse_decimal(row.get("assessed_val"))
-        final_appraised_value = hearing.get("final_appraised_value") if hearing else None
-        tax_year = (
-            _parse_int(row.get("yr"))
-            or (hearing.get("tax_year") if hearing else None)
-            or default_year
-        )
-        assessed_value = (
-            final_appraised_value if final_appraised_value is not None else certified_value
-        )
 
         return AssessmentHistory(
             account_number=account_number,
-            tax_year=tax_year,
-            assessed_value=assessed_value,
+            tax_year=year,
+            assessed_value=hearing_value if hearing_value is not None else certified_value,
             appraised_value=_parse_decimal(row.get("tot_appr_val")),
             market_value=_parse_decimal(row.get("tot_mkt_val")),
             prior_appraised_value=_parse_decimal(row.get("prior_tot_appr_val")),
@@ -187,16 +218,20 @@ class AssessmentHistoryImporter:
         )
 
     def _build_history_from_hearing_only(
-        self,
-        account_number: str,
-        default_year: int,
-        hearing: dict[str, Any],
+        self, account_number: str, year: int, hearing_value: Decimal | None
     ) -> AssessmentHistory:
-        final_appraised_value = hearing.get("final_appraised_value")
-
         return AssessmentHistory(
             account_number=account_number,
-            tax_year=hearing.get("tax_year") or default_year,
-            assessed_value=final_appraised_value,
-            appraised_value=final_appraised_value,
+            tax_year=year,
+            assessed_value=hearing_value,
+            appraised_value=hearing_value,
         )
+
+
+def _year_list(years: Counter[int]) -> str:
+    return ", ".join(str(year) for year in sorted(years))
+
+
+def _no_rows_message(path: Path, year: int, skipped: Counter[int]) -> str:
+    only = f", only for {_year_list(skipped)}" if skipped else ""
+    return f"{path.name} for {year} has no rows for {year}{only}"

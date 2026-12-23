@@ -15,6 +15,7 @@ from counties.common.import_writers import fenced_write, working_source_root
 from counties.harris.assessment_history import HEARING_MEMBER, AssessmentHistoryImporter
 from counties.harris.etl_pipeline import DownloadManager, ETLConfig, ExtractManager
 from counties.harris.etl_pipeline.config import DataSource
+from counties.harris.etl_pipeline.download import DownloadResult
 from counties.harris.etl_pipeline.extract import ZIP_READ_ERRORS
 from counties.harris.etl_pipeline.logging import ETLLogger
 from counties.harris.source_catalog import (
@@ -106,15 +107,22 @@ class Command(BaseCommand):
 
         years = list(range(start_year, end_year + 1))
         operation.evidence["target_years"] = years
+        operation.evidence["years_without_hearing_file"] = []
+        last_year = end_year
         for year in years:
             with fenced_write():
-                self._prepare_year_data(
+                prepared = self._prepare_year_data(
                     year=year,
                     download_root=download_root,
                     extract_root=extract_root,
                     skip_download=skip_download,
                     skip_extract=skip_extract,
+                    skip_if_not_posted=start_year < year == end_year,
                 )
+            if not prepared:
+                # Only the newest year can be skipped, so the years to load are still a range.
+                last_year = year - 1
+                break
             record_sources(
                 operation,
                 sorted((extract_root / str(year)).rglob("*.txt")),
@@ -128,9 +136,9 @@ class Command(BaseCommand):
                 selected_year=year,
             )
 
-        importer = AssessmentHistoryImporter()
+        importer = AssessmentHistoryImporter(warnings=operation.warnings)
         with fenced_write():
-            counts = importer.import_year_range(start_year, end_year, extract_root)
+            counts = importer.import_year_range(start_year, last_year, extract_root)
         operation.evidence.update(
             records_loaded=counts.records_loaded,
             years_processed=counts.years_processed,
@@ -158,7 +166,13 @@ class Command(BaseCommand):
         extract_root: Path,
         skip_download: bool,
         skip_extract: bool,
-    ) -> None:
+        skip_if_not_posted: bool,
+    ) -> bool:
+        """Put the year's files where the importer reads them, or return False to skip the year.
+
+        A year is skipped only when ``skip_if_not_posted`` is set and HCAD answers 404 for its
+        real-account file.
+        """
         config = ETLConfig.from_env()
         config.download_dir = download_root / str(year)
         config.extract_dir = extract_root / str(year)
@@ -168,16 +182,26 @@ class Command(BaseCommand):
         config.log_dir.mkdir(parents=True, exist_ok=True)
 
         logger = ETLLogger(name="etl_orchestrator", operation_id=str(self._operation.pk))
-        download_manager = DownloadManager(config, logger, data_year=year)
+        download_manager = DownloadManager(config, logger, data_year=year, exact_year=True)
         extract_manager = ExtractManager(config, logger)
         sources = self._history_sources()
-        not_downloaded: list[DataSource] = []
+        failed: dict[HcadSourceId, DownloadResult] = {}
 
         if not skip_download:
             results = download_manager.download_batch(sources, max_parallel=1)
-            not_downloaded = [result.source for result in results if not result.success]
-            if any(source.source_id is REQUIRED_SOURCE for source in not_downloaded):
-                raise CommandError(f"Failed to download Real Account Owner for {year}")
+            failed = {result.source.source_id: result for result in results if not result.success}
+
+        if REQUIRED_SOURCE in failed:
+            not_posted = failed[REQUIRED_SOURCE].not_found
+            if not_posted and skip_if_not_posted:
+                self._operation.warnings.append(
+                    f"Real Account Owner for {year} is not posted yet; "
+                    f"skipped {year} and left its stored rows as they were"
+                )
+                return False
+            if not_posted:
+                self._operation.warnings.append(f"Real Account Owner for {year} is not posted")
+            raise CommandError(f"Failed to download Real Account Owner for {year}")
 
         if skip_extract:
             for source in sources:
@@ -206,14 +230,26 @@ class Command(BaseCommand):
                         f"extracted from {archive}; importing the year without hearing values"
                     )
 
-        for source in not_downloaded:
-            label, member_path = HISTORY_SOURCES[source.source_id]
-            archive = extract_manager.get_archive_path(source)
+        for source_id, result in failed.items():
+            label, member_path = HISTORY_SOURCES[source_id]
+            archive = extract_manager.get_archive_path(result.source)
             if archive.exists() and (config.extract_dir / member_path).is_file():
                 self._operation.warnings.append(
                     f"{label} for {year} could not be downloaded; "
                     f"using the earlier archive {archive}"
                 )
+
+        hearings = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(HcadSourceId.HEARING_FILES)
+        has_hearings = (
+            extract_manager.get_archive_path(hearings).exists()
+            or (config.extract_dir / HEARING_MEMBER).is_file()
+        )
+        # A download that failed any other way does not show that HCAD has no file.
+        download = failed.get(hearings.source_id)
+        if not has_hearings and (download is None or download.not_found):
+            self._operation.evidence["years_without_hearing_file"].append(year)
+            self.stdout.write(f"No hearing file for {year}; loading its certified values.")
+        return True
 
     @staticmethod
     def _require_file_from_archive(

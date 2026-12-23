@@ -118,6 +118,7 @@ Database tables use the `brazos_cad_` prefix (app label `brazos_cad`):
 - **Portal:** `https://download.hcad.org/data/` & `https://download.hcad.org/GIS/`
 - `Real_acct_owner.zip`: Accounts, owners, values (`real_acct.txt`).
 - `Real_building_land.zip`: Building characteristics (`building_res.txt`), extra features (`extra_features_detail1.txt`, `extra_features_detail2.txt`, `extra_features.txt`), room counts (`fixtures.txt`), land specs (`land.txt`).
+- `Hearing_files.zip`: Final hearing values for the assessment history (`arb_hearings_real.txt`).
 - `Real_jur_exempt.zip`: Tax rates and exemptions (`jur_tax_dist_exempt_value_rate.txt`, `jur_exempt.txt`).
 - `Parcels.zip`: GIS parcel boundary shapefiles (`ParcelsCity.shp`).
 
@@ -167,6 +168,20 @@ docker compose exec web python manage.py import_hcad_jur_exempt --tax-year 2025
 # Ingest multi-year historical assessment data
 docker compose exec web python manage.py import_assessment_history
 ```
+
+`import_assessment_history` reloads the current year and the four before it, or the range given by
+`--start-year` and `--end-year`. When HCAD has not posted a requested year's file, the other Harris
+downloads try a fallback, such as the year before's file. This command does not: it loads each year
+only from that year's own files:
+
+- **No hearing file posted:** the year loads its certified values. If an earlier download of the
+  year's hearing file is on disk, it is used, with a warning.
+- **No real-account file posted for the newest year:** the year is skipped with a warning and its
+  stored rows stay. When only one year was requested, or when an older year's file is missing, the
+  import fails.
+- **Rows of another year in a file:** they are skipped, with a warning that counts them. A
+  real-account file with no rows for its year fails the import; a hearing file with none leaves the
+  year's certified values, with a warning.
 
 ---
 

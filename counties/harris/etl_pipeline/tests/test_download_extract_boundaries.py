@@ -16,7 +16,7 @@ from requests.adapters import BaseAdapter
 
 from counties.common.import_source_digests import PROVENANCE_FILENAME
 from counties.harris.etl_pipeline.config import DataSource, DownloadConfig, ETLConfig, RetryConfig
-from counties.harris.etl_pipeline.download import DownloadManager
+from counties.harris.etl_pipeline.download import DownloadManager, DownloadResult
 from counties.harris.etl_pipeline.extract import ExtractManager
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
 
@@ -139,6 +139,56 @@ class DownloadManagerBoundaryTests(SimpleTestCase):
             self.assertEqual(result.attempts, 3)
             self.assertEqual(seen_gets, 3)
             self.assertEqual(result.source_url, src.url_template)
+
+    def _download_unposted(self, **manager_options) -> tuple[DownloadResult, list[tuple[str, str]]]:
+        """Download 2026's hearings from a site that answers 404; return the requests made."""
+        requested: list[tuple[str, str]] = []
+
+        def handler(request, *, verify):
+            requested.append((request.method, request.url.split("/CAMA/")[1]))
+            return 404, {}, b""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config = _make_config(Path(tmp), max_retries=1)
+            manager = DownloadManager(config, data_year=2026, **manager_options)
+            manager.session.mount("https://", _FakeAdapter(handler))
+            result = manager.download_file(_source(HcadSourceId.HEARING_FILES))
+        self.assertFalse(result.success)
+        return result, requested
+
+    def test_a_404_falls_back_to_the_year_before_and_is_retried(self):
+        result, requested = self._download_unposted()
+
+        self.assertEqual(
+            requested,
+            [
+                ("HEAD", "2026/Hearing_files.zip"),
+                ("HEAD", "2025/Hearing_files.zip"),
+                ("GET", "2025/Hearing_files.zip"),
+                ("GET", "2025/Hearing_files.zip"),
+            ],
+        )
+        self.assertEqual(result.attempts, 2)
+
+    def test_an_exact_year_404_is_reported_as_not_found_after_one_request(self):
+        with self.assertNoLogs("download_manager", level="WARNING"):
+            result, requested = self._download_unposted(exact_year=True)
+
+        self.assertEqual(requested, [("GET", "2026/Hearing_files.zip")])
+        self.assertTrue(result.not_found)
+
+    def test_a_failure_other_than_404_is_not_reported_as_not_found(self):
+        for status in (403, 410, 500, 503):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
+                manager = DownloadManager(_make_config(Path(tmp)), data_year=2026, exact_year=True)
+                manager.session.mount(
+                    "https://", _FakeAdapter(lambda request, *, verify, s=status: (s, {}, b""))
+                )
+
+                result = manager.download_file(_source(HcadSourceId.HEARING_FILES))
+
+                self.assertEqual((result.success, result.not_found), (False, False))
+                self.assertEqual(result.attempts, 2)
 
     def test_download_batch_returns_results_in_input_source_order(self):
         with tempfile.TemporaryDirectory() as tmp:
