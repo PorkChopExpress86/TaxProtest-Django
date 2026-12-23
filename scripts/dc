@@ -6,13 +6,14 @@
 #   scripts/dc check
 #   scripts/dc guards
 #   scripts/dc rust-check
+#   scripts/dc image
 #   scripts/dc ruff check .
 #
 # ``fmt`` runs ruff --fix and black in one container; ``check`` runs ruff, black --check,
 # mypy, and makemigrations --check --dry-run in one container; ``guards`` runs the
 # source-text guard tests a deletion, move, or rename can break far from the edited
 # module; ``rust-check`` runs rustfmt, clippy, and cargo test on the host when Cargo is
-# installed.
+# installed; ``image`` prints the dev image's name, building it first when it is missing.
 #
 # The dev image is tagged by a hash of what the build bakes outside the ``.:/app`` bind
 # mount (the Dockerfile, the lock files requirements/runtime.txt and requirements/dev.txt, and
@@ -113,6 +114,10 @@ export TAXPROTEST_DEV_IMAGE
 if ! docker image inspect "$TAXPROTEST_DEV_IMAGE" >/dev/null 2>&1; then
   echo "scripts/dc: building $TAXPROTEST_DEV_IMAGE for this checkout's image inputs" >&2
   docker compose -p taxprotest-dc "${compose_files[@]}" build taxprotest-dev >&2
+fi
+if [ "${1:-}" = "image" ] && [ "$#" -eq 1 ]; then
+  echo "$TAXPROTEST_DEV_IMAGE"
+  exit 0
 fi
 
 if [ "${1:-}" = "pytest" ] || { [ "${1:-}" = "python" ] && [ "${2:-}" = "-m" ] && [ "${3:-}" = "pytest" ]; }; then

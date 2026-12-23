@@ -54,9 +54,7 @@ Preconditions:
   property evidence remains available."
 - **Cap explanation.** The Harris seed records no taxed value (`PropertyRecord.value`), so its Tax
   Impact card says "A win cannot be related to the taxable value for this year, because the
-  property record has no market or taxed value." To see a capped home, set `value` below
-  `assessed_value`, and add history rows whose latest `appraised_value` equals `value`, sits 10%
-  above the year before and has `cap_account="Y"`.
+  property record has no market or taxed value." The other cases need "Tax" below.
 - **CSV.** In the snapshot, the "Download CSV" link URL is `/protest/HT0000000001/export/?min_score=70`.
   `curl -s -D "$dir/protest.headers" -o "$dir/protest.csv" "http://127.0.0.1:18020/protest/HT0000000001/export/?min_score=70"`.
   The response is `200 text/csv`. The header row starts
@@ -96,15 +94,31 @@ Preconditions:
   310000, and reload. The Brazos report, its CSV and PDF, and its comparables page then print
   "Assessment history gaps: 2022, 2023. The 2025 values in the assessment history differ from the
   property values used in this report. Confirm the current values with the appraisal district." The
-  Harris seed records no source year, so Harris prints no such sentence whatever its rows hold.
+  Harris seed records no source year, so Harris prints no such sentence until "Tax" below.
+
+- **Tax.** Do this last too. `verify.sh seed-tax <market> <taxed> <unit value>...` records 2025 as the
+  Harris source year, sets the subject's market and taxed value, and gives it one taxing unit per
+  value, each at a 1% rate and without exemptions. Each run replaces the last. The comparable median is
+  $381,701.35, so the verdict becomes "Potential Equity Protest Case" and the Tax Impact card, CSV
+  and PDF show:
+
+  | `seed-tax` | Current tax | Tax at median | Savings | Cap explanation |
+  |---|---|---|---|---|
+  | no values, or `500000 500000 500000 500000` | $10,000.00 | $7,634.03 | $2,365.97 | A win would lower the taxable value |
+  | `500000 370000 400000 400000` | $8,000.00 | $7,634.03 | $365.97 | One or more taxing units use a higher value |
+  | `500000 500000 370000 370000` | $7,400.00 | $7,634.03 | $0.00 | A win would lower the taxable value, with no estimated tax saving |
+  | `500000 350000 350000 350000`, after `seed-history` | $7,000.00 | $7,634.03 | $0.00 | A cap holds the value, and a win may limit the increase next year |
+
+  After `seed-history` these reports also print the "Difference" sentence for 2025, because the history
+  has a market value of $350,000.
 
 ## Gotchas
 
 - Before `seed-history`, Harris has no history table, and Brazos shows five "Not yet assessed"
   years under the "unavailable" notice.
-- The seed has no Harris source year, tax rates or exemptions, so the Tax Impact numbers are always
-  "unavailable" here. A change to them can't be proven until `scripts/seed.py` seeds those inputs.
-  Report it as failed for that reason; don't skip it silently.
+- The Tax Impact numbers are "unavailable" for Harris until `seed-tax`, and always for Brazos. No seed
+  adds exemptions or a unit that covers part of a property. A change to one of those can't be proven
+  until the seed scripts add those inputs. Report it as failed for that reason; don't skip it silently.
 - The CSV and PDF links carry the page's `min_score`. Fetch the URL from the snapshot rather than
   a hand-built one, or you'll prove a different query.
 - The PDF is small (about 2 KB) because the seed is tiny. Check the content type and the `%PDF`

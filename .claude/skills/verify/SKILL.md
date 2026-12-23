@@ -17,9 +17,9 @@ Everything runs through one helper, from the checkout root, in Bash (Git Bash on
 
 ```bash
 .claude/skills/verify/scripts/verify.sh up        # migrate, seed, serve; prints READY <url>
-.claude/skills/verify/scripts/verify.sh up --build   # same, rebuilding the image first
 .claude/skills/verify/scripts/verify.sh doctor    # read-only health check of that instance
 .claude/skills/verify/scripts/verify.sh seed-history   # adds assessment history to the seeded subjects
+.claude/skills/verify/scripts/verify.sh seed-tax   # adds a source year and tax rows to the Harris subject
 .claude/skills/verify/scripts/verify.sh evidence <name>   # creates and prints an evidence directory
 .claude/skills/verify/scripts/verify.sh logs [N]  # last N lines of seed + runserver output
 .claude/skills/verify/scripts/verify.sh exec <command...>   # runs a command in the app container
@@ -52,14 +52,13 @@ no published postgres port, fixed throwaway credentials that override any `.env`
 .claude/skills/verify/scripts/verify.sh up
 ```
 
-- `up` builds the `tpverify-<checkout>-taxprotest-dev` image only if it is missing. Pass
-  `--build` when an edit or a pull changed a lock in `requirements/`, `Cargo.lock`, the
-  `Dockerfile` or the Rust code in `crates/`; a plain `up` keeps the old image. Other source code
-  is bind-mounted and needs no rebuild. Set `TAXPROTEST_DEV_IMAGE` to use an image of another
-  name; pass the same value to every `up`.
+- `up` runs the image `scripts/dc` uses, which is named for this checkout's `Dockerfile`, locks and
+  `crates/`, and builds it when it is missing. After a change to one of those, run `up` again. Other
+  source code is bind-mounted and needs no new image. `TAXPROTEST_DEV_IMAGE` overrides the choice;
+  pass the same value to every `up`.
 - `up` is slow on Windows, because Python reads every file over the Docker Desktop bind mount.
   Measured from an empty database with the image already built: 352 s (about 1 minute of
-  imports, 1½ of migrations, 2 of seeding and reloader start). The first build in a checkout
+  imports, 1½ of migrations, 2 of seeding and reloader start). Building a missing image
   adds 3–4 minutes. Run it in the background there; it waits up to 15 minutes.
 - On Linux `up` takes under a minute once Docker has the image layers cached. Run it in the
   foreground and chain `doctor`.
@@ -71,8 +70,8 @@ no published postgres port, fixed throwaway credentials that override any `.env`
 - If it exits early, it prints the container log tail. A failed migration or seed error is a
   real finding about the checkout: report it, don't work around it.
 - Code changes are picked up live: `/app` is a bind mount of the checkout and `runserver`
-  autoreloads. Rerun `up` only after changing dependencies, the Dockerfile or `crates/` (with
-  `--build`), migrations you need re-applied from scratch, or the seed.
+  autoreloads. Rerun `up` only after changing dependencies, the Dockerfile or `crates/`. For
+  migrations you need re-applied from scratch, or a changed seed, run `down` first.
 
 ### Seed data
 
@@ -87,8 +86,9 @@ street `Golden St`.
 
 The seed has **no** assessment history, tax-unit rates, exemptions or recorded Harris source year.
 Pages that depend on those show their "unavailable" notices. That is the expected state, not a
-bug. For a change to history, run `verify.sh seed-history`; what it adds is listed in
-[`features/protest-report.md`](features/protest-report.md). A change that needs any other rows
+bug. For a change to history, run `verify.sh seed-history`; for one to the Harris tax figures, the
+cap explanation or anything that needs a source year, run `verify.sh seed-tax`. What they add is listed
+in [`features/protest-report.md`](features/protest-report.md). A change that needs any other rows
 needs a seed change, which goes in `scripts/seed.py`.
 
 ## Doctor
@@ -166,6 +166,5 @@ checkout, which git ignores. Name it after the feature and the change.
 `down` removes only this project's containers, network and postgres volume (`down -v` on
 `tpverify-<checkout>`). It never touches `taxprotest-*` containers. Proofs survive it, and
 removing the worktree too, in the main checkout's `.scratch/verify/`. Close the Playwright browser
-(`browser_close`) when done. Never kill containers or processes by name. The image
-`tpverify-<checkout>-taxprotest-dev` is kept for faster relaunches; remove it with
-`docker image rm` only if disk space matters.
+(`browser_close`) when done. Never kill containers or processes by name. Leave the image: `scripts/dc`
+and other checkouts use it too.

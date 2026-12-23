@@ -52,6 +52,7 @@ Preconditions:
   page. Use role selectors.
 - Every Harris seed row shows `$350,000` and `2,200` building area. Those come from
   `PropertyRecord` defaults in the seed, not a bug. Bed/bath, quality and features do differ.
-- "Harris property source year: Not recorded" is expected: the seed records no source year.
+- "Harris property source year: Not recorded" is expected: the seed records no source year
+  until `verify.sh seed-tax`.
 - The Harris Zip Code field has `pattern="[0-9]{5}"`, so the browser blocks submitting a
   non-5-digit ZIP before any request is sent.

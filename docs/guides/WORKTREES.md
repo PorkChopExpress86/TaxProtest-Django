@@ -43,7 +43,8 @@ that stack:
   `requirements/dev.txt`, and the Rust workspace, whose compiled `hcad_fast` wheel lives in
   `site-packages`. The first run with new inputs, such as after a crate edit, a lock change or
   after merging one, builds that image, which takes a few minutes.
-  Checkouts with the same inputs share it, and no checkout rebuilds another's. Old tags
+  Checkouts with the same inputs share it, as does the verify skill's `verify.sh`, and no checkout
+  rebuilds another's. `scripts/dc image` prints its name. Old tags
   pile up: list them with `docker images taxprotest-django-taxprotest-dev` and remove the
   ones no checkout uses. `TAXPROTEST_DEV_IMAGE` overrides the choice.
 - **Own test database:** each `pytest` or `python -m pytest` run gets a database named
@@ -83,6 +84,29 @@ git worktree add --no-track ../TaxProtest-Django-wt/<name> -b <name> <base-branc
 `--no-track` matters when `<base-branch>` is a remote ref such as `origin/main`: without it the
 new branch tracks `main`, and a bare `git push` aims at it. Push a new branch with
 `git push -u origin <name>`.
+
+## After the merge
+
+Once the branch is in `main` and deployed, remove its worktree and both copies of the branch. From the
+main checkout:
+
+```bash
+git fetch origin
+git -C ../TaxProtest-Django-wt/<name> status --short --ignored
+git log --oneline origin/main..<name>
+```
+
+`git status` lists uncommitted and ignored files: save any you need, because removing a worktree
+deletes the ignored ones without asking. `git log` must print nothing, because it lists commits that
+are not in `main`. If you started a verify instance there, run its `verify.sh down`. Then:
+
+```bash
+git worktree remove ../TaxProtest-Django-wt/<name>
+git branch -d <name>
+git push origin --delete <name>
+```
+
+Remove only your own worktree: another session can be using one that looks finished.
 
 ## Harris ETL benchmark
 
