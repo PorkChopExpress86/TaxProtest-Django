@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import zipfile
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -190,6 +191,23 @@ class KeptParcelDownloadTests(HcadSiteTestCase):
         other.write_text(hearings(2026))
 
         self.assertEqual(self.load("--skip-download"), "newer layer")
+
+    def test_a_layer_changed_in_the_base_root_never_takes_the_downloaded_attributes(self):
+        served = self.write_archive(2026, HcadSourceId.GIS_PARCELS, "Parcels.shp", "newer layer")
+        with zipfile.ZipFile(served, "a") as archive:
+            archive.writestr("Parcels.dbf", "newer attributes")
+        parcels = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(HcadSourceId.GIS_PARCELS)
+        self.site[parcels.fallback_url] = served.read_bytes()
+        served.unlink()
+        attributes = self.older.with_suffix(".dbf")
+        attributes.write_text("older attributes")
+        self.assertEqual(self.load(), "newer layer")
+        self.older.write_text("chosen layer")
+
+        self.assertEqual(self.load("--skip-download"), "chosen layer")
+
+        working = self.extract_root / ".imports" / str(ImportOperation.objects.first().pk)
+        self.assertEqual((working / self.layer / "Parcels.dbf").read_text(), "older attributes")
 
     def test_skip_download_warns_of_the_layer_a_failed_run_downloaded(self):
         older_zip = self.write_archive(2026, HcadSourceId.GIS_PARCELS, "Parcels.shp", "older layer")

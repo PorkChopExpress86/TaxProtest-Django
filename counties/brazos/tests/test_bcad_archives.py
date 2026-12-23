@@ -633,6 +633,29 @@ class ForcedDownloadTests(EnrichmentTestCase):
             self.assertIn(hashlib.sha256(archive).hexdigest(), warning)
         self.assertIn(warning, self.output.getvalue())
 
+    def test_history_and_cad_imports_warn_of_a_failed_import_s_certified_download(self):
+        failed = ImportOperation.objects.get(intent="assessment_history")
+        ImportOperation.objects.filter(pk=failed.pk).update(status="failed")
+        newer = self.downloads / ".imports" / str(failed.pk) / certified_archive_name(YEAR)
+
+        for command, *flags in (
+            (
+                "import_brazos_assessment_history",
+                "--start-year",
+                str(YEAR),
+                "--end-year",
+                str(YEAR),
+            ),
+            ("load_brazos_cad", "--year", str(YEAR), "--dry-run"),
+        ):
+            with self.subTest(command):
+                self.run_command(command, *flags)
+
+                operation = ImportOperation.objects.latest("started_at")
+                (warning,) = [text for text in operation.warnings if str(newer) in text]
+                self.assertIn(hashlib.sha256(self.newer_certified).hexdigest(), warning)
+                self.assertIn(warning, self.output.getvalue())
+
     def test_an_apply_after_the_working_copy_was_removed_names_the_older_archive(self):
         forced = self.force()
         shutil.rmtree(self.downloads / ".imports" / str(forced.pk))
