@@ -378,20 +378,18 @@ def find_similar_properties(
 ) -> list[dict]:
     """Find Brazos properties similar to the given prop_id.
 
-    Candidates come from the shared nearest-properties query, pre-filtered
+    Candidates come from the shared nearest-properties search, pre-filtered
     here to the same tax year. Facts for the target and every candidate are
     loaded in bulk, so the query count does not grow with the candidates."""
     target = PropertyAccount.objects.filter(prop_id=prop_id, tax_year=tax_year).first()
     if not target or not target.latitude or not target.longitude:
         return []
 
-    candidate_list = list(
-        nearby_properties(
-            PropertyAccount.objects.filter(tax_year=tax_year).exclude(prop_id=prop_id),
-            latitude=float(target.latitude),
-            longitude=float(target.longitude),
-            max_distance_miles=max_distance_miles,
-        )
+    candidate_list = nearby_properties(
+        PropertyAccount.objects.filter(tax_year=tax_year).exclude(prop_id=prop_id),
+        latitude=float(target.latitude),
+        longitude=float(target.longitude),
+        max_distance_miles=max_distance_miles,
     )
     if not candidate_list:
         return []
