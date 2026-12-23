@@ -28,7 +28,7 @@ Data files are distributed by HCAD as self-extracting ZIP archives:
 | `Real_building_land.zip` | `building_res.txt`, `building_other.txt`, `extra_features_detail1.txt`, `extra_features_detail2.txt`, `extra_features.txt`, `fixtures.txt`, `land.txt` | Residential improvements, square footage, room counts, extra features (pools, garages, sheds), land use. |
 | `Real_jur_exempt.zip` | `jur_exempt.txt`, `jur_tax_dist_exempt_value_rate.txt`, `jur_value.txt` | Jurisdictions, tax units, tax rates, and property exemptions. |
 | `Real_acct_ownership_history.zip` | `ownership_history.txt` | Historical ownership records. |
-| `Hearings_files.zip` | `arb_hearings_real.txt`, `arb_protest_real.txt` | Appraisal Review Board (ARB) hearings and protest records. |
+| `Hearing_files.zip` | `arb_hearings_real.txt`, `arb_protest_real.txt` | Appraisal Review Board (ARB) hearings and protest records. |
 | `Code_description_real.zip` | `desc_r_*.txt` | Lookup descriptions for quality codes, condition codes, building styles, land use, school districts. |
 | `Parcels.zip` | `ParcelsCity.shp`, `.dbf`, `.shx`, `.prj` | Shapefiles for parcel boundaries and centroid calculation. |
 

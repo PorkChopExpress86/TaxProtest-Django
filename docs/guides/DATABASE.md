@@ -32,16 +32,16 @@ TaxProtest-Django supports multiple Texas appraisal districts. Each county bring
 ```
 counties/
 ├── harris/               # App label: 'data' (table prefix: data_*)
-│   ├── models.py         # HCAD PropertyRecord, BuildingDetail, ExtraFeature, AssessmentHistory
+│   ├── models.py         # HCAD PropertyRecord, BuildingDetail, ExtraFeature
 │   ├── etl_pipeline/     # RowReader, HarrisPersistence, GISLoader, Readiness
 │   ├── similarity.py     # Harris similarity scoring implementation
 │   └── adapter.py        # Neutral Subject/Comp adapter
 ├── brazos/               # App label: 'brazos_cad' (table prefix: brazos_cad_*)
 │   ├── models.py         # PACS PropertyAccount, PropertyImprovement, PropertyLand, etc.
-│   ├── parsers/          # PACS fixed-width & tab-delimited text parsers
+│   ├── parsers/          # PACS fixed-width text parsers
 │   ├── similarity.py     # Brazos similarity scoring implementation
 │   └── adapter.py        # Neutral Subject/Comp adapter
-└── common/               # Shared contracts, similarity math, analysis, charts, exports
+└── common/               # Shared contracts, tax models, similarity math, analysis, charts, exports
 ```
 
 ---
@@ -53,14 +53,14 @@ counties/
 Database tables use the `data_` prefix (app label `data`):
 
 #### `PropertyRecord` (`data_propertyrecord`)
-- `account_number` (PK, `CharField(13)`): 13-digit HCAD account identifier.
+- `account_number` (unique `CharField(20)`): 13-digit HCAD account identifier.
 - `owner_name`, `address`, `city`, `zipcode`, `street_number`, `street_name`.
 - `assessed_value`, `building_area`, `land_area`.
 - `state_class`: Property use classification (e.g. `A1` single-family residential).
 - `is_residential` (`BooleanField`): Filtered flag derived from residential state classes.
 - `is_data_ready` (`BooleanField`): `True` when residential building and room-count facts are populated. Coordinates are not required; a property without them is searchable, and its comparables and report say it lacks location data.
-- `latitude`, `longitude` (`FloatField`): GIS coordinates calculated from parcel centroids.
-- `parcel_id` (`CharField(30)`): GIS parcel identifier.
+- `latitude`, `longitude` (`DecimalField`): GIS coordinates calculated from parcel centroids.
+- `parcel_id` (`CharField(50)`): GIS parcel identifier.
 
 #### `BuildingDetail` (`data_buildingdetail`)
 - `property` (`ForeignKey(PropertyRecord)`): Associated property.
@@ -81,9 +81,11 @@ Database tables use the `data_` prefix (app label `data`):
 - `is_active`, `import_date`, `import_batch_id`.
 
 #### `AssessmentHistory` (`data_assessmenthistory`)
-- `account_number`, `year`, `county` (`harris`).
+Shared by both counties and defined in [`counties/common/tax_models.py`](../../counties/common/tax_models.py), like the two tables below. One row per `(account_number, tax_year, county)`.
+- `account_number`, `tax_year`, `county` (`harris` or `brazos`).
 - `market_value`, `appraised_value`, `assessed_value`.
-- `homestead_cap_loss`, `homestead_percent`: 10% annual homestead cap tracking.
+- `prior_market_value`, `prior_appraised_value`, `new_construction_value`: from `real_acct.txt`; empty for Brazos.
+- `cap_account`: whether a cap lowered the year's value, never which one. Harris stores HCAD's own `Y`, `N` or `Pending`; the Brazos import sets `Y` when `appraised_value` exceeds `assessed_value`, and otherwise leaves it blank.
 
 #### `TaxUnitRate` & `PropertyJurisdictionExemption`
 - Taxing entity tax rates and property-specific jurisdiction exemptions for tax impact calculations.
@@ -105,29 +107,31 @@ One row per `(prop_id, tax_year)`.
 - `is_residential`: not derived yet, always `False`.
 
 #### `PropertyImprovement` & `PropertyBuildingCharacteristic`
-- Improvement type, state class, year built, living area, quality, condition, bedrooms, bathrooms, and second-floor flags.
+- `PropertyImprovement`: improvement type, description, and year built.
+- `PropertyBuildingCharacteristic`: bedrooms, bathrooms, half baths, room count, and material, heating and style codes. The export gives no building-wide quality or condition rating; `PropertyAccount.class_code` stands in for quality.
 
 #### `PropertyExtraFeature` (`brazos_cad_propertyextrafeature`)
-- Additional structural amenities (garages, sheds, pools, porches).
+- Additional structural amenities (fireplaces, covered patios, carports, pools, and free-text entries such as storage buildings).
 
-#### `PropertyEntity` & `BrazosAssessmentHistory`
-- Multi-year certified assessment history (2016–2025) and taxing jurisdiction tax rates.
+#### `BrazosHistoricalCoverage` & `PropertyEntity`
+- `BrazosHistoricalCoverage`: whether each history year's certified source loaded, and the failure category when it did not. The history itself is in the shared `AssessmentHistory`, and tax rates are in `TaxUnitRate`, both with `county="brazos"`.
+- `PropertyEntity`: taxing-unit id and code lookup. No import fills it.
 
 ---
 
 ## 3. Data Sources
 
 ### Harris County (HCAD)
-- **Portal:** `https://download.hcad.org/data/` & `https://download.hcad.org/GIS/`
+- **Portal:** `https://download.hcad.org/data/CAMA/{year}/` & `https://download.hcad.org/data/GIS/`
 - `Real_acct_owner.zip`: Accounts, owners, values (`real_acct.txt`).
 - `Real_building_land.zip`: Building characteristics (`building_res.txt`), extra features (`extra_features_detail1.txt`, `extra_features_detail2.txt`, `extra_features.txt`), room counts (`fixtures.txt`), land specs (`land.txt`).
 - `Hearing_files.zip`: Final hearing values for the assessment history (`arb_hearings_real.txt`).
-- `Real_jur_exempt.zip`: Tax rates and exemptions (`jur_tax_dist_exempt_value_rate.txt`, `jur_exempt.txt`).
-- `Parcels.zip`: GIS parcel boundary shapefiles (`ParcelsCity.shp`).
+- `Real_jur_exempt.zip`: Taxable values, exemptions, and tax rates (`jur_value.txt`, `jur_exempt.txt`, `jur_tax_dist_exempt_value_rate.txt`).
+- `Parcels.zip`: GIS parcel boundary shapefiles (`ParcelsCity.shp`), from HCAD's yearly `Parcels_{year}_Oct.zip` when posted (see [GIS.md](GIS.md)).
 
 ### Brazos County (BCAD)
-- **Portal:** BCAD certified data downloads (`pacs_certified_data_*.zip`).
-- PACS fixed-width / tab-delimited files: `PROP.TXT`, `IMPRV.TXT`, `IMPRV_DET.TXT`, `LAND.TXT`, `APPRAISAL_ENTITY_INFO.TXT`.
+- **Portal:** `https://brazoscad.org/certified-data-downloads/`, one certified export per tax year. BCAD's archive names vary; the imports save each as `bcad_certified_<year>.zip`.
+- PACS fixed-width files: `APPRAISAL_INFO.TXT`, `APPRAISAL_LAND_DETAIL.TXT`, `APPRAISAL_IMPROVEMENT_INFO.TXT`, `APPRAISAL_IMPROVEMENT_DETAIL.TXT`, `APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT`, `APPRAISAL_ENTITY_INFO.TXT`.
 - GIS parcel shapefiles, named and foldered by release date (see [GIS.md](GIS.md)).
 
 ---

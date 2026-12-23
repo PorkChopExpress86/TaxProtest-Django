@@ -52,8 +52,10 @@ no published postgres port, fixed throwaway credentials that override any `.env`
 ```
 
 - `up` builds the `tpverify-<checkout>-taxprotest-dev` image only if it is missing. Pass
-  `--build` after changing a lock in `requirements/` or the `Dockerfile`; source code is
-  bind-mounted and needs no rebuild.
+  `--build` when an edit or a pull changed a lock in `requirements/`, `Cargo.lock`, the
+  `Dockerfile` or the Rust code in `crates/`; a plain `up` keeps the old image. Other source code
+  is bind-mounted and needs no rebuild. Set `TAXPROTEST_DEV_IMAGE` to use an image of another
+  name; pass the same value to every `up`.
 - `up` is slow on Windows, because Python reads every file over the Docker Desktop bind mount.
   Measured from an empty database with the image already built: 352 s (about 1 minute of
   imports, 1½ of migrations, 2 of seeding and reloader start). The first build in a checkout
@@ -68,8 +70,8 @@ no published postgres port, fixed throwaway credentials that override any `.env`
 - If it exits early, it prints the container log tail. A failed migration or seed error is a
   real finding about the checkout: report it, don't work around it.
 - Code changes are picked up live: `/app` is a bind mount of the checkout and `runserver`
-  autoreloads. Rerun `up` only after changing dependencies, the Dockerfile, migrations you
-  need re-applied from scratch, or the seed.
+  autoreloads. Rerun `up` only after changing dependencies, the Dockerfile or `crates/` (with
+  `--build`), migrations you need re-applied from scratch, or the seed.
 
 ### Seed data
 
