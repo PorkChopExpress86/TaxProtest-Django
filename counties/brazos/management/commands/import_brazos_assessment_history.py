@@ -43,11 +43,12 @@ and ``new_construction_value`` (no verified BCAD source; the cap calculation
 already defaults a missing value to $0, same as Harris when it lacks one).
 
 APPRAISAL_ENTITY_INFO.TXT is a property-times-taxing-entity file (roughly
-five to ten rows per property); ~99% of rows agree on
-market_value/appraised_value/assessed_value across every entity for the same
-property, so this command rolls up to one row per property by keeping the
-first entity row seen per prop_id, whatever its values. All three values come
-from that one row, so the sanity check compares values from a single record.
+five to ten rows per property). A taxing unit that covers only part of a
+property has only that part's market, appraised and assessed values, so this
+command rolls up to one row per property by keeping the entity row that covers
+the whole of it (``whole_property_rank``, shared with the certified CAD import).
+All three values come from that one row, so the sanity check compares values
+from a single record.
 
 A year whose file has any row for another tax year (a blank or all-zero year
 included) is recorded as unavailable coverage (``entity_info_year_mismatch``),
@@ -110,6 +111,7 @@ from counties.brazos.portal import (
     resolve_timestamped_file,
 )
 from counties.brazos.source_validation import came_from_archive
+from counties.brazos.tax_units import whole_property_rank
 from counties.common.import_audit import audited_operation, record_sources
 from counties.common.import_writers import (
     fenced_write,
@@ -158,8 +160,8 @@ HISTORY_NUMERIC_FIELDS = frozenset(
 
 @dataclass(frozen=True)
 class YearRollup:
-    """One property's history values for a year, taken from the first entity
-    row seen for it in the file, whatever that row's values."""
+    """One property's history values for a year, all taken from the one entity
+    row that covers the whole property."""
 
     account_number: str
     assessed_value: Decimal | None
@@ -388,7 +390,8 @@ class Command(BaseCommand):
     def _roll_up_year(
         self, entity_info_path: Path, tax_year: int, accounts: set[str] | None
     ) -> EntityInfoRollup:
-        seen: dict[str, YearRollup] = {}
+        kept: dict[str, YearRollup] = {}
+        kept_ranks: dict[str, tuple[bool, int, Decimal]] = {}
         mismatched = 0
         truncated = 0
         skipped_unscoped = 0
@@ -404,15 +407,20 @@ class Command(BaseCommand):
                 continue
 
             prop_id = fields["prop_id"]
-            if not prop_id or prop_id in seen:
+            if not prop_id:
                 continue
             if accounts is not None and prop_id not in accounts:
                 skipped_unscoped += 1
                 continue
+            assessed_value = fields.get("assessed_value")
+            rank = whole_property_rank(fields["tax_unit_code"], assessed_value)
+            if prop_id in kept_ranks and rank <= kept_ranks[prop_id]:
+                continue
 
-            seen[prop_id] = YearRollup(
+            kept_ranks[prop_id] = rank
+            kept[prop_id] = YearRollup(
                 account_number=prop_id,
-                assessed_value=fields.get("assessed_value"),
+                assessed_value=assessed_value,
                 appraised_value=fields.get("appraised_value"),
                 market_value=fields.get("market_value"),
                 malformed_values=sum(
@@ -424,10 +432,10 @@ class Command(BaseCommand):
 
         if accounts is not None:
             self.stdout.write(
-                f"  scoped to already-ingested accounts: kept {len(seen):,}, "
+                f"  scoped to already-ingested accounts: kept {len(kept):,}, "
                 f"skipped {skipped_unscoped:,} not in PropertyAccount"
             )
-        return EntityInfoRollup(list(seen.values()), year_mismatch=mismatched, truncated=truncated)
+        return EntityInfoRollup(list(kept.values()), year_mismatch=mismatched, truncated=truncated)
 
     def _verify_sane_order(self, tax_year: int, rollups: list[YearRollup]) -> None:
         # A row with a malformed value is checkable and fails: otherwise a year

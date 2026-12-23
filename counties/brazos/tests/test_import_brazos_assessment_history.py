@@ -101,6 +101,16 @@ REAL_2025_ROW = _entity_info_line(
 )
 
 
+REAL_CAD_ROW = _entity_info_line(
+    "000000010040",
+    "02025",
+    "CAD",
+    assessed_raw="000000000030269",
+    market_raw="000000001614971",
+    appraised_raw="000000000030269",
+)
+
+
 class YearRollupTests(SimpleTestCase):
     def test_cap_account_is_y_when_appraised_exceeds_assessed(self):
         rollup = YearRollup("X", Decimal("242613"), Decimal("243298"), Decimal("676378"))
@@ -181,23 +191,54 @@ class RollUpYearTests(TestCase):
         self.assertEqual(rollup.market_value, Decimal("676378"))
         self.assertEqual(rollup.cap_account, "Y")
 
-    def test_first_entity_row_wins_not_a_pick(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = self._write(
-                tmp,
-                [
-                    _entity_info_line(
-                        "000000010013", "02025", "G1", assessed_raw="000000000242613"
-                    ),
-                    _entity_info_line(
-                        "000000010013", "02025", "S1", assessed_raw="000000000999999"
-                    ),
-                ],
+    def _roll_up_units(self, *units: tuple[str, int, int, int]) -> YearRollup:
+        """Roll up one property's rows, each a unit with its assessed, appraised and market value."""
+        lines = [
+            _entity_info_line(
+                "000000010040",
+                "02025",
+                unit,
+                assessed_raw=f"{assessed:015d}",
+                appraised_raw=f"{appraised:015d}",
+                market_raw=f"{market:015d}",
             )
-            rollups = Command()._roll_up_year(path, 2025, accounts=None).rollups
+            for unit, assessed, appraised, market in units
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write(tmp, lines)
+            [rollup] = Command()._roll_up_year(path, 2025, accounts=None).rollups
+        return rollup
 
-        [rollup] = rollups
-        self.assertEqual(rollup.assessed_value, Decimal("242613"))
+    def test_all_three_values_come_from_the_row_that_covers_the_whole_property(self):
+        """Real 2025 rows, in file order: the city's row covers 22% of the property."""
+        rollup = self._roll_up_units(
+            ("C1", 6659, 6659, 355294),
+            ("CAD", 30269, 30269, 1614971),
+            ("F4", 23610, 23610, 1259677),
+            ("G1", 30269, 30269, 1614971),
+        )
+
+        self.assertEqual(
+            (rollup.assessed_value, rollup.appraised_value, rollup.market_value),
+            (Decimal("30269"), Decimal("30269"), Decimal("1614971")),
+        )
+
+    def test_without_an_appraisal_district_row_the_county_row_is_used_else_the_largest(self):
+        county = self._roll_up_units(("C1", 900, 901, 902), ("G1", 200, 201, 202))
+        largest = self._roll_up_units(("C1", 10, 11, 12), ("S1", 30, 31, 32), ("F4", 20, 21, 22))
+
+        self.assertEqual((county.assessed_value, county.market_value), (200, 202))
+        self.assertEqual((largest.assessed_value, largest.market_value), (30, 32))
+
+    def test_malformed_values_are_counted_only_in_the_row_kept(self):
+        partial = _entity_info_line("000000010040", "02025", "C1", market_raw="NOT A NUMBER")
+        whole = _entity_info_line("000000010040", "02025", "CAD", appraised_raw="NOT A NUMBER")
+        for lines, expected in (([partial], 1), ([partial, REAL_CAD_ROW], 0), ([whole], 1)):
+            with self.subTest(expected=expected, rows=len(lines)):
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = self._write(tmp, lines)
+                    [rollup] = Command()._roll_up_year(path, 2025, accounts=None).rollups
+                self.assertEqual(rollup.malformed_values, expected)
 
     def test_scoped_accounts_excludes_unlisted_properties(self):
         with tempfile.TemporaryDirectory() as tmp:

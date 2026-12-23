@@ -94,6 +94,7 @@ from counties.brazos.stage_contract import (
     StageResult,
 )
 from counties.brazos.stage_reporting import SilentStageReporter, StageReporter
+from counties.brazos.tax_units import whole_property_rank
 from counties.common.import_writers import working_source_root
 from counties.common.models import ImportOperation
 from counties.common.tax_models import PropertyJurisdictionExemption
@@ -434,13 +435,13 @@ class CadRefreshStage:
         target year's). This file's assessed_val, by contrast, is confirmed
         genuinely tax_year-accurate (it's what the exemption-offset
         verification in docs/research/brazos-exemptions.md cross-checked
-        against BCAD's published exemption amounts). assessed_val is the same
-        across every entity for a given property (confirmed empirically), so
-        the first non-null value encountered per prop_id is authoritative,
-        not a "pick a winner" tiebreak like the year_built rollup below.
+        against BCAD's published exemption amounts). A taxing unit that covers
+        only part of a property has only that part's value, so the figure comes
+        from the row that covers the whole property (``whole_property_rank``).
         """
         instances: list[PropertyJurisdictionExemption] = []
         assessed_value_by_prop: dict[str, Decimal] = {}
+        rank_by_prop: dict[str, tuple[bool, int, Decimal]] = {}
 
         for record in self._iter_year_matched_records(ENTITY_INFO_DESCRIPTION, text_file, tax_year):
             fields = cast(EntityInfoRow, record)
@@ -451,8 +452,11 @@ class CadRefreshStage:
             taxable_value = fields["taxable_value"]
             assessed_value = fields["assessed_value"]
 
-            if assessed_value is not None and prop_id not in assessed_value_by_prop:
-                assessed_value_by_prop[prop_id] = assessed_value
+            if assessed_value is not None:
+                rank = whole_property_rank(tax_unit_code, assessed_value)
+                if prop_id not in rank_by_prop or rank > rank_by_prop[prop_id]:
+                    rank_by_prop[prop_id] = rank
+                    assessed_value_by_prop[prop_id] = assessed_value
 
             instances.append(
                 PropertyJurisdictionExemption(

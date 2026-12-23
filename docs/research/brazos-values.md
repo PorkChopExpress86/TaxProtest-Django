@@ -91,6 +91,35 @@ Every row of the 2025 and 2026 certified exports was checked:
   and 2023 records are 9,067 characters. CAD inspection refuses a file whose rows are too short to
   hold it. Assessment history reads `APPRAISAL_ENTITY_INFO.TXT` and is not affected.
 
+## Which entity row gives the assessed value (2026-12-22, #311)
+
+`APPRAISAL_ENTITY_INFO.TXT` has one row per property and taxing unit. A unit that covers only part
+of a property has only that part's market, appraised and assessed value. In 2025, property
+`000000010040` has $6,659 for the City of Bryan and $30,269 for the appraisal district and the
+county.
+
+`PropertyAccount.assessed_value` and the assessment history take the values from the appraisal
+district's row (`CAD`), else the county's (`G1`), else the row with the largest assessed value. The
+result was compared with the assessed value after the agricultural deduction, at 8618-8632 of
+`APPRAISAL_INFO.TXT`, on every property:
+
+| Properties whose assessed value matches | 2025 | 2026 |
+|---|---|---|
+| Real property (`R`) | 79,125 of 79,143 (99.98%) | 81,791 of 81,812 (99.97%) |
+| Mobile homes (`MH`) | 4,605 of 4,605 | 4,653 of 4,653 |
+| Personal property (`P`) | 9,220 of 9,220 | 9,797 of 9,797 |
+| Minerals (`MN`) | 53,410 of 56,257 (94.94%) | 33,211 of 36,115 (91.96%) |
+| All | 146,360 of 149,225 (98.08%) | 129,452 of 132,377 (97.79%) |
+| All, had the first row been used, as before | 142,314 (95.37%) | 126,659 (95.68%) |
+
+- The appraisal district and county rows never differ in assessed value in either year. In 2025, 35
+  personal property accounts have neither row; in 2026 every property has an appraisal district row.
+- The remaining mismatches are not caused by the choice of row: no other row of those properties has
+  a higher value.
+- On the 18 and 21 real properties, every entity row holds the assessed value before the agricultural
+  deduction. On the minerals, the entity rows are lower than the property's own figure. The cause of
+  neither was established, and the entity file's value is loaded.
+
 ## Original research note
 
 Research for [wayfinder ticket #5](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/5) on the [Brazos County tax-analysis parity map](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/3).

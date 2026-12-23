@@ -464,28 +464,58 @@ class LoadEntityInfoTests(TestCase):
         account = PropertyAccount.objects.get(prop_id="000000010013", tax_year=2025)
         self.assertEqual(account.assessed_value, Decimal("242613"))
 
-    def test_assessed_value_rollup_takes_first_entity_not_a_pick(self):
-        """assessed_value is confirmed consistent across every entity for a
-        given property (unlike taxable_value, which varies by exemption) --
-        the first non-null value encountered per prop_id is authoritative,
-        not a tiebreak among differing candidates."""
-        PropertyAccount.objects.create(prop_id="000000010013", tax_year=2025)
+    def _assessed_value_after_loading(self, units: list[tuple[str, int]]) -> Decimal | None:
+        """The account's assessed value after loading one entity row per (unit, value)."""
+        PropertyAccount.objects.update_or_create(prop_id="000000010040", tax_year=2025)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / ENTITY_INFO_DESCRIPTION.filename
-            lines = [
-                _entity_info_line(
-                    "000000010013", "02025", "G1", "000000000242613", "000000000167613"
+            path.write_text(
+                "".join(
+                    _entity_info_line("000000010040", "02025", unit, f"{value:015d}", "0" * 15)
+                    + "\r\n"
+                    for unit, value in units
                 ),
-                _entity_info_line(
-                    "000000010013", "02025", "S1", "000000000242613", "000000000139667"
-                ),
-            ]
-            path.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
-
+                encoding="utf-8",
+            )
             CadRefreshStage()._load_entity_info(path, 2025)
+        return PropertyAccount.objects.get(prop_id="000000010040", tax_year=2025).assessed_value
 
-        account = PropertyAccount.objects.get(prop_id="000000010013", tax_year=2025)
-        self.assertEqual(account.assessed_value, Decimal("242613"))
+    def test_assessed_value_covers_the_whole_property_and_each_unit_keeps_its_own(self):
+        """Real 2025 rows, in file order: the city covers 22% of the property, a fire district 78%."""
+        units = [
+            ("C1", 6659),
+            ("CAD", 30269),
+            ("F4", 23610),
+            ("G1", 30269),
+            ("S1", 30269),
+            ("ZRFND", 30269),
+        ]
+
+        self.assertEqual(self._assessed_value_after_loading(units), Decimal("30269"))
+        self.assertEqual(
+            list(
+                PropertyJurisdictionExemption.objects.filter(
+                    county="brazos", account_number="000000010040", exemption_code=""
+                )
+                .order_by("tax_unit_code")
+                .values_list("tax_unit_code", "assessed_value", "taxable_value")
+            ),
+            [(unit, value, value) for unit, value in units],
+        )
+
+    def test_assessed_value_comes_from_the_widest_unit_present(self):
+        cases = {
+            "the appraisal district over the county and any other": (
+                [("C1", 900), ("G1", 200), ("CAD", 100)],
+                100,
+            ),
+            "the county without an appraisal district row": ([("C1", 900), ("G1", 200)], 200),
+            "a whole-property value of zero": ([("C1", 900), ("CAD", 0)], 0),
+            "the largest value without either": ([("C1", 10), ("S1", 30), ("F4", 20)], 30),
+        }
+        for name, (units, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self._assessed_value_after_loading(units), Decimal(expected))
 
     def test_all_zero_amounts_create_only_the_base_row(self):
         with tempfile.TemporaryDirectory() as tmp:

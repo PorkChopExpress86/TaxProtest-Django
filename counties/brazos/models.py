@@ -35,7 +35,8 @@ BCAD's own live property search that the shapefile is a rolling current/
 preliminary snapshot, not a frozen certified-year archive, so its dollar
 values don't actually match the target tax_year. assessed_value is instead
 rolled up in ``load_brazos_cad``'s entity-info step from
-APPRAISAL_ENTITY_INFO.TXT, which is genuinely tax_year-accurate.
+APPRAISAL_ENTITY_INFO.TXT, which is genuinely tax_year-accurate, using the row
+that covers the whole property (``tax_units.whole_property_rank``).
 total_value/land_value/improvement_value and the two cap amounts are certified
 values from APPRAISAL_INFO.TXT (see docs/research/brazos-values.md). Like
 assessed_value, they must not be taken from the GIS shapefile.
