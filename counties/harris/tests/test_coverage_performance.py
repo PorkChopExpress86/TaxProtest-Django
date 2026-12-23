@@ -49,7 +49,8 @@ class CandidateCoveragePerformanceTests(TestCase):
             self.assertEqual(
                 mock_find_comps.call_count,
                 0,
-                f"outcome_populations called find_comps {mock_find_comps.call_count} times in an O(N) loop",
+                f"outcome_populations called find_comps {mock_find_comps.call_count} times in an "
+                "O(N) loop",
             )
             self.assertLess(duration, 1.0, f"Took {duration:.2f}s for {count} properties")
             self.assertIn("report", populations)

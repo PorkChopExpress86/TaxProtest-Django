@@ -103,7 +103,8 @@ def inspect_gis_parcels(
     )
     if account_col is None:
         raise ValueError(
-            f"Could not find account number column in shapefile. Available columns: {list(gdf.columns)}"
+            "Could not find account number column in shapefile. Available columns: "
+            f"{list(gdf.columns)}"
         )
 
     parcel_col = next(

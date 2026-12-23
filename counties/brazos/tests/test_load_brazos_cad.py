@@ -481,7 +481,7 @@ class LoadEntityInfoTests(TestCase):
         return PropertyAccount.objects.get(prop_id="000000010040", tax_year=2025).assessed_value
 
     def test_assessed_value_covers_the_whole_property_and_each_unit_keeps_its_own(self):
-        """Real 2025 rows, in file order: the city covers 22% of the property, a fire district 78%."""
+        """Real 2025 rows, in file order: a city covers 22% of the property, a fire district 78%."""
         units = [
             ("C1", 6659),
             ("CAD", 30269),

@@ -331,7 +331,7 @@ class CadRefreshStage:
     def _iter_year_matched_records(
         self, description: PacsFileDescription, text_file: Path, tax_year: int
     ) -> Iterator[dict[str, Any]]:
-        """Yield unique parsed records after verifying any present record year matches ``tax_year``."""
+        """Yield unique parsed records, checking that any record year present is ``tax_year``."""
         for record in self._iter_unique_records(text_file, description.parse_fn):
             _require_matching_tax_year(description.filename, record.get("tax_year"), tax_year)
             yield dict(record)
@@ -491,7 +491,9 @@ class CadRefreshStage:
                         tax_unit_code=tax_unit_code,
                         tax_unit_name=tax_unit_name,
                         exemption_code="UNVERIFIED",
-                        exemption_description="Source net value does not reconcile with verified exemptions",
+                        exemption_description=(
+                            "Source net value does not reconcile with verified exemptions"
+                        ),
                         source=text_file.name,
                     )
                 )

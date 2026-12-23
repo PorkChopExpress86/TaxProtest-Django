@@ -129,7 +129,7 @@ class HearingChoiceTests(HearingChoiceTestCase):
                 self.assert_stores(assessed, appraised, listed=listed, hearings=(hearing,))
 
     def test_farm_land_is_compared_by_market_value(self):
-        """Its ``assessed_val`` is far below market value, so comparing that would drop the hearing."""
+        """Its ``assessed_val`` is far below market value, so comparing it drops the hearing."""
         self.assert_stores(
             "500", "10", listed=PropertyRow("10", "10", "500"), hearings=(HearingRow("500", "10"),)
         )

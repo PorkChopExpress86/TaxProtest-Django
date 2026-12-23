@@ -75,7 +75,7 @@ def ensure_download_dir() -> None:
 
 
 def download_with_fallback(session: requests.Session, archive: DataSource) -> str | None:
-    """Try each candidate URL in turn; return local path on success, None if optional and skipped."""
+    """Try each candidate URL in turn; return the local path, or None if optional and skipped."""
     filename = archive.filename
     local_path = os.path.join(DOWNLOAD_DIR, filename)
     candidate_urls = build_candidate_urls(archive)

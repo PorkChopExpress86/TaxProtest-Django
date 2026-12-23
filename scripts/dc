@@ -83,7 +83,8 @@ case "${1:-}" in
     ;;
   fmt)
     if [ "$#" -eq 1 ]; then
-      set -- sh -ec 'ruff check --fix . && black .'
+      # Black wraps most long lines, so E501 must not stop it. ``check`` reports the rest.
+      set -- sh -ec 'ruff check --fix --extend-ignore E501 . && black .'
     fi
     ;;
   guards)

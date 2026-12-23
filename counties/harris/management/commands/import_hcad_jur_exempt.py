@@ -241,7 +241,10 @@ class Command(BaseCommand):
         parser.add_argument(
             "--keep-extracted",
             action="store_true",
-            help="Keep uncompressed extracted data files on disk after loading (default: false, cleans up)",
+            help=(
+                "Keep uncompressed extracted data files on disk after loading (default: false, "
+                "cleans up)"
+            ),
         )
 
     # ------------------------------------------------------------------ setup

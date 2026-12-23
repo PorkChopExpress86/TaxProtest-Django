@@ -274,7 +274,9 @@ DEFAULT_HCAD_SOURCE_CATALOG = HcadSourceCatalog(
         ),
         DataSource(
             name="Real Account Ownership History",
-            url_template="https://download.hcad.org/data/CAMA/{year}/Real_acct_ownership_history.zip",
+            url_template=(
+                "https://download.hcad.org/data/CAMA/{year}/Real_acct_ownership_history.zip"
+            ),
             filename="Real_acct_ownership_history.zip",
             extract_dirname="Real_acct_ownership_history",
             members=(),

@@ -65,7 +65,8 @@ def _env_bool(name: str, default: bool = False) -> bool:
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-# Pull from environment. Fail fast if missing (except during certain mgmt commands like collectstatic in CI).
+# Pull from environment. Fail fast if missing (except during certain mgmt commands like
+# collectstatic in CI).
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY")
 if not SECRET_KEY:
     # Provide a very explicit error to prevent accidental deployment without a proper key.
@@ -209,7 +210,8 @@ if _force_secure_cookies:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
 
-# Optional security flags controlled by environment (safe to enable when reverse proxy terminates TLS)
+# Optional security flags controlled by environment (safe to enable when the reverse proxy
+# terminates TLS)
 if _env_bool("ENABLE_SECURE_SETTINGS", default=False):
     SECURE_SSL_REDIRECT = True
     # A conservative default for HSTS when enabling: 1 week. Increase to 31536000 after testing.

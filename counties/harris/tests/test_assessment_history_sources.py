@@ -604,7 +604,7 @@ class DamagedArchiveTests(HistorySourcesTestCase):
 
 
 class HearingFileNotInArchiveTests(HistorySourcesTestCase):
-    """A readable hearing archive that does not hold its file never replaces stored values (#324)."""
+    """A readable hearing archive without its file never replaces stored values (#324)."""
 
     #: The importer reads only the exact name at the top of the archive.
     MEMBERS = (f"2026/{HEARING_MEMBER}", HEARING_MEMBER.upper(), "readme.txt")
