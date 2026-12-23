@@ -128,8 +128,8 @@ def unavailable_tax_impact(tax_year: int | None, *warnings: str) -> TaxImpactRes
     )
 
 
-def _covers_part(unit: PropertyJurisdictionExemption, unit_base: Decimal) -> bool:
-    """Whether ``unit`` covers only part of the property.
+def _is_partial_unit(unit: PropertyJurisdictionExemption, unit_base: Decimal) -> bool:
+    """Whether ``unit`` is a partial unit: one that covers only part of the property.
 
     Its base row then has an ``assessed_value``, the whole property's value, above its own
     base. Any other base row, including one with no ``assessed_value``, covers all of it.
@@ -146,8 +146,8 @@ def _rows_are_for_another_value(
     """Whether the levying units that cover the whole property are all on another value.
 
     One of them on the published value is enough to show that the rows are current, so the
-    others really differ. A unit that covers part of the property is not compared, because its
-    rounded share gives the whole value only roughly. Neither is a unit with no base.
+    others really differ. A partial unit is not compared, because its rounded share gives the
+    whole value only roughly. Neither is a unit with no base.
     """
     whole_property_bases = [
         unit.taxable_value
@@ -155,7 +155,7 @@ def _rows_are_for_another_value(
         if unit.tax_unit_code not in non_levying
         and not unit.exemption_code
         and unit.taxable_value is not None
-        and not _covers_part(unit, unit.taxable_value)
+        and not _is_partial_unit(unit, unit.taxable_value)
     ]
     return bool(whole_property_bases) and published_value not in whole_property_bases
 
@@ -165,15 +165,15 @@ def _unit_share_of_target(
 ) -> Decimal | None:
     """The part of ``target`` that falls inside ``unit``.
 
-    A unit that covers part of the property taxes the same share of the target as it does of
-    the current value. Any other unit takes the whole target, including one whose base is
-    above the whole property's value.
+    A partial unit taxes the same share of the target as it does of the current value. Any
+    other unit takes the whole target, including one whose base is above the whole
+    property's value.
 
     Multiplying first keeps a target at the whole value equal to the unit's base, so it
     never shows savings.
     """
     whole_value = _to_decimal(unit.assessed_value)
-    if target is None or whole_value is None or not _covers_part(unit, unit_base):
+    if target is None or whole_value is None or not _is_partial_unit(unit, unit_base):
         return target
     return _money(target * unit_base / whole_value)
 

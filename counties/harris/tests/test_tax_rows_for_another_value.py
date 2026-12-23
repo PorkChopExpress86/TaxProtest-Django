@@ -133,7 +133,7 @@ class TaxRowsForAnotherValueTests(TestCase):
 
         self.assert_withheld(MEDIAN_460K)
 
-    def test_a_unit_on_part_of_the_property_does_not_keep_the_totals(self):
+    def test_a_partial_unit_does_not_keep_the_totals(self):
         uncapped_home("470000")
         harris_unit("U1", "500000", whole="500000")
         harris_unit("U2", "150000", whole="500000")
@@ -160,6 +160,18 @@ class TaxRowsForAnotherValueTests(TestCase):
 
         self.assert_withheld(MEDIAN_290K)
 
+    def test_a_published_value_of_zero_is_a_value(self):
+        capped_harris_subject("0", cap="N")
+        harris_unit("U1", "500000", whole="500000")
+
+        self.assert_withheld(MEDIAN_460K)
+
+    def test_a_unit_base_of_zero_is_a_value(self):
+        uncapped_home("470000")
+        harris_unit("U1", "0", whole="0")
+
+        self.assert_withheld(MEDIAN_460K)
+
     def test_a_unit_with_no_value_leaves_the_others_to_decide(self):
         uncapped_home("470000")
         harris_unit("U1", "500000", whole="500000")
@@ -174,14 +186,14 @@ class TaxRowsForAnotherValueTests(TestCase):
 
         self.assert_withheld(MEDIAN_460K)
 
-    def test_a_part_that_equals_the_published_value_does_not_keep_the_totals(self):
+    def test_a_partial_unit_whose_base_equals_the_published_value_does_not_keep_the_totals(self):
         uncapped_home("470000")
         harris_unit("U1", "500000", whole="500000")
         harris_unit("U2", "470000", whole="500000")
 
         self.assert_withheld(MEDIAN_460K)
 
-    def test_a_unit_on_part_of_the_published_value_is_priced(self):
+    def test_a_partial_unit_of_the_published_value_is_priced(self):
         uncapped_home("470000")
         harris_unit("U1", "470000", whole="470000")
         harris_unit("U2", "141000", whole="470000")
@@ -196,7 +208,7 @@ class TaxRowsForAnotherValueTests(TestCase):
         self.assert_complete(MEDIAN_290K, "0.00")
         self.assertIn(UNITS_DIFFER, self.pdf_section(MEDIAN_290K))
 
-    def test_units_that_all_cover_part_of_the_property_are_not_compared(self):
+    def test_a_home_with_only_partial_units_is_not_compared(self):
         """The rounded share gives the whole value only roughly, here $100 too low."""
         uncapped_home("470000")
         harris_unit("U1", "141000", whole="469900")
