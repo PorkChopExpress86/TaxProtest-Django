@@ -812,6 +812,20 @@ class ExemptionSplitTests(TestCase):
                 )
                 self.assertEqual(Command()._verify_applied(cursor, 2025), wrong)
 
+    def test_a_value_file_without_the_units_shares_is_refused(self):
+        """Without them every partial unit would be priced on the whole target."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in (
+                ("jur_tax_dist_exempt_value_rate.txt", RATE_HEADER + "\n"),
+                ("jur_value.txt", VALUE_HEADER.replace("\tpct_district", "") + "\n"),
+                ("jur_exempt.txt", EXEMPT_HEADER + "\n"),
+            ):
+                (Path(tmp) / name).write_text(text, encoding="latin-1")
+            with self.assertRaisesRegex(SourceLayoutError, "pct_district"):
+                call_command(
+                    "import_hcad_jur_exempt", "--tax-year", "2025", "--path", tmp, "--all-accounts"
+                )
+
     def test_a_rate_file_without_exemption_rates_is_refused(self):
         """Without them every percentage would be stored as fixed and overstate savings."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -900,7 +914,8 @@ class PartialUnitImportTests(TestCase):
         self.assertLess(taxable["019"][1], Decimal("121412"))
         self.assertGreaterEqual(taxable["675"][1], Decimal("511.50"))
         self.assertLess(taxable["675"][1], Decimal("511.56"))
-        for current, target in self._taxable("A1", "930000").values():
+        # 0.4760 also fits a property worth 929,950, which must not show savings at that target.
+        for current, target in self._taxable("A1", "929950").values():
             self.assertGreaterEqual(target, current)
 
     def test_the_share_is_the_one_hcads_values_show_when_the_rounded_one_differs(self):
@@ -939,6 +954,28 @@ class PartialUnitImportTests(TestCase):
         self.assertEqual(
             self._taxable("A2", "300000"),
             {"001": (None, None), "002": (Decimal("0.00"), Decimal("300000.00"))},
+        )
+
+    def test_the_whole_value_comes_only_from_a_unit_that_can_show_it(self):
+        self._import(
+            # One of the units on the whole property has no value yet.
+            "A1 001 1.0000 400000 400000",
+            "A1 002 1.0000 Not_Certified Not_Certified",
+            "A1 255 0.3000 120000 120000",
+            # HCAD publishes a share above 1 for one account, beside this whole value.
+            "A2 001 1.0000 330687 330687",
+            "A2 045 1.0002 330751 330751",
+            "A2 255 0.5945 196593 196593",
+            # A share of 0.0000 says nothing about the whole value.
+            "A3 001 0.0000 400000 400000",
+        )
+
+        self.assertEqual(self._taxable("A1", "300000")["255"][1], Decimal("90000.00"))
+        self.assertEqual(self._taxable("A2", "330687")["255"][1], Decimal("196593.00"))
+        self.assertEqual(self._taxable("A3", "300000")["001"][1], Decimal("300000.00"))
+        self.assertEqual(
+            PropertyJurisdictionExemption.objects.get(account_number="A3").assessed_value,
+            Decimal("400000.00"),
         )
 
     def test_one_propertys_whole_value_is_never_used_for_another(self):
