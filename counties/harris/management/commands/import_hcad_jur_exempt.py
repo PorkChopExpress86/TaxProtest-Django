@@ -235,7 +235,7 @@ class Command(BaseCommand):
         """
         extract_root = Path(settings.HCAD_EXTRACT_DIR)
         archive = Path(settings.HCAD_DOWNLOAD_DIR) / ARCHIVE_FILENAME
-        directory = working_source_root(extract_root) / EXTRACT_DIRNAME
+        directory = working_source_root(extract_root, extracted=True) / EXTRACT_DIRNAME
         if archive.exists():
             self._extract(archive, directory)
             return directory

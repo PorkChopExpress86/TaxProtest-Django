@@ -1,7 +1,9 @@
 """County import coordination through real operations and PostgreSQL connections."""
 
+import hashlib
 import shutil
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from threading import Event, Thread
 from unittest.mock import patch
@@ -29,9 +31,10 @@ from counties.common.import_writers import (
     read_only_source_root,
     reused_source,
     scratch_root,
+    warn_of_newer_version,
     working_source_root,
 )
-from counties.common.models import CountyWriter, ImportOperation
+from counties.common.models import CountyWriter, ImportCandidate, ImportOperation
 from counties.common.tests.fake_county import FAKE_COUNTY, registered_fake_county
 from counties.harris.etl_pipeline import (
     HarrisAcquisitionMode,
@@ -334,3 +337,364 @@ class WorkingSourceRootTests(TransactionTestCase):
         for path in (self.root, working / "nested", retained):
             with self.subTest(path=path), self.assertRaisesMessage(ValueError, str(operation.pk)):
                 reused_source(operation, path)
+
+
+class SourceVersionTestCase(TransactionTestCase):
+    """Runs imports of a fake county, one after another, over base roots an operator changes."""
+
+    def setUp(self):
+        self.temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(
+            registered_fake_county(
+                source_roots=lambda: tuple(path for path in self.temp.iterdir() if path.is_dir())
+            )
+        )
+        self.use_new_root()
+
+    def use_new_root(self, **files: str) -> None:
+        """Start a case over: a base root of its own, and no earlier import."""
+        ImportCandidate.objects.all().delete()
+        ImportOperation.objects.all().delete()
+        self.root = Path(tempfile.mkdtemp(dir=self.temp))
+        self.write(self.root, files)
+
+    @staticmethod
+    def write(root: Path, files: dict[str, str | None]) -> None:
+        """Write each file under ``root``, or remove it where the text is ``None``."""
+        for name, text in files.items():
+            path = root / name
+            if text is None:
+                path.unlink()
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+    def run_import(
+        self,
+        downloads: dict[str, str | None] | None = None,
+        *,
+        extracted: bool = False,
+        fails: bool = False,
+        reusable: bool = False,
+    ) -> ImportOperation:
+        """Run an import that writes ``downloads`` into its copy, then ends as asked."""
+        try:
+            with audited_operation(FAKE_COUNTY, "fixture") as operation:
+                self.write(working_source_root(self.root, extracted=extracted), downloads or {})
+                if reusable:
+                    operation.evidence["sources_reusable"] = True
+                if fails:
+                    raise RuntimeError("fixture failure")
+        except RuntimeError:
+            pass
+        return operation
+
+    def copy_of(self, operation: ImportOperation) -> Path:
+        return self.root / ".imports" / str(operation.pk)
+
+    @staticmethod
+    def contents(folder: Path) -> dict[str, str]:
+        return {
+            str(path.relative_to(folder)): path.read_text()
+            for path in folder.rglob("*")
+            if path.is_file() and ".imports" not in path.relative_to(folder).parts
+        }
+
+
+class ChangedBaseFileTests(SourceVersionTestCase):
+    """A base file that changed since the prior import wins; no other one displaces its copy (#318)."""
+
+    BASE = {"a.zip": "a old", "2025/b.zip": "b old"}
+    #: What the prior import downloads: a newer version, and an archive the base root lacks.
+    DOWNLOADS = {"a.zip": "a new", "2024/c.zip": "c new"}
+    KEPT = {"a.zip": "a new", "2025/b.zip": "b old", "2024/c.zip": "c new"}
+
+    #: The operator's changes to the base root, then what the next import starts from.
+    CASES: dict[str, tuple[dict[str, str | None], dict[str, str]]] = {
+        "nothing changed": ({}, KEPT),
+        "a file rewritten as it was": ({"a.zip": "a old"}, KEPT),
+        "an unrelated file added": ({"d.zip": "d"}, {**KEPT, "d.zip": "d"}),
+        "another file changed": ({"2025/b.zip": "b 2"}, {**KEPT, "2025/b.zip": "b 2"}),
+        "another file removed": (
+            {"2025/b.zip": None},
+            {"a.zip": "a new", "2024/c.zip": "c new"},
+        ),
+        "the downloaded file replaced": ({"a.zip": "a 2"}, {**KEPT, "a.zip": "a 2"}),
+        "the downloaded file replaced by the same version": ({"a.zip": "a new"}, KEPT),
+        "the downloaded file removed": (
+            {"a.zip": None},
+            {"2025/b.zip": "b old", "2024/c.zip": "c new"},
+        ),
+        "a file added that the import had downloaded": (
+            {"2024/c.zip": "c 2"},
+            {**KEPT, "2024/c.zip": "c 2"},
+        ),
+    }
+
+    def test_each_file_comes_from_the_side_that_changed_it_last(self):
+        for case, (changes, expected) in self.CASES.items():
+            with self.subTest(case):
+                self.use_new_root(**self.BASE)
+                prior = self.run_import(self.DOWNLOADS)
+                self.write(self.root, changes)
+                base = self.contents(self.root)
+
+                operation = self.run_import()
+
+                self.assertEqual(self.contents(self.copy_of(operation)), expected)
+                self.assertEqual(self.contents(self.copy_of(prior)), self.KEPT)
+                self.assertEqual(self.contents(self.root), base)
+                self.assertEqual((operation.status, operation.warnings), ("completed", []))
+                self.assertEqual(operation.evidence["reused_from"], {str(self.root): str(prior.pk)})
+                self.assertEqual(
+                    operation.evidence["retained_source_digests"],
+                    {
+                        str(self.copy_of(operation)): {
+                            path: hashlib.sha256(text.encode()).hexdigest()
+                            for path, text in expected.items()
+                        }
+                    },
+                )
+
+    def test_a_reader_in_place_sees_the_same_files_and_leaves_nothing(self):
+        for case, (changes, expected) in self.CASES.items():
+            with self.subTest(case):
+                self.use_new_root(**self.BASE)
+                self.run_import(self.DOWNLOADS)
+                self.write(self.root, changes)
+                before = {path for path in self.temp.rglob("*")}
+
+                with audited_operation(FAKE_COUNTY, "dry run") as operation:
+                    with read_only_source_root(self.root) as folder:
+                        self.assertEqual(self.contents(folder), expected)
+
+                self.assertEqual({path for path in self.temp.rglob("*")}, before)
+                self.assertNotIn("working_sources", operation.evidence)
+                self.assertEqual(operation.warnings, [])
+
+    def test_a_base_root_that_replaced_every_file_reuses_nothing(self):
+        self.use_new_root(**{"a.zip": "a old"})
+        self.run_import({"a.zip": "a new"})
+        self.write(self.root, {"a.zip": "a 2"})
+
+        operation = self.run_import()
+
+        self.assertEqual(self.contents(self.copy_of(operation)), {"a.zip": "a 2"})
+        self.assertNotIn("reused_from", operation.evidence)
+
+    def test_a_download_survives_a_later_change_to_another_file(self):
+        self.use_new_root(**self.BASE)
+        self.run_import(self.DOWNLOADS)
+        for name in ("d.zip", "e.zip"):
+            self.write(self.root, {name: name})
+            operation = self.run_import()
+
+        self.assertEqual(
+            self.contents(self.copy_of(operation)),
+            {**self.KEPT, "d.zip": "d.zip", "e.zip": "e.zip"},
+        )
+
+    def test_the_working_copies_of_a_base_root_below_are_not_copied(self):
+        self.use_new_root(**{"history/a.zip": "a", "history/.imports/1/a.zip": "a"})
+        for change in ({}, {"b.zip": "b"}):
+            self.write(self.root, change)
+            operation = self.run_import()
+
+            self.assertTrue((self.copy_of(operation) / "history" / "a.zip").is_file())
+            self.assertFalse((self.copy_of(operation) / "history" / ".imports").exists())
+
+    def test_a_recovery_s_own_files_do_not_hide_an_earlier_download(self):
+        self.use_new_root(**self.BASE)
+        prior = self.run_import(self.DOWNLOADS)
+        with audited_operation(FAKE_COUNTY, "recovery"):
+            self.write(working_source_root(self.root, reuse=False), {"a.zip": "restored"})
+
+        operation = self.run_import()
+
+        self.assertEqual(self.contents(self.copy_of(operation)), self.KEPT)
+        self.assertEqual(operation.evidence["reused_from"], {str(self.root): str(prior.pk)})
+
+    def test_a_working_root_says_which_files_the_prior_import_supplied(self):
+        self.use_new_root(**self.BASE)
+        self.run_import(self.DOWNLOADS)
+        self.write(self.root, {"2025/b.zip": "b 2"})
+        with audited_operation(FAKE_COUNTY, "fixture") as operation:
+            working = working_source_root(self.root)
+            reused = reused_source(operation, working)
+
+            self.assertEqual(
+                {name: reused.supplied(working / name) for name in (*self.KEPT, "absent.zip")},
+                {"a.zip": True, "2025/b.zip": False, "2024/c.zip": True, "absent.zip": True},
+            )
+
+
+class ExtractedFolderTests(SourceVersionTestCase):
+    """Each folder of extracted files is taken whole, so two extractions are never mixed (#318)."""
+
+    def test_a_changed_folder_comes_from_the_base_root_alone(self):
+        kept = {"2024/x.txt": "x", "2025/new.txt": "n", "2025/.source-provenance.json": "{}"}
+        for case, changes, expected in (
+            ("an unrelated folder added", {"2016/o.txt": "o"}, {**kept, "2016/o.txt": "o"}),
+            (
+                "a file added beside the older extraction",
+                {"2025/by hand.txt": "h"},
+                {"2024/x.txt": "x", "2025/old.txt": "o", "2025/by hand.txt": "h"},
+            ),
+            (
+                "a file replaced",
+                {"2025/old.txt": "o 2"},
+                {"2024/x.txt": "x", "2025/old.txt": "o 2"},
+            ),
+            ("the folder removed", {"2025/old.txt": None}, {"2024/x.txt": "x"}),
+        ):
+            with self.subTest(case):
+                self.use_new_root(**{"2025/old.txt": "o"})
+                self.run_import({"2025/old.txt": None, **kept}, extracted=True)
+                self.write(self.root, changes)
+
+                operation = self.run_import(extracted=True)
+
+                self.assertEqual(self.contents(self.copy_of(operation)), expected)
+                self.assertEqual(operation.warnings, [])
+
+
+class PriorImportStatusTests(SourceVersionTestCase):
+    """Which earlier import's files the next one starts from, by how that import ended (#318)."""
+
+    def setUp(self):
+        super().setUp()
+        self.cases: dict[str, tuple[bool, Callable[[ImportOperation], None]]] = {
+            **{
+                status: (True, self._end_as(status))
+                for status in (
+                    "completed",
+                    "completed_with_warnings",
+                    "partial",
+                    "published",
+                    "validated",
+                    "prepared",
+                    "awaiting_review",
+                )
+            },
+            "failed": (False, self._end_as("failed")),
+            "blocked": (False, self._end_as("blocked")),
+            "rejected candidate": (False, self._give_candidate("rejected")),
+            "superseded candidate": (False, self._give_candidate("superseded")),
+            "published candidate": (True, self._give_candidate("published")),
+        }
+
+    @staticmethod
+    def _end_as(status: str) -> Callable[[ImportOperation], None]:
+        def end(operation: ImportOperation) -> None:
+            ImportOperation.objects.filter(pk=operation.pk).update(status=status)
+
+        return end
+
+    @staticmethod
+    def _give_candidate(state: str) -> Callable[[ImportOperation], None]:
+        def end(operation: ImportOperation) -> None:
+            ImportCandidate.objects.create(
+                operation=operation, county=FAKE_COUNTY, state=state, storage_schema="fixture"
+            )
+
+        return end
+
+    def _use_archive(self) -> ImportOperation:
+        with audited_operation(FAKE_COUNTY, "fixture") as operation:
+            warn_of_newer_version(working_source_root(self.root) / "a.zip")
+        return operation
+
+    def test_only_a_successful_import_s_download_is_used_again(self):
+        for case, (reused, end) in self.cases.items():
+            with self.subTest(case):
+                self.use_new_root(**{"a.zip": "old"})
+                self.run_import()
+                prior = self.run_import({"a.zip": "new"})
+                end(prior)
+
+                operation = self._use_archive()
+
+                used = self.contents(self.copy_of(operation))
+                self.assertEqual(used, {"a.zip": "new" if reused else "old"})
+                self.assertEqual(len(operation.warnings), 0 if reused else 1)
+                if not reused:
+                    self.assertIn(str(self.copy_of(prior) / "a.zip"), operation.warnings[0])
+                    self.assertIn(str(self.copy_of(operation) / "a.zip"), operation.warnings[0])
+
+    def test_a_failed_import_marked_reusable_supplies_its_download(self):
+        self.use_new_root(**{"a.zip": "old"})
+        prior = self.run_import({"a.zip": "new"}, fails=True, reusable=True)
+        self.assertEqual(prior.status, "failed")
+
+        operation = self._use_archive()
+
+        self.assertEqual(self.contents(self.copy_of(operation)), {"a.zip": "new"})
+        self.assertEqual(operation.warnings, [])
+
+    def test_no_warning_unless_a_failed_import_downloaded_another_version_later(self):
+        def failed_with_the_same_version():
+            self.run_import(fails=True)
+
+        def another_import_downloaded_since():
+            self.run_import({"a.zip": "bad"}, fails=True)
+            self.run_import({"a.zip": "newest"})
+
+        def operator_replaced_it_since():
+            self.run_import({"a.zip": "bad"}, fails=True)
+            self.write(self.root, {"a.zip": "chosen"})
+
+        def another_import_downloaded_the_base_version_again():
+            self.run_import({"a.zip": "bad"}, fails=True)
+            self.run_import({"a.zip": "withdrawn"})
+            self.run_import({"a.zip": "old"})
+
+        for change in (
+            failed_with_the_same_version,
+            another_import_downloaded_since,
+            operator_replaced_it_since,
+            another_import_downloaded_the_base_version_again,
+        ):
+            with self.subTest(change.__name__):
+                self.use_new_root(**{"a.zip": "old"})
+                change()
+
+                self.assertEqual(self._use_archive().warnings, [])
+
+    def test_no_warning_about_a_version_this_import_downloaded_itself(self):
+        self.use_new_root(**{"a.zip": "old"})
+        self.run_import({"a.zip": "bad"}, fails=True)
+
+        with audited_operation(FAKE_COUNTY, "fixture") as operation:
+            archive = working_source_root(self.root) / "a.zip"
+            archive.write_text("downloaded now")
+            self.assertIsNone(warn_of_newer_version(archive))
+
+        self.assertEqual(operation.warnings, [])
+
+    def test_an_import_that_does_not_use_the_archive_leaves_the_warning_to_one_that_does(self):
+        self.use_new_root(**{"a.zip": "old"})
+        failed = self.run_import({"a.zip": "new"}, fails=True)
+        self.assertEqual(self.run_import().warnings, [])
+
+        self.assertIn(str(failed.pk), self._use_archive().warnings[0])
+
+    def test_a_removed_copy_is_named_even_by_an_import_after_the_next(self):
+        self.use_new_root(**{"a.zip": "old"})
+        prior = self.run_import({"a.zip": "new"})
+        shutil.rmtree(self.copy_of(prior))
+        unavailable = f"Retained sources of {prior.pk} are unavailable; copied the base root"
+        self.assertEqual(self.run_import().warnings, [unavailable])
+
+        (warning,) = self._use_archive().warnings
+
+        self.assertIn(str(self.copy_of(prior) / "a.zip"), warning)
+
+    def test_a_removed_copy_of_the_same_version_adds_no_second_warning(self):
+        self.use_new_root(**{"a.zip": "old"})
+        prior = self.run_import()
+        shutil.rmtree(self.copy_of(prior))
+
+        self.assertEqual(
+            self._use_archive().warnings,
+            [f"Retained sources of {prior.pk} are unavailable; copied the base root"],
+        )

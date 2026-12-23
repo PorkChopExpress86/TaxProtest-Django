@@ -2,7 +2,7 @@
 
 import hashlib
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -74,9 +74,12 @@ def tree_digests(root: Path) -> dict[str, str]:
     }
 
 
-def carry_digests(source_root: Path, target_root: Path) -> None:
+def carry_digests(
+    source_root: Path, target_root: Path, copied: Callable[[str], bool] = lambda path: True
+) -> None:
     """Give a completed copy of ``source_root`` the digests already read from its files.
 
+    ``copied`` says, by its path relative to ``source_root``, whether the target took a file.
     A source file changed since its digest was read has no digest to give, so its copy
     is read when its digest is next needed.
     """
@@ -84,7 +87,10 @@ def carry_digests(source_root: Path, target_root: Path) -> None:
     if digests is None:
         return
     for source in _files(source_root):
+        path = source.relative_to(source_root)
+        if not copied(str(path)):
+            continue
         digest = digests.get(_stat_key(source))
-        target = target_root / source.relative_to(source_root)
+        target = target_root / path
         if digest is not None and target.is_file():
             digests[_stat_key(target)] = digest

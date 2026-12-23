@@ -115,6 +115,7 @@ from counties.common.import_writers import (
     fenced_write,
     read_only_source_root,
     scratch_root,
+    warn_of_newer_version,
     working_source_root,
 )
 from counties.common.tax_models import AssessmentHistory
@@ -517,15 +518,16 @@ class Command(BaseCommand):
         if not dry_run:
             with fenced_write():
                 downloads = working_source_root(download_root)
-                extracted = working_source_root(extract_root)
+                extracted = working_source_root(extract_root, extracted=True)
             yield SourceRoots(downloads, extracted, extracted)
             return
         with fenced_write():
-            downloads = read_only_source_root(download_root)
-            extracted = read_only_source_root(extract_root)
+            reading_downloads = read_only_source_root(download_root)
+            reading_extracted = read_only_source_root(extract_root, extracted=True)
         scratch = scratch_root(extract_root)
         try:
-            yield SourceRoots(downloads, extracted, scratch)
+            with reading_downloads as downloads, reading_extracted as extracted:
+                yield SourceRoots(downloads, extracted, scratch)
         finally:
             self._remove_scratch(scratch)
 
@@ -668,6 +670,10 @@ class Command(BaseCommand):
                     self.style.WARNING(f"  no extracted files found for {year}; continuing")
                 )
                 continue
+
+            newer_version = warn_of_newer_version(archive)
+            if newer_version is not None:
+                self.stdout.write(self.style.WARNING(f"  {newer_version}"))
 
             if not skip_extract:
                 try:

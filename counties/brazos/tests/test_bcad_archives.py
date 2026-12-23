@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import hashlib
 import re
+import shutil
 import tempfile
 import zipfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from decimal import Decimal
 from io import StringIO
@@ -22,6 +25,9 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from counties.brazos.management.commands.import_brazos_assessment_history import (
+    Command as HistoryCommand,
+)
 from counties.brazos.models import (
     BrazosPropertySnapshot,
     CoordinateEnrichmentAudit,
@@ -50,6 +56,10 @@ NEWER_PARCELS = "20260811/Parcels20260811.shp"
 #: The subject's longitude in the older and newer fixtures, converted with pyproj directly.
 OLDER_LONGITUDE = -96.33895
 NEWER_LONGITUDE = -96.27557
+
+#: The portal's link text for the archive each stage downloads.
+CAD_LINK = f"Download {YEAR} Certified Data"
+GIS_LINK = f"{YEAR} Certified Shapefiles Download"
 
 #: What makes ``enrich_brazos_coordinates`` write the coordinates it measured.
 APPLY = ("--apply", "--minimum-match-rate", "0.5")
@@ -116,6 +126,20 @@ class BcadArchiveTestCase(TestCase):
             flags = ("--skip-download", *flags)
         call_command(name, *flags, stdout=self.output, stderr=self.output)
 
+    @contextmanager
+    def portal(self, link_text: str, archive: bytes) -> Iterator[None]:
+        """Stand in for BCAD: a page with one ``link_text`` link, which serves ``archive``."""
+
+        def get(url: str, **kwargs) -> MagicMock:
+            if not url.endswith("/served.zip"):
+                return MagicMock(text=f'<a href="/served.zip">{link_text}</a>')
+            download = MagicMock()
+            download.__enter__.return_value.iter_content.return_value = [archive]
+            return download
+
+        with patch("requests.get", side_effect=get):
+            yield
+
     def longitude(self, tax_year: int) -> float | None:
         account = PropertyAccount.objects.get(prop_id=PROP_ID, tax_year=tax_year)
         return None if account.longitude is None else round(float(account.longitude), 5)
@@ -145,6 +169,25 @@ class BcadArchiveTestCase(TestCase):
         )
         self.assertEqual(response.status_code, 302)
 
+    def import_history(self, *flags: str, download: bool = False) -> ImportOperation:
+        self.run_command(
+            "import_brazos_assessment_history",
+            "--start-year",
+            str(YEAR),
+            "--end-year",
+            str(YEAR),
+            *flags,
+            download=download,
+        )
+        return ImportOperation.objects.filter(intent="assessment_history").latest("started_at")
+
+    def history(self) -> list[Decimal]:
+        return list(
+            AssessmentHistory.objects.filter(county="brazos", tax_year=YEAR).values_list(
+                "assessed_value", flat=True
+            )
+        )
+
     def files_kept_by(self, operation: ImportOperation) -> dict[str, bytes]:
         return {
             str(path): path.read_bytes()
@@ -157,24 +200,6 @@ class BcadArchiveTestCase(TestCase):
 class CertifiedArchiveReplacedTests(BcadArchiveTestCase):
     """Only the certified archive on disk is read after an earlier one left its files (#283)."""
 
-    def _import_history(self, *flags: str) -> ImportOperation:
-        self.run_command(
-            "import_brazos_assessment_history",
-            "--start-year",
-            str(YEAR),
-            "--end-year",
-            str(YEAR),
-            *flags,
-        )
-        return ImportOperation.objects.filter(intent="assessment_history").latest("started_at")
-
-    def _history(self) -> list[Decimal]:
-        return list(
-            AssessmentHistory.objects.filter(county="brazos", tax_year=YEAR).values_list(
-                "assessed_value", flat=True
-            )
-        )
-
     def test_history_after_a_published_refresh_loads_only_the_new_archive(self):
         self.stage_cad(JULY, assessed=OLDER_VALUE)
         self.stage_gis("Parcels.shp")
@@ -182,9 +207,9 @@ class CertifiedArchiveReplacedTests(BcadArchiveTestCase):
         kept = self.files_kept_by(published)
         self.stage_cad(NESTED_SEPTEMBER, assessed=NEWER_VALUE)
 
-        operation = self._import_history()
+        operation = self.import_history()
 
-        self.assertEqual(self._history(), [Decimal(NEWER_VALUE)])
+        self.assertEqual(self.history(), [Decimal(NEWER_VALUE)])
         self.assertEqual((operation.status, operation.warnings), ("completed", []))
         self.assertTrue(
             operation.evidence["sources"][1]["path"].endswith(
@@ -198,9 +223,9 @@ class CertifiedArchiveReplacedTests(BcadArchiveTestCase):
         self.stage_gis("Parcels.shp")
         self.publish("refresh_brazos_annual")
 
-        operation = self._import_history("--skip-extract")
+        operation = self.import_history("--skip-extract")
 
-        self.assertEqual(self._history(), [Decimal(OLDER_VALUE)])
+        self.assertEqual(self.history(), [Decimal(OLDER_VALUE)])
         self.assertEqual((operation.status, operation.warnings), ("completed", []))
 
     def test_property_imports_accept_a_new_layout_after_a_dry_run_of_the_older_one(self):
@@ -309,11 +334,8 @@ class GisArchiveReplacedTests(EnrichmentTestCase):
         newer = self.gis_archive.read_bytes()
         self.stage_gis(OLDER_PARCELS)
         self.enrich()
-        page = MagicMock(text=f'<a href="/parcels.zip">{YEAR} Certified Shapefiles Download</a>')
-        download = MagicMock()
-        download.__enter__.return_value.iter_content.return_value = [newer]
 
-        with patch("requests.get", side_effect=[page, download]):
+        with self.portal(GIS_LINK, newer):
             self.apply("--force", download=True)
 
         self.assertEqual(self.longitude(self.TARGET), NEWER_LONGITUDE)
@@ -511,3 +533,134 @@ class UndecodableFileNameTests(EnrichmentTestCase):
                 operation = ImportOperation.objects.latest("started_at")
                 self.assertEqual(operation.status, "failed")
                 self.assertIn(archive.name, operation.errors[0])
+
+
+class ForcedDownloadTests(EnrichmentTestCase):
+    """The zip ``--force`` downloaded is not displaced by the older one in the base root (#318)."""
+
+    def setUp(self):
+        super().setUp()
+        self.stage_cad(NESTED_SEPTEMBER, assessed=NEWER_VALUE)
+        self.newer_certified = (self.downloads / certified_archive_name(YEAR)).read_bytes()
+        self.stage_cad(JULY, assessed=OLDER_VALUE)
+        with self.portal(CAD_LINK, self.newer_certified):
+            self.import_history("--all-accounts", "--force", download=True)
+        self.assertEqual(self.history(), [Decimal(NEWER_VALUE)])
+        self.stage_gis(NEWER_PARCELS, newer=True)
+        self.newer_parcels = self.gis_archive.read_bytes()
+        self.stage_gis(OLDER_PARCELS)
+        self.older_parcels = self.gis_archive.read_bytes()
+
+    def force(self, *flags: str) -> ImportOperation:
+        with self.portal(GIS_LINK, self.newer_parcels):
+            return self.apply("--force", *flags, download=True)
+
+    def add_an_unrelated_zip(self) -> None:
+        (self.downloads / "bcad_certified_2016.zip").write_bytes(b"unrelated")
+
+    def add_an_account_outside_the_archive(self) -> None:
+        PropertyAccount.objects.create(prop_id="000000099999", tax_year=self.TARGET)
+
+    def test_history_keeps_the_newer_archive_when_an_unrelated_zip_is_added(self):
+        self.add_an_unrelated_zip()
+
+        for download in (False, True):
+            with self.subTest(download=download), self.portal(CAD_LINK, b"never downloaded"):
+                operation = self.import_history("--all-accounts", download=download)
+
+                self.assertEqual(self.history(), [Decimal(NEWER_VALUE)])
+                self.assertEqual((operation.status, operation.warnings), ("completed", []))
+
+    def test_a_history_dry_run_reads_the_newer_archive_when_an_unrelated_zip_is_added(self):
+        self.add_an_unrelated_zip()
+        before = {path for path in self.root.rglob("*") if path.is_file()}
+
+        with patch.object(HistoryCommand, "_roll_up_year", side_effect=AssertionError) as roll_up:
+            with self.assertRaises(AssertionError):
+                self.import_history("--all-accounts", "--dry-run")
+
+        self.assertTrue(
+            str(roll_up.call_args.args[0]).endswith(
+                NESTED_SEPTEMBER + ENTITY_INFO_DESCRIPTION.filename
+            )
+        )
+        self.assertEqual({path for path in self.root.rglob("*") if path.is_file()}, before)
+
+    def test_enrichment_keeps_the_newer_archive_when_an_unrelated_zip_is_added(self):
+        self.force()
+        self.add_an_unrelated_zip()
+
+        for download in (False, True):
+            with self.subTest(download=download), self.portal(GIS_LINK, b"never downloaded"):
+                operation = self.apply(download=download)
+
+                self.assertEqual(self.longitude(self.TARGET), NEWER_LONGITUDE)
+                self.assertEqual((operation.status, operation.warnings), ("completed", []))
+
+    def test_an_apply_after_one_rejected_only_by_its_threshold_uses_its_download(self):
+        self.add_an_account_outside_the_archive()
+        with self.assertRaisesMessage(CommandError, "below the required threshold"):
+            self.force("--minimum-match-rate", "0.9")
+        self.assertIsNone(self.longitude(self.TARGET))
+
+        for flags in (("--skip-extract",), ()):
+            with self.subTest(flags=flags):
+                PropertyAccount.objects.update(longitude=None)
+                operation = self.apply(*flags)
+
+                self.assertEqual(self.longitude(self.TARGET), NEWER_LONGITUDE)
+                self.assertEqual((operation.status, operation.warnings), ("completed", []))
+
+    def test_an_apply_after_one_rejected_for_another_reason_warns_of_its_download(self):
+        self.add_an_account_outside_the_archive()
+        BrazosPropertySnapshot.objects.filter(is_active=True).update(is_active=False)
+        with self.assertRaisesMessage(CommandError, "not the active Partial"):
+            self.force("--minimum-match-rate", "0.9")
+        rejected = self.latest_enrichment()
+        self.activate_target()
+
+        operation = self.apply()
+
+        self.assertEqual(self.longitude(self.TARGET), OLDER_LONGITUDE)
+        self.assertEqual(operation.status, "completed_with_warnings")
+        (warning,) = operation.warnings
+        for archive, held_by in (
+            (self.older_parcels, operation),
+            (self.newer_parcels, rejected),
+        ):
+            path = self.downloads / ".imports" / str(held_by.pk) / self.gis_archive.name
+            self.assertIn(str(path), warning)
+            self.assertIn(hashlib.sha256(archive).hexdigest(), warning)
+        self.assertIn(warning, self.output.getvalue())
+
+    def test_an_apply_after_the_working_copy_was_removed_names_the_older_archive(self):
+        forced = self.force()
+        shutil.rmtree(self.downloads / ".imports" / str(forced.pk))
+
+        operation = self.apply()
+
+        self.assertEqual(self.longitude(self.TARGET), OLDER_LONGITUDE)
+        self.assertEqual(operation.status, "completed_with_warnings")
+        unavailable, older = operation.warnings
+        self.assertEqual(
+            unavailable,
+            f"Retained sources of {forced.pk} are unavailable; copied the base root",
+        )
+        self.assertIn(self.gis_archive.name, older)
+        self.assertIn(hashlib.sha256(self.newer_parcels).hexdigest(), older)
+
+    def test_files_extracted_from_a_lost_download_never_load_beside_the_older_zip(self):
+        with self.portal(CAD_LINK, self.newer_certified):
+            history = self.import_history(
+                "--all-accounts", "--force", "--keep-extracted", download=True
+            )
+        shutil.rmtree(self.downloads / ".imports" / str(history.pk))
+        operation = self.import_history("--all-accounts", "--skip-extract")
+        self.assertIn(
+            f"History {YEAR}: source_unavailable (kept the earlier load)", operation.warnings
+        )
+        self.assertEqual(self.history(), [Decimal(NEWER_VALUE)])
+
+        forced = self.force("--keep-extracted")
+        shutil.rmtree(self.downloads / ".imports" / str(forced.pk))
+        self.assertIn("did not come from", self.assert_refused("--skip-extract", *APPLY))

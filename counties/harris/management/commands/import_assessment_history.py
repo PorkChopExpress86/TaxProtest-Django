@@ -11,7 +11,11 @@ from django.core.management.base import BaseCommand, CommandError
 
 from counties.common.import_audit import audited_operation, record_sources
 from counties.common.import_source_digests import file_digest
-from counties.common.import_writers import fenced_write, working_source_root
+from counties.common.import_writers import (
+    fenced_write,
+    warn_of_newer_version,
+    working_source_root,
+)
 from counties.harris.assessment_history import HEARING_MEMBER, AssessmentHistoryImporter
 from counties.harris.etl_pipeline import DownloadManager, ETLConfig, ExtractManager
 from counties.harris.etl_pipeline.config import DataSource
@@ -99,7 +103,7 @@ class Command(BaseCommand):
 
         with fenced_write():
             download_root = working_source_root(Path(options["download_root"]))
-            extract_root = working_source_root(Path(options["extract_root"]))
+            extract_root = working_source_root(Path(options["extract_root"]), extracted=True)
         self._base_download_root = Path(options["download_root"])
         skip_download = options["skip_download"]
         skip_extract = options["skip_extract"]
@@ -202,6 +206,12 @@ class Command(BaseCommand):
             if not_posted:
                 self._operation.warnings.append(f"Real Account Owner for {year} is not posted")
             raise CommandError(f"Failed to download Real Account Owner for {year}")
+
+        for source in sources:
+            if skip_download or source.source_id in failed:
+                newer_version = warn_of_newer_version(extract_manager.get_archive_path(source))
+                if newer_version is not None:
+                    self.stdout.write(self.style.WARNING(newer_version))
 
         if skip_extract:
             for source in sources:
