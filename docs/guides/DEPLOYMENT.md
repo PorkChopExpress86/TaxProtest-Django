@@ -114,8 +114,14 @@ docker volume create "$(basename "$PWD" | tr '[:upper:]' '[:lower:]')_pgdata"
 2. Reads `.deploy-state/last-complete-revision`, the last
    deployment-complete revision, then fetches `origin/main` as the target.
    The first run, an invalid marker, or non-linear history selects **FULL**.
-3. Captures that revision pair before changing the checkout. It fast-forwards a
-   clean checkout to the target or resets it hard to the target when it cannot
+3. Captures that revision pair before changing the checkout. When the pair needs
+   a **FULL** deploy (step 5), it first asks the running site for a running import
+   with `python manage.py check_running_imports`. A full deploy would replace the
+   code under that import and kill its container, so it waits up to 10 minutes for
+   the import to end, then fails with nothing changed. When neither the web nor the
+   worker container can answer and no import was seen, the deploy goes ahead with a
+   warning, because it may be the one that repairs the site. An import that starts after this check is still cut off.
+   Then it fast-forwards a clean checkout to the target or resets it hard to the target when it cannot
    fast-forward cleanly.
 4. Re-executes the target revision's `scripts/deploy.sh` with the captured
    revision pair, so a deployment-policy change takes effect in the deployment
@@ -156,6 +162,7 @@ under its old path as well as its new one.
 | Checkout is reset during a deploy | The checkout has local commits, tracked edits, or non-linear history | Expected recovery behavior: the deployment module resets tracked Git content to the fetched target. Keep server configuration in ignored files such as `.env`. |
 | First deploy performs a full rebuild | No deployment-complete revision exists yet | Expected bootstrap behavior; successful completion creates `.deploy-state/last-complete-revision`. |
 | Deploy times out waiting for `/readiness/` | The web process, database, or Redis did not become ready | Inspect `docker compose logs web postgres redis`; the prior deployment-complete revision remains recorded, so the next deploy retries safely. |
+| Deploy fails with `a running import did not end in time; nothing was changed` | An import ran for longer than the 10 minutes a deploy waits | When the import has ended (`docker compose exec web python manage.py check_running_imports`), run the CI workflow on `main` by hand (`workflow_dispatch`); Deploy follows when it passes. Re-running the failed Deploy run deploys nothing once `main` has moved on. Neither deploys while the newest commit on `main` starts with `[skip deploy]` |
 | First deploy fails with `set -euo pipefail` and a cryptic line | `docker compose` plugin missing on the server | Install Compose v2: `apt install docker-compose-plugin` |
 | Workflow fails instantly (0s) with "This run likely failed because of a workflow file issue" and no job is created | The workflow references a context where it is not allowed — `secrets` in `jobs.<id>.name`, for example. Schema validation happens before any job exists, so there are no step logs to read | Validate the file; keep `secrets.*` to `steps`, `env`, and `with` |
 | `Set up SSH key` hangs the full `ssh-keyscan` timeout, then fails | Nothing reached the server's SSH port from the public internet. Testing from your own LAN proves little — most routers hairpin internal traffic on a path that outside traffic never takes | Test from off-network (phone on cellular). Check for a second NAT (ISP modem in front of the router) and for CGNAT |

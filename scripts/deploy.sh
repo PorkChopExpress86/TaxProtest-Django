@@ -13,6 +13,11 @@ readonly STATE_FILE_NAME="last-complete-revision"
 # A full image with baked HCAD data can take roughly eleven minutes to start.
 readonly READINESS_ATTEMPTS=180
 readonly READINESS_DELAY_SECONDS=5
+# Ten minutes. .github/workflows/deploy.yml allows for it in timeout-minutes.
+readonly IMPORT_CHECK_ATTEMPTS=20
+readonly IMPORT_CHECK_DELAY_SECONDS=30
+# What check_running_imports exits with while an import is running.
+readonly IMPORT_RUNNING_STATUS=3
 
 FULL_PATTERNS=(
     '^docker-compose\.yml$'
@@ -211,6 +216,50 @@ classify_revision_range() {
     fi
 }
 
+# Ask the web container, then the worker, whether an import is running: either can see all of
+# them. Returns 0, IMPORT_RUNNING_STATUS, or another status when neither can answer.
+ask_for_running_import() {
+    local service
+    local status
+
+    for service in web worker; do
+        status=0
+        docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T "$service" \
+            python manage.py check_running_imports < /dev/null || status=$?
+        if ((status == 0 || status == IMPORT_RUNNING_STATUS)); then
+            break
+        fi
+    done
+    return "$status"
+}
+
+# A full deploy replaces the code under a running import and then kills its container, so let
+# the import end first. A site that cannot answer may need this very deploy, so it goes ahead,
+# but not once an import was seen: then only a clear answer that it ended will do.
+wait_for_running_imports() {
+    local attempt
+    local status
+    local seen=false
+
+    echo "==> Checking for a running import"
+    for ((attempt = 1; attempt <= IMPORT_CHECK_ATTEMPTS; attempt++)); do
+        status=0
+        ask_for_running_import || status=$?
+        if ((status == 0)); then
+            return
+        elif ((status == IMPORT_RUNNING_STATUS)); then
+            seen=true
+        elif [[ "$seen" == false ]]; then
+            echo "==> Warning: cannot tell whether an import is running (exit $status); deploying anyway." >&2
+            return
+        fi
+        echo "    waiting for it to end (check $attempt/$IMPORT_CHECK_ATTEMPTS)"
+        sleep "$IMPORT_CHECK_DELAY_SECONDS"
+    done
+
+    die "a running import did not end in time; nothing was changed. When it has ended, run the CI workflow on main by hand to deploy."
+}
+
 wait_for_readiness() {
     local attempt
 
@@ -306,6 +355,11 @@ plan_deployment() {
     fi
     if ! worktree_is_clean && [[ -z "$force_full_reason" ]]; then
         force_full_reason="modified-checkout"
+    fi
+
+    # Containers run the checkout itself, so this comes before it changes.
+    if [[ -n "$force_full_reason" || "$(classify_revision_range "$from_revision" "$target_revision" 2>/dev/null)" == "FULL" ]]; then
+        wait_for_running_imports
     fi
 
     synchronize_checkout "$target_revision"

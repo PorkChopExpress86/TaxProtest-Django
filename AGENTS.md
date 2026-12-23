@@ -13,9 +13,10 @@ report surface.
   `docs/guides/`; verify commands against `docker-compose.yml` or `Makefile` before relying on prose.
 - Similarity behavior: use `docs/guides/SIMILARITY.md` and the county implementation/tests.
 - HCAD source fields: use `docs/hcad_docs/HCAD_DATA_REFERENCE.md` and the importer tests.
-- Code review: use the two-axis `code-review` skill (Standards + Spec), with
-  `CODING_STANDARDS.md` as its Standards source. Run it from a worktree on the branch under review,
-  per `docs/guides/WORKTREES.md`.
+- Code review: use the two-axis `mattpocock-skills:code-review` skill (Standards + Spec), with
+  `CODING_STANDARDS.md` as its Standards source, and add a third reviewer for correctness, which
+  looks only for bugs the change introduces and reproduces each one. Run it from a worktree on the
+  branch under review, per `docs/guides/WORKTREES.md`.
 - Building, triaging or filing an issue: start with `docs/agents/issue-tracker.md`. It says how to
   read an issue, check that it is open and unclaimed, and claim it. Labels:
   `docs/agents/triage-labels.md`.
@@ -90,4 +91,6 @@ live database container. Use `scripts/dc` instead. Plain Compose commands there 
 - Use environment variables and `taxprotest/runtime_paths.py`; never hardcode credentials or
   production data.
 - Merging to `main` deploys to production (`.github/workflows/deploy.yml`). Time a merge as a
-  release; an evidence-changing merge follows the ADR-0024 release rule.
+  release; an evidence-changing merge follows the ADR-0024 release rule. To check that rule, run
+  `python manage.py check_running_imports` on the live site: it lists each candidate that can still
+  be published, with its state.

@@ -37,6 +37,15 @@ the main checkout can be production. When a skill says to commit to the current 
 that `issue-<n>-<topic>` branch. Then assign the issue (`gh issue edit <n> --add-assignee @me`) and
 comment the branch name on it, so the next agent finds the work from the issue.
 
+## After your pull request merges
+
+A brief is read cold, so a sentence your change made false misleads the agent that builds it.
+Search the open issues for what you changed
+(`gh issue list --state open --search "<command, task or message>"`), and read the ones your own
+issue names. On each one with a sentence that is now false, comment the sentence and what is true
+instead, with your pull request. Done when each issue you found is either still right or has the
+comment.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_

@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Launch a throwaway, seeded instance of the TaxProtest-Django web app (Harris and Brazos property search, comparables, protest report, CSV/PDF exports) and drive it in a browser or over HTTP to prove a change works the way a user sees it. Use after changing views, templates, adapters, similarity, exports or anything a page renders, after changing either county's history import command, or when asked to verify, demo or screenshot the app.
+description: Launch a throwaway, seeded instance of the TaxProtest-Django web app (Harris and Brazos property search, comparables, protest report, CSV/PDF exports) and drive it in a browser or over HTTP to prove a change works the way a user sees it. Use after changing views, templates, adapters, similarity, exports or anything a page renders, after changing either county's history import or a Harris property import, or when asked to verify, demo or screenshot the app.
 ---
 
 # Verify TaxProtest-Django
@@ -12,6 +12,8 @@ change to one, launch the instance the same way, then follow its recipe in
 
 - [`import_brazos_assessment_history`](commands/brazos-history-import.md)
 - [`import_assessment_history`](commands/harris-history-import.md) (Harris)
+- [`etl_pipeline run`, `import_all_data`, `import_building_data`, `load_hcad_real_acct`](commands/harris-property-import.md)
+  (Harris property, building and parcel files)
 
 Everything runs through one helper, from the checkout root, in Bash (Git Bash on Windows):
 
