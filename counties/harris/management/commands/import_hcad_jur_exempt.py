@@ -63,9 +63,9 @@ Row shape written per (account, taxing unit):
     in both ``assessed_value`` and ``taxable_value``. This is the row
     ``_dedupe_units`` picks as the unit's basis (empty code sorts first).
   * where a reduction was applied, one **offset** row carrying it as
-    ``exemption_amount``, then ``exemption_percent`` of what is left, coded with whatever ``jur_exempt.txt`` itemises for
-    that pair (``RES``, ``HIS+RES``, ...) or ``EXEMPT`` when it itemises
-    nothing.
+    ``exemption_amount``, then ``exemption_percent`` of what is left, coded with
+    whatever ``jur_exempt.txt`` itemises for that pair (``RES``, ``HIS+RES``, ...)
+    or ``EXEMPT`` when it itemises nothing.
 
 Without ``--path``, ``Real_jur_exempt.zip`` in ``HCAD_DOWNLOAD_DIR`` is extracted and loaded.
 The ``Real_jur_exempt`` folder in ``HCAD_EXTRACT_DIR`` is loaded only when that archive is
