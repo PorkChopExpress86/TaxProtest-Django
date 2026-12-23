@@ -97,7 +97,7 @@ class HearingChoiceTests(HearingChoiceTestCase):
         )
 
     def test_the_last_hearing_row_with_both_values_counts(self):
-        rows = (HearingRow("290", "270"), HearingRow("", ""))
+        rows = (HearingRow("295", "275"), HearingRow("290", "270"), HearingRow("", ""))
         for listed in (PropertyRow("300", "280", "300"), None):
             with self.subTest(listed=listed):
                 self.assert_stores("290", "270", listed=listed, hearings=rows)
