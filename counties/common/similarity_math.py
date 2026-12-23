@@ -3,8 +3,8 @@
 The math takes numbers or codes and returns numbers or dicts, with no model
 coupling: numeric helpers, curve interpolation, the per-factor similarity
 functions, the tuning curves as named constants, the user-facing label bands,
-and score assembly. ``nearby_properties`` is the one nearest-properties query:
-it narrows any county queryset with latitude/longitude fields, so it names no
+and score assembly. ``nearby_properties`` is the one nearest-properties search:
+it takes any county queryset with latitude/longitude fields, so it names no
 county model. Each county keeps its own factor list, weights, quality and
 condition semantics, candidate pre-filters, and pair scorer (ADR-0021).
 
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from math import cos, radians
+from typing import Any
 
 from django.db.models import ExpressionWrapper, F, FloatField, QuerySet, Value
 from django.db.models.functions import ACos, Cos, Greatest, Least, Radians, Sin
@@ -334,6 +335,10 @@ def score_from_components(
 # Most candidates one search scores. Read at call time so tests can lower it.
 NEARBY_PROPERTIES_CAP = 2000
 
+# The radius tried before a wider one. On 122 live Harris homes (2026-12-23), 1.5, 2 and 2.5
+# miles filled the cap for 90%, 94% and 97%, at expected times within 10% of each other.
+NEARBY_FIRST_SEARCH_MILES = 2.0
+
 EARTH_RADIUS_MILES = 3959.0
 
 
@@ -343,16 +348,29 @@ def nearby_properties(
     latitude: float,
     longitude: float,
     max_distance_miles: float,
-) -> QuerySet:
-    """Narrow pre-filtered ``candidates`` to the nearest ones within the radius.
+) -> list[Any]:
+    """Return the nearest of the pre-filtered ``candidates`` within the radius, nearest first.
 
-    The county applies its own pre-filters (and excludes the subject) first.
-    This adds a bounding box, the great-circle distance in miles as a
-    ``distance`` annotation computed in the database, the radius filter,
-    nearest-first ordering, and the ``NEARBY_PROPERTIES_CAP`` slice.
+    The county applies its own pre-filters (and excludes the subject) first. Each row
+    carries its great-circle distance in miles as ``distance``, computed in the database;
+    rows at one distance are in ``pk`` order. At most ``NEARBY_PROPERTIES_CAP`` rows return.
+
+    Sorting everything in a wide radius is the slow part of a search, so a small radius is
+    tried first. When it fills the cap, every home outside it is farther than all of those,
+    and the wider search would return the same rows. Otherwise the full radius is searched:
+    two queries at most.
     """
-    lat_range = max_distance_miles / 69.0
-    lon_range = max_distance_miles / (69.0 * cos(radians(latitude)))
+    if max_distance_miles > NEARBY_FIRST_SEARCH_MILES:
+        nearest = list(_within(candidates, latitude, longitude, NEARBY_FIRST_SEARCH_MILES))
+        if len(nearest) == NEARBY_PROPERTIES_CAP:
+            return nearest
+    return list(_within(candidates, latitude, longitude, max_distance_miles))
+
+
+def _within(candidates: QuerySet, latitude: float, longitude: float, miles: float) -> QuerySet:
+    """The capped query for one radius: bounding box, distance, radius filter, order."""
+    lat_range = miles / 69.0
+    lon_range = miles / (69.0 * cos(radians(latitude)))
     target_lat_rad = radians(latitude)
     target_lon_rad = radians(longitude)
 
@@ -383,6 +401,6 @@ def nearby_properties(
                 output_field=FloatField(),
             )
         )
-        .filter(distance__lte=max_distance_miles)
-        .order_by("distance")[:NEARBY_PROPERTIES_CAP]
+        .filter(distance__lte=miles)
+        .order_by("distance", "pk")[:NEARBY_PROPERTIES_CAP]
     )

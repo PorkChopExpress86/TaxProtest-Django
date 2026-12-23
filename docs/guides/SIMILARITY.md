@@ -10,7 +10,7 @@ It has two layers:
    numeric helpers, curve interpolation, the per-factor similarity functions (percentage
    difference, absolute difference, categorical code, ranked code, distance), the tuning curves as
    named constants, the label bands, score assembly, and `nearby_properties`, the one
-   nearest-properties query. It names no county model.
+   nearest-properties search. It names no county model.
 2. **County scorers** ([`counties/harris/similarity.py`](../../counties/harris/similarity.py),
    [`counties/brazos/similarity.py`](../../counties/brazos/similarity.py)): each county owns its
    factor list and weights, quality and condition semantics, feature overlap, candidate
@@ -34,9 +34,15 @@ shared one.
    - Brazos: properties in the same tax year. There is no living-area window.
 3. **Nearest properties.** `nearby_properties` adds a latitude/longitude bounding box, annotates a
    great-circle `distance` in miles computed in the database (spherical law of cosines, earth
-   radius 3,959 miles), keeps candidates within `max_distance_miles`, orders them nearest first,
-   and keeps at most `NEARBY_PROPERTIES_CAP` (2,000). This is the only distance calculation; there
-   is no Python-side distance helper.
+   radius 3,959 miles), keeps candidates within `max_distance_miles`, orders them nearest first
+   (then by primary key, so homes that share a point are always taken in the same order), and
+   keeps at most `NEARBY_PROPERTIES_CAP` (2,000). This is the only distance calculation; there is
+   no Python-side distance helper.
+
+   It searches `NEARBY_FIRST_SEARCH_MILES` (2 miles) first. When that fills the cap, those homes are
+   the nearest 2,000 in any wider radius too, and they are the result. Otherwise, as in rural areas,
+   it searches the full radius, so a search costs at most two of these queries. A radius of 2 miles
+   or less is searched once.
 4. **Facts.** Harris bulk-loads candidates' active buildings and active extra features. Brazos
    loads the subject's and every candidate's scoring facts (primary improvement, characteristics,
    features, acreage, stories) with a fixed number of queries, keyed by property and improvement
@@ -200,6 +206,8 @@ The shared web surface reaches the search through each county's `CountyAdapter`:
 ## Tests
 
 - `counties/common/tests/test_similarity_math.py`: the shared math through its public functions.
+- `counties/common/tests/test_nearby_properties.py`: the 2-mile first search returns what one search
+  of the full radius does, in both counties.
 - `counties/common/tests/test_similarity_golden.py`: golden results for both counties' searches
   and comparables lookups; every refactor must keep them unchanged.
 - `counties/harris/tests/test_similarity_scoring.py`, `counties/brazos/tests/test_similarity.py`:

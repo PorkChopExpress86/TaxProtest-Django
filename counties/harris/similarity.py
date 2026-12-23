@@ -293,24 +293,20 @@ def find_similar_properties(
 
         candidates = candidates.filter(account_number__in=matching_buildings)
 
-    candidates = nearby_properties(
+    candidate_list = nearby_properties(
         candidates,
         latitude=target_lat,
         longitude=target_lon,
         max_distance_miles=max_distance_miles,
     )
 
+    if not candidate_list:
+        return []
+
     # Process candidates
     results = []
 
     # Fetch related data efficiently
-    # Since we sliced the queryset, we need to evaluate it to get the list of objects
-    # and then fetch related data for those specific objects
-    candidate_list = list(candidates)
-
-    if not candidate_list:
-        return []
-
     candidate_accts = [c.account_number for c in candidate_list]
 
     buildings_map: dict[str, BuildingDetail] = {}

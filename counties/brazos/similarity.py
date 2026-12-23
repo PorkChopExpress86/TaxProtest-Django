@@ -385,13 +385,11 @@ def find_similar_properties(
     if not target or not target.latitude or not target.longitude:
         return []
 
-    candidate_list = list(
-        nearby_properties(
-            PropertyAccount.objects.filter(tax_year=tax_year).exclude(prop_id=prop_id),
-            latitude=float(target.latitude),
-            longitude=float(target.longitude),
-            max_distance_miles=max_distance_miles,
-        )
+    candidate_list = nearby_properties(
+        PropertyAccount.objects.filter(tax_year=tax_year).exclude(prop_id=prop_id),
+        latitude=float(target.latitude),
+        longitude=float(target.longitude),
+        max_distance_miles=max_distance_miles,
     )
     if not candidate_list:
         return []
