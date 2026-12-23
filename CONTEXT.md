@@ -113,6 +113,13 @@ and points to lowering the minimum score instead of presenting a thin estimate
 as complete.
 _Avoid_: not report-ready, empty report, one-comparable estimate
 
+**Capped value**:
+A year's value after any cap and before exemptions, shown beside the cap status
+in the assessment history. It is the appraised value for Harris and the assessed
+value for Brazos, whose appraised value is before any cap. A year without one
+shows a dash, never market value.
+_Avoid_: taxable value, appraised value for every county
+
 **Harris cap flag**:
 HCAD's mark that a cap holds a year's value below market. It does not name the
 cap.
