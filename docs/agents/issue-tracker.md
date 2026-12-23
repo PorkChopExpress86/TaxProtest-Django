@@ -5,7 +5,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 ## Conventions
 
 - **Create an issue**: `gh issue create --title "..." --body "..."`. Use a heredoc for multi-line bodies.
-- **Read an issue**: `gh issue view <number> --json number,title,body,labels,comments --jq '{number, title, body, labels: [.labels[].name], comments: [.comments[].body]}'`. Plain `--comments` prints only the comments, so on an issue with none it prints nothing at all.
+- **Read an issue**: `gh issue view <number> --json number,title,state,body,labels,assignees,comments --jq '{number, title, state, body, labels: [.labels[].name], assignees: [.assignees[].login], comments: [.comments[].body]}'`. Plain `--comments` prints only the comments, so on an issue with none it prints nothing at all.
 - **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'` with appropriate `--label` and `--state` filters.
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
@@ -15,7 +15,10 @@ Infer the repo from `git remote -v` — `gh` does this automatically when run in
 
 ## Starting work on an issue
 
-Check the labels first. If the issue is neither `ready-for-agent` nor a `wayfinder:` ticket, say
+Check the state first. If the issue is closed, name the pull request that closed it
+(`gh issue view <n> --json closedByPullRequestsReferences`) and ask which issue was meant.
+
+Then check the labels. If the issue is neither `ready-for-agent` nor a `wayfinder:` ticket, say
 so and ask whether to build it as it is or wait for the user to run `/triage <n>`, before exploring
 the code or asking design questions. If told to build it, remove `needs-triage` when you start.
 

@@ -16,9 +16,9 @@ report surface.
 - Code review: use the two-axis `code-review` skill (Standards + Spec), with
   `CODING_STANDARDS.md` as its Standards source. Run it from a worktree on the branch under review,
   per `docs/guides/WORKTREES.md`.
-- Issue work or triage: read a ticket with
-  `gh issue view <n> --json title,body,labels,comments` (`--comments` alone omits the body). Follow
-  `docs/agents/issue-tracker.md` and `docs/agents/triage-labels.md` before making GitHub changes.
+- Building, triaging or filing an issue: start with `docs/agents/issue-tracker.md`. It says how to
+  read an issue, check that it is open and unclaimed, and claim it. Labels:
+  `docs/agents/triage-labels.md`.
 
 Check `git status` first and preserve unrelated work, runtime data, databases, and secrets.
 
@@ -97,5 +97,5 @@ live database container. Use `scripts/dc` instead. Plain Compose commands there 
 
 Project memory ID: `taxprotest-django`.
 
-For substantial work, use the user-level `vault-memory` workflow when available. If this checkout is not mapped to the project ID above, ask once before registering it. At completion, record a concise handoff and update current state. If the workflow is unavailable, continue normally.
+For substantial work, use the user-level `vault-memory` workflow when available: run its `resume` step before exploring the code, because it names the next actions and constraints. If this checkout is not mapped to the project ID above, ask once before registering it. At completion, record a concise handoff and update current state. If the workflow is unavailable, continue normally.
 <!-- vault-memory:end -->
