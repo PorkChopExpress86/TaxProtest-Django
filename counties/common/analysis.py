@@ -29,6 +29,7 @@ from counties.common.charts import (
 )
 from counties.common.contracts import Comp, CountyAdapter, Subject
 from counties.common.tax_evaluation import (
+    CappedValueField,
     evaluate_assessment_history,
     history_availability_notice,
 )
@@ -214,10 +215,16 @@ def percentile_of(value: float | None, population: Sequence[float]) -> float | N
 
 
 def assessment_history_rows(
-    account_number: str, county: str = "harris", limit: int = 5
+    account_number: str,
+    county: str = "harris",
+    limit: int = 5,
+    *,
+    capped_value_field: CappedValueField | None = None,
 ) -> list[dict[str, Any]]:
-    """Per-year assessed values, newest first, with YoY change and cap status."""
-    return evaluate_assessment_history(county, account_number, limit=limit)
+    """Per-year assessed and capped values, newest first, with YoY changes and cap status."""
+    return evaluate_assessment_history(
+        county, account_number, limit=limit, capped_value_field=capped_value_field
+    )
 
 
 # --------------------------------------------------------------------------- outcome states

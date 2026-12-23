@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any
+from typing import Any, Literal
 
 from counties.common.cap_status import evaluate_cap_status, reports_cap
 from counties.common.tax_impact import TaxImpactResult
@@ -12,6 +12,9 @@ from counties.common.tax_models import AssessmentHistory
 
 ONE_HUNDRED = Decimal("100")
 PERCENT = Decimal("0.01")
+
+#: The history column that holds a county's value after any cap.
+CappedValueField = Literal["appraised_value", "assessed_value"]
 
 
 def year_over_year_percent(current: Any, prior: Any) -> Decimal | None:
@@ -46,14 +49,38 @@ def history_availability_notice(
     return "Assessment history gaps: " + ", ".join(map(str, gaps)) if gaps else ""
 
 
+def _capped_increase_percent(
+    entry: AssessmentHistory,
+    prior: AssessmentHistory | None,
+    capped_value_field: CappedValueField | None,
+    cap_status: Mapping[str, Any],
+) -> Decimal | None:
+    """The yearly change in the capped value, or ``None`` when either year has none.
+
+    The cap status already measures the appraised value's change, but it falls back to assessed
+    values, which can be market values. Such a change is not one in the capped value.
+    """
+    if capped_value_field is None:
+        return None
+    if capped_value_field == "assessed_value":
+        return year_over_year_percent(entry.assessed_value, prior.assessed_value if prior else None)
+    prior_value = entry.prior_appraised_value or (prior.appraised_value if prior else None)
+    return cap_status["increase_percent"] if entry.appraised_value and prior_value else None
+
+
 def evaluate_assessment_history(
     county: str,
     account_number: str,
     *,
     limit: int = 5,
     has_typed_cap_flag: bool | None = None,
+    capped_value_field: CappedValueField | None = None,
 ) -> list[dict[str, Any]]:
-    """Per-year assessed values, newest first, with YoY change and statutory cap status."""
+    """Per-year assessed and capped values, newest first, with YoY changes and cap status.
+
+    ``capped_value_field`` names the column that holds the county's value after any cap. A
+    county that names none gets no capped value, rather than one of another kind.
+    """
     history = list(
         AssessmentHistory.objects.filter(account_number=account_number, county=county).order_by(
             "-tax_year"
@@ -65,6 +92,7 @@ def evaluate_assessment_history(
         prior = history[index + 1] if index + 1 < len(history) else None
         if prior is not None and prior.tax_year != entry.tax_year - 1:
             prior = None
+        cap_status = evaluate_cap_status(entry, prior, has_typed_cap_flag=has_typed_cap_flag)
         rows.append(
             {
                 "tax_year": entry.tax_year,
@@ -74,10 +102,12 @@ def evaluate_assessment_history(
                 "increase_percent": year_over_year_percent(
                     entry.assessed_value, prior.assessed_value if prior else None
                 ),
-                "cap_reported": reports_cap(entry),
-                "cap_status": evaluate_cap_status(
-                    entry, prior, has_typed_cap_flag=has_typed_cap_flag
+                "capped_value": getattr(entry, capped_value_field) if capped_value_field else None,
+                "capped_increase_percent": _capped_increase_percent(
+                    entry, prior, capped_value_field, cap_status
                 ),
+                "cap_reported": reports_cap(entry),
+                "cap_status": cap_status,
             }
         )
     return rows

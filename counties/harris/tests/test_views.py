@@ -349,7 +349,7 @@ class SimilarPropertiesViewTests(TestCase):
         history = response.context["assessment_history"]
         self.assertEqual([row["tax_year"] for row in history], [2026, 2025])
         self.assertContains(response, "Assessment History")
-        self.assertContains(response, "Assessed Value Trend")
+        self.assertContains(response, "Market Value Trend")
         self.assertContains(response, "$380,000")
         self.assertIsNotNone(response.context["assessment_history_chart"])
 
@@ -363,7 +363,7 @@ class SimilarPropertiesViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["assessment_history"], [])
         self.assertIsNone(response.context["assessment_history_chart"])
-        self.assertNotContains(response, "Assessed Value Trend")
+        self.assertNotContains(response, "Market Value Trend")
 
 
 class ProtestRecommendationTests(TestCase):
@@ -817,9 +817,9 @@ class ProtestAnalysisViewTests(TestCase):
         self.assertEqual(history[0]["increase_percent"], Decimal("4.41"))
         self.assertEqual(history[0]["cap_status"]["status"], "within_limit")
         self.assertContains(response, "Assessment History")
-        self.assertContains(response, "YoY Change")
+        self.assertContains(response, "Capped YoY Change")
         self.assertContains(response, "Cap Status")
-        self.assertContains(response, "Assessed Value Trend")
+        self.assertContains(response, "Market Value Trend")
         self.assertIsNotNone(response.context["assessment_history_chart"])
 
     @patch("counties.harris.adapter.find_similar_properties")
@@ -1015,8 +1015,8 @@ class AssessmentHistoryResultTests(TestCase):
         harris_report_ready_subject()
         # 2026 sits on the 20% limit and 2025 on the 10% one. 2024 rose 36%, but no cap was
         # applied to it. 2023 sits on the 10% limit but is above market value. 2022 is flagged
-        # with no prior value to find a limit from. The change is measured on assessed values and
-        # the cap on appraised ones, so each row's differ.
+        # with no prior value to find a limit from. The first change is measured on assessed values,
+        # the capped change and the cap on appraised ones, so each row's differ.
         for tax_year, assessed, appraised, market, cap_account in (
             (2026, 500000, 396000, 500000, "Y"),
             (2025, 400000, 330000, 400000, "Y"),
@@ -1040,11 +1040,11 @@ class AssessmentHistoryResultTests(TestCase):
         self.assertEqual(
             pdf_history_lines(response),
             [
-                "2026: $500,000, YoY 25.00%, Within cap",
-                "2025: $400,000, YoY 29.03%, Within cap",
-                "2024: $310,000, YoY 24.00%, No cap applied",
-                "2023: $250,000, YoY 21.95%, Over cap",
-                "2022: $205,000, YoY -, Needs review",
+                "2026: Market $500,000, YoY 25.00%, Capped $396,000, YoY 20.00%, Within cap",
+                "2025: Market $400,000, YoY 29.03%, Capped $330,000, YoY 10.00%, Within cap",
+                "2024: Market $310,000, YoY 24.00%, Capped $300,000, YoY 36.36%, No cap applied",
+                "2023: Market $250,000, YoY 21.95%, Capped $220,000, YoY 10.00%, Over cap",
+                "2022: Market $205,000, YoY -, Capped $200,000, YoY -, Needs review",
             ],
         )
 
@@ -1054,11 +1054,11 @@ class AssessmentHistoryResultTests(TestCase):
         self.assertEqual(
             page_history_rows(response),
             [
-                ["2026", "$500,000", "25.00%", "Within cap Limit: 20%"],
-                ["2025", "$400,000", "29.03%", "Within cap Limit: 10%"],
-                ["2024", "$310,000", "24.00%", "No cap applied"],
-                ["2023", "$250,000", "21.95%", "Over cap Limit: 10%"],
-                ["2022", "$205,000", "\N{EN DASH}", "Needs review"],
+                ["2026", "$500,000", "25.00%", "$396,000", "20.00%", "Within cap Limit: 20%"],
+                ["2025", "$400,000", "29.03%", "$330,000", "10.00%", "Within cap Limit: 10%"],
+                ["2024", "$310,000", "24.00%", "$300,000", "36.36%", "No cap applied"],
+                ["2023", "$250,000", "21.95%", "$220,000", "10.00%", "Over cap Limit: 10%"],
+                ["2022", "$205,000", "\N{EN DASH}", "$200,000", "\N{EN DASH}", "Needs review"],
             ],
         )
         self.assertContains(response, '<span class="font-semibold text-red-700">Over cap</span>')
@@ -1079,14 +1079,14 @@ class AssessmentHistoryResultTests(TestCase):
         self.assertEqual(
             page_history_rows(page),
             [
-                ["2023", "$250,000", "21.95%", "Needs review"],
-                ["2022", "$205,000", "\N{EN DASH}", "Needs review"],
+                ["2023", "$250,000", "21.95%", "$240,000", "20.00%", "Needs review"],
+                ["2022", "$205,000", "\N{EN DASH}", "$200,000", "5.26%", "Needs review"],
             ],
         )
         self.assertEqual(
             pdf_history_lines(pdf),
             [
-                "2023: $250,000, YoY 21.95%, Needs review",
-                "2022: $205,000, YoY -, Needs review",
+                "2023: Market $250,000, YoY 21.95%, Capped $240,000, YoY 20.00%, Needs review",
+                "2022: Market $205,000, YoY -, Capped $200,000, YoY 5.26%, Needs review",
             ],
         )

@@ -283,8 +283,21 @@ def simple_pdf(lines: Sequence[str], lines_per_page: int = PDF_LINES_PER_PAGE) -
     return bytes(output)
 
 
-def _history_year_lines(row: Mapping[str, Any]) -> list[str]:
-    """One history year: its assessed value and cap status, or why it has no record."""
+def _history_heading(profile: CountyProfile) -> str:
+    """The history section's heading, with the county's note on what its first value is."""
+    note = profile.history_value_note
+    kind = profile.history_value_kind.lower()
+    return f"Assessment History ({kind} value is {note})" if note else "Assessment History"
+
+
+def _value_and_change(kind: str, value: Any, change: Any) -> str:
+    value_text = f"${float(value):,.0f}" if value else "-"
+    change_text = f"{change}%" if change is not None else "-"
+    return f"{kind} {value_text}, YoY {change_text}"
+
+
+def _history_year_lines(profile: CountyProfile, row: Mapping[str, Any]) -> list[str]:
+    """One history year: its two values and cap status, or why it has no record."""
     year = row["tax_year"]
     coverage_status = row.get("coverage_status")
     if coverage_status == "not_yet_assessed":
@@ -295,10 +308,15 @@ def _history_year_lines(row: Mapping[str, Any]) -> list[str]:
             f"{year}: Unavailable{reason}", PDF_NOTICE_WIDTH, subsequent_indent="    "
         )
 
-    assessed_text = f"${float(row['assessed_value']):,.0f}" if row.get("assessed_value") else "-"
-    change_text = f"{row['increase_percent']}%" if row.get("increase_percent") is not None else "-"
+    # "Value" is left off both kinds, to keep a year on one line.
+    first = _value_and_change(
+        profile.history_value_kind, row.get("assessed_value"), row.get("increase_percent")
+    )
+    capped = _value_and_change(
+        "Capped", row.get("capped_value"), row.get("capped_increase_percent")
+    )
     cap_text = row["cap_status"]["label"] if row.get("cap_status") else "-"
-    return [f"{year}: {assessed_text}, YoY {change_text}, {cap_text}"]
+    return [f"{year}: {first}, {capped}, {cap_text}"]
 
 
 def _build_protest_pdf_doc(
@@ -330,9 +348,9 @@ def _build_protest_pdf_doc(
 
     if history_rows:
         lines.append("")
-        lines.append("Assessment History")
+        lines.append(_history_heading(profile))
         for row in history_rows:
-            lines.extend(_history_year_lines(row))
+            lines.extend(_history_year_lines(profile, row))
 
     if comp_rows or comparable_shortfall:
         lines.append("")

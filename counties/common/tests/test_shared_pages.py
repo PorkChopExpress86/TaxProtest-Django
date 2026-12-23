@@ -345,7 +345,7 @@ class UnchangedAssessmentHistoryTests(TestCase):
 
                     self.assertNotContains(response, "349,999")
                     page = response.content.decode()
-                    chart = page.partition("Assessed Value Trend")[2].partition("</svg>")[0]
+                    chart = page.partition(" Value Trend")[2].partition("</svg>")[0]
                     self.assertEqual(re.findall(r"\$[\d,]+", chart), ["$350,000"])
 
 

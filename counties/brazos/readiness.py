@@ -313,7 +313,13 @@ class BrazosActiveSnapshotReadiness:
             return []
         history_by_year = {
             row["tax_year"]: row
-            for row in assessment_history_rows(prop_id, county="brazos", limit=50)
+            for row in assessment_history_rows(
+                prop_id,
+                county="brazos",
+                limit=50,
+                # BCAD's appraised value is before any cap. Its assessed value is after it.
+                capped_value_field="assessed_value",
+            )
         }
         coverage_by_year = {
             row.tax_year: row
