@@ -230,6 +230,16 @@ class RollUpYearTests(TestCase):
         self.assertEqual((county.assessed_value, county.market_value), (200, 202))
         self.assertEqual((largest.assessed_value, largest.market_value), (30, 32))
 
+    def test_a_row_without_an_assessed_value_is_used_only_if_no_row_has_one(self):
+        blank = _entity_info_line("000000010040", "02025", "CAD", assessed_raw=" " * 15)
+        county = _entity_info_line("000000010040", "02025", "G1", assessed_raw=f"{200:015d}")
+        for lines, expected in (([blank, county], 200), ([county, blank], 200), ([blank], None)):
+            with self.subTest(expected=expected, rows=len(lines)):
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = self._write(tmp, lines)
+                    [rollup] = Command()._roll_up_year(path, 2025, accounts=None).rollups
+                self.assertEqual(rollup.assessed_value, expected)
+
     def test_malformed_values_are_counted_only_in_the_row_kept(self):
         partial = _entity_info_line("000000010040", "02025", "C1", market_raw="NOT A NUMBER")
         whole = _entity_info_line("000000010040", "02025", "CAD", appraised_raw="NOT A NUMBER")

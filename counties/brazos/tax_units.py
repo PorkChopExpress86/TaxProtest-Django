@@ -37,7 +37,7 @@ def whole_property_rank(
 
     The appraisal district's row ranks above the county's, and both above any other. Rows
     that are neither rank by assessed value, because a unit that covers only part of the
-    property cannot have more than one that covers all of it. A row without an assessed
+    property normally has less than one that covers all of it. A row without an assessed
     value ranks below every row that has one.
     """
     if tax_unit_code in _WHOLE_PROPERTY_UNITS:

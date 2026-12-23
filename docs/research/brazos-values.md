@@ -116,9 +116,12 @@ result was compared with the assessed value after the agricultural deduction, at
   personal property accounts have neither row; in 2026 every property has an appraisal district row.
 - The remaining mismatches are not caused by the choice of row: no other row of those properties has
   a higher value.
-- On the 18 and 21 real properties, every entity row holds the assessed value before the agricultural
+- On the 18 and 21 real properties, the row used holds the assessed value before the agricultural
   deduction. On the minerals, the entity rows are lower than the property's own figure. The cause of
   neither was established, and the entity file's value is loaded.
+- Some older exports have another unit's row above the appraisal district's: 147 properties in fire
+  district 4 (`F4`) in 2020, and property `000000010584` in `MD2` in 2019 to 2022. The county row
+  agrees with the appraisal district's on all of them, and the assessment history uses the latter.
 
 ## Original research note
 
