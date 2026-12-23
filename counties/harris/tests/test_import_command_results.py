@@ -270,7 +270,7 @@ class ETLPipelinePrepareOnlyTests(HarrisImportResultTestCase):
 
     def test_a_qualified_candidate_stays_prepared_and_published_data_is_unchanged(self):
         self.pass_completeness()
-        for scope in ("full", "building-only"):
+        for scope in ("full", "building-only", "gis-only"):
             with self.subTest(scope):
                 before = self.published_facts()
 
@@ -480,8 +480,10 @@ class PublishingHelpTests(SimpleTestCase):
                     "A candidate that qualifies is published at once; any other is held for review",
                     text,
                 )
-                self.assertIn("--prepare-only", text)
-                if command[0] != "etl_pipeline":
+                if command[0] == "etl_pipeline":
+                    # From the usage line: the description names the option too.
+                    self.assertIn("[--prepare-only]", text)
+                else:
                     self.assertIn("etl_pipeline run --prepare-only", text)
 
     def test_the_property_file_help_says_that_the_alternative_reads_no_named_file(self):

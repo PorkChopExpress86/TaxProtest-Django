@@ -169,9 +169,10 @@ candidate that ends `awaiting_review` needs an approval first, and a `blocked` o
 applied. The "Re-download and run ETL pipeline" page in Django admin has the same choice as its
 "Prepare only" box.
 
-Apply it before anything else is published for Harris. Any publication in between, including a
-scheduled building or GIS import, makes the waiting candidate unusable: it is refused with
-"Published baseline changed" and must be prepared again.
+Apply it before anything else changes the published Harris data. Any publication in between,
+including a scheduled building or GIS import, makes the waiting candidate unusable, and so does a
+command that changes the published rows in place, such as `load_gis_data`. The candidate is then
+refused with "Published baseline changed" and must be prepared again.
 
 #### Which year an import loads (Harris)
 

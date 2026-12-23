@@ -119,9 +119,10 @@ class Command(BaseCommand):
             "--prepare-only",
             action="store_true",
             help=(
-                "Stop at a prepared candidate, for any scope. Review and apply it in Django admin "
-                "under Import candidates. Cannot be combined with --dry-run or --skip-load, which "
-                "prepare no candidate."
+                "Stop at a prepared candidate instead of publishing it. Review it in Django admin "
+                "under Import candidates, and apply it there unless it is blocked, as a "
+                "property-only one normally is. Cannot be combined with --dry-run or --skip-load, "
+                "which prepare no candidate."
             ),
         )
         run_parser.add_argument(

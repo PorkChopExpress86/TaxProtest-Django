@@ -92,7 +92,7 @@ class AdminETLPipelineViewTests(TestCase):
             response,
             "Stop at a prepared candidate. Review and apply it under Import candidates.",
         )
-        self.assertContains(response, "published at once when its candidate qualifies")
+        self.assertContains(response, "published at once when it qualifies")
 
     @patch("counties.harris.admin.run_etl_pipeline.delay")
     def test_superuser_can_queue_a_prepare_only_run(self, mocked_delay) -> None:

@@ -26,7 +26,8 @@ class Command(BaseCommand):
     help = (
         "Run complete data import via the authoritative modern ETL pipeline. A candidate that "
         "qualifies is published at once; any other is held for review. To review the candidate "
-        "before it is published, use etl_pipeline run --prepare-only instead."
+        "before it is published, use etl_pipeline run --prepare-only instead, which imports every "
+        "stage unless you give it --scope."
     )
 
     def add_arguments(self, parser):
