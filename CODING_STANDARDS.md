@@ -9,6 +9,11 @@ A request's query count must not grow with the size of the dataset. Where code s
 until it finds enough rows, check the sparse case, where the scan never finds enough and
 reads everything. A query-count test for that case belongs beside the change.
 
+A flat query count does not show a cheap page. Django's query log times how long a cursor takes to
+open, not to read, so judge a page's speed by profiling the whole request, through the view and its
+transaction. (The Harris report pool check logged 2 ms and took 170 ms.) `PageCursorTests` keeps
+pages from opening a cursor over other properties' rows.
+
 ## Behaviour contracts
 
 Exit codes, strict-mode failures, Celery result keys and persisted evidence are contracts

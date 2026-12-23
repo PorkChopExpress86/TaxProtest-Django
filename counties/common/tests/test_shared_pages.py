@@ -14,7 +14,9 @@ from decimal import Decimal
 from inspect import unwrap
 from unittest.mock import patch
 
+from django.db import connection
 from django.test import SimpleTestCase, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import NoReverseMatch, resolve, reverse
 
 from counties.brazos.adapter import adapter as brazos_adapter
@@ -331,6 +333,35 @@ class HarrisPagesStillUseTheirOwnLabelsTests(TestCase):
             self.client.get(reverse("brazos_index")),
             "Values and bedroom and bathroom counts come from BCAD&#x27;s certified export",
         )
+
+
+class PageCursorTests(TestCase):
+    """A server-side cursor is planned to return many rows, however few are read from it.
+
+    So a page that needs a few rows asks for them with a LIMIT, and opens a cursor only on
+    the rows of the one property it shows.
+    """
+
+    def test_no_page_opens_a_cursor_over_other_properties(self):
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+            for _view, suffix, name in _ROUTES:
+                with self.subTest(county=adapter.profile.slug, route=name):
+                    url = reverse(
+                        adapter.profile.url_name(name), args=[key] if "<str:key>" in suffix else []
+                    )
+                    with CaptureQueriesContext(connection) as captured:
+                        self.client.get(url)
+
+                    self.assertTrue(captured.captured_queries)
+                    self.assertEqual(
+                        [
+                            query["sql"]
+                            for query in captured
+                            if query["sql"].startswith("DECLARE") and f"'{key}'" not in query["sql"]
+                        ],
+                        [],
+                    )
 
 
 class UnchangedAssessmentHistoryTests(TestCase):
