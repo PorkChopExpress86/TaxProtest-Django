@@ -113,8 +113,8 @@ Preconditions:
   `taxprotest/tests/test_verify_recipe.py` checks every row, so a change to these figures updates the
   table too.
 
-  The last row has no unit on the taxed value, so the card says "Missing", its unit table is empty, and
-  the only warning is "The tax records for this year use a different property value than this report, so
+  "Withheld" means that the three CSV cells are empty. The last row has no unit on the taxed value, so
+  the card says "Missing", its unit table is empty, and the only warning is "The tax records for this year use a different property value than this report, so
   no tax estimate is shown. Confirm the current values with the appraisal district." The CSV and PDF say
   the same.
 

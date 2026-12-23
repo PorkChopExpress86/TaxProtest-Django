@@ -21,17 +21,19 @@ from django.test import TestCase
 SKILL = Path(__file__).resolve().parents[2] / ".claude" / "skills" / "verify"
 RECIPE = SKILL / "features" / "protest-report.md"
 HEADER = "| `seed-tax` | Current tax | Tax at median | Savings | Cap explanation includes |"
+#: The `seed-tax` values in a row's first cell. No other table in the recipe has any.
+VALUES = re.compile(r"`(\d{6}(?: \d{6})+)`")
 
 
 def recipe_rows() -> list[list[str]]:
-    """The cells of each row of the recipe's tax table."""
+    """The cells of every table row that gives `seed-tax` values, wherever it stands."""
     lines = [line.strip() for line in RECIPE.read_text(encoding="utf-8").splitlines()]
-    rows = []
-    for line in lines[lines.index(HEADER) + 2 :]:
-        if not line.startswith("|"):
-            break
-        rows.append([cell.strip() for cell in line.strip("|").split("|")])
-    return rows
+    assert HEADER in lines, f"{RECIPE.name} no longer has the columns this test reads"
+    return [
+        [cell.strip() for cell in line.strip("|").split("|")]
+        for line in lines
+        if line.startswith("|") and VALUES.search(line)
+    ]
 
 
 def run_seed(name: str, **environment: str) -> None:
@@ -45,13 +47,22 @@ class TaxTableTests(TestCase):
         self.assertEqual(response.status_code, 200)
         return next(csv.DictReader(io.StringIO(response.content.decode())))
 
+    def test_the_row_without_values_gives_the_script_default(self):
+        (values,) = [
+            VALUES.findall(row[0]) for row in recipe_rows() if row[0].startswith("no values, or ")
+        ]
+        script = (SKILL / "scripts" / "verify.sh").read_text(encoding="utf-8")
+
+        self.assertEqual(re.findall(r"values=\((\d[\d ]*)\)", script), values)
+
     def test_every_row_states_what_the_report_shows(self):
         run_seed("seed.py")
         rows = recipe_rows()
         self.assertTrue(rows)
         for command, current, median, savings, explanation in rows:
             with self.subTest(command), transaction.atomic():
-                (values,) = re.findall(r"`(\d[\d ]*)`", command)
+                (values,) = VALUES.findall(command)
+                self.assertTrue(explanation)
                 if "seed-history" in command:
                     run_seed("seed_history.py")
                 run_seed("seed_tax.py", VERIFY_TAX_VALUES=values)

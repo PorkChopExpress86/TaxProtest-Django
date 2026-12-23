@@ -9,7 +9,7 @@ Run every dev-container command through the checkout's own wrapper:
 
 ```bash
 scripts/dc pytest counties/brazos/tests -q
-scripts/dc fmt     # ruff check --fix . && black .
+scripts/dc fmt     # ruff --fix, then black; `check` reports long lines black cannot wrap
 scripts/dc check   # ruff, black --check, mypy, makemigrations --check in one container
 scripts/dc guards  # the source-text guard tests, after a deletion, move, or rename
 ```
