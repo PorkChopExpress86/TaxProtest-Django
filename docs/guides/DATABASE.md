@@ -188,6 +188,11 @@ parcels on purpose, name both:
 docker compose exec web python manage.py etl_pipeline run --scope building-only --year 2027
 ```
 
+With `--skip-download`, an import cannot tell the year of a building or parcels file that was placed
+in the download folder by hand or by `etl_pipeline download`, so it loads that file as the year
+above. `etl_pipeline download` itself uses `ETL_DATA_YEAR`, then the current calendar year: before a
+building or GIS import with `--skip-download`, give it `--year` with the published source year.
+
 `load_gis_data` is not part of this: it always asks for the current calendar year.
 
 #### Individual Stage Commands (Harris)

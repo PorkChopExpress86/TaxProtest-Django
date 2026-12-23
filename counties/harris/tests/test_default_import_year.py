@@ -1,8 +1,9 @@
 """Which source year a Harris import uses when it is given none (#335).
 
-Each case publishes 2026 through a real full import from a fake HCAD site, sets the clock to
-January 2027 and runs the real entry point. Values and living areas differ between years, so a
-published row names the year of the file it came from.
+Cases run the real entry points against a fake HCAD site with the clock at January 2027. Unless
+a class says that nothing is published, 2026 was published first through a real full import.
+Values and living areas differ between years, so a published row names the year of the file it
+came from.
 """
 
 from __future__ import annotations
