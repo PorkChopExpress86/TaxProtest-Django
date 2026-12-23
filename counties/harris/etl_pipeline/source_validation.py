@@ -135,7 +135,8 @@ def validate_harris_sources(
             operation.evidence.setdefault("acquired_sources", {})[source.filename] = acquired
             if acquired.get("source_year") is not None and acquired["source_year"] != year:
                 result.errors.append(
-                    f"{source.name}: acquired source year {acquired['source_year']} differs from requested {year}"
+                    f"{source.name}: acquired source year {acquired['source_year']} differs from "
+                    f"requested {year}"
                 )
         record_sources(
             operation,

@@ -32,7 +32,10 @@ class Command(BaseCommand):
         parser.add_argument(
             "--apply",
             action="store_true",
-            help="Delete non-residential and not-ready residential rows instead of only previewing them.",
+            help=(
+                "Delete non-residential and not-ready residential rows instead of only previewing "
+                "them."
+            ),
         )
         parser.add_argument(
             "--chunk-size",
@@ -150,13 +153,16 @@ class Command(BaseCommand):
             f"  Ready properties recomputed:       {readiness_results.ready_properties_set:>10,}"
         )
         self.stdout.write(
-            f"  Properties deleted:                {deletion_totals.get('data.PropertyRecord', 0):>10,}"
+            "  Properties deleted:                "
+            f"{deletion_totals.get('data.PropertyRecord', 0):>10,}"
         )
         self.stdout.write(
-            f"  Buildings deleted:                 {deletion_totals.get('data.BuildingDetail', 0):>10,}"
+            "  Buildings deleted:                 "
+            f"{deletion_totals.get('data.BuildingDetail', 0):>10,}"
         )
         self.stdout.write(
-            f"  Features deleted:                  {deletion_totals.get('data.ExtraFeature', 0):>10,}"
+            "  Features deleted:                  "
+            f"{deletion_totals.get('data.ExtraFeature', 0):>10,}"
         )
 
         if remaining_non_residential or remaining_incomplete:

@@ -78,7 +78,9 @@ class BrazosCandidateTests(TransactionTestCase):
             self.assertTrue(candidate.sources)
             with connection.cursor() as cursor:
                 cursor.execute(
-                    f'SELECT COUNT(*) FROM "{candidate.storage_schema}".data_propertyjurisdictionexemption WHERE county = %s',
+                    "SELECT COUNT(*) FROM "
+                    f'"{candidate.storage_schema}".data_propertyjurisdictionexemption WHERE '
+                    "county = %s",
                     ["harris"],
                 )
                 self.assertEqual(cursor.fetchone()[0], 0)

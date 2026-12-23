@@ -1,4 +1,4 @@
-"""Tests for ImportCandidate.property_source_year backfill, transitions, and snapshot memoization."""
+"""ImportCandidate.property_source_year backfill, transitions, and snapshot memoization."""
 
 from importlib import import_module
 from unittest.mock import patch

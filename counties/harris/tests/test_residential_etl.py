@@ -64,7 +64,7 @@ class ResidentialPropertyImportTests(TestCase):
         filepath = self._create_real_acct_file(
             [
                 "111\t111 MAIN ST\tHOUSTON\t77001\tA1\t250000\t2000\t8000\tOWNER ONE\t111\tMAIN",
-                "222\t222 COMMERCE ST\tHOUSTON\t77002\tF1\t450000\t5000\t12000\tOWNER TWO\t222\tCOMMERCE",
+                "222\t222 COMMERCE ST\tHOUSTON\t77002\tF1\t450000\t5000\t12000\tOWNER TWO\t222\tCOMMERCE",  # noqa: E501
             ]
         )
 
@@ -91,7 +91,7 @@ class ResidentialPropertyImportTests(TestCase):
         filepath = self._create_real_acct_file(
             [
                 "111\t111 MAIN ST\tHOUSTON\t77001\tA1\t250000\t2000\t8000\tOWNER ONE\t111\tMAIN",
-                "222\t222 COMMERCE ST\tHOUSTON\t77002\tF1\t450000\t5000\t12000\tOWNER TWO\t222\tCOMMERCE",
+                "222\t222 COMMERCE ST\tHOUSTON\t77002\tF1\t450000\t5000\t12000\tOWNER TWO\t222\tCOMMERCE",  # noqa: E501
             ]
         )
 
@@ -112,8 +112,8 @@ class ResidentialPropertyImportTests(TestCase):
         filepath = self._create_real_acct_file(
             [
                 "111\t111 MAIN ST\tHOUSTON\t77001\tA1\t250000\t2000\t8000\tOWNER ONE\t111\tMAIN",
-                "222\t222 HIGHRISE ST\tHOUSTON\t77002\tZ4\t350000\t1200\t1000\tOWNER TWO\t222\tHIGHRISE",
-                "333\t333 APARTMENT AVE\tHOUSTON\t77003\tB1\t450000\t5000\t12000\tOWNER THREE\t333\tAPARTMENT",
+                "222\t222 HIGHRISE ST\tHOUSTON\t77002\tZ4\t350000\t1200\t1000\tOWNER TWO\t222\tHIGHRISE",  # noqa: E501
+                "333\t333 APARTMENT AVE\tHOUSTON\t77003\tB1\t450000\t5000\t12000\tOWNER THREE\t333\tAPARTMENT",  # noqa: E501
                 "444\t444 GARAGE LN\tHOUSTON\t77004\tA3\t150000\t0\t4000\tOWNER FOUR\t444\tGARAGE",
             ]
         )

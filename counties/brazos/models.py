@@ -387,7 +387,10 @@ class PropertyImprovementDetail(models.Model):
         verbose_name_plural = "BCAD Property Improvement Details"
 
     def __str__(self) -> str:
-        return f"PropertyImprovementDetail(imp_id={self.imp_id}, year={self.tax_year}, seq={self.detail_seq})"
+        return (
+            f"PropertyImprovementDetail(imp_id={self.imp_id}, year={self.tax_year}, "
+            f"seq={self.detail_seq})"
+        )
 
 
 class PropertyBuildingCharacteristic(models.Model):

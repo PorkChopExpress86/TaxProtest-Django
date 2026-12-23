@@ -31,7 +31,8 @@ for county, account, year, value, cap_account in HISTORY:
         },
     )
 
-# Two unavailable Brazos years, with different reasons. 2021 has no record, so it reads "Not yet assessed".
+# Two unavailable Brazos years, with different reasons. 2021 has no record, so it reads
+# "Not yet assessed".
 COVERAGE = [
     (2025, HistoricalCoverageStatus.AVAILABLE, ""),
     (2024, HistoricalCoverageStatus.AVAILABLE, ""),

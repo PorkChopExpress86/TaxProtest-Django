@@ -223,7 +223,7 @@ class HarrisCompleteReadinessRuleTests(TestCase):
         self.assertContains(response, gap)
 
     def test_a_unit_without_a_base_never_shows_savings_above_the_capped_value(self):
-        """HCAD's assessed value is market value, which the owner of a capped home is not taxed on."""
+        """HCAD's assessed value is market value, which a capped home's owner is not taxed on."""
         AssessmentHistory.objects.create(
             county="harris",
             account_number="TAX0",

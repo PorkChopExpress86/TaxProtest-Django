@@ -273,7 +273,8 @@ class Deflate64ArchiveTests(BcadArchiveTestCase):
 
         with self.assertRaisesMessage(
             CommandError,
-            f"Selected input {JULY}{ENTITY_INFO_DESCRIPTION.filename} differs from retained archive",
+            f"Selected input {JULY}{ENTITY_INFO_DESCRIPTION.filename} differs from retained "
+            "archive",
         ):
             self.run_command("load_brazos_cad", "--year", str(YEAR), "--skip-extract")
 

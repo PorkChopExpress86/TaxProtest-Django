@@ -35,7 +35,7 @@ from counties.common.tests.test_shared_route_characterization import (
 
 
 def pdf_text(response) -> str:
-    """The PDF's text lines joined into one string, so a sentence the PDF wraps still reads whole."""
+    """The PDF's text lines joined into one string, so a wrapped sentence still reads whole."""
     return " ".join(pdf_lines(response))
 
 

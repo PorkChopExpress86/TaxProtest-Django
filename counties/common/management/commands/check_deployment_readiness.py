@@ -118,7 +118,8 @@ class Command(BaseCommand):
                 import_string(task_name)
             except Exception as exc:
                 raise CommandError(
-                    f"Celery beat schedule entry '{name}' specifies unreachable task '{task_name}': {exc}"
+                    f"Celery beat schedule entry '{name}' specifies unreachable task "
+                    f"'{task_name}': {exc}"
                 ) from exc
 
         self.stdout.write(

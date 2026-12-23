@@ -59,7 +59,8 @@ class BrazosPipelineStressTests(TransactionTestCase):
 
             with connection.cursor() as cursor:
                 cursor.execute(
-                    f'SELECT count(*) FROM "{candidate.storage_schema}"."brazos_cad_propertyaccount"'
+                    "SELECT count(*) FROM "
+                    f'"{candidate.storage_schema}"."brazos_cad_propertyaccount"'
                 )
                 count = cursor.fetchone()[0]
                 self.assertEqual(count, record_count)

@@ -146,7 +146,7 @@ class ListArchivesTests(SimpleTestCase):
     <a href="/wp-content/uploads/2024/08/2024-CERTIFICATION-EXPORT.zip">Download 2024 Certified Data</a>
     <a href="/wp-content/uploads/2023/08/2022-CERTIFIED-DATA-DOWNLOAD.zip">Download 2022 Certified Data</a>
     </body></html>
-    """
+    """  # noqa: E501
 
     def _mock_response(self, html: str) -> MagicMock:
         resp = MagicMock()
@@ -192,7 +192,7 @@ class RollUpYearTests(TestCase):
         self.assertEqual(rollup.cap_account, "Y")
 
     def _roll_up_units(self, *units: tuple[str, int, int, int]) -> YearRollup:
-        """Roll up one property's rows, each a unit with its assessed, appraised and market value."""
+        """Roll up one property's rows: a unit each, with assessed, appraised and market value."""
         lines = [
             _entity_info_line(
                 "000000010040",

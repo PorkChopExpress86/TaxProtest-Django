@@ -401,7 +401,7 @@ class BrazosRecordFactsTests(TestCase):
             self.assert_matches_expected(projection)
 
     def test_one_property_counts_its_mode_pool_as_the_survey_does(self):
-        """Three plain peers per mode: each matrix record alone decides whether a pool is reached."""
+        """Three plain peers per mode, so each matrix record alone decides if a pool is reached."""
         self.build_matrix()
         for index in range(3):
             self.account(f"peer-res-{index}", year_built=1980, assessed_value=Decimal("250000"))

@@ -307,7 +307,7 @@ def parse_improvement_detail_line(line: str) -> dict[str, Any]:
     return parse_fixed_width(line, IMPROVEMENT_DETAIL_LAYOUT)
 
 
-# -------------------------------------------------------------- APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT
+# ------------------------------------------------------------ APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT
 # 87 chars/line. One row per (improvement detail, attribute) -- bedroom/
 # bathroom/room counts and construction-material codes, plus feature rows
 # (fireplace, patio, carport, pool, etc.), encoded as attribute-type/value
