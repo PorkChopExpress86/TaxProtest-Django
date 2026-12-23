@@ -109,6 +109,12 @@ def _side_of_range(value: float | None, low: float, high: float) -> str | None:
     return None
 
 
+#: The widest the $/sqft chart's "Your Home" and "Avg" labels are drawn at font size 11,
+#: across the font stacks measured in Chromium for issue #315.
+SUBJECT_LABEL_WIDTH = 61
+AVERAGE_LABEL_WIDTH = 21
+
+
 def ppsf_distribution_chart(
     comp_values: Sequence[float], subject_value: float | None, bins: int = 10
 ) -> dict[str, Any] | None:
@@ -120,6 +126,11 @@ def ppsf_distribution_chart(
     ``subject_side`` is ``"above"`` or ``"below"`` when the subject is priced outside
     the comparables' range. The axis stays on the comparables, so the subject's
     marker sits at that edge.
+
+    ``subject_label_x`` is where a subject inside the range has its label centred: on its
+    marker, or as near as keeps the label inside the chart. A subject label that would run
+    into the average's has the top row to itself, and ``average_drop`` moves the average's
+    label to the row below.
     """
     if not comp_values:
         return None
@@ -147,9 +158,34 @@ def ppsf_distribution_chart(
     bar_width = 32
     bar_gap = 6
     chart_height = 170
-    # The label of a subject outside the range is long enough to run into the
+    width = (bin_count * bar_width) + ((bin_count - 1) * bar_gap)
+    span = max_value - min_value
+
+    average_value = statistics.mean(values)
+    average_x = round(max(0.0, min(1.0, (average_value - min_value) / span)) * width, 2)
+
+    subject_x = None
+    subject_label_x = None
+    labels_overlap = False
+    if subject_value is not None:
+        subject_x = round(max(0.0, min(1.0, (subject_value - min_value) / span)) * width, 2)
+        half_label = SUBJECT_LABEL_WIDTH / 2
+        subject_label_x = max(half_label, min(width - half_label, subject_x))
+        labels_overlap = (
+            abs(subject_label_x - average_x) < (SUBJECT_LABEL_WIDTH + AVERAGE_LABEL_WIDTH) / 2
+        )
+
+    # The label of a subject outside the range is always long enough to run into the
     # average's, so the average drops to a row of its own below it.
-    average_drop = 14 if subject_side else 0
+    average_drop = 14 if subject_side or labels_overlap else 0
+    subject_line_top = 18 if average_drop else 6
+    if (
+        subject_x is not None
+        and not subject_side
+        and abs(subject_x - average_x) < AVERAGE_LABEL_WIDTH / 2
+    ):
+        # The line would run through the average's label on its way down.
+        subject_line_top += average_drop
     chart_top = 20 + average_drop
     chart_bottom = 34
     axis_y = chart_top + chart_height
@@ -170,16 +206,6 @@ def ppsf_distribution_chart(
             }
         )
 
-    width = (bin_count * bar_width) + ((bin_count - 1) * bar_gap)
-    span = max_value - min_value
-
-    average_value = statistics.mean(values)
-    average_x = round(max(0.0, min(1.0, (average_value - min_value) / span)) * width, 2)
-
-    subject_x = None
-    if subject_value is not None:
-        subject_x = round(max(0.0, min(1.0, (subject_value - min_value) / span)) * width, 2)
-
     tick_bars = [bars[idx] for idx in sorted({0, max(0, bin_count // 2), bin_count - 1})]
     x_ticks = [
         {"x": round(float(bar["x"]) + (bar_width / 2), 2), "label": label}
@@ -199,6 +225,8 @@ def ppsf_distribution_chart(
         "average_drop": average_drop,
         "max_count": max_count,
         "subject_x": subject_x,
+        "subject_label_x": subject_label_x,
+        "subject_line_top": subject_line_top,
         "subject_side": subject_side,
         "x_ticks": x_ticks,
     }

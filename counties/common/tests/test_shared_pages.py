@@ -394,6 +394,11 @@ class PpsfDistributionCardTests(TestCase):
             for attributes, text in re.findall(r"<text\b([^>]*)>(.*?)</text>", card, re.DOTALL)
         }
 
+    def _home_marker(self, card):
+        """The attributes of the home's vertical line, the only one drawn in red."""
+        (attributes,) = re.findall(r'<line\b([^>]*stroke="#dc2626"[^>]*)>', card)
+        return dict(re.findall(r'([\w-]+)="([^"]*)"', attributes))
+
     def test_a_home_outside_the_range_is_labelled_with_its_side_and_price(self):
         # Each label starts or ends at the edge its marker is on, so it runs into the chart.
         outside = {
@@ -417,20 +422,42 @@ class PpsfDistributionCardTests(TestCase):
                     )
 
     def test_a_home_inside_the_range_is_labelled_without_a_side(self):
-        # 130.0025 prints as $130.00, the same as the highest comparable.
-        inside = {120: "0.0", 125: "187.0", 130: "374.0", 130.0025: "374.0"}
+        # 130.0025 prints as $130.00, the same as the highest comparable. The label is up to
+        # 61 wide, so its middle stops 30.5 short of either end of the 374-wide chart.
+        inside = {
+            120: ("0.0", "30.5"),
+            122: ("74.8", "74.8"),
+            125: ("187.0", "187.0"),
+            130: ("374.0", "343.5"),
+            130.0025: ("374.0", "343.5"),
+        }
         for adapter, key, make_subject in REPORT_READY_SUBJECTS:
             make_subject()
-            for home, x in inside.items():
+            for home, (marker_x, label_x) in inside.items():
                 self._assess_subject_at(adapter, key, home)
                 with self.subTest(county=adapter.profile.slug, home=home):
                     card = self._card(adapter, key, 120, 124, 130)
 
                     labels = self._chart_labels(card)
-                    self.assertEqual(labels["Your Home"]["x"], x)
+                    self.assertEqual(labels["Your Home"]["x"], label_x)
                     self.assertEqual(labels["Your Home"]["text-anchor"], "middle")
-                    self.assertEqual(labels["Your Home"]["y"], labels["Avg"]["y"])
+                    self.assertEqual(self._home_marker(card)["x1"], marker_x)
                     self.assertNotIn("all comparables", card)
+
+    def test_a_home_close_to_the_average_has_a_row_to_itself(self):
+        # The average is $124.67. Every label and line starts where it did before for $122.
+        rows = {122: ("12", "12", "6"), 125: ("12", "26", "18")}
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+            for home, (home_y, average_y, line_top) in rows.items():
+                self._assess_subject_at(adapter, key, home)
+                with self.subTest(county=adapter.profile.slug, home=home):
+                    card = self._card(adapter, key, 120, 124, 130)
+
+                    labels = self._chart_labels(card)
+                    self.assertEqual(labels["Your Home"]["y"], home_y)
+                    self.assertEqual(labels["Avg"]["y"], average_y)
+                    self.assertEqual(self._home_marker(card)["y1"], line_top)
 
     def test_comparables_without_a_spread_get_a_sentence_instead_of_a_chart(self):
         comparables = {
