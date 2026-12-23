@@ -31,7 +31,8 @@ class CapCase(StrEnum):
     ALREADY_BELOW = "already_below"
     #: The median is below the taxed value, so a win lowers it.
     DIRECT = "direct"
-    #: A win changes nothing on the property record's taxed value, but one unit taxes a higher one.
+    #: A win changes nothing on the property record's taxed value, but one or more units tax a
+    #: higher one.
     UNITS_DIFFER = "units_differ"
     #: The median is not below the taxed value, in a county whose comparables carry capped values.
     NOT_BELOW_TAXED_VALUE = "not_below_taxed_value"
@@ -67,8 +68,9 @@ _TEXT = {
         "exemptions."
     ),
     CapCase.UNITS_DIFFER: (
-        "The tax records for at least one taxing unit use a higher value than the property "
-        "record, so a win at the comparable median may lower the tax for that unit only."
+        "The tax records for one or more taxing units use a higher value than the property "
+        "record, so a win at the comparable median may lower the tax for those units. Confirm "
+        "the current values with the appraisal district."
     ),
     CapCase.NOT_BELOW_TAXED_VALUE: (
         "The comparable median is not below the value this property is already taxed on, so a "
@@ -88,7 +90,7 @@ _MAY_LIMIT_NEXT_YEAR = "It may limit the increase next year."
 _CAP_ENDS = "It may matter next year, because the 20% cap ends after {year} under current law."
 _COUNTY_REPORTS_CAP = "County records show that a value cap lowered that value."
 _NO_TAX_SAVING = (
-    "Exemptions, rounding or differences between taxing units leave no estimated tax saving."
+    "Exemptions, rounding or a different value in the tax records leave no estimated tax saving."
 )
 _MEDIAN_TAX_IGNORES_THIS = (
     "The tax shown at the median ignores this, so the bill would stay at the current amount."

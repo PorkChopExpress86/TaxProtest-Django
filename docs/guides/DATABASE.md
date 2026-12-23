@@ -201,24 +201,39 @@ value is above the market value in the real-account file (`tot_mkt_val`), HCAD h
 since the hearing, so the real-account file's values are stored instead. Both values always come from
 one file.
 
-Property values and the assessment history are loaded separately. After you publish new Harris
-property values, load the history of the same year, with both options set to that year:
+Property values, the assessment history and the tax rows are loaded separately. After you publish
+new Harris property values, load the history of the same year, with both options set to that year,
+and then download the files for that year's tax rows:
 
 ```bash
 docker compose exec web python manage.py import_assessment_history --start-year 2026 --end-year 2026
+docker compose exec web python manage.py download_hcad
 ```
 
-A report whose two values for its year differ says so. When more than 1% of the searchable homes do
-not match, the import that published the property values, or loaded the history, stores a warning. It
-is in the Warnings column of Imports in Django admin and in the command's output, and it says which
-side to replace:
+Check the `url` that `download_hcad` prints for `Real_jur_exempt.zip` before you go on.
+`download_hcad` asks for the current calendar year and falls back to the year before, and the year in
+the `url` must be the one you pass to `--tax-year`. A `url` of `null` means that this zip was not
+downloaded, so one already in the download folder is from an earlier download. Then load the tax rows:
+
+```bash
+docker compose exec web python manage.py import_hcad_jur_exempt --tax-year 2026
+```
+
+`import_hcad_jur_exempt` does not download, and cannot tell which year its files are for: it reads
+`Real_jur_exempt.zip` from the download folder.
+
+A report whose property value and history value for its year differ says so. When more than 1% of the
+searchable homes do not match, the import that published the property values, or loaded the history,
+stores a warning. It is in the Warnings column of Imports in Django admin and in the command's
+output, and it says which side to replace:
 
 - **The history was loaded first, or there is none for the year:** load it as above.
 - **The property values were loaded first, or were restored from earlier files:** loading the
   history again changes nothing. Publish newer property values with `etl_pipeline run --year 2026`.
 
-Neither the report nor the import compares anything while the published property values have no
-recorded source year, as after `load_hcad_real_acct`.
+Neither the report nor the import compares the two while the published property values have no
+recorded source year, as after `load_hcad_real_acct`. No import compares the tax rows with the
+published property values.
 
 `download_hcad` stops at once with an error while another `download_hcad` is running.
 
