@@ -29,9 +29,12 @@ gh pr list --state open --search "<n> in:body"
 git branch -a --list "*<n>*"
 ```
 
-If either finds a branch or pull request, ask the user before starting. When you start, assign
-the issue (`gh issue edit <n> --add-assignee @me`) and comment the branch name on it, so the
-next agent finds the work from the issue.
+If either finds a branch or pull request, ask the user before starting. When you start, create a
+worktree with a branch named `issue-<n>-<topic>` from `origin/main`
+([Creating a worktree](../guides/WORKTREES.md#creating-a-worktree)), and edit and commit only there:
+the main checkout can be production. A skill that says to commit to the current branch means that
+one. Then assign the issue (`gh issue edit <n> --add-assignee @me`) and comment the branch name on
+it, so the next agent finds the work from the issue.
 
 ## Pull requests as a triage surface
 

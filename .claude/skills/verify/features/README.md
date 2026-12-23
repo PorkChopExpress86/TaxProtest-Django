@@ -23,8 +23,8 @@ instance. Read this index, then follow the matching feature file as the recipe.
   cards, never the page.
 - Start each recipe from the county's search page, the way a user arrives. Use a typed URL only
   where the recipe says so, for downloads and status codes.
-- The pages only read data. The recipes that add rows, `verify.sh seed-history` and the two
-  history imports, are undone by `verify.sh down` and `up`.
+- The pages only read data. The recipes that add rows, `verify.sh seed-history`,
+  `verify.sh seed-tax` and the two history imports, are undone by `verify.sh down` and `up`.
 
 ## Proof and skip reporting
 

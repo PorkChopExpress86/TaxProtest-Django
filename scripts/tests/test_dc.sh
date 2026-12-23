@@ -164,6 +164,14 @@ grep -q " compose -p taxprotest-dc .* build taxprotest-dev" "$build_log" ||
 FAKE_LOG="$build_log" PATH="$TEST_ROOT/bin:$PATH" bash "$image_checkout/scripts/dc" ruff check . >/dev/null
 if grep -q " build " "$build_log"; then fail "a present dev image was rebuilt"; fi
 
+# image prints the name every other command runs with, builds it when missing, and starts nothing.
+: >"$build_log"
+[ "$(FAKE_NO_IMAGE=1 FAKE_LOG="$build_log" PATH="$TEST_ROOT/bin:$PATH" \
+    bash "$image_checkout/scripts/dc" image 2>/dev/null)" = "$(run_image "$image_checkout")" ] ||
+    fail "image did not print the dev image alone"
+grep -q " build taxprotest-dev" "$build_log" || fail "image did not build a missing dev image"
+if grep -qE " (up|run) " "$build_log"; then fail "image started a container"; fi
+
 # guards runs the guard tests under pytest, with its own test database.
 guards_log="$TEST_ROOT/guards.log"
 : >"$guards_log"
