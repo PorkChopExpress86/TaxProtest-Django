@@ -38,6 +38,7 @@ from counties.harris.source_catalog import (
     DEFAULT_HCAD_SOURCE_CATALOG,
     REAL_ACCT_MEMBER_PATH,
     HarrisImportStage,
+    HcadSourceId,
 )
 
 from .completeness import CompletenessLineLevel, check_harris_completeness
@@ -47,7 +48,7 @@ from .extract import ExtractManager
 from .import_plan import HarrisImportPlan
 from .logging import ETLLogger
 from .source_pipeline import HarrisSourcePipeline
-from .source_reading import HcadSourceReading, read_hcad_sources
+from .source_reading import HcadDataset, HcadSourceReading, read_hcad_sources
 
 
 class HarrisImportPhase(Enum):
@@ -329,6 +330,7 @@ class _HarrisImportExecution:
     ):
         self.request = request
         self.operation = operation
+        self.is_recovery = replay is not None
         self.sources = sources
         self.data_year = data_year
         self.config = config or ETLConfig.from_env()
@@ -423,6 +425,9 @@ class _HarrisImportExecution:
                 completed_at=datetime.now(),
             )
             if not self._record_stage(source_result, strict=True):
+                advice = self._earlier_year_advice(validation.files)
+                if advice:
+                    self.errors.insert(0, advice)
                 return self._finish(started_at, HarrisImportStatus.FAILED, wrote_data=False)
 
         if preview:
@@ -468,6 +473,43 @@ class _HarrisImportExecution:
             status = HarrisImportStatus.FAILED
 
         return self._finish(started_at, status, wrote_data=wrote_data)
+
+    def _earlier_year_advice(self, files: list[dict[str, Any]]) -> str | None:
+        """Say how to load the earlier year whose files a property import found, if any.
+
+        ``files`` are the validated files' evidence. A recovery has no year to name: it replays
+        the recorded one.
+        """
+        if self.is_recovery or HarrisImportStage.PROPERTY not in self.request.plan.stages:
+            return None
+        assert self.operation is not None
+        acquired = self.operation.evidence.get("acquired_sources", {})
+        # Rows date a property file that was not downloaded; no other file's rows carry a year.
+        row_years = {
+            year
+            for file in files
+            if file["schema"] == HcadDataset.PROPERTY
+            for year in file["observed_source_years"]
+        }
+        earlier: dict[str, int] = {}
+        for source in self.sources:
+            year = acquired.get(source.filename, {}).get("source_year")
+            if source.source_id is HcadSourceId.REAL_ACCOUNT_OWNER and len(row_years) == 1:
+                (year,) = row_years
+            if year is not None and year < self.data_year:
+                earlier[source.name] = year
+        if len(set(earlier.values())) != 1:
+            return None
+        found = next(iter(earlier.values()))
+        published = published_year()
+        if published is not None and found < published:
+            return None
+        return (
+            f"This import is for {self.data_year}, but these files are for {found}: "
+            f"{', '.join(earlier)}. HCAD may not have posted {self.data_year} yet. "
+            f"To load {found}, name the year: --year {found}, or ETL_DATA_YEAR={found} "
+            "for a command without that option."
+        )
 
     def _record_stage(self, result: _StageResult, *, strict: bool) -> bool:
         frozen = result.freeze()
@@ -761,7 +803,7 @@ def run_harris_import(
     """Run one Harris import through the catalog-owned, stateless boundary."""
     if not isinstance(request, HarrisImportRequest):
         raise InvalidHarrisImportRequest("request must be a HarrisImportRequest")
-    data_year = _resolve_data_year(request)
+    data_year = resolve_data_year(request.plan, request.data_year)
     sources = _selected_sources(request)
     applied: Applied | None = None
     with candidate_operation(
@@ -874,7 +916,7 @@ def harris_candidate_load(
     sources never stage a candidate.
     """
     assert isinstance(request.load, HarrisApply)
-    data_year = _resolve_data_year(request)
+    data_year = resolve_data_year(request.plan, request.data_year)
     execution = _HarrisImportExecution(
         replace(
             request,
@@ -954,8 +996,14 @@ def _selected_sources(request: HarrisImportRequest) -> list[DataSource]:
     return sources
 
 
-def _resolve_data_year(request: HarrisImportRequest) -> int:
-    raw_year: int | str = request.data_year or os.getenv("ETL_DATA_YEAR") or datetime.now().year
+def resolve_data_year(plan: HarrisImportPlan, given: int | None) -> int:
+    """The source year an import of ``plan`` asks for: the ``given`` one, or its default.
+
+    An import that loads no property values belongs beside the published ones, so it takes
+    their source year before ``ETL_DATA_YEAR`` and the current year.
+    """
+    published = None if given or HarrisImportStage.PROPERTY in plan.stages else published_year()
+    raw_year: int | str = given or published or os.getenv("ETL_DATA_YEAR") or datetime.now().year
     try:
         data_year = int(raw_year)
     except (TypeError, ValueError) as exc:
@@ -983,5 +1031,6 @@ __all__ = [
     "HarrisReplay",
     "InvalidHarrisImportRequest",
     "harris_candidate_load",
+    "resolve_data_year",
     "run_harris_import",
 ]

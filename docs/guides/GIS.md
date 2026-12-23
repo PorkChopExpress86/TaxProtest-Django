@@ -33,8 +33,10 @@ The TaxProtest-Django application uses GIS data to:
 ### Harris County (HCAD)
 - **Source:** Harris County Appraisal District GIS Data
 - **URL:** `https://download.hcad.org/data/GIS/Parcels_{year}_Oct.zip`, the parcels as of October
-  of the requested year (listed on HCAD's GIS downloads page). HCAD posts it late in that year;
-  until then the import falls back to the current `Parcels.zip` and marks the GIS file
+  of the requested year (listed on HCAD's GIS downloads page). An import that loads parcels without
+  property values, and is given no year, requests the published source year
+  ([DATABASE.md](DATABASE.md#which-year-an-import-loads-harris)). HCAD posts the file late in its
+  year; until then the import falls back to the current `Parcels.zip` and marks the GIS file
   `source_year_unconfirmed` in its validation evidence, because the layer has no tax-year column.
 - **Missing parcels:** a residential account without a parcel polygon stays searchable. Its
   comparables and report state that it has no location data.
@@ -138,6 +140,8 @@ Configured in [`taxprotest/celery.py`](../../taxprotest/celery.py):
 
 - **Schedule:** January 15th at 3:00 AM Central
 - **Task:** `counties.harris.tasks_new.run_etl_pipeline` with `scope="gis-only"` and `strict=True`
+- **Year:** the parcels of the published source year, so the January 2027 run loads
+  `Parcels_2026_Oct.zip` while 2026 is published.
 - **Reason:** Parcel boundaries and centroids are updated annually by appraisal districts.
 
 ---

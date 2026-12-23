@@ -44,6 +44,7 @@ from .orchestrator import (
     HarrisPreview,
     HarrisPropertyFile,
     InvalidHarrisImportRequest,
+    resolve_data_year,
     run_harris_import,
 )
 from .source_pipeline import HarrisSourcePipeline
@@ -72,6 +73,7 @@ __all__ = [
     "HarrisLoadIntent",
     "HarrisPreview",
     "InvalidHarrisImportRequest",
+    "resolve_data_year",
     "run_harris_import",
 ]
 

@@ -76,7 +76,9 @@ def hearings(*years: int) -> str:
     return "".join(["acct\tTax_Year\tFinal_Appraised_Value\tFinal_Market_Value\n", *rows])
 
 
-class HcadSiteTestCase(HistorySourcesTestCase):
+class HcadSite:
+    """A fake HCAD site for a test case: it serves ``site`` and answers 404 for the rest."""
+
     def setUp(self):
         super().setUp()
         #: What the site answers for a URL: archive bytes, or an HTTP status.
@@ -85,21 +87,6 @@ class HcadSiteTestCase(HistorySourcesTestCase):
 
     def url(self, year: int, source_id: HcadSourceId) -> str:
         return DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(source_id).get_url(year)
-
-    def post(self, year: int, source_id: HcadSourceId, text: str) -> None:
-        archive = io.BytesIO()
-        member = REAL_MEMBER if source_id is REAL_ACCOUNT else HEARING_MEMBER
-        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as contents:
-            contents.writestr(member, text)
-        self.site[self.url(year, source_id)] = archive.getvalue()
-
-    def post_real_accounts(self, *years: int) -> None:
-        for year in years:
-            self.post(year, REAL_ACCOUNT, real_accounts(year))
-
-    def post_hearings(self, *years: int) -> None:
-        for year in years:
-            self.post(year, HEARING, hearings(year))
 
     @contextmanager
     def serving(self) -> Iterator[None]:
@@ -121,6 +108,23 @@ class HcadSiteTestCase(HistorySourcesTestCase):
             patch(f"{module}.time.sleep"),
         ):
             yield
+
+
+class HcadSiteTestCase(HcadSite, HistorySourcesTestCase):
+    def post(self, year: int, source_id: HcadSourceId, text: str) -> None:
+        archive = io.BytesIO()
+        member = REAL_MEMBER if source_id is REAL_ACCOUNT else HEARING_MEMBER
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as contents:
+            contents.writestr(member, text)
+        self.site[self.url(year, source_id)] = archive.getvalue()
+
+    def post_real_accounts(self, *years: int) -> None:
+        for year in years:
+            self.post(year, REAL_ACCOUNT, real_accounts(year))
+
+    def post_hearings(self, *years: int) -> None:
+        for year in years:
+            self.post(year, HEARING, hearings(year))
 
     def download_and_import(
         self, *flags: str, start: int = 2026, end: int = 2026

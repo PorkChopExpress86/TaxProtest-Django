@@ -153,6 +153,48 @@ docker compose exec web python manage.py validate_data
 docker compose exec web python manage.py reconcile_property_data --apply
 ```
 
+#### Which year an import loads (Harris)
+
+An import that is given no year chooses one itself. It uses the first of these that is there:
+
+- **An import that loads property values** (`import_all_data`, `etl_pipeline run`,
+  `load_hcad_real_acct`): `ETL_DATA_YEAR`, then the current calendar year.
+- **A building or GIS import** (`import_building_data`, `import_all_data --skip-property`,
+  `etl_pipeline run --scope building-only` or `gis-only`, the scheduled imports): the published
+  source year, then `ETL_DATA_YEAR`, then the current calendar year. So buildings and coordinates
+  stay with the year of the published property values, also when HCAD posts the next year's files
+  early.
+
+A new year's property values are therefore loaded only once the calendar year is reached or the year
+is named. From January until HCAD posts the new year's files, an import that loads property values
+fails, changes nothing, and names the files that are still of the year before. To load the published
+year again in that time, name it:
+
+```bash
+docker compose exec web python manage.py etl_pipeline run --year 2026
+```
+
+`import_all_data` and `load_hcad_real_acct` have no `--year`, so set the year for that one command:
+
+```bash
+docker compose exec -e ETL_DATA_YEAR=2026 web python manage.py import_all_data
+```
+
+Do not leave `ETL_DATA_YEAR` in `.env`: next year's imports would still ask for the old year. It does
+not change a building or GIS import once a year is published. To load another year's buildings or
+parcels on purpose, name both:
+
+```bash
+docker compose exec web python manage.py etl_pipeline run --scope building-only --year 2027
+```
+
+With `--skip-download`, an import cannot tell the year of a building or parcels file that was placed
+in the download folder by hand or by `etl_pipeline download`, so it loads that file as the year
+above. `etl_pipeline download` itself uses `ETL_DATA_YEAR`, then the current calendar year: before a
+building or GIS import with `--skip-download`, give it `--year` with the published source year.
+
+`load_gis_data` is not part of this: it always asks for the current calendar year.
+
 #### Individual Stage Commands (Harris)
 
 When updating specific slices:
@@ -336,6 +378,9 @@ Configured in [`taxprotest/celery.py`](../../taxprotest/celery.py):
 |---|---|---|
 | `download-and-import-building-data-monthly` | 2nd Tuesday of month @ 2:00 AM Central | `run_etl_pipeline(scope="building-only", strict=True)` |
 | `download-and-import-gis-data-annually` | January 15th @ 3:00 AM Central | `run_etl_pipeline(scope="gis-only", strict=True)` |
+
+Both load the files of the published source year, not of the calendar year
+([Which year an import loads](#which-year-an-import-loads-harris)).
 
 Monitor worker and beat logs:
 ```bash

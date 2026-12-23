@@ -28,6 +28,8 @@ from counties.harris.etl_pipeline import (
     HarrisImportPlan,
     HarrisImportRequest,
     HarrisPreview,
+    InvalidHarrisImportRequest,
+    resolve_data_year,
     run_harris_import,
 )
 from counties.harris.management.commands._stored_warnings import write_stored_warnings
@@ -92,7 +94,10 @@ class Command(BaseCommand):
         run_parser.add_argument(
             "--year",
             type=int,
-            help="Data year (default: current year)",
+            help=(
+                "Data year (default: the published source year for a building or GIS import, "
+                "otherwise ETL_DATA_YEAR, then the current year)"
+            ),
         )
         run_parser.add_argument(
             "--dry-run",
@@ -291,7 +296,10 @@ class Command(BaseCommand):
             scope = "gis-only"
         plan = HarrisImportPlan.from_legacy_scope(scope)
 
-        data_year = self._data_year(options)
+        try:
+            data_year = resolve_data_year(plan, options.get("year"))
+        except InvalidHarrisImportRequest as exc:
+            raise CommandError(str(exc)) from exc
         preview = bool(options.get("skip_load") or options.get("dry_run"))
         self.stdout.write(
             self.style.WARNING(

@@ -1,0 +1,495 @@
+"""Which source year a Harris import uses when it is given none (#335).
+
+Cases run the real entry points against a fake HCAD site with the clock at January 2027. Unless
+a class says that nothing is published, 2026 was published first through a real full import.
+Values and living areas differ between years, so a published row names the year of the file it
+came from.
+"""
+
+from __future__ import annotations
+
+import io
+import os
+import tempfile
+import zipfile
+from datetime import datetime
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
+
+import geopandas as gpd
+from django.contrib.auth import get_user_model
+from django.core.management import CommandError, call_command
+from django.db import connection
+from django.test import TransactionTestCase, override_settings
+from shapely.geometry import Point
+
+from counties.common.candidate_lifecycle import recover
+from counties.common.import_recovery import ReplayRejected, replay_binding
+from counties.common.models import ImportCandidate, ImportOperation
+from counties.harris.etl_pipeline import (
+    HarrisImportPlan,
+    HarrisImportRequest,
+    HarrisImportResult,
+    run_harris_import,
+)
+from counties.harris.etl_pipeline.completeness import CompletenessReport
+from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_settings
+from counties.harris.etl_pipeline.tests.test_import_publication import publish_baseline
+from counties.harris.models import BuildingDetail, PropertyRecord
+from counties.harris.readiness import published_year
+from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
+from counties.harris.tasks_new import (
+    download_and_import_building_data,
+    download_and_import_gis_data,
+    run_etl_pipeline,
+)
+from counties.harris.tests.test_assessment_history_years import HcadSite
+
+ACCOUNT = "P100"
+OWNERS = HcadSourceId.REAL_ACCOUNT_OWNER
+BUILDINGS = HcadSourceId.REAL_BUILDING_LAND
+PARCELS = HcadSourceId.GIS_PARCELS
+UNDATED_PARCELS = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(PARCELS).fallback_url
+
+#: The account's market value and living area in each year's files.
+VALUES = {2025: 240000, 2026: 250000, 2027: 260000}
+AREAS = {2025: 1700, 2026: 1800, 2027: 1900}
+
+
+class January2027(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return cls(2027, 1, 12, 2, tzinfo=tz)
+
+
+def zipped(members: dict[str, str | bytes]) -> bytes:
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as contents:
+        for name, content in members.items():
+            contents.writestr(name, content)
+    return archive.getvalue()
+
+
+def owners_text(year: int, account: str = ACCOUNT) -> str:
+    return f"acct\tyr\tstate_class\ttot_appr_val\n{account}\t{year}\tA1\t{VALUES[year]}\n"
+
+
+def owners_zip(year: int) -> bytes:
+    return zipped({"real_acct.txt": owners_text(year)})
+
+
+def buildings_zip(year: int) -> bytes:
+    return zipped(
+        {
+            "building_res.txt": f"acct\tbld_num\theat_ar\n{ACCOUNT}\t1\t{AREAS[year]}\n",
+            "fixtures.txt": "acct\tbld_num\ttype\tunits\n"
+            f"{ACCOUNT}\t1\tRMB\t3\n{ACCOUNT}\t1\tRMF\t2\n",
+            "extra_features.txt": f"acct\tbld_num\tcd\n{ACCOUNT}\t1\tGAR\n",
+        }
+    )
+
+
+def parcels_zip() -> bytes:
+    with tempfile.TemporaryDirectory() as folder:
+        gpd.GeoDataFrame(
+            {"ACCT": [ACCOUNT]}, geometry=[Point(3100000, 13800000)], crs="EPSG:2278"
+        ).to_file(Path(folder) / "ParcelsCity.shp")
+        return zipped({path.name: path.read_bytes() for path in sorted(Path(folder).iterdir())})
+
+
+class DefaultImportYearTestCase(HcadSite, TransactionTestCase):
+    def setUp(self):
+        super().setUp()
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.root = Path(root.name)
+        self.enterContext(override_settings(**_runtime_settings(root.name)))
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop("ETL_DATA_YEAR", None)
+        # The small source files hold none of the optional facts that completeness counts.
+        self.enterContext(
+            patch(
+                "counties.harris.etl_pipeline.orchestrator.check_harris_completeness",
+                return_value=CompletenessReport(lines=(), failures=()),
+            )
+        )
+        self.addCleanup(self.drop_candidate_schemas)
+
+    def drop_candidate_schemas(self) -> None:
+        with connection.cursor() as cursor:
+            for candidate in ImportCandidate.objects.filter(county="harris"):
+                cursor.execute(f'DROP SCHEMA IF EXISTS "{candidate.storage_schema}" CASCADE')
+
+    def post_year(self, year: int) -> None:
+        """Serve every file HCAD posts for ``year``, and the undated parcels."""
+        self.site[self.url(year, OWNERS)] = owners_zip(year)
+        self.site[self.url(year, BUILDINGS)] = buildings_zip(year)
+        self.site[self.url(year, PARCELS)] = parcels_zip()
+        self.site[UNDATED_PARCELS] = parcels_zip()
+
+    def run_import(self, scope: str, year: int | None = None) -> HarrisImportResult:
+        with self.serving():
+            return run_harris_import(
+                HarrisImportRequest(plan=HarrisImportPlan.from_legacy_scope(scope), data_year=year)
+            )
+
+    def publish(self, year: int) -> None:
+        """Publish ``year`` through a full import that names it."""
+        publish_baseline()
+        self.post_year(year)
+        self.assertTrue(self.run_import("full", year).wrote_data)
+        self.requested.clear()
+
+    def enter_january(self) -> None:
+        for module in (
+            "counties.harris.etl_pipeline.orchestrator",
+            "counties.harris.management.commands.etl_pipeline",
+        ):
+            self.enterContext(patch(f"{module}.datetime", January2027))
+
+    def run_task(self, task=run_etl_pipeline, **kwargs) -> ImportOperation:
+        with self.serving(), patch.object(task, "update_state"):
+            task.run(**kwargs)
+        return self.last_operation()
+
+    def call(self, *arguments: str) -> list[str]:
+        """Run a management command, keep its output lines and return them."""
+        output = StringIO()
+        try:
+            with self.serving():
+                call_command(*arguments, stdout=output)
+        finally:
+            self.lines = output.getvalue().splitlines()
+        return self.lines
+
+    def recover(self, operation: ImportOperation) -> ImportOperation:
+        return recover(
+            operation.candidate,
+            user=get_user_model().objects.create_superuser("operator", password="test"),
+            reason="Restore",
+            binding=replay_binding(operation.candidate),
+        )
+
+    def last_operation(self) -> ImportOperation:
+        operation = ImportOperation.objects.first()
+        assert operation is not None
+        return operation
+
+    def assert_published(self, operation: ImportOperation, *, year: int, area: int) -> None:
+        self.assertEqual((operation.status, operation.requested_year), ("published", year))
+        self.assertEqual(operation.candidate.request["data_year"], year)
+        self.assertEqual(BuildingDetail.objects.get().heat_area, area)
+        self.assertEqual(PropertyRecord.objects.get().value, VALUES[2026])
+
+    def assert_fails_without_advice(self, *errors: str) -> None:
+        operation = self.last_operation()
+        self.assertEqual(operation.status, "failed")
+        for error in errors:
+            self.assertIn(error, str(operation.errors))
+        self.assertNotIn("This import is for", str(operation.errors))
+
+
+class PublishedYearByDefaultTests(DefaultImportYearTestCase):
+    def setUp(self):
+        super().setUp()
+        self.publish(2026)
+        self.enter_january()
+
+    def test_the_scheduled_building_import_loads_the_published_years_file(self):
+        operation = self.run_task(scope="building-only", strict=True)
+
+        self.assert_published(operation, year=2026, area=AREAS[2026])
+        self.assertEqual(set(self.requested), {self.url(2026, BUILDINGS)})
+
+    def test_every_other_building_entry_point_loads_the_published_years_file(self):
+        with self.subTest("admin button"):
+            operation = self.run_task(download_and_import_building_data)
+            self.assert_published(operation, year=2026, area=AREAS[2026])
+
+        for command in (
+            ("import_building_data",),
+            ("import_building_data", "--skip-download"),
+            ("import_building_data", "--with-gis"),
+            ("import_all_data", "--skip-property"),
+            ("etl_pipeline", "run", "--scope", "building-only"),
+        ):
+            with self.subTest(command):
+                self.call(*command)
+
+                self.assert_published(self.last_operation(), year=2026, area=AREAS[2026])
+        self.assertIn("Starting ETL pipeline (year=2026,", self.lines[0])
+
+    def test_a_dry_run_checks_the_published_years_file(self):
+        lines = self.call("etl_pipeline", "run", "--scope", "building-only", "--dry-run")
+
+        operation = self.last_operation()
+        self.assertEqual((operation.status, operation.requested_year), ("completed", 2026))
+        self.assertIn("(year=2026,", lines[0])
+
+    def test_a_bad_year_ends_the_command_before_anything_runs(self):
+        before = ImportOperation.objects.count()
+
+        with self.assertRaisesMessage(CommandError, "must be 2000 or later"):
+            self.call("etl_pipeline", "run", "--year", "1999")
+        with (
+            patch.dict(os.environ, {"ETL_DATA_YEAR": "soon"}),
+            self.assertRaisesMessage(CommandError, "Invalid Harris import data year: soon"),
+        ):
+            self.call("etl_pipeline", "run")
+
+        self.assertEqual((ImportOperation.objects.count(), self.requested), (before, []))
+
+    def test_a_building_file_posted_early_is_not_loaded_beside_the_published_values(self):
+        self.site[self.url(2027, BUILDINGS)] = buildings_zip(2027)
+
+        operation = self.run_task(scope="building-only", strict=True)
+
+        self.assert_published(operation, year=2026, area=AREAS[2026])
+
+    def test_a_leftover_environment_year_does_not_move_a_building_import(self):
+        self.site[self.url(2027, BUILDINGS)] = buildings_zip(2027)
+        os.environ["ETL_DATA_YEAR"] = "2027"
+
+        operation = self.run_task(scope="building-only", strict=True)
+
+        self.assert_published(operation, year=2026, area=AREAS[2026])
+
+    def test_a_given_year_wins_and_leaves_the_published_source_year(self):
+        self.site[self.url(2027, BUILDINGS)] = buildings_zip(2027)
+
+        self.call("etl_pipeline", "run", "--scope", "building-only", "--year", "2027")
+
+        self.assert_published(self.last_operation(), year=2027, area=AREAS[2027])
+        self.assertEqual(published_year(), 2026)
+
+    def gis_file(self, operation: ImportOperation) -> dict:
+        (file,) = operation.evidence["validation"]["files"]
+        self.assertEqual(file["schema"], "gis")
+        return file
+
+    def test_a_gis_import_loads_the_published_years_dated_parcels(self):
+        for task, options in (
+            (run_etl_pipeline, {"scope": "gis-only", "strict": True}),
+            (download_and_import_gis_data, {}),
+        ):
+            with self.subTest(task.name):
+                operation = self.run_task(task, **options)
+
+                self.assert_published(operation, year=2026, area=AREAS[2026])
+                self.assertEqual(
+                    operation.evidence["acquired_sources"]["Parcels.zip"]["source_url"],
+                    "https://download.hcad.org/data/GIS/Parcels_2026_Oct.zip",
+                )
+                self.assertNotIn("source_year_unconfirmed", self.gis_file(operation))
+
+    def test_a_gis_import_still_falls_back_to_the_undated_parcels(self):
+        del self.site[self.url(2026, PARCELS)]
+
+        operation = self.run_task(scope="gis-only", strict=True)
+
+        self.assert_published(operation, year=2026, area=AREAS[2026])
+        self.assertEqual(
+            operation.evidence["acquired_sources"]["Parcels.zip"]["source_url"], UNDATED_PARCELS
+        )
+        self.assertIs(self.gis_file(operation)["source_year_unconfirmed"], True)
+
+    def test_a_january_gis_import_can_be_recovered(self):
+        first = self.run_task(scope="gis-only", strict=True)
+        self.run_task(scope="gis-only", strict=True)
+
+        recovery = self.recover(first)
+
+        self.assertEqual((recovery.status, recovery.errors), ("prepared", []))
+        self.assertEqual(recovery.candidate.state, "prepared")
+
+
+class NoPublishedYearTests(DefaultImportYearTestCase):
+    """Without a published source year, a building import asks for the year a full one would."""
+
+    def assert_default_years(self) -> None:
+        self.assertIsNone(published_year())
+        for environment, year in (({}, 2027), ({"ETL_DATA_YEAR": "2025"}, 2025)):
+            with self.subTest(year=year), patch.dict(os.environ, environment):
+                self.requested.clear()
+
+                self.run_import("building-only")
+
+                self.assertEqual(self.last_operation().requested_year, year)
+                self.assertEqual(self.requested[0], self.url(year, BUILDINGS))
+
+    def test_nothing_is_published(self):
+        self.enter_january()
+
+        self.assert_default_years()
+
+    def test_the_published_values_have_no_recorded_year(self):
+        publish_baseline()
+        source = self.root / "real_acct.txt"
+        source.write_text(owners_text(2026, account="P200"))
+        with patch.dict(os.environ, {"ETL_DATA_YEAR": "2026"}):
+            self.call("load_hcad_real_acct", str(source), "--no-truncate")
+        self.assertTrue(ImportCandidate.objects.filter(state="published").exists())
+        self.enter_january()
+
+        self.assert_default_years()
+
+
+class EarlierYearsFilesTests(DefaultImportYearTestCase):
+    """A full import that finds only an earlier year's files says what to do."""
+
+    BOTH = (
+        "This import is for 2027, but these files are for 2026: Real Account Owner, Real Building "
+        "Land. HCAD may not have posted 2027 yet. To load 2026, name the year: --year 2026, or "
+        "ETL_DATA_YEAR=2026 for a command without that option."
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.publish(2026)
+        self.enter_january()
+
+    def assert_refused(self, first_error: str, *, todays_error: str) -> ImportOperation:
+        operation = self.last_operation()
+        self.assertEqual((operation.status, operation.requested_year), ("failed", 2027))
+        self.assertEqual(operation.errors[0], first_error)
+        self.assertIn(todays_error, operation.errors[1])
+        self.assertNotIn(first_error, operation.evidence["validation"]["errors"])
+        self.assertEqual(published_year(), 2026)
+        self.assertEqual(PropertyRecord.objects.get().value, VALUES[2026])
+        self.assertEqual(BuildingDetail.objects.get().heat_area, AREAS[2026])
+        return operation
+
+    def test_a_full_command_names_the_files_and_the_way_to_load_them(self):
+        for command in (
+            ("import_all_data",),
+            ("etl_pipeline", "run"),
+            ("etl_pipeline", "run", "--dry-run"),
+        ):
+            with self.subTest(command):
+                with self.assertRaises(CommandError):
+                    self.call(*command)
+
+                self.assert_refused(
+                    self.BOTH,
+                    todays_error="Real Account Owner: acquired source year 2026 differs from "
+                    "requested 2027",
+                )
+                errors = self.lines.index("Errors:")
+                self.assertEqual(self.lines[errors + 1], f"  - {self.BOTH}")
+
+    def test_the_task_raises_with_the_advice(self):
+        with self.assertRaisesMessage(RuntimeError, self.BOTH):
+            self.run_task()
+
+        self.assert_refused(self.BOTH, todays_error="acquired source year 2026")
+
+    def test_only_the_file_that_is_missing_is_named(self):
+        self.site[self.url(2027, OWNERS)] = owners_zip(2027)
+
+        with self.assertRaises(CommandError):
+            self.call("import_all_data")
+
+        self.assert_refused(
+            self.BOTH.replace("Real Account Owner, ", ""),
+            todays_error="Real Building Land: acquired source year 2026",
+        )
+
+    def test_a_given_year_gets_the_advice_too(self):
+        self.run_import("property-only", 2027)
+
+        self.assert_refused(
+            self.BOTH.replace(", Real Building Land", ""), todays_error="acquired source year 2026"
+        )
+
+    def test_a_kept_parcels_file_is_named_when_nothing_is_downloaded(self):
+        with self.assertRaises(CommandError):
+            self.call("import_all_data", "--skip-download")
+
+        self.assert_refused(
+            self.BOTH.replace("Building Land.", "Building Land, GIS Parcels."),
+            todays_error="GIS Parcels: acquired source year 2026",
+        )
+
+    def test_naming_the_year_as_advised_publishes_it(self):
+        with patch.dict(os.environ, {"ETL_DATA_YEAR": "2026"}):
+            self.call("import_all_data")
+        self.assert_published(self.last_operation(), year=2026, area=AREAS[2026])
+
+        self.call("etl_pipeline", "run", "--year", "2026")
+        self.assert_published(self.last_operation(), year=2026, area=AREAS[2026])
+
+    def test_files_older_than_the_published_values_get_no_advice(self):
+        self.site.clear()
+        self.post_year(2025)
+
+        self.run_import("full", 2026)
+
+        self.assert_fails_without_advice("acquired source year 2025 differs from requested 2026")
+
+    def test_a_building_import_of_a_given_year_gets_no_advice(self):
+        self.run_import("building-only", 2027)
+
+        self.assert_fails_without_advice("Real Building Land: acquired source year 2026")
+
+    def test_a_recovery_that_fails_on_the_year_gets_no_advice(self):
+        self.site[self.url(2027, BUILDINGS)] = buildings_zip(2027)
+        self.run_import("building-only", 2027)
+        first = self.last_operation()
+        self.run_import("building-only", 2026)
+
+        with self.assertRaisesMessage(ReplayRejected, "Real Account Owner: acquired source year"):
+            self.recover(first)
+
+        self.assert_fails_without_advice("acquired source year 2026 differs from requested 2027")
+
+
+class NothingPublishedAdviceTests(DefaultImportYearTestCase):
+    """With nothing published, the files alone decide the advice.
+
+    A file that no import downloaded has no acquired year, so only its rows can date it.
+    """
+
+    OWNERS_ONLY = EarlierYearsFilesTests.BOTH.replace(", Real Building Land", "")
+
+    def setUp(self):
+        super().setUp()
+        self.enter_january()
+
+    def test_placed_zips_on_an_empty_database(self):
+        downloads = self.root / "downloads"
+        downloads.mkdir()
+        (downloads / "Real_acct_owner.zip").write_bytes(owners_zip(2026))
+        (downloads / "Real_building_land.zip").write_bytes(buildings_zip(2026))
+        (downloads / "Parcels.zip").write_bytes(parcels_zip())
+
+        with self.assertRaises(CommandError):
+            self.call("import_all_data", "--skip-download")
+
+        operation = self.last_operation()
+        self.assertEqual(operation.errors[0], self.OWNERS_ONLY)
+        self.assertIn("source year 2026 differs from requested 2027", operation.errors[1])
+
+        with patch.dict(os.environ, {"ETL_DATA_YEAR": "2026"}):
+            self.call("import_all_data", "--skip-download")
+        self.assertEqual(self.last_operation().status, "awaiting_review")
+
+    def test_a_property_file_loaded_by_itself(self):
+        source = self.root / "real_acct.txt"
+        source.write_text(owners_text(2026))
+
+        with self.assertRaisesMessage(
+            CommandError, f"Property source import failed: {self.OWNERS_ONLY}; real_acct.txt:2:"
+        ):
+            self.call("load_hcad_real_acct", str(source))
+
+    def test_files_of_two_earlier_years_get_no_advice(self):
+        self.post_year(2026)
+        self.site[self.url(2026, OWNERS)] = owners_zip(2025)
+
+        self.run_import("full")
+
+        self.assert_fails_without_advice(
+            "source year 2025 differs from requested 2027",
+            "Real Building Land: acquired source year 2026",
+        )
