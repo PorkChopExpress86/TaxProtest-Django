@@ -151,14 +151,16 @@ class Command(BaseCommand):
             observed_source_years=sorted(counts.source_years),
             rows_by_tax_year=counts.tax_year_counts,
         )
-        mismatch = record_history_check(operation, lambda: check_imported_history(years_to_load))
-        if mismatch:
-            self.stdout.write(self.style.WARNING(mismatch))
 
         if not skip_extract and not keep_extracted and extract_root.exists():
             with fenced_write():
                 shutil.rmtree(extract_root)
             self.stdout.write(self.style.SUCCESS("Cleaned up uncompressed extracted files."))
+
+        # Last, because a database session lost during it takes the county writer along.
+        mismatch = record_history_check(operation, lambda: check_imported_history(years_to_load))
+        if mismatch:
+            self.stdout.write(self.style.WARNING(mismatch))
 
         self.stdout.write(
             self.style.SUCCESS(

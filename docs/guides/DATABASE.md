@@ -206,10 +206,15 @@ docker compose exec web python manage.py import_assessment_history --start-year 
 
 A report whose two values for its year differ says so. When more than 1% of the searchable homes do
 not match, the import that published the property values, or loaded the history, stores a warning. It
-is in the Warnings column of Imports in Django admin and in the command's output, and it names the
-side that was loaded first. If that is the history, load it again as above. If it is the property
-values, loading the history again changes nothing: publish newer property values with
-`etl_pipeline run --year 2026`.
+is in the Warnings column of Imports in Django admin and in the command's output, and it says which
+side to replace:
+
+- **The history was loaded first, or there is none for the year:** load it as above.
+- **The property values were loaded first, or were restored from earlier files:** loading the
+  history again changes nothing. Publish newer property values with `etl_pipeline run --year 2026`.
+
+Neither the report nor the import compares anything while the published property values have no
+recorded source year, as after `load_hcad_real_acct`.
 
 `download_hcad` stops at once with an error while another `download_hcad` is running.
 

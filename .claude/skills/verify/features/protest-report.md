@@ -102,7 +102,7 @@ Preconditions:
 
 - Before `seed-history`, Harris has no history table, and Brazos shows five "Not yet assessed"
   years under the "unavailable" notice.
-- The seed has no source year, tax rates or exemptions, so the Tax Impact numbers are always
+- The seed has no Harris source year, tax rates or exemptions, so the Tax Impact numbers are always
   "unavailable" here. A change to them can't be proven until `scripts/seed.py` seeds those inputs.
   Report it as failed for that reason; don't skip it silently.
 - The CSV and PDF links carry the page's `min_score`. Fetch the URL from the snapshot rather than

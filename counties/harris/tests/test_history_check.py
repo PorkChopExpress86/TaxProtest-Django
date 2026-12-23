@@ -7,6 +7,7 @@ written out here as literals from the ticket.
 
 from __future__ import annotations
 
+import logging
 import re
 import tempfile
 import zipfile
@@ -16,6 +17,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from io import StringIO
 from pathlib import Path
+from threading import Thread
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -91,6 +93,15 @@ def failing_comparison(failure: Exception | None):
         return run("SELECT 1 / 0", None, many, context)
 
     return execute
+
+
+def end_session(pid: int) -> None:
+    """End another database session, from one of this thread's own."""
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_terminate_backend(%s, 10000)", [pid])
+    finally:
+        connection.close()
 
 
 #: How a check can fail, and what is stored about it.
@@ -216,6 +227,7 @@ class AutomaticPublicationTests(HistoryCheckTestCase):
     def test_a_year_without_history_is_reported_with_the_command_that_loads_it(self):
         self.publish_baseline()
         add_history(home_keys(4), year=2025)
+        AssessmentHistory.objects.create(county="brazos", account_number="P100", tax_year=2026)
 
         operation = self.operation(run_harris_import(self.write_sources()))
 
@@ -405,21 +417,24 @@ class CommandOutputTests(HistoryCheckTestCase):
                 )
                 self.assertEqual(lines[heading + 2 :], ["", last_line])
 
-    def test_a_warning_also_printed_as_an_error_is_printed_once_as_the_error(self):
+    def test_warnings_come_before_errors_and_leave_out_one_that_is_also_an_error(self):
         gap = "Completeness validation failed: Rooms are missing"
+
+        def check(*args, **kwargs):
+            logging.getLogger("etl_orchestrator").warning("Another warning")
+            failure = CompletenessFailure("COMPLETENESS", "Rooms are missing")
+            return CompletenessReport(lines=(), failures=(failure,))
+
         (arguments, _), _ = self.COMMANDS
-        with patch(
-            "counties.harris.etl_pipeline.orchestrator.check_harris_completeness",
-            return_value=CompletenessReport(
-                lines=(), failures=(CompletenessFailure("COMPLETENESS", "Rooms are missing"),)
-            ),
-        ):
+        with patch("counties.harris.etl_pipeline.orchestrator.check_harris_completeness", check):
             operation, lines = self.run_command([*arguments, "--allow-partial"])
 
-        self.assertIn(gap, operation.warnings)
-        self.assertEqual(lines.count(f"  - {gap}"), 1)
-        self.assertEqual(lines[lines.index("Errors:") + 1], f"  - {gap}")
-        self.assertNotIn("Warnings:", lines)
+        self.assertEqual(operation.warnings, ["Another warning", gap])
+        self.assertEqual(operation.errors, [gap])
+        printed = lines[lines.index("Warnings:") :]
+        self.assertEqual(
+            printed[:5], ["Warnings:", "  - Another warning", "", "Errors:", f"  - {gap}"]
+        )
 
     def test_nothing_is_printed_when_no_warning_is_stored(self):
         add_history(home_keys(4))
@@ -620,6 +635,29 @@ class HistoryImportTests(TransactionTestCase):
         self.assertEqual(operation.status, "completed_with_warnings")
         self.assertIn("The 2026 assessment history does not match", operation.warnings[0])
 
+    def test_a_database_session_lost_during_the_check_does_not_fail_the_import(self):
+        """Nothing after the check needs the county writer, which goes with the session."""
+        publish_year(2026)
+        self.add_home("P0")
+
+        def lose_session(run, sql, params, many, context):
+            if "IS DISTINCT FROM" in sql:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT pg_backend_pid()")
+                    (pid,) = cursor.fetchone()
+                killer = Thread(target=end_session, args=(pid,))
+                killer.start()
+                killer.join(20)
+            return run(sql, params, many, context)
+
+        with connection.execute_wrapper(lose_session):
+            operation, _ = self.import_history({"P0": ("280000", "250000")})
+
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertEqual(operation.errors, [])
+        self.assertIn("The assessment history check failed: ", operation.warnings[0])
+        self.assertEqual(AssessmentHistory.objects.get().assessed_value, 280000)
+
     def test_without_searchable_homes_there_is_nothing_to_compare(self):
         publish_year(2026)
 
@@ -635,10 +673,15 @@ class HistoryImportTests(TransactionTestCase):
         """A caller's own transaction stays usable too, so the import can finish inside one."""
         publish_year(2026)
         self.add_home("P0")
-        self.import_history({"P0": ("300000", "250000")})
         for failure, stored in FAILURES:
-            with self.subTest(stored), connection.execute_wrapper(failing_comparison(failure)):
-                with transaction.atomic():
+            with self.subTest(stored):
+                self.import_history({"P0": ("300000", "250000")})
+                self.assertEqual(AssessmentHistory.objects.get().assessed_value, 300000)
+
+                with (
+                    connection.execute_wrapper(failing_comparison(failure)),
+                    transaction.atomic(),
+                ):
                     operation, lines = self.import_history({"P0": ("280000", "250000")})
 
                 self.assertEqual(operation.status, "completed_with_warnings")

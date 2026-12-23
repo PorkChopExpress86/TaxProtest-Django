@@ -189,11 +189,12 @@ class HarrisTests(SurfaceTestCase):
 
     def test_no_history_at_all_is_stated_although_the_history_card_is_hidden(self):
         harris_home()
+        heading = "Assessment History</h3>"
+        self.assertContains(get(self.client, HARRIS, COMPARABLES, HARRIS.key), heading)
+
         AssessmentHistory.objects.all().delete()
 
-        page = get(self.client, HARRIS, COMPARABLES, HARRIS.key)
-
-        self.assertNotContains(page, "Assessment History</h3>")
+        self.assertNotContains(get(self.client, HARRIS, COMPARABLES, HARRIS.key), heading)
         self.assert_every_surface_prints_once(
             HARRIS,
             "Assessment history unavailable. Qualified property evidence remains available.",

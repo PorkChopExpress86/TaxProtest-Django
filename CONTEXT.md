@@ -111,7 +111,9 @@ _Avoid_: blank history year, missing history
 A report year for which the assessment history and the published property record
 both hold a value and the two are not equal. It does not show which of them is
 newer or right. The two are loaded separately, so a report states the difference
-and sends the reader to the appraisal district.
+and sends the reader to the appraisal district. The operator's history check is
+wider: it also counts a value that only one side holds, so it says that the two
+do not match.
 _Avoid_: stale history, outdated history, assessment history gap, year mismatch
 
 **Comparable shortfall**:

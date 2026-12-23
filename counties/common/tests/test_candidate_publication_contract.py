@@ -180,6 +180,7 @@ class PublicationContract:
         self.assertNotIn(HISTORY_WARNING, json.dumps(published_identity(self.county)))
 
     def test_a_county_without_a_history_check_publishes_with_no_warning(self):
+        """The control is the test above: the same publication, with a check, has one."""
         self.approve()
         with self.history_check(None):
             applied = self.publish()

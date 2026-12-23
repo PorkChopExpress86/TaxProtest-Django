@@ -16,7 +16,7 @@ def write_stored_warnings(
     """Write the finished operation's stored warnings, or nothing when it has none.
 
     They are read from the operation because ``HarrisImportResult.warnings`` was built before
-    the history check could add one. A best-effort run stores the same text as a warning and as
+    the history check could add one. A best-effort import stores the same text as a warning and as
     an error; the command prints ``printed_errors`` itself.
     """
     operation = ImportOperation.objects.get(pk=operation_id)

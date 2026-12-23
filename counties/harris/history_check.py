@@ -13,6 +13,7 @@ from datetime import datetime
 
 from django.db import connection
 
+from counties.common.import_recovery import is_recovered
 from counties.common.models import ImportCandidate
 from counties.common.tax_models import AssessmentHistory
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
@@ -45,7 +46,7 @@ def check_published_candidate(candidate: ImportCandidate) -> str | None:
     plan = HarrisImportPlan.from_legacy_scope(candidate.request["plan"])
     if HarrisImportStage.PROPERTY not in plan.stages:
         return None
-    return _warning(recovered="recovery" in candidate.operation.evidence)
+    return _warning(recovered=is_recovered(candidate))
 
 
 def check_imported_history(years: Collection[int]) -> str | None:

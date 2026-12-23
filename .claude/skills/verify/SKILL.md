@@ -84,7 +84,7 @@ street `Golden St`.
 | Harris | `HT0000000001` at `001 Golden St`, ZIP 77040 | 11 `PropertyRecord`s (`HT…`, `HC0000000001`–`06`, `HX0000000001`–`04`) | `HX0000000002` (not data-ready) and `HX0000000003` (not residential) never appear in search; `HX0000000001` (too small), `HX0000000004` (outside radius) and `HC0000000006` (score too low) never appear as comparables |
 | Brazos | `BT0000000001` | `BT…`, `BC…`, `BX…` props in one completed 2025 snapshot | the scenario's ineligible and out-of-radius props |
 
-The seed has **no** assessment history, tax-unit rates, exemptions or recorded source year.
+The seed has **no** assessment history, tax-unit rates, exemptions or recorded Harris source year.
 Pages that depend on those show their "unavailable" notices. That is the expected state, not a
 bug. For a change to history, run `verify.sh seed-history`; what it adds is listed in
 [`features/protest-report.md`](features/protest-report.md). A change that needs any other rows

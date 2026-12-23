@@ -25,10 +25,11 @@ published; it compares the county's published values with its assessment history
 and returns a text or nothing. Shared code stores the text as a warning on the
 Import operation and nowhere else, because reviews are bound to the evidence. The
 check cannot change or stop a publication: one that fails is stored as a warning
-too. It belongs to the registration and not to the candidate port, because it
-asks about the published county, not about a candidate, and shared code cannot
-make the comparison: each county keeps its values in its own columns. Harris has
-one; Brazos has none.
+too. It is not a fourth question on the candidate port, because the port's answers
+decide qualification and this one decides nothing: it is optional, and its text
+enters no evidence, review or binding. Shared code cannot make the comparison
+itself, because each county keeps its values in its own columns. Harris has one;
+Brazos has none.
 
 Writer lock keys are declared, unique, and frozen (742101 for Harris, 742102 for
 Brazos); they are never derived from the slug. Warning logger names and
