@@ -59,6 +59,12 @@ declared catalog members feed which dataset, and the Translated rows each yields
 Source validation and the staged load both consume the same reading.
 _Avoid_: source walker, file discovery, schema resolver
 
+**HCAD source check**:
+A scheduled comparison of HCAD's posted property file with the published one. It
+warns the operator when HCAD's is newer, or when HCAD has posted the next year's
+files, and loads nothing.
+_Avoid_: refresh, import, source validation
+
 ## Brazos annual refresh
 
 **Annual refresh**:

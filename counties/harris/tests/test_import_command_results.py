@@ -28,6 +28,7 @@ from counties.harris.etl_pipeline.tests.test_import_publication import harris_re
 from counties.harris.models import BuildingDetail, PropertyRecord
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
 from counties.harris.tasks_new import run_etl_pipeline
+from counties.harris.tests.test_unrecorded_source_year import buildings_warning
 
 REUSE = ("--skip-download", "--skip-extract")
 VALIDATION_GAP = "Completeness validation failed: Quality Code: only 0.0% populated (1 missing)"
@@ -408,6 +409,15 @@ class LoadHcadRealAcctResultTests(HarrisImportResultTestCase):
 class ImportBuildingDataResultTests(HarrisImportResultTestCase):
     START = success("Starting authoritative building data import...")
 
+    @staticmethod
+    def printed_warning(operation):
+        """What the command prints about the building files, which no import downloaded."""
+        return [
+            "",
+            warning("Warnings:"),
+            warning(f"  - {buildings_warning(operation.requested_year)}"),
+        ]
+
     def test_blocked_candidate_is_held_and_exits_zero(self):
         PropertyRecord.objects.create(account_number="P100", is_residential=True)
         self.write_full_sources()
@@ -420,7 +430,14 @@ class ImportBuildingDataResultTests(HarrisImportResultTestCase):
         )
 
         operation, candidate = self.finished("blocked", "blocked")
-        self.assertEqual(lines, [self.START, warning(self.held("blocked", operation, candidate))])
+        self.assertEqual(
+            lines,
+            [
+                self.START,
+                *self.printed_warning(operation),
+                warning(self.held("blocked", operation, candidate)),
+            ],
+        )
 
     def test_strict_incomplete_import_raises_runtime_error_not_command_error(self):
         PropertyRecord.objects.create(account_number="P100", is_residential=True, state_class="A1")
@@ -447,9 +464,14 @@ class ImportBuildingDataResultTests(HarrisImportResultTestCase):
             "--skip-contract-validation",
         )
 
-        self.finished("published", "published")
+        operation, _ = self.finished("published", "published")
         self.assertEqual(
-            lines, [self.START, success("Authoritative building import completed (completed).")]
+            lines,
+            [
+                self.START,
+                *self.printed_warning(operation),
+                success("Authoritative building import completed (completed)."),
+            ],
         )
 
 

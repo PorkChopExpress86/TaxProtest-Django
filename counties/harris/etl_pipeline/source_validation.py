@@ -9,10 +9,10 @@ import hcad_fast
 
 from counties.common.import_audit import record_sources
 from counties.common.import_source_digests import is_source_file
-from counties.common.import_writers import reused_source
+from counties.common.import_writers import ReusedSource, reused_source
 from counties.common.models import ImportOperation
 from counties.harris.models import PropertyRecord
-from counties.harris.source_catalog import DataSource, DataSourceType
+from counties.harris.source_catalog import DataSource, DataSourceType, HcadSourceId
 
 from .config import ETLConfig
 from .extract import ZIP_READ_ERRORS, ExtractManager
@@ -110,6 +110,39 @@ def _check_archive_inputs(
         result.errors.append(f"{archive.name}: extracted-source attribution unavailable: {exc}")
 
 
+def _recorded_download(
+    source: DataSource, archive: Path, reused: ReusedSource | None
+) -> dict[str, Any]:
+    """Return what the import that downloaded ``archive`` recorded about it, or nothing.
+
+    An import records only the downloads of its own scope, so the record can be several imports
+    back: each copy the archive came through must still be the version in use.
+    """
+    while reused is not None and reused.supplied(archive):
+        evidence = reused.prior.evidence
+        if acquired := evidence.get("acquired_sources", {}).get(source.filename):
+            return acquired
+        earlier = evidence.get("reused_from", {}).get(str(reused.base_root))
+        if earlier is None:
+            break
+        reused = reused._replace(prior=ImportOperation.objects.get(pk=earlier))
+    return {}
+
+
+def _unrecorded_year_warning(source: DataSource, year: int) -> str:
+    warning = (
+        f"{source.name}: the year of this file is not recorded, so it is taken as {year} without "
+        f"a check. To use HCAD's file for {year}, run an import that downloads it, without "
+        "--skip-download or --skip-extract."
+    )
+    if source.source_type is DataSourceType.GIS_DATA:
+        warning += (
+            f" If HCAD has not posted its {year} parcels yet, that loads its current file, whose "
+            "year is not confirmed either."
+        )
+    return warning
+
+
 def validate_harris_sources(
     config: ETLConfig,
     sources: list[DataSource],
@@ -124,13 +157,15 @@ def validate_harris_sources(
     gis_paths = []
     unconfirmed_years: set[Path] = set()
     multi_fixtures_sources: list[tuple[DataSource, tuple[Path, ...]]] = []
+    reused = reused_source(operation, config.download_dir)
+    # A recovery replays recorded files, so its operator has no other file to choose.
+    is_recovery = "recovery" in operation.evidence
     for source in sources:
         root = manager.get_extract_path(source)
         archive = manager.get_archive_path(source)
-        acquired = operation.evidence.get("acquired_sources", {}).get(source.filename, {})
-        reused = None if acquired else reused_source(operation, config.download_dir)
-        if reused is not None and reused.supplied(archive):
-            acquired = reused.prior.evidence.get("acquired_sources", {}).get(source.filename, {})
+        acquired = operation.evidence.get("acquired_sources", {}).get(
+            source.filename
+        ) or _recorded_download(source, archive, reused)
         if acquired:
             operation.evidence.setdefault("acquired_sources", {})[source.filename] = acquired
             if acquired.get("source_year") is not None and acquired["source_year"] != year:
@@ -138,6 +173,13 @@ def validate_harris_sources(
                     f"{source.name}: acquired source year {acquired['source_year']} differs from "
                     f"requested {year}"
                 )
+        # The rows of the property file carry its year; no other file's rows do.
+        elif (
+            source.source_id is not HcadSourceId.REAL_ACCOUNT_OWNER
+            and not is_recovery
+            and (archive.exists() or root.exists())
+        ):
+            operation.warnings.append(_unrecorded_year_warning(source, year))
         record_sources(
             operation,
             [archive],

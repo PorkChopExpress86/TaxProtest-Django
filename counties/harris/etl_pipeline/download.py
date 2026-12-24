@@ -130,7 +130,7 @@ class DownloadManager:
         return actual_hash.lower() == expected_hash.lower()
 
     @staticmethod
-    def _parse_last_modified(value: str | None) -> float | None:
+    def parse_last_modified(value: str | None) -> float | None:
         """Parse an HTTP Last-Modified header into a POSIX timestamp."""
         if not value:
             return None
@@ -141,7 +141,7 @@ class DownloadManager:
         return dt.timestamp() if dt is not None else None
 
     @staticmethod
-    def _parse_content_length(value: str | None) -> int:
+    def parse_content_length(value: str | None) -> int:
         if not value:
             return 0
         try:
@@ -178,8 +178,8 @@ class DownloadManager:
         if head.status_code != 200:
             return None
 
-        remote_len = self._parse_content_length(head.headers.get("content-length"))
-        remote_mtime = self._parse_last_modified(head.headers.get("last-modified"))
+        remote_len = self.parse_content_length(head.headers.get("content-length"))
+        remote_mtime = self.parse_last_modified(head.headers.get("last-modified"))
         if not remote_len or remote_mtime is None:
             return None
 
@@ -343,7 +343,7 @@ class DownloadManager:
             ) as response:
                 response.raise_for_status()
 
-                total_size = self._parse_content_length(response.headers.get("content-length"))
+                total_size = self.parse_content_length(response.headers.get("content-length"))
                 last_modified = response.headers.get("last-modified")
                 bytes_downloaded = 0
 
@@ -367,7 +367,7 @@ class DownloadManager:
 
             # Stamp the file mtime with the server's Last-Modified so a later run can
             # detect "unchanged" and skip re-downloading (see _cached_result_if_unchanged).
-            remote_mtime = self._parse_last_modified(last_modified)
+            remote_mtime = self.parse_last_modified(last_modified)
             if remote_mtime is not None:
                 try:
                     os.utime(part_path, (remote_mtime, remote_mtime))

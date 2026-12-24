@@ -36,8 +36,11 @@ The TaxProtest-Django application uses GIS data to:
   of the requested year (listed on HCAD's GIS downloads page). An import that loads parcels without
   property values, and is given no year, requests the published source year
   ([DATABASE.md](DATABASE.md#which-year-an-import-loads-harris)). HCAD posts the file late in its
-  year; until then the import falls back to the current `Parcels.zip` and marks the GIS file
-  `source_year_unconfirmed` in its validation evidence, because the layer has no tax-year column.
+  year; until then the import falls back to the current `Parcels.zip`. The layer has no tax-year
+  column, so a full or GIS import marks such an undated file, when an import downloaded it,
+  `source_year_unconfirmed` in its validation evidence. A `Parcels.zip` placed by hand gets no mark:
+  the import stores a warning instead, that the year of the file is not recorded. `load_gis_data`
+  marks its own operation `source_year_unconfirmed` for both.
 - **Missing parcels:** a residential account without a parcel polygon stays searchable. Its
   comparables and report state that it has no location data.
 - **Format:** ESRI Shapefiles (`ParcelsCity.shp`, `.dbf`, `.shx`, `.prj`)
