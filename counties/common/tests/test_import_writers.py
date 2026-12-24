@@ -3,6 +3,7 @@
 import hashlib
 import shutil
 import tempfile
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from threading import Event, Thread
@@ -723,6 +724,21 @@ class PriorImportStatusTests(SourceVersionTestCase):
         self.assertEqual((operation.status, operation.warnings), ("completed", []))
         self.assertEqual(self.contents(self.copy_of(operation)), {"2025/x.txt": "placed by hand"})
 
+    def test_a_folder_that_an_import_removed_comes_back_when_another_is_added(self):
+        self.use_new_root(**{"2025/x.txt": "placed by hand"})
+        with audited_operation(FAKE_COUNTY, "fixture"):
+            shutil.rmtree(working_source_root(self.root, extracted=True) / "2025")
+        self.assertEqual(self.contents(self.copy_of(self.run_import(extracted=True))), {})
+        self.write(self.root, {"2024/x.txt": "another"})
+
+        operation = self.run_import(extracted=True)
+
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
+        self.assertEqual(
+            self.contents(self.copy_of(operation)),
+            {"2025/x.txt": "placed by hand", "2024/x.txt": "another"},
+        )
+
 
 class RecoveryStartTests(SourceVersionTestCase):
     """A recovery starts from an import's files, less those of the datasets it replaces (#357)."""
@@ -831,6 +847,59 @@ class RecoveryStartTests(SourceVersionTestCase):
         operation = self.recover(first, extracted=True)
 
         self.assertEqual(self.contents(self.copy_of(operation)), first_files)
+
+    def test_a_folder_that_a_recovery_left_out_stays_out_when_another_is_added(self):
+        self.use_new_root(**{"2026/x.txt": "second"})
+        first = self.publish({"2025/x.txt": "first"}, extracted=True)
+        self.publish({"2026/x.txt": "second"}, extracted=True)
+        recovery = self.recover(first, extracted=True)
+        self.make_candidate(recovery, {"2025/x.txt": "first"}, "published")
+        with audited_operation(FAKE_COUNTY, "fixture"):
+            shutil.rmtree(working_source_root(self.root, extracted=True) / "2025")
+        self.write(self.root, {"2024/x.txt": "another"})
+
+        operation = self.run_import(extracted=True)
+
+        self.assertEqual(self.contents(self.copy_of(operation)), {"2024/x.txt": "another"})
+
+    def test_a_zip_of_a_later_dataset_s_extracted_files_is_left_out(self):
+        self.use_new_root()
+        projection = "the same projection"
+        for name, layer in (("same", "second"), ("another", "SECOND")):
+            with zipfile.ZipFile(self.root / f"{name}.zip", "w") as archive:
+                archive.writestr("20260811/renamed.shp", layer)
+                archive.writestr("20260811/renamed.prj", projection)
+        (self.root / "damaged.zip").write_bytes(b"no zip")
+        first = self.publish({"first.txt": "first"})
+        self.publish({"2026/a.shp": "second", "2026/a.prj": projection})
+
+        copy = self.copy_of(self.recover(first))
+
+        self.assertEqual(
+            {str(path.relative_to(copy)) for path in copy.rglob("*") if path.is_file()},
+            {"another.zip", "damaged.zip", "first.txt"},
+        )
+
+    def test_a_dataset_that_an_earlier_recovery_replaced_is_left_out_too(self):
+        placed = {"2026.zip": "second, by hand"}
+        for case, again in (("replaced", False), ("published again since", True)):
+            with self.subTest(case):
+                self.use_new_root(**placed)
+                first = self.publish({"2025.zip": "first"})
+                self.publish(placed)
+                recovery = self.recover(first, {"2025.zip": "first"})
+                self.make_candidate(recovery, {"2025.zip": "first"}, "published")
+                if again:
+                    self.publish(placed)
+                third = self.publish({"2025.zip": "third"})
+                self.publish({"2026.zip": "fourth"})
+
+                operation = self.recover(third)
+
+                self.assertEqual(
+                    self.contents(self.copy_of(operation)),
+                    {"2025.zip": "third", **(placed if again else {})},
+                )
 
     def test_datasets_published_before_their_time_was_recorded_count_from_their_creation(self):
         for case, undated in (("both", 2), ("the first", 1)):

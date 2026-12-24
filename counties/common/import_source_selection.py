@@ -6,12 +6,15 @@ operator fills can hold an older version of a file than an earlier operation's r
 
 import os
 import shutil
+import zlib
+from collections import defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 from typing import Any
 from uuid import UUID
+from zipfile import BadZipFile, ZipFile
 
 from django.db.models import Case, Q, QuerySet, When
 from django.db.models.functions import Coalesce
@@ -36,6 +39,29 @@ def working_root(root: Path, operation_id: UUID | str) -> Path:
 def link_file(source: str | os.PathLike[str], target: str | os.PathLike[str]) -> None:
     """Stand a link to ``source`` at ``target``, for a caller that only reads."""
     os.symlink(os.path.abspath(source), target)
+
+
+def size_and_checksum(path: Path) -> tuple[int, int]:
+    """The size and CRC-32 of a file, as a zip's directory records them for its members."""
+    size = checksum = 0
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            size += len(chunk)
+            checksum = zlib.crc32(chunk, checksum)
+    return size, checksum
+
+
+def zip_members(archive: Path) -> set[tuple[int, int]]:
+    """The size and CRC-32 of each file in a zip, from its directory alone.
+
+    A zip that cannot be read holds nothing.
+    """
+    try:
+        with ZipFile(archive) as zipped:
+            return {(info.file_size, info.CRC) for info in zipped.infolist() if not info.is_dir()}
+    except (BadZipFile, NotImplementedError, OSError, ValueError):
+        # ValueError covers a member name that cannot be decoded.
+        return set()
 
 
 def _last_effective_first(operations: QuerySet[ImportOperation]) -> QuerySet[ImportOperation]:
@@ -104,25 +130,35 @@ class _RetainedCopy:
         )
 
 
-def _files_published_since(county: str, recovery: Mapping[str, Any]) -> frozenset[str]:
-    """The digests of the files of each dataset published after the one ``recovery`` restores.
+def _replaced_files(county: str, recovery: Mapping[str, Any]) -> dict[str, Path]:
+    """The recorded files of the datasets that a recovery replaced, by digest.
 
-    A file that the restored dataset has too is not among them.
+    ``recovery``, and each one applied before it, replaces the datasets published after the one
+    it restores. A file that the restored dataset has too, or that was published again since, is
+    not among them.
     """
+    restored_by_a_recovery = Case(
+        When(operation__intent=_RECOVERY, then="operation__evidence__recovery__source_candidate_id")
+    )
     datasets = ImportCandidate.objects.filter(
         county=county, state__in=(CandidateState.PUBLISHED, CandidateState.SUPERSEDED)
-    ).annotate(
+    ).order_by(
         # Datasets published before ``published_at`` was added have none, and are the oldest.
-        dated=Coalesce("published_at", "created_at")
+        Coalesce("published_at", "created_at")
     )
-    # A recovery's candidate holds the dataset that it restored, so follow it to that one.
-    restored = recovery["source_candidate_id"]
-    sources = datasets.values_list("operation__evidence__recovery__source_candidate_id", flat=True)
-    while source := sources.get(pk=restored):
-        restored = source
-    later = datasets.filter(dated__gt=datasets.filter(pk=restored).values("dated"))
-    since = {item["sha256"] for files in later.values_list("sources", flat=True) for item in files}
-    return frozenset(since - {item["sha256"] for item in recovery["sources"]})
+    history: list[tuple[Any, list[dict[str, Any]], str | None]] = [
+        *datasets.values_list("pk", "sources", restored_by_a_recovery),
+        (None, recovery["sources"], recovery["source_candidate_id"]),
+    ]
+    places = {str(pk): place for place, (pk, _, _) in enumerate(history)}
+    replaced: dict[str, Path] = {}
+    for place, (_, sources, restored) in enumerate(history):
+        if restored is not None:
+            for _, later, _ in history[places[restored] + 1 : place]:
+                replaced |= {item["sha256"]: Path(item["path"]) for item in later}
+        for item in sources:
+            replaced.pop(item["sha256"], None)
+    return replaced
 
 
 class SourceSelection:
@@ -134,7 +170,7 @@ class SourceSelection:
     extractions are never mixed.
 
     A ``recovery``, given as its operation's evidence, starts from the same files less those of
-    the datasets published after the one it restores, on either side.
+    the datasets that ``_replaced_files`` names, on either side.
     """
 
     def __init__(
@@ -153,19 +189,57 @@ class SourceSelection:
         self.prior: _RetainedCopy | None = None
         self.unavailable: ImportOperation | None = None
         self._from_base: set[str] = set()
-        self._left_out = _files_published_since(county, recovery) if recovery else frozenset()
-        self._base_left_out = self._units_left_out(self.base_digests)
+        self._left_out = _replaced_files(county, recovery) if recovery else {}
+        self._base_left_out = self._units_left_out(root, self.base_digests)
 
     def _unit(self, path: str) -> str:
         """Name what ``path`` is compared as part of: its top folder, or the file alone."""
         return path.split(os.sep, 1)[0] if self._extracted else path
 
-    def _units_left_out(self, digests: dict[str, str]) -> set[str]:
-        return {self._unit(path) for path, digest in digests.items() if digest in self._left_out}
+    @cached_property
+    def _folders_left_out(self) -> list[list[Path]]:
+        """The extracted files among those left out, by the folder they were loaded from."""
+        folders = defaultdict(list)
+        for path in self._left_out.values():
+            if path.suffix.lower() != ".zip" and path.is_file():
+                folders[path.parent].append(path)
+        return list(folders.values())
+
+    def _zips_a_folder_left_out(self, path: Path) -> bool:
+        """Say whether ``path`` is a zip of the extracted files that a dataset was loaded from.
+
+        An import that loaded extracted files without their zip recorded no digest of it.
+        """
+        if path.suffix.lower() != ".zip" or not self._folders_left_out:
+            return False
+        members = zip_members(path)
+        sizes = {size for size, _ in members}
+        return any(
+            all(
+                file.stat().st_size in sizes and size_and_checksum(file) in members
+                for file in files
+            )
+            for files in self._folders_left_out
+        )
+
+    def _units_left_out(self, folder: Path, digests: dict[str, str]) -> set[str]:
+        """Name the units of ``folder`` that hold a file of a dataset the recovery leaves out."""
+        return {
+            self._unit(path)
+            for path, digest in digests.items()
+            if digest in self._left_out or self._zips_a_folder_left_out(folder / path)
+        }
 
     def _changed_units(self, prior: _RetainedCopy) -> set[str]:
         now, then = self.base_digests, prior.base_digests
         return {self._unit(path) for path in now.keys() | then if now.get(path) != then.get(path)}
+
+    def _follows_a_recovery(self, copy: _RetainedCopy | None) -> bool:
+        """Say whether ``copy`` goes back to a recovery's, which can leave out base files."""
+        copies = {str(each.operation.pk): each for each in self._retained_copies}
+        while copy is not None and copy.replayed is None:
+            copy = copies.get(copy.reused_id or "")
+        return copy is not None
 
     def start_from(self, prior: _RetainedCopy) -> None:
         """Take what ``prior`` kept wherever the base root is as that operation found it."""
@@ -174,7 +248,11 @@ class SourceSelection:
         if (
             changed
             and held is not None
-            and changed.issuperset(self._unit(path) for path in held.keys() | self.base_digests)
+            and changed.issuperset(map(self._unit, held))
+            and (
+                changed.issuperset(map(self._unit, self.base_digests))
+                or not self._follows_a_recovery(prior)
+            )
         ):
             return  # the base root replaces everything that copy held or left out
         lost = held is None or not prior.path.exists()
@@ -190,7 +268,7 @@ class SourceSelection:
             return
         self.prior = prior
         # The base root's version stands in for one that is left out of the copy.
-        self._from_base = changed | self._units_left_out(held or {})
+        self._from_base = changed | self._units_left_out(prior.path, held or {})
 
     def _is_from_copy(self, path: str) -> bool:
         return self.prior is not None and self._unit(path) not in self._from_base

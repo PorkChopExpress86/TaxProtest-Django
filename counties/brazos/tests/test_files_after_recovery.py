@@ -505,6 +505,13 @@ class PlacedZipTests(RecoveredFilesTestCase):
 class ExtractedFilesTests(RecoveredFilesTestCase):
     """What a recovery does with the files that came out of a zip."""
 
+    def unpack(self, export: Export) -> None:
+        """Put the files of the export's zips in the folders for extracted files by hand."""
+        year = str(export.year)
+        for content, folder in ((export.certified, year), (export.parcels, f"gis/{year}")):
+            with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                archive.extractall(self.extracted / folder)
+
     def dry_run(self, command: str, export: Export) -> None:
         self.offered = (export,)
         self.assertEqual(self.run_import(command, "--force", "--dry-run").status, "completed")
@@ -516,8 +523,7 @@ class ExtractedFilesTests(RecoveredFilesTestCase):
         after_the_second: Callable[[], object] = lambda: None,
     ) -> None:
         """Publish the first export from its extracted files, then the second, and restore it."""
-        with zipfile.ZipFile(io.BytesIO(FIRST.certified)) as archive:
-            archive.extractall(self.extracted / "2026")
+        self.unpack(FIRST)
         first = self.run_import(CAD, KEPT, "--skip-extract")
         self.assert_home(FIRST, parcels=False)
         before_the_second()
@@ -545,6 +551,39 @@ class ExtractedFilesTests(RecoveredFilesTestCase):
 
     def test_a_dataset_without_a_zip_is_restored_without_the_zip_of_a_dry_run(self):
         self.assert_restored_without_a_zip(after_the_second=lambda: self.dry_run(CAD, THIRD))
+
+    def test_a_zip_of_the_files_that_the_replaced_dataset_was_loaded_from_is_not_loaded(self):
+        first = self.publish_export(EARLIER)
+        self.unpack(SECOND)
+        second = self.run_import(REFRESH, KEPT, "--skip-extract")
+        self.assert_home(SECOND, parcels=True)
+        self.assertEqual(self.kept_zips(second), set(EARLIER.names))
+        self.offered = (EARLIER, SECOND)
+        self.load_history()
+        self.dry_run(REFRESH, SECOND)
+
+        recovery = self.restore_and_apply(first)
+
+        self.assertEqual(self.kept_zips(recovery), set(EARLIER.names))
+        for command in (CAD, REFRESH):
+            self.assert_published(
+                self.run_import(command, KEPT), EARLIER, parcels=command == REFRESH
+            )
+
+    def test_unpacked_files_that_an_earlier_recovery_replaced_are_not_loaded(self):
+        first = self.publish_export(EARLIER, CAD)
+        self.unpack(SECOND)
+        self.run_import(CAD, KEPT, "--skip-extract")
+        self.assert_home(SECOND, parcels=False)
+        self.restore_and_apply(first)
+        restored = Export(6, year=2025)
+        third = self.publish_export(restored, CAD, "--force")
+        self.publish_export(Export(7), CAD, "--force")
+        self.restore_and_apply(third)
+
+        operation = self.run_import(CAD, KEPT, "--skip-extract")
+
+        self.assert_published(operation, restored, parcels=False)
 
     def test_the_files_of_a_dry_run_are_not_read_beside_the_restored_ones(self):
         first = self.publish_export(FIRST)
