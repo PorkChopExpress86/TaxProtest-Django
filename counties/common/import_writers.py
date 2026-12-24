@@ -170,21 +170,19 @@ def _read_in_place(operation: ImportOperation, selection: SourceSelection) -> It
         yield Path(links)
 
 
-def working_source_root(root: Path, *, reuse: bool = True, extracted: bool = False) -> Path:
+def working_source_root(root: Path, *, extracted: bool = False) -> Path:
     """Isolate attempt-owned files, so a lost worker cannot overwrite another attempt.
 
-    With ``reuse`` it starts from the newest reusable operation's copy of ``root``, except for
-    what changed in ``root`` itself since then. Pass ``extracted`` for a root whose folders
-    hold what came out of archives, so that files of two extractions are never mixed.
+    It starts from the newest reusable operation's copy of ``root``, except for what changed in
+    ``root`` itself since then. For a recovery, the files of datasets published after the one it
+    restores are left out, and the caller fills in the restored ones. Pass ``extracted`` for a
+    root whose folders hold what came out of archives, so that files of two extractions are never
+    mixed.
 
     Requires an active ``county_writer(operation)`` reservation; raises ``FencedWriter`` otherwise.
     """
     operation = _active_writer()
     working = working_root(root, operation.pk)
-    if not working.exists() and not reuse:
-        working.mkdir(parents=True)
-        operation.evidence.setdefault("working_sources", []).append(str(working))
-        return working
     if not working.exists():
         selection = select_sources(
             operation, root, extracted=extracted, fallback="copied the base root"

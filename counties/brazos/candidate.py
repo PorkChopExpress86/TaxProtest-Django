@@ -9,6 +9,7 @@ from django.conf import settings
 from counties.brazos.cad_refresh import CAD_LOAD_ORDER, CadRefreshStage
 from counties.brazos.gis_refresh import GisRefreshStage
 from counties.brazos.models import BrazosPropertySnapshot
+from counties.brazos.portal import certified_archive_name
 from counties.brazos.property_import import (
     MODELS,
     brazos_candidate_load,
@@ -25,7 +26,7 @@ from counties.brazos.stage_contract import (
 from counties.common.candidate_lifecycle import CandidateLoad
 from counties.common.candidate_ports import CandidateTables
 from counties.common.import_coverage import OutcomePopulation
-from counties.common.import_recovery import ReplayRejected, copy_exact_source
+from counties.common.import_recovery import ReplayRejected, clear_replayed, copy_exact_source
 from counties.common.import_writers import working_source_root
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.common.tax_models import PropertyJurisdictionExemption
@@ -70,13 +71,13 @@ class BrazosCandidatePort:
         )
 
 
-def _copy_archive(sources):
+def _copy_archive(sources, name):
+    """Put the retained zip at ``name`` in the operation's downloads, or no zip if none was kept."""
+    destination = working_source_root(Path(settings.BCAD_DOWNLOAD_DIR)) / name
+    clear_replayed(destination)
     item = next((item for item in sources if Path(item["path"]).suffix.lower() == ".zip"), None)
     if item is None:
         return None
-    destination = (
-        working_source_root(Path(settings.BCAD_DOWNLOAD_DIR), reuse=False) / Path(item["path"]).name
-    )
     copy_exact_source(item, destination)
     return destination
 
@@ -92,7 +93,8 @@ class RetainedCadStage(CadRefreshStage):
         if not self.sources:
             raise ReplayRejected("Retained CAD sources are unavailable")
         year = self.sources[0]["source_year"]
-        root = working_source_root(Path(settings.BCAD_EXTRACT_DIR), reuse=False) / str(year)
+        root = working_source_root(Path(settings.BCAD_EXTRACT_DIR), extracted=True) / str(year)
+        clear_replayed(root)
         files = {}
         # Load order: recorded sources, warnings and replay messages follow it (ADR-0024).
         for description in CAD_LOAD_ORDER:
@@ -110,7 +112,7 @@ class RetainedCadStage(CadRefreshStage):
             destination = root / Path(item["path"]).name
             copy_exact_source(item, destination)
             files[filename] = destination
-        archive = _copy_archive(self.sources)
+        archive = _copy_archive(self.sources, certified_archive_name(year))
         return StagePreparation(
             "cad",
             year,
@@ -135,12 +137,14 @@ class RetainedGisStage(GisRefreshStage):
             raise ReplayRejected("Retained GIS layer unavailable")
         original = Path(shape["path"])
         year = shape["source_year"]
-        root = working_source_root(Path(settings.BCAD_EXTRACT_DIR), reuse=False) / "gis" / str(year)
+        extract_root = working_source_root(Path(settings.BCAD_EXTRACT_DIR), extracted=True)
+        root = extract_root / "gis" / str(year)
+        clear_replayed(root)
         for item in self.sources:
             path = Path(item["path"])
             if path.parent == original.parent and path.stem == original.stem:
                 copy_exact_source(item, root / path.name)
-        archive = _copy_archive(self.sources)
+        archive = _copy_archive(self.sources, f"bcad_gis_{year}.zip")
         return StagePreparation(
             "gis",
             year,

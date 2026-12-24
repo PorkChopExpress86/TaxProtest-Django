@@ -121,7 +121,9 @@ def _recorded_download(
     """
     while reused is not None and reused.supplied(archive):
         evidence = reused.prior.evidence
-        if acquired := evidence.get("acquired_sources", {}).get(source.filename):
+        acquired = evidence.get("acquired_sources", {}).get(source.filename, {})
+        # A recovery stores an entry without either for a file that no import had recorded.
+        if acquired.get("source_url") or acquired.get("source_year"):
             return acquired
         earlier = evidence.get("reused_from", {}).get(str(reused.base_root))
         if earlier is None:

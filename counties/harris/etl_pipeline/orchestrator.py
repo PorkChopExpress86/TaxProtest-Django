@@ -334,13 +334,8 @@ class _HarrisImportExecution:
         self.sources = sources
         self.data_year = data_year
         self.config = config or ETLConfig.from_env()
-        # A replay starts from fresh working roots and then receives its retained inputs.
-        self.config.download_dir = working_source_root(
-            self.config.download_dir, reuse=replay is None
-        )
-        self.config.extract_dir = working_source_root(
-            self.config.extract_dir, reuse=replay is None, extracted=True
-        )
+        self.config.download_dir = working_source_root(self.config.download_dir)
+        self.config.extract_dir = working_source_root(self.config.extract_dir, extracted=True)
         if replay is not None:
             assert operation is not None
             replay.seed(self.config, sources, operation)
