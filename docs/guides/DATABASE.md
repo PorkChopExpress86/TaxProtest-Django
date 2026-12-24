@@ -212,12 +212,15 @@ parcels on purpose, name both:
 docker compose exec web python manage.py etl_pipeline run --scope building-only --year 2027
 ```
 
+A recovery import can restore such a dataset. It checks each file against the year that the file was
+imported as.
+
 With `--skip-download`, an import uses the files on disk. Only an import records the year of a file it
-downloads, and a later import of another year then refuses that file. Any other building or parcels
-file has no recorded year: one placed in the download folder by hand, by `etl_pipeline download` or
-by `download_hcad`, one that `load_gis_data` downloaded, or one built into the image. The import
-takes it as the year above and stores a warning that names the file. An undated `Parcels.zip` that an
-import downloaded has no year to compare either, so it is only marked
+downloads, and a later `--skip-download` import of another year then refuses that file. Any other
+building or parcels file has no recorded year: one placed in the download folder by hand, by
+`etl_pipeline download` or by `download_hcad`, one that `load_gis_data` downloaded, or one built into
+the image. The import takes it as the year above and stores a warning that names the file. An undated
+`Parcels.zip` that an import downloaded has no year to compare either, so it is only marked
 ([GIS.md](GIS.md#harris-county-hcad)).
 
 `etl_pipeline download` uses `ETL_DATA_YEAR`, then the current calendar year: before a building or

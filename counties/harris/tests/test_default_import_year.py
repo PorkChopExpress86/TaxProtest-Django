@@ -22,6 +22,7 @@ from django.contrib.auth import get_user_model
 from django.core.management import CommandError, call_command
 from django.db import connection
 from django.test import TransactionTestCase, override_settings
+from django.utils.functional import cached_property
 from shapely.geometry import Point
 
 from counties.common.candidate_lifecycle import recover
@@ -79,15 +80,17 @@ def owners_zip(year: int) -> bytes:
     return zipped({"real_acct.txt": owners_text(year)})
 
 
+def building_files(year: int) -> dict[str, str]:
+    return {
+        "building_res.txt": f"acct\tbld_num\theat_ar\n{ACCOUNT}\t1\t{AREAS[year]}\n",
+        "fixtures.txt": "acct\tbld_num\ttype\tunits\n"
+        f"{ACCOUNT}\t1\tRMB\t3\n{ACCOUNT}\t1\tRMF\t2\n",
+        "extra_features.txt": f"acct\tbld_num\tcd\n{ACCOUNT}\t1\tGAR\n",
+    }
+
+
 def buildings_zip(year: int) -> bytes:
-    return zipped(
-        {
-            "building_res.txt": f"acct\tbld_num\theat_ar\n{ACCOUNT}\t1\t{AREAS[year]}\n",
-            "fixtures.txt": "acct\tbld_num\ttype\tunits\n"
-            f"{ACCOUNT}\t1\tRMB\t3\n{ACCOUNT}\t1\tRMF\t2\n",
-            "extra_features.txt": f"acct\tbld_num\tcd\n{ACCOUNT}\t1\tGAR\n",
-        }
-    )
+    return zipped(building_files(year))
 
 
 def parcels_zip() -> bytes:
@@ -163,12 +166,14 @@ class DefaultImportYearTestCase(HcadSite, TransactionTestCase):
             self.lines = output.getvalue().splitlines()
         return self.lines
 
+    @cached_property
+    def operator(self):
+        return get_user_model().objects.create_superuser("operator", password="test")
+
     def recover(self, operation: ImportOperation) -> ImportOperation:
+        candidate = ImportCandidate.objects.get(operation=operation)
         return recover(
-            operation.candidate,
-            user=get_user_model().objects.create_superuser("operator", password="test"),
-            reason="Restore",
-            binding=replay_binding(operation.candidate),
+            candidate, user=self.operator, reason="Restore", binding=replay_binding(candidate)
         )
 
     def last_operation(self) -> ImportOperation:
@@ -437,6 +442,12 @@ class EarlierYearsFilesTests(DefaultImportYearTestCase):
         self.run_import("building-only", 2027)
         first = self.last_operation()
         self.run_import("building-only", 2026)
+        # Each file is checked against the year it was imported as, so record another one.
+        candidate = ImportCandidate.objects.get(operation=first)
+        for record in candidate.sources:
+            if record["source_id"] == OWNERS:
+                record["requested_year"] = 2027
+        candidate.save(update_fields=["sources"])
 
         with self.assertRaisesMessage(ReplayRejected, "Real Account Owner: acquired source year"):
             self.recover(first)

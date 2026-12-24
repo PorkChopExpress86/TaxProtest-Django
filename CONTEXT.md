@@ -168,7 +168,9 @@ _Avoid_: successful validation, silent override
 
 **Recovery import**:
 An explicitly requested reimport of retained sources to restore a prior dataset,
-subject to the ordinary source, readiness, coverage, and publication rules.
+subject to the ordinary source, readiness, coverage, and publication rules. Each
+file is checked against the year it was imported as, because a dataset can hold
+stages of different years.
 _Avoid_: snapshot toggle, validation bypass, one-click rollback
 
 **Source-aware ETL parity**:
