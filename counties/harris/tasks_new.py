@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import requests
-from celery import shared_task
+from celery import Task, shared_task
 from django.conf import settings
 
 from counties.common.import_disposition import (
@@ -107,14 +107,16 @@ def ensure_extract_dir() -> str:
 
 
 class DownloadInProgress(RuntimeError):
-    """Another HCAD download is writing to the same folders."""
+    """Another command or task is changing the HCAD files."""
 
 
 @contextmanager
 def sole_download(folder: Path) -> Iterator[None]:
-    """Keep other downloads out of ``folder`` for the block, or raise ``DownloadInProgress``.
+    """Hold the lock on the HCAD files for the block, or raise ``DownloadInProgress``.
 
-    The system releases the lock when its process ends, however it ends, so a killed download
+    ``folder`` is the download folder, also for a change to the extracted files only.
+
+    The system releases the lock when its process ends, however it ends, so a killed holder
     never blocks the next one. The folder itself is locked, because a lock file in it would
     become one of the sources that imports copy.
     """
@@ -124,7 +126,8 @@ def sole_download(folder: Path) -> Iterator[None]:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise DownloadInProgress(
-                f"Another HCAD download is running in {folder}. Wait for it to end, then try again."
+                f"Another command is changing the HCAD files in {folder}. "
+                "Wait for it to end, then try again."
             ) from exc
         yield
     finally:
@@ -139,7 +142,8 @@ def download_and_extract_hcad(self):
     that archive's files, or does not exist because the archive could not be extracted: a
     required archive raises, and an optional one is reported as neither extracted nor skipped.
 
-    Raises ``DownloadInProgress``, having written nothing, while another run is under way.
+    Raises ``DownloadInProgress``, having written nothing, while another command or task changes
+    the HCAD files.
     """
     download_dir = ensure_download_dir()
     with sole_download(Path(download_dir)):
@@ -431,12 +435,22 @@ def download_hcad_data(self, include_optional=False, data_year=None):
 
     Returns:
         Dict with download results
+
+    Raises ``DownloadInProgress``, having written nothing, while another command or task changes
+    the HCAD files.
     """
+    with sole_download(Path(ensure_download_dir())):
+        return _download_hcad_data(self, include_optional, data_year)
+
+
+def _download_hcad_data(
+    task: Task, include_optional: bool, data_year: int | None
+) -> dict[str, Any]:
     from .etl_pipeline import DownloadManager, ETLConfig
 
     logger.info("Starting HCAD download task...")
 
-    self.update_state(state="DOWNLOADING", meta={"step": "Downloading HCAD files"})
+    task.update_state(state="DOWNLOADING", meta={"step": "Downloading HCAD files"})
 
     config = ETLConfig.from_env()
     manager = DownloadManager(config, data_year=data_year)
@@ -452,7 +466,7 @@ def download_hcad_data(self, include_optional=False, data_year=None):
     success_count = sum(1 for r in results if r.success)
     total_bytes = sum(r.bytes_downloaded for r in results)
 
-    self.update_state(state="SUCCESS", meta={"step": "Download completed"})
+    task.update_state(state="SUCCESS", meta={"step": "Download completed"})
 
     return {
         "sources_total": len(sources),
@@ -477,12 +491,20 @@ def extract_hcad_data(self):
 
     Returns:
         Dict with extraction results
+
+    Raises ``DownloadInProgress``, having written nothing, while another command or task changes
+    the HCAD files.
     """
+    with sole_download(Path(ensure_download_dir())):
+        return _extract_hcad_data(self)
+
+
+def _extract_hcad_data(task: Task) -> dict[str, Any]:
     from .etl_pipeline import DownloadManager, ETLConfig, ExtractManager
 
     logger.info("Starting HCAD extraction task...")
 
-    self.update_state(state="EXTRACTING", meta={"step": "Extracting HCAD archives"})
+    task.update_state(state="EXTRACTING", meta={"step": "Extracting HCAD archives"})
 
     config = ETLConfig.from_env()
 
@@ -501,7 +523,7 @@ def extract_hcad_data(self):
     success_count = sum(1 for r in results if r.success)
     total_files = sum(len(r.files_extracted or []) for r in results)
 
-    self.update_state(state="SUCCESS", meta={"step": "Extraction completed"})
+    task.update_state(state="SUCCESS", meta={"step": "Extraction completed"})
 
     return {
         "archives_total": len(sources),

@@ -1,4 +1,7 @@
-"""What ``download_hcad`` leaves in the extract directory, and what the import then loads."""
+"""What ``download_hcad`` leaves in the extract directory, and what the import then loads.
+
+Also how it and the other commands and tasks that change the HCAD files keep each other out.
+"""
 
 from __future__ import annotations
 
@@ -9,20 +12,34 @@ import os
 import resource
 import signal
 import tempfile
+import threading
 import time
 import zipfile
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from typing import NamedTuple
+from unittest.mock import Mock, patch
 
+import requests
+from celery import Task
 from django.core.management import CommandError, call_command
 from django.test import TestCase, override_settings
 
+from counties.common.models import ImportOperation
 from counties.common.tax_models import PropertyJurisdictionExemption, TaxUnitRate
 from counties.harris.etl_pipeline.extract import ZIP_READ_ERRORS
 from counties.harris.models import DownloadRecord
-from counties.harris.tasks_new import DownloadInProgress, download_and_extract_hcad, sole_download
+from counties.harris.source_catalog import HcadSourceId
+from counties.harris.tasks_new import (
+    DownloadInProgress,
+    download_and_extract_hcad,
+    download_hcad_data,
+    extract_hcad_data,
+    sole_download,
+)
 from counties.harris.tests.damaged_archives import (
     break_checksum,
     corrupt_member_part_way,
@@ -37,6 +54,7 @@ from counties.harris.tests.jur_exempt_sources import (
     write_archive,
     write_folder,
 )
+from counties.harris.tests.test_assessment_history_years import HcadSite
 from counties.harris.tests.test_tasks_new import FakeResponse, make_zip_bytes
 
 ARCHIVE = "Real_jur_exempt.zip"
@@ -111,7 +129,9 @@ class DownloadHcadTestCase(TestCase):
         self.downloads = self.root / "downloads"
         self.extracted = self.root / "extracted"
         settings = override_settings(
-            HCAD_DOWNLOAD_DIR=self.downloads, HCAD_EXTRACT_DIR=self.extracted
+            HCAD_DOWNLOAD_DIR=self.downloads,
+            HCAD_EXTRACT_DIR=self.extracted,
+            HCAD_LOG_DIR=self.root / "logs",
         )
         settings.enable()
         self.addCleanup(settings.disable)
@@ -311,14 +331,233 @@ class DownloadHcadTests(DownloadHcadTestCase):
         self.assertEqual(while_extracting, [False])
 
 
+class Change(NamedTuple):
+    """A command or task, other than ``download_hcad``, that changes the HCAD files."""
+
+    #: Runs it. The argument is called with each line it prints or each state it sets.
+    run: Callable[[Callable], None]
+    #: What it raises while the files are in use.
+    refusal: type[Exception]
+    #: The versions of the zip and of the extracted folder that it leaves when it starts from
+    #: ``_start_with_older_files``. ``None`` means there is none.
+    leaves: tuple[str | None, str | None]
+
+
+def _etl_pipeline(*arguments: str) -> Callable[[Callable], None]:
+    def run(report: Callable) -> None:
+        call_command("etl_pipeline", *arguments, stdout=SimpleNamespace(write=report))
+
+    return run
+
+
+def _task(task: Task, **arguments) -> Callable[[Callable], None]:
+    def run(report: Callable) -> None:
+        with patch.object(task, "update_state", side_effect=report):
+            task.run(**arguments)
+
+    return run
+
+
+CHANGES = {
+    "etl_pipeline download": Change(
+        _etl_pipeline("download", "--source", "Real Jur Exempt", "--year", "2026"),
+        CommandError,
+        ("newer", "loaded"),
+    ),
+    "etl_pipeline extract": Change(_etl_pipeline("extract"), CommandError, ("older", "older")),
+    "etl_pipeline cleanup": Change(_etl_pipeline("cleanup"), CommandError, ("older", None)),
+    "etl_pipeline cleanup --downloads": Change(
+        _etl_pipeline("cleanup", "--downloads"), CommandError, (None, None)
+    ),
+    "download_hcad_data": Change(
+        _task(download_hcad_data, include_optional=True, data_year=2026),
+        DownloadInProgress,
+        ("newer", "loaded"),
+    ),
+    "extract_hcad_data": Change(_task(extract_hcad_data), DownloadInProgress, ("older", "older")),
+}
+
+
 def _hold_download(folder: Path, held) -> None:
     with sole_download(folder):
         held.set()
         time.sleep(60)
 
 
-class ConcurrentDownloadTests(DownloadHcadTestCase):
-    """Two downloads never write to the same folders at once (#313)."""
+class ConcurrentDownloadTests(HcadSite, DownloadHcadTestCase):
+    """No two commands or tasks change the HCAD files at once (#313, #327)."""
+
+    def _in_use(self) -> str:
+        return (
+            f"Another command is changing the HCAD files in {self.downloads}. "
+            "Wait for it to end, then try again."
+        )
+
+    def _post_newer_zip(self) -> bytes:
+        posted = make_zip_bytes(VALUE_MEMBER, "newer")
+        self.site[self.url(2026, HcadSourceId.REAL_JUR_EXEMPT)] = posted
+        return posted
+
+    def _start_with_older_files(self) -> None:
+        """Start with a newer zip posted, an older one, and a folder extracted from neither."""
+        self._start_empty()
+        self._post_newer_zip()
+        self.downloads.mkdir()
+        (self.downloads / ARCHIVE).write_bytes(make_zip_bytes(VALUE_MEMBER, "older"))
+        (self.extracted / FOLDER).mkdir(parents=True)
+        (self.extracted / FOLDER / VALUE_MEMBER).write_text("loaded")
+
+    def _versions(self) -> tuple[str | None, str | None]:
+        """Read the versions of the zip and of the extracted folder, as in ``Change.leaves``."""
+        archive = self.downloads / ARCHIVE
+        zipped = None
+        if archive.exists():
+            with zipfile.ZipFile(archive) as contents:
+                zipped = contents.read(VALUE_MEMBER).decode()
+        member = self.extracted / FOLDER / VALUE_MEMBER
+        return zipped, member.read_text() if member.exists() else None
+
+    def _files(self) -> dict[str, bytes | None]:
+        """Read everything under the test's root by path. A folder has no bytes."""
+        return {
+            str(path.relative_to(self.root)): path.read_bytes() if path.is_file() else None
+            for path in self.root.rglob("*")
+        }
+
+    def _download_is_refused(self, *_args, **_kwargs) -> None:
+        with self.assertRaisesMessage(CommandError, self._in_use()):
+            self._download()
+
+    def test_a_change_stops_at_once_while_the_files_are_in_use(self):
+        for name, change in CHANGES.items():
+            with self.subTest(change=name), self.serving():
+                self._start_with_older_files()
+                before = self._files()
+                report = Mock()
+
+                with sole_download(self.downloads), self.assertRaises(change.refusal) as raised:
+                    change.run(report)
+
+                self.assertEqual(str(raised.exception), self._in_use())
+                report.assert_not_called()
+                self.assertEqual(self.requested, [])
+                self.assertEqual(self._files(), before)
+
+                change.run(report)
+
+                self.assertEqual(self._versions(), change.leaves)
+
+    def test_a_change_that_stops_at_once_creates_no_folder(self):
+        for name, change in CHANGES.items():
+            with self.subTest(change=name), self.serving():
+                self._start_empty()
+                self.downloads.mkdir()
+
+                with sole_download(self.downloads), self.assertRaises(change.refusal):
+                    change.run(Mock())
+
+                self.assertEqual(self._files(), {"downloads": None})
+
+    def test_download_hcad_stops_at_once_from_the_start_to_the_end_of_a_change(self):
+        for name, change in CHANGES.items():
+            with self.subTest(change=name), self.serving():
+                self._start_with_older_files()
+                report = Mock(side_effect=self._download_is_refused)
+
+                change.run(report)
+
+                self.assertGreater(report.call_count, 1)
+                self.assertEqual(self._versions(), change.leaves)
+
+                self._download()
+
+                self.assertIn("Done.", self.output.getvalue())
+
+    def test_download_hcad_stops_at_once_while_etl_pipeline_writes_a_zip(self):
+        posted = self._post_newer_zip()
+        part_way, go_on = threading.Event(), threading.Event()
+
+        def arrive_slowly(response: requests.Response, chunk_size: int) -> Iterator[bytes]:
+            content = response.raw.read()
+            if response.request.method == "GET":
+                yield content[:50]
+                part_way.set()
+                go_on.wait(30)
+                content = content[50:]
+            yield content
+
+        with (
+            self.serving(),
+            patch.object(requests.Response, "iter_content", arrive_slowly),
+            ThreadPoolExecutor(1) as thread,
+        ):
+            first = thread.submit(CHANGES["etl_pipeline download"].run, Mock())
+            try:
+                self.assertTrue(part_way.wait(30))
+                self._download_is_refused()
+            finally:
+                go_on.set()
+            first.result(30)
+
+        self.assertEqual(
+            {path.name: path.read_bytes() for path in self.downloads.iterdir()}, {ARCHIVE: posted}
+        )
+
+    def test_a_change_that_failed_does_not_stop_the_next(self):
+        for name, change in CHANGES.items():
+            with self.subTest(change=name), self.serving():
+                self._start_with_older_files()
+                with self.assertRaises(ConnectionError):
+                    change.run(Mock(side_effect=ConnectionError))
+
+                change.run(Mock())
+
+                self.assertEqual(self._versions(), change.leaves)
+
+    def test_a_missing_download_folder_is_created(self):
+        for name, versions in {
+            "etl_pipeline download": ("newer", None),
+            "etl_pipeline cleanup --downloads": (None, None),
+            "download_hcad_data": ("newer", None),
+            "extract_hcad_data": (None, None),
+        }.items():
+            with self.subTest(change=name), self.serving():
+                self._start_empty()
+                self._post_newer_zip()
+
+                CHANGES[name].run(Mock())
+
+                self.assertTrue(self.downloads.is_dir())
+                self.assertEqual(self._versions(), versions)
+
+    def test_status_list_and_an_import_run_while_the_files_are_in_use(self):
+        self.downloads.mkdir()
+        (self.downloads / "Real_acct_owner.zip").write_bytes(
+            make_zip_bytes(
+                "real_acct.txt", "acct\tyr\tstate_class\ttot_appr_val\nP100\t2026\tA1\t250000\n"
+            )
+        )
+        printed = {}
+        for arguments in (
+            ("status", "--json"),
+            ("list",),
+            ("run", "--skip-download", "--scope", "property-only", "--year", "2026"),
+        ):
+            output = io.StringIO()
+            with self.serving(), sole_download(self.downloads):
+                call_command("etl_pipeline", *arguments, stdout=output)
+            printed[arguments[0]] = output.getvalue()
+
+        downloaded = [
+            source["name"]
+            for source in json.loads(printed["status"])["sources"]
+            if source["downloaded"]
+        ]
+        self.assertEqual(downloaded, ["Real Account Owner"])
+        self.assertIn("Real_acct_owner.zip", printed["list"])
+        # The normal end of a property-only import: its candidate is held for review.
+        self.assertEqual(ImportOperation.objects.get().status, "blocked")
+        self.assertEqual(self.requested, [])
 
     def test_a_second_download_stops_at_once_and_the_first_one_finishes(self):
         refused: list[tuple[Exception, int]] = []
@@ -341,7 +580,7 @@ class ConcurrentDownloadTests(DownloadHcadTestCase):
             [(CommandError, 0), (DownloadInProgress, 0)],
         )
         for error, _ in refused:
-            self.assertIn("Another HCAD download is running", str(error))
+            self.assertEqual(str(error), self._in_use())
         self.assertEqual(self._extracted_folders(), sorted((FOLDER, *OTHER_FOLDERS)))
 
     def test_a_finished_or_failed_download_does_not_stop_the_next(self):
@@ -359,8 +598,14 @@ class ConcurrentDownloadTests(DownloadHcadTestCase):
         killed = fork.Process(target=_hold_download, args=(self.downloads, held))
         killed.start()
         self.assertTrue(held.wait(15))
-        with self.assertRaisesMessage(CommandError, "Another HCAD download is running"):
-            self._download()
+        self._download_is_refused()
+        for name, change in CHANGES.items():
+            with (
+                self.subTest(change=name),
+                self.serving(),
+                self.assertRaisesMessage(change.refusal, self._in_use()),
+            ):
+                change.run(Mock())
 
         os.kill(killed.pid, signal.SIGKILL)
         killed.join(15)

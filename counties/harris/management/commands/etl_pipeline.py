@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 from datetime import datetime
+from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 
@@ -36,6 +37,10 @@ from counties.harris.etl_pipeline import (
 )
 from counties.harris.management.commands._stored_warnings import write_stored_warnings
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG
+from counties.harris.tasks_new import DownloadInProgress, ensure_download_dir, sole_download
+
+#: The commands that change the same files as ``download_hcad``, and so take its lock.
+FILE_COMMANDS = frozenset({"download", "extract", "cleanup"})
 
 
 class Command(BaseCommand):
@@ -188,6 +193,18 @@ class Command(BaseCommand):
             self.print_help("manage.py", "etl_pipeline")
             return
 
+        if command not in FILE_COMMANDS:
+            self._run_command(command, options)
+            return
+
+        try:
+            # Before the configuration is built, because that creates missing folders.
+            with sole_download(Path(ensure_download_dir())):
+                self._run_command(command, options)
+        except DownloadInProgress as exc:
+            raise CommandError(str(exc)) from exc
+
+    def _run_command(self, command: str, options: dict) -> None:
         # Build configuration
         config = ETLConfig.from_env()
 
