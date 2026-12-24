@@ -430,6 +430,8 @@ Configured in [`taxprotest/celery.py`](../../taxprotest/celery.py):
 | `download-and-import-building-data-monthly` | 2nd Tuesday of month @ 2:00 AM Central | `run_etl_pipeline(scope="building-only", strict=True)` |
 | `download-and-import-gis-data-annually` | January 15th @ 3:00 AM Central | `run_etl_pipeline(scope="gis-only", strict=True)` |
 | `check-hcad-sources-weekly` | Every Monday @ 6:00 AM Central | `check_hcad_sources()`, which loads nothing |
+| `clean-up-harris-import-sources-monthly` | 1st of month @ 4:00 AM Central | `cleanup_import_sources(county="harris")`, which deletes [old import files](#old-import-files) |
+| `clean-up-brazos-import-sources-monthly` | 1st of month @ 4:00 AM Central | `cleanup_import_sources(county="brazos")`, the same for Brazos |
 
 The two imports load the files of the published source year, not of the calendar year
 ([Which year an import loads](#which-year-an-import-loads-harris)).
@@ -459,6 +461,32 @@ To load what a warning names, run each step yourself:
    check in between, are under [Individual Stage Commands](#individual-stage-commands-harris).
 
 After a new year is published, reports show no tax totals until that year's adopted rates are loaded.
+
+### Old import files
+
+The files an import kept under `.imports/<operation id>/` go in the first cleanup at least 90 days
+after its dataset was superseded or rejected, unless a newer dataset still uses them. That dataset can
+then no longer be restored with a recovery import.
+
+A candidate that is waiting or blocked keeps its files. Rejecting it under Import candidates in Django
+admin starts the 90 days. An `approved` candidate can no longer be rejected.
+
+An import without a candidate, such as `load_gis_data`, has no dataset to retire. Each of its folders
+goes in the first cleanup at least 90 days after it ended, unless that import or another one recorded
+a source file in it. A folder with a recorded source file stays, for example the one with the
+extracted files that `load_gis_data` loaded. The cleanup also leaves the folders of a Harris
+assessment history import, which are under `assessment_history/.imports/`.
+
+Each cleanup is an Import operation with the intent `source_cleanup`, in Imports in Django admin. Its
+Warnings column names each candidate of the county that has been waiting, or blocked with files left,
+for 30 days or more, and any file or folder it could not remove, which the next cleanup tries again.
+A cleanup that meets a running import of its county ends `failed` and removes nothing.
+
+To run one by hand, which prints the same warnings:
+
+```bash
+docker compose exec web python manage.py cleanup_import_sources --county harris --reason "Free disk space"
+```
 
 ---
 

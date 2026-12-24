@@ -16,4 +16,6 @@ class Command(BaseCommand):
         operation = cleanup_sources(
             options["county"], actor=options["actor"], reason=options["reason"]
         )
+        for warning in operation.warnings:
+            self.stdout.write(self.style.WARNING(warning))
         self.stdout.write(f"Source cleanup operation: {operation.pk}; audit available in admin")

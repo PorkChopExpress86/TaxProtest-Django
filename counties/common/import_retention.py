@@ -19,6 +19,14 @@ from counties.common.import_states import (
 from counties.common.import_writers import fenced_write
 from counties.common.models import ImportAuditEntry, ImportCandidate, ImportOperation
 
+# A candidate in one of these states waits for an operator.
+_WAITING_STATES = (
+    CandidateState.PREPARED,
+    CandidateState.AWAITING_REVIEW,
+    CandidateState.APPROVED,
+    CandidateState.BLOCKED,
+)
+
 
 def source_availability(sources):
     """Display existence without silently asserting a digest verification."""
@@ -92,6 +100,44 @@ def _working_directory(operation, path):
     )
 
 
+def _file_state(candidate, path, protected):
+    """Say what a cleanup may do with a file ``candidate`` lists; only a "removable" one goes."""
+    if path in protected:
+        return "protected"
+    if not _managed_path(candidate, path):
+        return "unmanaged"
+    return "removable" if path.is_file() else "unavailable"
+
+
+def _folder_state(operation, path, protected):
+    """Say what a cleanup may do with a folder of ``operation``; only a "removable" one goes."""
+    if not _working_directory(operation, path):
+        return "unmanaged"
+    if any(item.is_relative_to(path) for item in protected):
+        return "protected"
+    return "removable" if path.is_dir() else "unavailable"
+
+
+def _waiting_candidates(county, now):
+    """Describe the county's candidates left waiting for 30 days or more, oldest first.
+
+    A blocked one counts only while a folder of its import is there. Its recorded sources do not
+    show that: a failed download records none, and some can be another import's files.
+    """
+    waiting = (
+        ImportCandidate.objects.filter(
+            county=county, state__in=_WAITING_STATES, created_at__lte=now - timedelta(days=30)
+        )
+        .order_by("created_at")
+        .values_list("pk", "state", "created_at", "operation__evidence__working_sources")
+    )
+    return [
+        f"{pk} ({state}, {created_at:%Y-%m-%d})"
+        for pk, state, created_at, folders in waiting
+        if state != CandidateState.BLOCKED or any(Path(folder).is_dir() for folder in folders or [])
+    ]
+
+
 @contextmanager
 def _audited_removal(owner, kind, key, *, cleanup, actor, reason):
     """Persist intent before any irreversible filesystem action, then record how it ended."""
@@ -121,7 +167,9 @@ def cleanup_sources(county, *, actor, reason, origin="command"):
     with audited_operation(county, "source_cleanup", actor=actor, origin=origin) as operation:
         with fenced_write():
             now = timezone.now()
-            candidates = list(ImportCandidate.objects.select_for_update().filter(county=county))
+            # Evidence can be tens of megabytes a candidate, and nothing here reads it.
+            without_evidence = ImportCandidate.objects.defer("evidence")
+            candidates = list(without_evidence.select_for_update().filter(county=county))
             eligible = [candidate for candidate in candidates if _eligible(candidate, now)]
             # Candidates retired by earlier releases left their staged schemas behind.
             retired = {
@@ -139,7 +187,7 @@ def cleanup_sources(county, *, actor, reason, origin="command"):
                 drop_candidate_schema(retired[schema])
             protected = {
                 Path(source["path"]).resolve()
-                for candidate in ImportCandidate.objects.all()
+                for candidate in without_evidence
                 if not _eligible(candidate, now)
                 for source in candidate.sources
             }
@@ -157,11 +205,34 @@ def cleanup_sources(county, *, actor, reason, origin="command"):
                 if finished.evidence.get("working_sources")
                 and _owns_no_retained_candidate(finished, owned, now)
             ]
+        # Only one that still has something to remove gets an audit entry.
+        eligible = [
+            candidate
+            for candidate in eligible
+            if any(
+                _file_state(candidate, Path(source["path"]).resolve(), protected) == "removable"
+                for source in candidate.sources
+            )
+        ]
+        stale = [
+            finished
+            for finished in stale
+            if any(
+                _folder_state(finished, Path(recorded).resolve(), protected) == "removable"
+                for recorded in finished.evidence["working_sources"]
+            )
+        ]
         operation.evidence["retired_candidates"] = [str(item.pk) for item in eligible]
         operation.evidence["stale_operations"] = [str(item.pk) for item in stale]
         operation.evidence["dropped_schemas"] = dropped_schemas
         operation.evidence["reason"] = reason.strip()
-        operation.save(update_fields=["evidence"])
+        if waiting := _waiting_candidates(county, now):
+            operation.warnings.append(
+                f"Import candidates waiting for 30 days or more: {'; '.join(waiting)}. Each keeps "
+                "its import files. Apply the ones you need and reject the others under Import "
+                "candidates in Django admin."
+            )
+        operation.save(update_fields=["evidence", "warnings"])
         audited = {"cleanup": operation, "actor": actor, "reason": reason.strip()}
         for candidate in eligible:
             with _audited_removal(candidate.operation, "source_cleanup", "sources", **audited) as (
@@ -171,14 +242,11 @@ def cleanup_sources(county, *, actor, reason, origin="command"):
                 for source in candidate.sources:
                     with fenced_write():
                         path = Path(source["path"]).resolve()
-                        state = "protected" if path in protected else "unmanaged"
-                        if path not in protected and _managed_path(candidate, path):
+                        state = _file_state(candidate, path, protected)
+                        if state == "removable":
                             try:
-                                if path.is_file():
-                                    path.unlink()
-                                    state = "removed"
-                                else:
-                                    state = "unavailable"
+                                path.unlink()
+                                state = "removed"
                             except OSError as exc:
                                 state = "failed"
                                 operation.warnings.append(
@@ -195,13 +263,8 @@ def cleanup_sources(county, *, actor, reason, origin="command"):
                 for recorded in finished.evidence["working_sources"]:
                     with fenced_write():
                         path = Path(recorded).resolve()
-                        if not _working_directory(finished, path):
-                            state = "unmanaged"
-                        elif any(item.is_relative_to(path) for item in protected):
-                            state = "protected"
-                        elif not path.is_dir():
-                            state = "unavailable"
-                        else:
+                        state = _folder_state(finished, path, protected)
+                        if state == "removable":
                             try:
                                 shutil.rmtree(path)
                                 state = "removed"
