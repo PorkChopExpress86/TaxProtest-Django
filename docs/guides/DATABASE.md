@@ -417,9 +417,30 @@ Configured in [`taxprotest/celery.py`](../../taxprotest/celery.py):
 |---|---|---|
 | `download-and-import-building-data-monthly` | 2nd Tuesday of month @ 2:00 AM Central | `run_etl_pipeline(scope="building-only", strict=True)` |
 | `download-and-import-gis-data-annually` | January 15th @ 3:00 AM Central | `run_etl_pipeline(scope="gis-only", strict=True)` |
+| `check-hcad-sources-weekly` | Every Monday @ 6:00 AM Central | `check_hcad_sources()`, which loads nothing |
 
-Both load the files of the published source year, not of the calendar year
+The two imports load the files of the published source year, not of the calendar year
 ([Which year an import loads](#which-year-an-import-loads-harris)).
+
+### When HCAD posts newer property values (Harris)
+
+No schedule loads property values. Instead, `check_hcad_sources` compares HCAD's property file for the
+published source year with the zip that was published. From April it also asks whether HCAD has posted
+the property and building files of the next year. The result is an Import operation with the intent
+`source_check`, in Imports in Django admin. Its Warnings column says that HCAD has something newer, or
+why the check could not tell. The warning comes back every week until newer values are published.
+
+A later date or another size is all the check sees, so the newer file can hold the same values.
+
+To load what a warning names, run each step yourself:
+
+1. Prepare a candidate with the command in the warning, then review and apply it in Django admin
+   ([Review before publishing](#review-before-publishing-harris)). Apply it before the next scheduled
+   building or GIS import, which makes a waiting candidate unusable.
+2. Load the assessment history and then the tax rows of the same year. The commands, and the `url` to
+   check in between, are under [Individual Stage Commands](#individual-stage-commands-harris).
+
+After a new year is published, reports show no tax totals until that year's adopted rates are loaded.
 
 Monitor worker and beat logs:
 ```bash

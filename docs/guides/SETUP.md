@@ -186,6 +186,16 @@ app.conf.beat_schedule = {
         ),
         'options': {'expires': 3600 * 24},
     },
+    # Weekly check for newer HCAD property files; it warns in Django admin and loads nothing
+    'check-hcad-sources-weekly': {
+        'task': 'counties.harris.tasks_new.check_hcad_sources',
+        'schedule': crontab(
+            day_of_week='monday',
+            hour=6,
+            minute=0,
+        ),
+        'options': {'expires': 3600 * 24},
+    },
 }
 ```
 

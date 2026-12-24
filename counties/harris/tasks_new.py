@@ -407,6 +407,19 @@ def run_etl_pipeline(
     )
 
 
+@shared_task
+def check_hcad_sources() -> dict[str, Any]:
+    """Warn the operator when HCAD has posted newer property values than the published ones."""
+    from .source_check import run_source_check
+
+    operation = run_source_check(origin="celery")
+    return {
+        "operation_id": str(operation.pk),
+        "status": operation.status.value,
+        "warnings": operation.warnings,
+    }
+
+
 @shared_task(bind=True)
 def download_hcad_data(self, include_optional=False, data_year=None):
     """

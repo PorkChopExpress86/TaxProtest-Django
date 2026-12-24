@@ -359,13 +359,13 @@ class TestConditionalDownload(unittest.TestCase):
 
     def test_parse_last_modified_roundtrip(self):
         ts = 1_700_000_000
-        parsed = DownloadManager._parse_last_modified(formatdate(ts, usegmt=True))
+        parsed = DownloadManager.parse_last_modified(formatdate(ts, usegmt=True))
         self.assertIsNotNone(parsed)
         self.assertLess(abs(parsed - ts), 1.0)
 
     def test_parse_last_modified_invalid(self):
-        self.assertIsNone(DownloadManager._parse_last_modified("not a date"))
-        self.assertIsNone(DownloadManager._parse_last_modified(None))
+        self.assertIsNone(DownloadManager.parse_last_modified("not a date"))
+        self.assertIsNone(DownloadManager.parse_last_modified(None))
 
     def test_skips_download_when_size_and_mtime_match(self):
         with tempfile.TemporaryDirectory() as tmp:
