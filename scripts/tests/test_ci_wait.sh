@@ -100,9 +100,21 @@ FAKE_SHA="$(git -C "$TEST_ROOT/github" rev-parse HEAD)"
 ci_wait "$FAKE_SHA"
 [ "$status" = 0 ] || fail "a commit only on origin exited $status: $output"
 
+# So is a branch of origin that has moved on, instead of waiting on the commit it had before.
+git -C "$TEST_ROOT/github" -c user.name=t -c user.email=t@example.invalid \
+    commit -q --allow-empty -m "next merge"
+FAKE_SHA="$(git -C "$TEST_ROOT/github" rev-parse HEAD)"
+ci_wait "origin/$(git -C "$TEST_ROOT/github" branch --show-current)"
+[ "$status" = 0 ] || fail "a stale branch of origin exited $status: $output"
+
+# Without a connection, a commit that is here is still waited on.
+git -C "$repo" remote set-url origin "$TEST_ROOT/unreachable"
+ci_wait "$FAKE_SHA"
+[ "$status" = 0 ] || fail "a known commit without a connection exited $status: $output"
+
 ci_wait no-such-commit
 [ "$status" = 2 ] || fail "an unknown commit exited $status"
-[[ "$output" == *"no commit 'no-such-commit' here or on origin"* ]] || fail "unclear: $output"
+[[ "$output" == *"no commit 'no-such-commit' here or on a branch of origin"* ]] || fail "unclear: $output"
 ci_wait --nope
 [ "$status" = 2 ] || fail "an unknown flag exited $status"
 

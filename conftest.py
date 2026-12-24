@@ -20,11 +20,52 @@ def pytest_addoption(parser):
     )
 
 
+def _is_local(host) -> bool:
+    """Whether ``host`` is this machine or, like a Compose service, a name without a dot."""
+    name = host.decode() if isinstance(host, bytes) else host or "localhost"
+    try:
+        return not ipaddress.ip_address(name).is_global
+    except ValueError:
+        return "." not in name
+
+
+_look_up = socket.getaddrinfo
+#: The internet hosts asked for since the last test ended.
+_internet_hosts: list[str] = []
+
+
+def _look_up_local(host, *args, **kwargs):
+    if _is_local(host):
+        return _look_up(host, *args, **kwargs)
+    _internet_hosts.append(str(host))
+    raise RuntimeError(f"A test tried to reach {host}. Fake the request instead.")
+
+
 def pytest_configure(config):
-    # Before any test module is imported, so that a date one computes at import moves too.
+    # Both before any test module is imported, so that they hold for what one does at import too.
+    patch("socket.getaddrinfo", _look_up_local).start()
     # Postgres and file times keep the real clock.
     if days := config.getoption("--clock-ahead"):
         time_machine.travel(datetime.now(UTC) + timedelta(days=days)).start()
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_teardown():
+    """Fail a test that asked for an internet host, even where the code under test hid the error.
+
+    The last test of a class or module also answers for its teardown, which is part of this hook.
+    """
+    try:
+        return (yield)
+    finally:
+        asked = ", ".join(_internet_hosts)
+        _internet_hosts.clear()
+        if asked:
+            pytest.fail(
+                f"This test, or an import before the first test, tried to reach {asked}. "
+                "Fake the request instead.",
+                pytrace=False,
+            )
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -41,37 +82,3 @@ def hash_passwords_fast():
     """Django's own hasher is slow on purpose, which cost about half a second per test user."""
     with override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"]):
         yield
-
-
-def _is_local(host) -> bool:
-    """Whether ``host`` is this machine or, like a Compose service, a name without a dot."""
-    name = host.decode() if isinstance(host, bytes) else host or "localhost"
-    try:
-        return not ipaddress.ip_address(name).is_global
-    except ValueError:
-        return "." not in name
-
-
-@pytest.fixture(autouse=True, scope="session")
-def internet_lookups():
-    """Refuse to look up an internet host, and list those asked for since the last test ended."""
-    asked: list[str] = []
-    look_up = socket.getaddrinfo
-
-    def look_up_local(host, *args, **kwargs):
-        if _is_local(host):
-            return look_up(host, *args, **kwargs)
-        asked.append(str(host))
-        raise RuntimeError(f"A test tried to reach {host}. Fake the request instead.")
-
-    with patch("socket.getaddrinfo", look_up_local):
-        yield asked
-
-
-@pytest.fixture(autouse=True)
-def stay_off_the_internet(internet_lookups):
-    """Fail a test that asked for an internet host, even where the code under test hid the error."""
-    yield
-    asked = internet_lookups.copy()
-    internet_lookups.clear()
-    assert not asked, f"This test tried to reach {', '.join(asked)}. Fake the request instead."

@@ -75,22 +75,62 @@ def test_local():
 class ClassSetup(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        look_up("class.example.com")
+        look_up("setup.example.com")
 
     def test_nothing(self):
         pass
+
+
+def test_after_class_setup():
+    pass
+
+
+class ClassTeardown(unittest.TestCase):
+    @classmethod
+    def tearDownClass(cls):
+        try:
+            look_up("teardown.example.com")
+        except Exception:
+            pass
+
+    def test_nothing(self):
+        pass
+
+
+def test_after_class_teardown():
+    pass
 """)
 
         self.assertIn("FAILED test_sample.py::test_public_name", output)
         self.assertIn("FAILED test_sample.py::test_public_address", output)
         self.assertIn("ERROR test_sample.py::test_hidden_error", output)
-        self.assertIn("This test tried to reach b'hidden.example.com'.", output)
-        self.assertIn("PASSED test_sample.py::test_the_one_after", output)
-        self.assertNotIn("ERROR test_sample.py::test_the_one_after", output)
-        self.assertIn("PASSED test_sample.py::test_local", output)
-        self.assertNotIn("ERROR test_sample.py::test_local", output)
+        self.assertIn("tried to reach b'hidden.example.com'. Fake the request", output)
         self.assertIn("ERROR test_sample.py::ClassSetup::test_nothing", output)
-        self.assertIn("A test tried to reach class.example.com. Fake the request", output)
+        self.assertIn("ERROR test_sample.py::ClassTeardown::test_nothing", output)
+        self.assertIn("tried to reach teardown.example.com. Fake the request", output)
+        for innocent in (
+            "test_the_one_after",
+            "test_local",
+            "test_after_class_setup",
+            "test_after_class_teardown",
+        ):
+            self.assertIn(f"PASSED test_sample.py::{innocent}", output)
+            self.assertNotIn(f"ERROR test_sample.py::{innocent}", output)
+
+    def test_a_test_file_that_reaches_the_internet_when_imported_fails(self):
+        output = run_tests("""
+import socket
+
+socket.getaddrinfo("import.example.com", 80)
+
+
+def test_nothing():
+    pass
+""")
+
+        self.assertIn("ERROR test_sample.py", output)
+        self.assertIn("A test tried to reach import.example.com. Fake the request", output)
+        self.assertNotIn("passed", output)
 
 
 class ClockAheadTests(TestCase):

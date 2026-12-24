@@ -13,11 +13,10 @@ report surface.
   `docs/guides/`; verify commands against `docker-compose.yml` or `Makefile` before relying on prose.
 - Similarity behavior: use `docs/guides/SIMILARITY.md` and the county implementation/tests.
 - HCAD source fields: use `docs/hcad_docs/HCAD_DATA_REFERENCE.md` and the importer tests.
-- Code review: run the saved workflow `review-branch` with the Workflow tool, from a worktree on the
-  branch under review, per `docs/guides/WORKTREES.md`. The repository owner wants it for every branch
-  review, in place of the `code-review` skills, so it needs no further go-ahead.
-  `.claude/workflows/review-branch.js` lists its arguments. Without that tool, give the file's
-  Standards, Spec and Correctness briefs to separate reviewers.
+- Code review: use the saved workflow `review-branch` (Standards, Spec and Correctness reviewers, then
+  a skeptic for each) on a worktree of the branch under review, per `docs/guides/WORKTREES.md`.
+  `.claude/workflows/review-branch.js` lists its arguments. Where you cannot run workflows, give the
+  file's three briefs to separate reviewers.
 - Building, triaging or filing an issue: start with `docs/agents/issue-tracker.md`. It says how to
   read an issue, check that it is open and unclaimed, and claim it. Labels:
   `docs/agents/triage-labels.md`.

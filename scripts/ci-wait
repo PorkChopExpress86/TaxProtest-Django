@@ -29,10 +29,11 @@ for argument in "$@"; do
     *) commit="$argument" ;;
   esac
 done
-find_commit() { git rev-parse --verify --quiet "${commit}^{commit}"; }
-# A pull request merged on GitHub leaves its merge commit there until the next fetch.
-sha="$(find_commit || { git fetch --quiet origin && find_commit; })" || {
-  echo "scripts/ci-wait: no commit '$commit' here or on origin" >&2
+# A pull request merged on GitHub leaves its merge commit unknown here, and origin/main behind it,
+# until a fetch. When that fails, git says why, and a commit that is here can still be waited on.
+[ "$commit" = HEAD ] || git fetch --quiet origin || true
+sha="$(git rev-parse --verify --quiet "${commit}^{commit}")" || {
+  echo "scripts/ci-wait: no commit '$commit' here or on a branch of origin" >&2
   exit 2
 }
 

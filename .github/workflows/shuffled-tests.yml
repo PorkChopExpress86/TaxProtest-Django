@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   shuffled-tests:
-    name: Test suite in random file order
+    name: Test suite in random file order, then with a later clock
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -51,7 +51,8 @@ jobs:
           files="$(scripts/shuffled-tests "$SEED")"
           docker compose run --rm taxprotest-dev pytest -q --show-capture=all $files
 
-      # The same distance every week, so each date is tried once, half a year before it comes.
+      # The same distance every week, so a test that fails from some date on is found about half
+      # a year before it. One that fails only on a single day can be missed.
       - name: Run test suite with the clock 180 days ahead
         if: ${{ !cancelled() }}
         run: |

@@ -89,7 +89,8 @@ new branch tracks `main`, and a bare `git push` aims at it. Push a new branch wi
 
 Then move your session into it, so that every later command and edit starts there and not in the
 main checkout, which can be production. In Claude Code, call `EnterWorktree` with `path` set to the
-worktree's full path. Call `ExitWorktree` with `action: "keep"` before you remove the worktree.
+worktree's full path. Call `ExitWorktree` with `action: "keep"` before you enter another worktree
+or remove this one.
 
 ## After the merge
 
@@ -174,8 +175,8 @@ suite with the clock 180 days ahead, to catch tests that will fail from some dat
 reach its date before the next weekly run, so run one that uses dates that way before you push:
 `scripts/dc pytest <file> -q --clock-ahead 180`.
 
-A test that asks for an internet host fails, even where the code under test hides the error. Fake
-the request.
+A test that looks up an internet host, as `requests` and `urllib` do, fails, even where the code
+under test hides the error. Fake the request.
 
 CI is the only Linux run. Behaviour that depends on the filesystem, such as
 directory-listing order, can pass on Windows and fail there.

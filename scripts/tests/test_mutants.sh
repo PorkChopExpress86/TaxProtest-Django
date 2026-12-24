@@ -47,8 +47,18 @@ mutants "$LIMIT" bash tests.sh
 [[ "$output" == *"caught    limit"*"FAILED tests::limit"*"1 of 1 mutants caught"* ]] ||
     fail "the test that caught it was not named: $output"
 
-mutants "$LIMIT" bash -c 'bash tests.sh >/dev/null || { echo "no test named"; exit 1; }'
-[[ "$output" == *"caught    limit"*"no test named"* ]] || fail "a nameless catch hid its output: $output"
+# Django and Compose also exit 1 when they cannot start, and then no test ran.
+mutants "$LIMIT" bash -c 'bash tests.sh >/dev/null || { echo "Traceback: cannot start"; exit 1; }'
+[ "$status" = 1 ] || fail "a mutant that no test caught exited $status"
+[[ "$output" == *"BROKEN    limit (exit 1)"*"cannot start"*"0 of 1 mutants caught"* ]] ||
+    fail "a crash was counted as a catch: $output"
+
+# An edit made while the first command runs reaches no later copy.
+# shellcheck disable=SC2016
+MUTANTS_JOBS=1 mutants "$LIMIT${LIMIT/limit]/again]}" bash -c \
+    'echo "limit = 7" >"$1"; bash tests.sh' - "../../../repo/code.py"
+[[ "$output" == *"2 of 2 mutants caught"* ]] || fail "a later copy held the edit: $output"
+printf '%s\n' "$before" >"$repo/code.py"
 
 mutants "$LIMIT$UNIT" bash tests.sh
 [ "$status" = 1 ] || fail "a surviving mutant exited $status"
@@ -74,9 +84,17 @@ refused "a missing text" "${LIMIT/limit = 5/limit = 9}" "limit: old occurs 0 tim
 refused "a repeated text" $'[a]\nfile = "code.py"\nold = " = "\nnew = ""\n' "a: old occurs 3 times"
 refused "an unchanged text" "${LIMIT/limit = 6/limit = 5}" "limit: old and new are the same"
 refused "a syntax error" "${LIMIT/limit = 6/limit = }" "limit: leaves code.py with a syntax error"
-refused "a missing file" "${LIMIT/code.py/none.py}" "limit: old occurs 0 times in none.py"
+for path in none.py ignored.txt deleted.txt ../repo/code.py "$repo/code.py"; do
+    refused "the path $path" "${LIMIT/code.py/$path}" "limit: $path is not the path of a checkout file"
+done
+[ "$(cat "$repo/code.py")" = "$before" ] || fail "a refused mutant changed the checkout"
 refused "an unknown key" "${LIMIT}count = 2"$'\n' "limit: needs file, old and new"
 refused "an empty list" "" "no mutants given"
+
+# By its full path a script would test the checkout and not the copy, so nothing would be caught.
+mutants "$LIMIT" bash "$repo/tests.sh"
+[ "$status" = 2 ] || fail "a command that names the checkout exited $status: $output"
+[[ "$output" == *"it runs in a copy: use relative paths"* ]] || fail "unclear: $output"
 
 # An unpacked archive of the repository is no checkout: nothing says which files belong to it.
 mkdir -p "$TEST_ROOT/archive/scripts"
@@ -93,7 +111,7 @@ printf '%s' "$LIMIT$UNIT" >"$TEST_ROOT/mutants.toml"
 # shellcheck disable=SC2016
 MUTANTS_JOBS=2 python3 "$repo/scripts/mutants.py" "$TEST_ROOT/mutants.toml" bash -c \
     'trap "echo stopped >>'"$TEST_ROOT"'/log; kill \$!; exit 143" TERM
-    echo started >>'"$TEST_ROOT"'/log; sleep 60 & wait' >/dev/null 2>&1 &
+    echo started >>'"$TEST_ROOT"'/log; sleep 20 & wait' >/dev/null 2>&1 &
 stopped=$!
 for _ in $(seq 300); do
     if [ "$(grep -c started "$TEST_ROOT/log" 2>/dev/null)" = 2 ]; then break; fi
@@ -104,7 +122,7 @@ kill -TERM "$stopped"
 status=0
 wait "$stopped" || status=$?
 [ "$status" = 143 ] || fail "a run stopped by SIGTERM gave $status"
-[ "$SECONDS" -lt 30 ] || fail "a stopped run went on until its commands ended"
+[ "$SECONDS" -lt 10 ] || fail "a stopped run went on until its commands ended"
 [ "$(sort "$TEST_ROOT/log" | uniq -c | xargs)" = "2 started 2 stopped" ] ||
     fail "the commands were not told to stop: $(cat "$TEST_ROOT/log")"
 [ -z "$(ls -A "$TMPDIR")" ] || fail "a stopped run left its copies behind"
