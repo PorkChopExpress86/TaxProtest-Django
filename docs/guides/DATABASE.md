@@ -349,6 +349,15 @@ An import that failed, or whose candidate was rejected or superseded, supplies n
 its download. When a zip in use is older than one that such an import, or a copy since removed, had
 downloaded, the import records a warning with the path and SHA-256 of both.
 
+A recovery import supplies its files once it is applied, and counts from then. Before that it supplies
+nothing. It leaves out the files of the datasets published after the one it restores, also where they
+are in the download folder. To load another version of a zip after a recovery, put it in the download
+folder after the recovery was made.
+
+The county can still offer a replaced file, and an import that downloads it brings it back. For Brazos,
+an import without `--year` then takes the newest year on disk, so after you restore an earlier year,
+name that year: `load_brazos_cad --skip-download --year 2025`.
+
 `load_gis_data --skip-download` loads the layer in its `Parcels.zip`, and never an extracted one
 while it has a zip. To load a parcel layer of your own, put it in a zip named `Parcels.zip` in the
 download folder.
