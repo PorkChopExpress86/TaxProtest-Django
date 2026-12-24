@@ -454,6 +454,18 @@ class ConcurrentDownloadTests(HcadSite, DownloadHcadTestCase):
         with self.assertRaisesMessage(CommandError, self._in_use()):
             self._download()
 
+    def _wait_until_free(self) -> None:
+        """Wait until the HCAD files are no longer in use. Fail after 10 seconds."""
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                with sole_download(self.downloads):
+                    return
+            except DownloadInProgress:
+                if time.monotonic() > deadline:
+                    raise
+            time.sleep(0.01)
+
     def test_a_change_stops_at_once_while_the_files_are_in_use(self):
         for name, change in CHANGES.items():
             with self.subTest(change=name), self.serving():
@@ -548,6 +560,35 @@ class ConcurrentDownloadTests(HcadSite, DownloadHcadTestCase):
         )
         self._download()
         self.assertIn("Done.", self.output.getvalue())
+
+    def test_an_interrupted_change_stops_the_others_only_until_its_threads_end(self):
+        """Its process can live on, as ``manage.py shell`` does, and start the next change."""
+        for name, change in CHANGES.items():
+            with self.subTest(change=name), self.serving():
+                self._start_with_older_files()
+                ends = [threading.Event(), threading.Event()]
+                threads = [threading.Thread(target=end.wait, args=(30,)) for end in ends]
+
+                def leave_threads_running(*_args, threads=threads, **_kwargs):
+                    for thread in threads:
+                        thread.start()
+                    raise KeyboardInterrupt
+
+                for end in ends:
+                    self.addCleanup(end.set)
+                with self.assertRaises(KeyboardInterrupt):
+                    change.run(Mock(side_effect=leave_threads_running))
+
+                for end, thread in zip(ends, threads, strict=True):
+                    with self.assertRaisesMessage(change.refusal, self._in_use()):
+                        change.run(Mock())
+                    end.set()
+                    thread.join(30)
+
+                self._wait_until_free()
+                change.run(Mock())
+
+                self.assertEqual(self._versions(), change.leaves)
 
     def test_a_change_that_failed_does_not_stop_the_next(self):
         for name, change in CHANGES.items():

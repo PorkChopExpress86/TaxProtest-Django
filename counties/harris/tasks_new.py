@@ -117,14 +117,14 @@ def sole_download(folder: Path) -> Iterator[None]:
 
     ``folder`` is the download folder, also for a change to the extracted files only.
 
-    The system releases the lock when its process ends, however it ends, so a killed holder
-    never blocks the next one. A block that Ctrl-C ends while threads it started still run also
-    keeps the lock until its process ends. The folder itself is locked, because a lock file in it
-    would become one of the sources that imports copy.
+    A block that Ctrl-C ends while threads it started still run keeps the lock until they have
+    ended. The system releases the lock when its process ends, however it ends, so a killed holder
+    never blocks the next one. The folder itself is locked, because a lock file in it would become
+    one of the sources that imports copy.
     """
     descriptor = os.open(folder, os.O_RDONLY)
     threads_before = set(threading.enumerate())
-    still_writing = False
+    left_running: set[threading.Thread] = set()
     try:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -136,11 +136,21 @@ def sole_download(folder: Path) -> Iterator[None]:
         yield
     except KeyboardInterrupt:
         # A second Ctrl-C ends the wait for the download threads, but they go on writing.
-        still_writing = not threads_before.issuperset(threading.enumerate())
+        left_running = set(threading.enumerate()) - threads_before
         raise
     finally:
-        if not still_writing:
+        if left_running:
+            threading.Thread(
+                target=_close_after, args=(left_running, descriptor), daemon=True
+            ).start()
+        else:
             os.close(descriptor)
+
+
+def _close_after(threads: set[threading.Thread], descriptor: int) -> None:
+    for thread in threads:
+        thread.join()
+    os.close(descriptor)
 
 
 @shared_task(bind=True)
