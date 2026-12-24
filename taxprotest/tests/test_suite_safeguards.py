@@ -1,0 +1,129 @@
+"""What the root conftest.py does for every test: no internet, and --clock-ahead.
+
+Each case runs pytest on a small test file of its own under a copy of that conftest.py, because
+the safeguards work by failing a test.
+"""
+
+import os
+import subprocess
+import sys
+import tempfile
+from datetime import date
+from pathlib import Path
+from unittest import TestCase
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def run_tests(source: str, *options: str) -> str:
+    """Run ``source`` as a test file and return what pytest printed."""
+    with tempfile.TemporaryDirectory() as directory:
+        (Path(directory) / "conftest.py").write_text((ROOT / "conftest.py").read_text())
+        (Path(directory) / "test_sample.py").write_text(source)
+        environment = os.environ | {
+            "PYTHONPATH": str(ROOT),
+            "DJANGO_SETTINGS_MODULE": "taxprotest.settings",
+        }
+        return subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-rA", "-p", "no:cacheprovider", *options],
+            cwd=directory,
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        ).stdout
+
+
+class InternetTests(TestCase):
+    def test_a_test_that_reaches_the_internet_fails_and_a_local_one_passes(self):
+        output = run_tests("""
+import socket
+import unittest
+
+
+def look_up(host):
+    return socket.getaddrinfo(host, 80)
+
+
+def test_public_name():
+    look_up("hcad.example.com")
+
+
+def test_public_address():
+    look_up("8.8.8.8")
+
+
+def test_hidden_error():
+    try:
+        look_up(b"hidden.example.com")
+    except Exception:
+        pass
+
+
+def test_the_one_after():
+    pass
+
+
+def test_local():
+    look_up("localhost")
+    look_up("127.0.0.1")
+    look_up("::1")
+    look_up("10.0.0.5")
+    look_up(None)
+
+
+class ClassSetup(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        look_up("class.example.com")
+
+    def test_nothing(self):
+        pass
+""")
+
+        self.assertIn("FAILED test_sample.py::test_public_name", output)
+        self.assertIn("FAILED test_sample.py::test_public_address", output)
+        self.assertIn("ERROR test_sample.py::test_hidden_error", output)
+        self.assertIn("This test tried to reach b'hidden.example.com'.", output)
+        self.assertIn("PASSED test_sample.py::test_the_one_after", output)
+        self.assertNotIn("ERROR test_sample.py::test_the_one_after", output)
+        self.assertIn("PASSED test_sample.py::test_local", output)
+        self.assertNotIn("ERROR test_sample.py::test_local", output)
+        self.assertIn("ERROR test_sample.py::ClassSetup::test_nothing", output)
+        self.assertIn("A test tried to reach class.example.com. Fake the request", output)
+
+
+class ClockAheadTests(TestCase):
+    source = """
+import time
+from datetime import UTC, date, datetime
+
+from django.utils import timezone
+
+AT_IMPORT = datetime.now(UTC)
+
+
+def test_dates():
+    print("import", AT_IMPORT.date())
+    print("today", date.today())
+    print("django", timezone.now().date())
+    print("time", datetime.fromtimestamp(time.time(), UTC).date())
+"""
+
+    def dates(self, *options: str) -> dict[str, date]:
+        lines = [line.split() for line in run_tests(self.source, *options).splitlines()]
+        return {
+            words[0]: date.fromisoformat(words[1])
+            for words in lines
+            if len(words) == 2 and words[0] in {"import", "today", "django", "time"}
+        }
+
+    def test_every_clock_moves_by_the_days_asked_for(self):
+        # Compared with each other, not with this process, whose own clock can be ahead.
+        now, later = self.dates(), self.dates("--clock-ahead", "200")
+
+        self.assertEqual(set(now), {"import", "today", "django", "time"})
+        self.assertEqual(set(later), set(now))
+        for name in now:
+            # Midnight can pass between the two runs.
+            self.assertIn((later[name] - now[name]).days, (200, 201), name)
