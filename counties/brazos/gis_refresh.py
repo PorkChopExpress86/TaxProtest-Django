@@ -1,10 +1,10 @@
 """GIS source stage for a Brazos annual property refresh.
 
 Unlike Harris's load_gis_data (lat/long only), this shapefile is the source of
-several PropertyAccount fields: situs (physical) address, coordinates,
-state_class, living_area, year_built, and class_code. The certified export has
-state codes too, in APPRAISAL_INFO.TXT (see INFO_LAYOUT in parsers/pacs.py),
-but they are not loaded; state_class is this shapefile's. See
+several PropertyAccount fields: coordinates, state_class, living_area,
+year_built, and class_code. The certified export has state codes too, in
+APPRAISAL_INFO.TXT (see INFO_LAYOUT in parsers/pacs.py), but they are not
+loaded; state_class is this shapefile's. See
 docs/research/brazos-gis-parcel-shapefile.md (wayfinder tickets #4-#7) for the
 full field survey this command implements.
 
@@ -26,6 +26,11 @@ write any of them.
 Nor are situs_city/situs_zip, which load_brazos_cad reads from APPRAISAL_INFO.TXT.
 The shapefile's addr_city, addr_state and addr_zip are the owner's mailing address.
 This stage must not write situs_city or situs_zip.
+
+situs_address comes from APPRAISAL_INFO.TXT too, and this stage fills it only where
+that file has none (#337). An address stored before this stage runs is the export's:
+the property import runs it only on rows that the certified CAD stage loaded and that
+no GIS stage has written to since.
 
 This stage UPDATES existing PropertyAccount rows (via bulk_update, joined
 on prop_id + tax_year) rather than the delete-then-recreate pattern
@@ -330,6 +335,8 @@ class GisRefreshStage:
             account = accounts_by_prop_id.get(prop_id)
             if account is None:
                 continue
+            # An address stored already is the certified export's, which wins.
+            fields["situs_address"] = account.situs_address or fields["situs_address"]
             for name, value in fields.items():
                 setattr(account, name, value)
             accounts.append(account)

@@ -3,7 +3,8 @@
 Maps to the real BCAD certified-data files (verified against a real 2025
 export; see ``counties/brazos/parsers/pacs.py`` for the fixed-width field layout):
   - APPRAISAL_INFO.TXT               -> PropertyAccount (owner_name, mailing_*,
-    situs_city, situs_zip, certified market/land/improvement values and cap amounts)
+    situs_address, situs_city, situs_zip, certified market/land/improvement values and
+    cap amounts)
   - APPRAISAL_LAND_DETAIL.TXT        -> PropertyLand
   - APPRAISAL_IMPROVEMENT_INFO.TXT   -> PropertyImprovement
   - APPRAISAL_IMPROVEMENT_DETAIL.TXT -> PropertyImprovementDetail
@@ -19,13 +20,14 @@ export; see ``counties/brazos/parsers/pacs.py`` for the fixed-width field layout
     also rolls up PropertyAccount.assessed_value (see below)
 
 PropertyAccount.state_class/latitude/longitude/living_area/year_built/
-class_code/situs_address/situs_state are NOT sourced from APPRAISAL_INFO.TXT
+class_code/situs_state are NOT sourced from APPRAISAL_INFO.TXT
 (wayfinder ticket #5), although that file does hold state codes (see INFO_LAYOUT
 in parsers/pacs.py). They're populated separately by ``load_brazos_gis`` from
 BCAD's GIS parcel shapefile (see docs/research/brazos-gis-parcel-shapefile.md,
-wayfinder tickets #4-#7). That shapefile has no city or ZIP for the property, only
-the owner's *mailing* ones, so situs_city and situs_zip come from
-APPRAISAL_INFO.TXT.
+wayfinder tickets #4-#7). situs_state is the exception: the GIS stage sets it to TX
+on every property it matches and reads it from no file. The same stage fills
+situs_address from the shapefile only where APPRAISAL_INFO.TXT has none. That
+shapefile has no city or ZIP for the property, only the owner's *mailing* ones.
 
 PropertyAccount.assessed_value is NOT sourced from the GIS shapefile either
 (despite carrying a plausible-looking "market" field) -- verified against
@@ -187,11 +189,11 @@ class PropertyAccount(models.Model):
     prop_id = models.CharField(max_length=32, db_index=True)
     tax_year = models.PositiveIntegerField(db_index=True)
 
-    # True physical (situs) location. situs_address is sourced from the GIS parcel
-    # shapefile's situs_num/situs_stre/situs_st_1/situs_st_2/situs_unit fields by the
-    # GIS stage, which also sets situs_state. Both are empty until that stage has run
-    # for this tax_year. situs_city and situs_zip come from the property's own address
-    # in APPRAISAL_INFO.TXT, via load_brazos_cad.
+    # True physical (situs) location. situs_address, situs_city and situs_zip come from
+    # the property's own address in APPRAISAL_INFO.TXT, via load_brazos_cad. Where that
+    # file has no street address, the GIS stage fills situs_address from the parcel
+    # shapefile's situs_num/situs_stre/situs_st_1/situs_st_2/situs_unit fields. That stage
+    # also sets situs_state, which is empty until it has run for this tax_year.
     situs_address = models.CharField(max_length=255, blank=True)
     situs_city = models.CharField(max_length=100, blank=True)
     situs_state = models.CharField(max_length=2, blank=True)

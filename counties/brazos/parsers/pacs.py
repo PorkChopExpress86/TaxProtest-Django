@@ -20,9 +20,9 @@ same 9,247-char record alongside owner-identifying fields, at least one sampled
 row has an internally inconsistent city/state/zip combination consistent with two
 different real-world addresses being read through the same byte range, and it
 matches the GIS parcel shapefile's own separate mailing-address fields exactly for
-a cross-checked test property. ``situs_city`` and ``situs_zip`` are the property's
-(#328). Its street in this file is not loaded: ``situs_address`` comes from that
-shapefile (``load_brazos_gis``, not this module).
+a cross-checked test property. ``situs_address``, ``situs_city`` and ``situs_zip`` are
+the property's (#328, #337). The GIS stage takes ``situs_address`` from that shapefile
+only where this file has none.
 """
 
 from __future__ import annotations
@@ -416,7 +416,8 @@ def parse_entity_info_line(line: str) -> EntityInfoRow:
 # --------------------------------------------------------------------------- APPRAISAL_INFO.TXT
 # 9,247 chars/line in the 2025 export, 9,714 in 2026 (large composite record; only
 # the fields below are decoded). -> brazos_cad.models.PropertyAccount: owner_name,
-# mailing_*, situs_city, situs_zip, the certified values and the two cap amounts.
+# mailing_*, situs_address, situs_city, situs_zip, the certified values and the two cap
+# amounts.
 #
 # Certified values: whole dollars, one figure per property, at the positions in
 # BCAD's official layout (version 8.0.34), checked against every row of the 2025 and
@@ -435,13 +436,16 @@ def parse_entity_info_line(line: str) -> EntityInfoRow:
 # records are 9,067 chars and the 2016 to 2020 ones shorter. Inspection refuses such an
 # export (predates_circuit_breaker).
 #
-# The property's own city and ZIP are at 1110-1139 and 1140-1149 (1-based, inclusive).
-# In the 2024 and 2025 exports nearly every real property has neither.
+# The property's own address (positions are 1-based and inclusive): the prefix, street and
+# suffix are at 1040-1049, 1050-1099 and 1100-1109, the city at 1110-1139, the ZIP at
+# 1140-1149, the number at 4460-4474 and the unit at 4475-4479. A number can be text, such
+# as 100-A or 100 1/2. In the 2024 and 2025 exports nearly every real property has neither
+# city nor ZIP.
 #
-# latitude/longitude/living_area/year_built/class_code/situs_address come from the
-# shapefile (see load_brazos_gis), and so does state_class, although this file has state
-# codes too: improvement, land and personal property at 2732-2761 (1-based, inclusive),
-# 10 characters each.
+# latitude/longitude/living_area/year_built/class_code come from the shapefile (see
+# load_brazos_gis), and so does state_class, although this file has state codes too:
+# improvement, land and personal property at 2732-2761 (1-based, inclusive), 10 characters
+# each.
 #
 # circuit_breaker_cap_amount stays last because it ends furthest:
 # PacsFileDescription.minimum_length reads the last field's end.
@@ -454,6 +458,9 @@ INFO_LAYOUT: tuple[FieldSpec, ...] = (
     FieldSpec("mailing_state", 923, 925, _text),
     FieldSpec("mailing_zip5", 978, 983, _text),
     FieldSpec("mailing_zip4", 983, 987, _text),
+    FieldSpec("situs_prefix", 1039, 1049, _text),
+    FieldSpec("situs_street", 1049, 1099, _text),
+    FieldSpec("situs_suffix", 1099, 1109, _text),
     FieldSpec("situs_city", 1109, 1139, _text),
     FieldSpec("situs_zip", 1139, 1149, _text),
     FieldSpec("land_homestead_value", 1795, 1810, _money_flat),
@@ -462,6 +469,8 @@ INFO_LAYOUT: tuple[FieldSpec, ...] = (
     FieldSpec("improvement_non_homestead_value", 1840, 1855, _money_flat),
     FieldSpec("homestead_cap_amount", 1930, 1945, _money_flat),
     FieldSpec("total_value", 4213, 4227, _money_flat),
+    FieldSpec("situs_number", 4459, 4474, _text),
+    FieldSpec("situs_unit", 4474, 4479, _text),
     FieldSpec("circuit_breaker_cap_amount", 9067, 9082, _money_flat),
 )
 
@@ -480,12 +489,23 @@ def _component_total(first: Decimal | None, second: Decimal | None) -> Decimal |
     return first + second
 
 
+#: The property's street address in INFO_LAYOUT, in the order its parts are written.
+_SITUS_ADDRESS_PARTS = (
+    "situs_number",
+    "situs_prefix",
+    "situs_street",
+    "situs_suffix",
+    "situs_unit",
+)
+
 #: ``ddddd`` or ``ddddd-dddd``. BCAD writes 00000 or 0 for a ZIP it does not know.
 _KNOWN_ZIP_RE = re.compile(r"(?!00000)[0-9]{5}(-[0-9]{4})?")
 
 
 def parse_info_line(line: str) -> dict[str, Any]:
     data = parse_fixed_width(line, INFO_LAYOUT)
+    address_parts = [data.pop(name) for name in _SITUS_ADDRESS_PARTS]
+    data["situs_address"] = " ".join(part for part in address_parts if part)
     # Not a cast in INFO_LAYOUT: malformed_numeric_fields takes any cast but _text for a number.
     if not _KNOWN_ZIP_RE.fullmatch(data["situs_zip"]):
         data["situs_zip"] = ""

@@ -12,6 +12,8 @@ from decimal import Decimal
 from django.test import SimpleTestCase
 
 from counties.brazos.parsers.pacs import (
+    INFO_LAYOUT,
+    malformed_numeric_fields,
     parse_entity_info_line,
     parse_improvement_detail_attr_line,
     parse_improvement_detail_line,
@@ -240,6 +242,60 @@ class ParseInfoLineTests(SimpleTestCase):
             with self.subTest(written=written):
                 parsed = parse_info_line(_line(9714, {(1139, 1149): written}))
                 self.assertEqual(parsed["situs_zip"], stored)
+
+    def _address_line(self, number="", prefix="", street="", suffix="", unit="") -> str:
+        """A 2026 record with this street address, whose owner's mail goes to another one."""
+        return _line(
+            9714,
+            {
+                (753, 873): "7932 DRUMMER CIR",
+                (1039, 1049): prefix,
+                (1049, 1099): street,
+                (1099, 1109): suffix,
+                (4459, 4474): number,
+                (4474, 4479): unit,
+            },
+        )
+
+    def test_the_property_s_street_address_is_its_parts_in_order_without_the_empty_ones(self):
+        for parts, address in (
+            (("206", "W", "21ST", "ST", ""), "206 W 21ST ST"),
+            (("206", "W", "21ST", "ST", "A-101"), "206 W 21ST ST A-101"),
+            (("", "", "ROSIER", "RD", ""), "ROSIER RD"),
+            (("100 1/2", "", "ROSIER", "RD", ""), "100 1/2 ROSIER RD"),
+            (("100-A", "", "ROSIER", "RD", ""), "100-A ROSIER RD"),
+            ((" 100", "", "SILVER  HILL", "RD", "0"), "100 SILVER HILL RD 0"),
+            (("", "", "STEEP HOLLOW RD", "RD", ""), "STEEP HOLLOW RD RD"),
+            (("", "", "", "", ""), ""),
+        ):
+            with self.subTest(parts=parts):
+                line = self._address_line(*parts)
+                parsed = parse_info_line(line)
+                self.assertEqual(parsed["situs_address"], address)
+                self.assertEqual(parsed["mailing_address"], "7932 DRUMMER CIR")
+                self.assertEqual(malformed_numeric_fields(line, INFO_LAYOUT), [])
+
+    def test_street_address_parts_that_fill_their_fields_are_read_whole_and_alone(self):
+        street = "FARM TO MARKET ROAD TWO THOUSAND EIGHT HUNDRED TWO"
+        parsed = parse_info_line(
+            _line(
+                9714,
+                {
+                    (1038, 1039): "#",
+                    (1039, 1049): "SOUTHWEST-",
+                    (1049, 1099): street,
+                    (1099, 1109): "BOULEVARDS",
+                    (1109, 1110): "#",
+                    (4458, 4459): "#",
+                    (4459, 4474): "123456789012-1/",
+                    (4474, 4479): "A-101",
+                    (4479, 4480): "#",
+                },
+            )
+        )
+        self.assertEqual(
+            parsed["situs_address"], f"123456789012-1/ SOUTHWEST- {street} BOULEVARDS A-101"
+        )
 
     def _certified_values(self, real: RealInfoValues) -> dict[str, Decimal | None]:
         parsed = parse_info_line(_line(9247, real.slices()))
