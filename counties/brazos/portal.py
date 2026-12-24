@@ -8,10 +8,11 @@ re-applied to three near-identical copies.
 
 ``certified_export_links`` says which links of BCAD's certified-data page are
 certified exports, so that load_brazos_cad, refresh_brazos_annual and
-import_brazos_assessment_history agree on which file holds a year. Each still
-requests the page itself, because a property import needs one year and the
-history import needs many. The GIS stage scrapes another page, by a rule of its
-own (``CERTIFIED_LINK_RE`` in ``gis_refresh``).
+import_brazos_assessment_history agree on which file holds a year. The CAD stage
+and the history import still request the page separately, because their tests
+patch ``requests.get`` in each module; only this choice of links is shared. The
+GIS stage scrapes another page, by a rule of its own (``CERTIFIED_LINK_RE`` in
+``gis_refresh``).
 
 ``resolve_timestamped_file`` is also shared: locating the real, timestamp-
 prefixed file for a known target filename after extraction is the same
