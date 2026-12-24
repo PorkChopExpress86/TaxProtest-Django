@@ -1,8 +1,9 @@
 name: Shuffled tests
 
 # CI runs the test files in one order, so a test that leaks state into a later one
-# passes there. This runs them in a random order. It is separate from CI so that
-# such a leak never blocks a deploy.
+# passes there. This runs them in a random order. It then runs the suite once more with
+# the clock half a year ahead, to find a test that will start failing on some date while
+# there is still time to fix it. It is separate from CI so that neither blocks a deploy.
 on:
   schedule:
     - cron: "17 9 * * 1"
@@ -17,7 +18,7 @@ permissions:
 
 jobs:
   shuffled-tests:
-    name: Test suite in random file order
+    name: Test suite in random file order, then with a later clock
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -49,6 +50,15 @@ jobs:
           echo "Repeat with: scripts/dc pytest -q \$(scripts/shuffled-tests $SEED)"
           files="$(scripts/shuffled-tests "$SEED")"
           docker compose run --rm taxprotest-dev pytest -q --show-capture=all $files
+
+      # The same distance every week, so a test that fails from some date on is found about half
+      # a year before it. One that fails only on a single day can be missed.
+      - name: Run test suite with the clock 180 days ahead
+        if: ${{ !cancelled() }}
+        run: |
+          echo "Repeat with: scripts/dc pytest -q --clock-ahead 180"
+          docker compose run --rm taxprotest-dev \
+            pytest -q --show-capture=all -n 4 --dist loadfile --clock-ahead 180
 
       - name: Clean up compose stack
         if: always()

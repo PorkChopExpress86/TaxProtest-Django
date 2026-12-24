@@ -87,6 +87,11 @@ git worktree add --no-track ../TaxProtest-Django-wt/<name> -b <name> <base-branc
 new branch tracks `main`, and a bare `git push` aims at it. Push a new branch with
 `git push -u origin <name>`.
 
+Then move your session into it, so that every later command and edit starts there and not in the
+main checkout, which can be production. In Claude Code, call `EnterWorktree` with `path` set to the
+worktree's full path. Call `ExitWorktree` with `action: "keep"` before you enter another worktree
+or remove this one.
+
 ## After the merge
 
 Once the branch is in `main` and deployed, remove its worktree and both copies of the branch. From the
@@ -149,9 +154,10 @@ scripts/ci-wait                    # HEAD, after a push
 scripts/ci-wait <commit> --deploy  # a merge commit on main, then its production deploy
 ```
 
-It follows the exact commit and exits non-zero unless CI passed, so wait on the newest one: a
-newer push to a branch other than `main` cancels the run in progress (a concurrency group in
-`ci.yml`). With `--deploy` it also fails when the Deploy run skipped the deploy.
+It follows the exact commit and exits non-zero unless CI passed. Except for `HEAD` it fetches from
+origin first, so it knows a merge made on GitHub and `origin/main` is up to date. Wait on the newest
+commit: a newer push to a branch other than `main` cancels the run in progress (a concurrency group
+in `ci.yml`). With `--deploy` it also fails when the Deploy run skipped the deploy.
 
 A merge usually has exactly the files its branch was tested with. When those files passed CI in
 the last 24 hours, the run on `main` links to that run, skips its own jobs and succeeds in
@@ -164,7 +170,13 @@ files or ports between modules. Repeat a failure that needs the workers with
 
 A weekly workflow, `shuffled-tests.yml`, runs the files in a random order to catch tests that
 leak state into later ones, and prints its seed. It uses one process, so the seed fixes the
-order. Repeat it with `scripts/dc pytest -q $(scripts/shuffled-tests <seed>)`.
+order. Repeat it with `scripts/dc pytest -q $(scripts/shuffled-tests <seed>)`. It then runs the
+suite with the clock 180 days ahead, to catch tests that will fail from some date on. A new test can
+reach its date before the next weekly run, so run one that uses dates that way before you push:
+`scripts/dc pytest <file> -q --clock-ahead 180`.
+
+A test that looks up an internet host, as `requests` and `urllib` do, fails, even where the code
+under test hides the error. Fake the request.
 
 CI is the only Linux run. Behaviour that depends on the filesystem, such as
 directory-listing order, can pass on Windows and fail there.

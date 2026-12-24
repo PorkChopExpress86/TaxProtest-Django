@@ -153,13 +153,14 @@ project="taxprotest-dc-${postgres_hash:0:12}"
 
 # Two first runs would race to create the same network and container, so they take turns
 # where flock exists. --no-recreate leaves a server that other runs are using alone.
+# --progress quiet, here and below, drops the lines on each container's state, not the errors.
 (
   if command -v flock >/dev/null 2>&1; then
     # Not under TMPDIR, which can differ between shells that must share the lock.
     exec 9>"/tmp/$project-$(id -u).lock"
     flock 9
   fi
-  docker compose -p "$project" "${compose_files[@]}" up -d --wait --no-recreate postgres >&2 9>&-
+  docker compose -p "$project" "${compose_files[@]}" --progress quiet up -d --wait --no-recreate postgres >&2 9>&-
 )
 
 # Compose can exit on a signal and leave the container running, so the wrapper removes it.
@@ -179,7 +180,7 @@ stop() {
   remove_container
   exit "$1"
 }
-docker compose -p "$project" "${compose_files[@]}" \
+docker compose -p "$project" "${compose_files[@]}" --progress quiet \
   run --name "$container" "${run_opts[@]}" taxprotest-dev "$@" <&0 &
 compose=$!
 trap 'stop 129' HUP

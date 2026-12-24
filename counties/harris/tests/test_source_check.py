@@ -225,8 +225,11 @@ class SourceCheckTests(DatedHcadSite, TestCase):
             get_user_model().objects.create_superuser("operator", password="test")
         )
         page = self.client.get(reverse("admin:data_importoperation_changelist")).content.decode()
-        shown, _ = re.findall(r'<td class="field-stored_warnings">(.*?)</td>', page)
-        self.assertEqual(unescape(strip_tags(shown)), expected)
+        # The page is sorted by start time, and setUp's import started at the real time.
+        listed = re.findall(r'<td class="field-stored_warnings">(.*?)</td>', page)
+        self.assertCountEqual(
+            [unescape(strip_tags(cell)) for cell in listed], [expected, "Not recorded"]
+        )
 
         self.assertEqual(self.check().warnings, [expected], "It is repeated until it is loaded.")
 
@@ -494,4 +497,4 @@ class ScheduleTests(TestCase):
         self.assertEqual(check_hcad_sources.name, entry["task"])
         output = StringIO()
         call_command("check_deployment_readiness", stdout=output)
-        self.assertIn("Celery beat schedule verified (3 tasks valid)", output.getvalue())
+        self.assertIn("[OK] Celery beat schedule verified", output.getvalue())

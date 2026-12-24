@@ -188,9 +188,10 @@ counties/*/var/extracted/
 counties/*/var/logs/
 counties/*/var/reports/
 
-# Claude Code local settings and runtime files; only project skills are shared
+# Claude Code local settings and runtime files; only project skills and workflows are shared
 .claude/*
 !.claude/skills/
+!.claude/workflows/
 
 # Playwright MCP snapshots and console logs (verify skill harness scratch)
 /.playwright-mcp/

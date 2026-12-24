@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Behavior checks for scripts/mutants.py, on a small checkout whose "tests" are a shell script.
+set -euo pipefail
+
+SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/mutants.py"
+TEST_ROOT="$(mktemp -d)"
+trap 'rm -rf "$TEST_ROOT"' EXIT
+
+fail() {
+    echo "FAIL: $*" >&2
+    exit 1
+}
+
+repo="$TEST_ROOT/repo"
+export TMPDIR="$TEST_ROOT/tmp"
+mkdir -p "$repo/scripts" "$TMPDIR"
+cp "$SCRIPT" "$repo/scripts/mutants.py"
+printf 'limit = 5\nunit = "days"\nmode = "on"\n' >"$repo/code.py"
+echo "ignored.txt" >"$repo/.gitignore"
+echo "old" >"$repo/deleted.txt"
+echo "secret" >"$repo/ignored.txt"
+# Fails when the limit changes, breaks when the mode does, and never looks at the unit.
+cat >"$repo/tests.sh" <<'FAKE'
+[ ! -e ignored.txt ] || { echo "an ignored file was copied"; exit 3; }
+grep -q '^mode = "on"$' code.py || { echo "cannot start"; exit 4; }
+grep -q '^limit = 5$' code.py || { echo "FAILED tests::limit"; exit 1; }
+FAKE
+git init -q "$repo"
+git -C "$repo" add .
+git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q -m one
+rm "$repo/deleted.txt"
+
+LIMIT=$'[limit]\nfile = "code.py"\nold = "limit = 5"\nnew = "limit = 6"\n'
+UNIT=$'[unit]\nfile = "code.py"\nold = "days"\nnew = "weeks"\n'
+MODE=$'[mode]\nfile = "code.py"\nold = \'"on"\'\nnew = \'"off"\'\n'
+
+# Run mutants.py on the TOML in $1 with the command that follows; sets output and status.
+mutants() {
+    status=0
+    output="$(printf '%s' "$1" | python3 "$repo/scripts/mutants.py" - "${@:2}" 2>&1)" || status=$?
+    [ -z "$(ls -A "$TMPDIR")" ] || fail "copies were left behind: $(ls "$TMPDIR")"
+}
+
+before="$(cat "$repo/code.py")"
+mutants "$LIMIT" bash tests.sh
+[ "$status" = 0 ] || fail "a caught mutant exited $status: $output"
+[[ "$output" == *"caught    limit"*"FAILED tests::limit"*"1 of 1 mutants caught"* ]] ||
+    fail "the test that caught it was not named: $output"
+
+# Django and Compose also exit 1 when they cannot start, and then no test ran.
+mutants "$LIMIT" bash -c 'bash tests.sh >/dev/null || { echo "Traceback: cannot start"; exit 1; }'
+[ "$status" = 1 ] || fail "a mutant that no test caught exited $status"
+[[ "$output" == *"UNCLEAR   limit (exit 1)"*"cannot start"*"0 of 1 mutants caught"* ]] ||
+    fail "a crash was counted as a catch: $output"
+
+# An edit made while the first command runs reaches no later copy.
+# shellcheck disable=SC2016
+MUTANTS_JOBS=1 mutants "$LIMIT${LIMIT/limit]/again]}" bash -c \
+    'echo "limit = 7" >"$1"; bash tests.sh' - "../../../repo/code.py"
+[[ "$output" == *"2 of 2 mutants caught"* ]] || fail "a later copy held the edit: $output"
+printf '%s\n' "$before" >"$repo/code.py"
+
+# Every form in which a test names its failure counts, and a captured log line does not.
+for line in "FAILED tests::limit" "ERROR tests::limit" "SUBFAILED(i=1) tests::limit" "FAIL: limit"; do
+    # shellcheck disable=SC2016
+    mutants "$LIMIT" bash -c 'bash tests.sh >/dev/null || { echo "$1"; exit 1; }' - "$line"
+    [ "$status" = 0 ] || fail "'$line' was not counted as a catch: $output"
+done
+mutants "$LIMIT" bash -c 'bash tests.sh >/dev/null || { echo "ERROR    root:app.py:6 down"; exit 1; }'
+[[ "$output" == *"UNCLEAR   limit (exit 1)"* ]] || fail "a log line was counted as a catch: $output"
+
+mutants "$LIMIT$UNIT" bash tests.sh
+[ "$status" = 1 ] || fail "a surviving mutant exited $status"
+[[ "$output" == *"SURVIVED  unit"*"1 of 2 mutants caught"* ]] || fail "unclear survivor: $output"
+
+mutants "$MODE" bash tests.sh
+[ "$status" = 1 ] || fail "an unclear mutant exited $status"
+[[ "$output" == *"UNCLEAR   mode (exit 4)"*"cannot start"* ]] || fail "unclear breakage: $output"
+[ "$(cat "$repo/code.py")" = "$before" ] || fail "the checkout itself was changed"
+
+mutants "$LIMIT" bash -c 'echo "already red"; exit 1'
+[ "$status" = 2 ] || fail "tests that fail without a mutant exited $status"
+[[ "$output" == *"without any mutant"*"already red"* && "$output" != *"caught  "* ]] ||
+    fail "failing tests were counted as a catch: $output"
+
+# Mutants that would prove nothing are refused before anything runs.
+refused() {
+    mutants "$2" bash -c 'echo ran; exit 1'
+    [ "$status" = 2 ] || fail "$1 exited $status: $output"
+    [[ "$output" == *"$3"* && "$output" != *ran* ]] || fail "$1 was not refused clearly: $output"
+}
+refused "a missing text" "${LIMIT/limit = 5/limit = 9}" "limit: old occurs 0 times in code.py"
+refused "a repeated text" $'[a]\nfile = "code.py"\nold = " = "\nnew = ""\n' "a: old occurs 3 times"
+refused "an unchanged text" "${LIMIT/limit = 6/limit = 5}" "limit: old and new are the same"
+refused "a syntax error" "${LIMIT/limit = 6/limit = }" "limit: leaves code.py with a syntax error"
+ln -s "$repo/code.py" "$repo/link.py"
+for path in none.py ignored.txt deleted.txt link.py ../repo/code.py "$repo/code.py"; do
+    refused "the path $path" "${LIMIT/code.py/$path}" "limit: $path is not the path of a checkout file"
+done
+[ "$(cat "$repo/code.py")" = "$before" ] || fail "a refused mutant changed the checkout"
+refused "an unknown key" "${LIMIT}count = 2"$'\n' "limit: needs file, old and new"
+refused "an empty list" "" "no mutants given"
+
+# By its full path a script would test the checkout and not the copy, so nothing would be caught.
+mutants "$LIMIT" bash "$repo/tests.sh"
+[ "$status" = 2 ] || fail "a command that names the checkout exited $status: $output"
+[[ "$output" == *"it runs in a copy: use paths from the root"* ]] || fail "unclear: $output"
+rm "$repo/link.py"
+mutants "$LIMIT" bash -c 'bash tests.sh' - "$repo-other/tests.sh"
+[ "$status" = 0 ] || fail "a command that names another directory exited $status: $output"
+
+# An unpacked archive of the repository is no checkout: nothing says which files belong to it.
+mkdir -p "$TEST_ROOT/archive/scripts"
+cp "$SCRIPT" "$TEST_ROOT/archive/scripts/"
+cp "$repo/code.py" "$TEST_ROOT/archive/"
+status=0
+output="$(printf '%s' "$LIMIT" | GIT_CEILING_DIRECTORIES="$TEST_ROOT" \
+    python3 "$TEST_ROOT/archive/scripts/mutants.py" - true 2>&1)" || status=$?
+[ "$status" = 2 ] || fail "an unpacked archive exited $status: $output"
+[[ "$output" == *"cannot list the files of"* ]] || fail "unclear: $output"
+
+# A stopped run stops its commands, with a signal they can act on, and removes its copies.
+printf '%s' "$LIMIT$UNIT" >"$TEST_ROOT/mutants.toml"
+# shellcheck disable=SC2016
+MUTANTS_JOBS=2 python3 "$repo/scripts/mutants.py" "$TEST_ROOT/mutants.toml" bash -c \
+    'trap "echo stopped >>'"$TEST_ROOT"'/log; kill \$!; exit 143" TERM
+    echo started >>'"$TEST_ROOT"'/log; sleep 20 & wait' >/dev/null 2>&1 &
+stopped=$!
+for _ in $(seq 300); do
+    if [ "$(grep -c started "$TEST_ROOT/log" 2>/dev/null)" = 2 ]; then break; fi
+    sleep 0.1
+done
+SECONDS=0
+kill -TERM "$stopped"
+status=0
+wait "$stopped" || status=$?
+[ "$status" = 143 ] || fail "a run stopped by SIGTERM gave $status"
+[ "$SECONDS" -lt 10 ] || fail "a stopped run went on until its commands ended"
+[ "$(sort "$TEST_ROOT/log" | uniq -c | xargs)" = "2 started 2 stopped" ] ||
+    fail "the commands were not told to stop: $(cat "$TEST_ROOT/log")"
+[ -z "$(ls -A "$TMPDIR")" ] || fail "a stopped run left its copies behind"
+
+echo "All mutants checks passed."

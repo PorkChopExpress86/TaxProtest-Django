@@ -132,6 +132,9 @@ jobs:
       - name: Validate CI waiter
         run: bash scripts/tests/test_ci_wait.sh
 
+      - name: Validate mutant runner
+        run: bash scripts/tests/test_mutants.sh
+
       - name: Validate worktree cleanup
         run: bash scripts/tests/test_worktree_done.sh
 

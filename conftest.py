@@ -1,7 +1,79 @@
+import ipaddress
+import socket
+from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
+
 import pytest
+import time_machine
 from django.test import override_settings
 
 from taxprotest.celery import app
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--clock-ahead",
+        type=int,
+        default=0,
+        metavar="DAYS",
+        help="run with a clock this many days ahead, to find tests that will fail by then",
+    )
+
+
+def _is_local(host) -> bool:
+    """Whether ``host`` is this machine or, like a Compose service, a name without a dot."""
+    name = host.decode() if isinstance(host, bytes) else host or "localhost"
+    try:
+        return not ipaddress.ip_address(name).is_global
+    except ValueError:
+        return "." not in name
+
+
+_look_up = socket.getaddrinfo
+#: The internet hosts asked for since the last test ended.
+_internet_hosts: list[str] = []
+
+
+def _look_up_local(host, *args, **kwargs):
+    if _is_local(host):
+        return _look_up(host, *args, **kwargs)
+    _internet_hosts.append(str(host))
+    raise RuntimeError(f"A test tried to reach {host}. Fake the request instead.")
+
+
+def pytest_configure(config):
+    # Both before any test module is imported, so that they hold for what one does at import too.
+    patch("socket.getaddrinfo", _look_up_local).start()
+    # Postgres and file times keep the real clock.
+    if days := config.getoption("--clock-ahead"):
+        time_machine.travel(datetime.now(UTC) + timedelta(days=days)).start()
+
+
+def _take_internet_message() -> str:
+    asked = ", ".join(_internet_hosts)
+    _internet_hosts.clear()
+    return asked and (
+        "This test, the setup or teardown of its class or module, or an import before the first "
+        f"test tried to reach {asked}. Fake the request instead."
+    )
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_teardown():
+    """Fail a test that asked for an internet host, even where the code under test hid the error.
+
+    The last test of a class or module also answers for its teardown, which is part of this hook.
+    """
+    try:
+        result = yield
+    except BaseException as error:
+        # The teardown's own error keeps its traceback, which can show where the lookup was made.
+        if message := _take_internet_message():
+            error.add_note(message)
+        raise
+    if message := _take_internet_message():
+        pytest.fail(message, pytrace=False)
+    return result
 
 
 @pytest.fixture(autouse=True, scope="session")

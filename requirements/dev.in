@@ -12,6 +12,8 @@ django-stubs-ext>=5.0.2
 pytest>=8.0
 pytest-django>=4.8
 pytest-xdist>=3.6
+# Moves the clock for pytest --clock-ahead (conftest.py).
+time-machine>=3.0
 PyYAML>=6.0
 # Runs scripts/lock-requirements.
 uv>=0.13

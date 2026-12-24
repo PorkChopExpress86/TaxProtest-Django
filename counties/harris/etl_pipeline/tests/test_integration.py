@@ -95,8 +95,9 @@ class TestDownloadManagerIntegration(TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
+    @patch("requests.Session.head", return_value=Mock(status_code=200))
     @patch("requests.Session.get")
-    def test_download_single_file(self, mock_get):
+    def test_download_single_file(self, mock_get, _mock_head):
         """Test downloading a single file."""
         # Mock response
         mock_response = Mock()
@@ -298,8 +299,9 @@ class TestEndToEndPipeline(TestCase):
             )
             zf.writestr("building_res.txt", building_data)
 
+    @patch("requests.Session.head", return_value=Mock(status_code=200))
     @patch("requests.Session.get")
-    def test_full_download_extract_flow(self, mock_get):
+    def test_full_download_extract_flow(self, mock_get, _mock_head):
         """Test full download and extract flow."""
         # Create test ZIP
         test_zip_path = Path(self.tmpdir) / "source.zip"

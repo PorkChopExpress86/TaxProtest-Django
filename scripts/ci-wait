@@ -29,8 +29,14 @@ for argument in "$@"; do
     *) commit="$argument" ;;
   esac
 done
+# A pull request merged on GitHub leaves its merge commit unknown here, and origin/main behind it,
+# until a fetch. When that fails, git says why. Only a name can then stand for an older commit.
+if [ "$commit" != HEAD ] && ! git fetch --quiet origin && [[ ! "$commit" =~ ^[0-9a-f]{7,40}$ ]]; then
+  echo "scripts/ci-wait: '$commit' may be out of date without that fetch; give a commit id" >&2
+  exit 2
+fi
 sha="$(git rev-parse --verify --quiet "${commit}^{commit}")" || {
-  echo "scripts/ci-wait: no commit '$commit' here (git fetch first?)" >&2
+  echo "scripts/ci-wait: no commit '$commit' here or on a branch of origin" >&2
   exit 2
 }
 
