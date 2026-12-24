@@ -170,7 +170,7 @@ class SourceSelection:
     extractions are never mixed.
 
     A ``recovery``, the entry of that name in its operation's evidence, starts from the same
-    files less those that ``_replaced_files`` names, on either side.
+    files less the units that ``_units_left_out`` names, on either side.
     """
 
     def __init__(
@@ -378,9 +378,9 @@ class SourceSelection:
 
         ``None`` when the base file changed since that download: an operator chose it.
         """
-        # What the recoveries applied since the import at hand held in the file's place. One that
-        # could not read its copy as it ended does not say.
-        held_by_recoveries: set[str | None] = set()
+        # The recoveries applied after the operation that the loop has reached. One is the reason
+        # only if it was prepared before that operation, or is known to have left the download out.
+        recoveries: list[_RetainedCopy] = []
         for copy in self._retained_copies:
             if copy.base_digests.get(path) != self.base_digests.get(path):
                 return None
@@ -392,8 +392,8 @@ class SourceSelection:
                 else held not in copy.replayed
             )
             if held is None or carried_over:
-                if copy.replayed is not None and copy.digests is not None:
-                    held_by_recoveries.add(held)
+                if copy.replayed is not None:
+                    recoveries.append(copy)
                 continue
             if held == self.digest(path):
                 return None
@@ -402,7 +402,14 @@ class SourceSelection:
                 candidate = ImportCandidate.objects.filter(operation=operation).first()
                 ended = candidate.state if candidate else operation.status
                 reason = f"the files of an import that ended {ended} are not reused"
-            elif held_by_recoveries - {held}:
+            elif any(
+                (later.digests or {}).get(path) != held
+                and (
+                    later.operation.started_at < operation.started_at
+                    or (later.digests is not None and self._started_with(later, path) == held)
+                )
+                for later in recoveries
+            ):
                 reason = "a recovery import applied since then does not use it"
             else:
                 reason = "a retained copy that held it was unavailable"

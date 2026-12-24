@@ -760,6 +760,17 @@ class PriorImportStatusTests(SourceVersionTestCase):
 
         self.assert_next_imports_say(UNAVAILABLE, downloader, lost=follower)
 
+    def test_an_import_that_removed_a_download_is_not_named_as_a_recovery(self):
+        self.use_new_root(**{"a.zip": "a", "c.zip": "c old"})
+        self.run_import({"c.zip": "c new"})
+        follower = self.run_import({"c.zip": None})
+        shutil.rmtree(self.copy_of(follower))
+
+        warnings = self._use_archive("c.zip").warnings
+
+        self.assertEqual(len(warnings), 2)
+        self.assertNotIn(NOT_USED_BY_A_RECOVERY, warnings[1])
+
     def test_a_copy_that_cannot_be_read_stops_an_import(self):
         self.use_new_root(**{"a.zip": "old"})
         prior = self.run_import({"a.zip": "new"})
@@ -1095,10 +1106,15 @@ class RecoveryStartTests(SourceVersionTestCase):
 
     def test_a_download_that_an_applied_recovery_does_not_use_is_reported_with_that_reason(self):
         restored = {"a.zip": "first"}
-        for case in ("between preparing and applying", "loaded by the replaced dataset"):
+        for case in (
+            "between preparing and applying",
+            "the same, and the recovery's own copy never read back",
+            "loaded by the replaced dataset",
+        ):
             with self.subTest(case):
                 self.use_new_root(**{"c.zip": "c old"})
                 first = self.publish(restored)
+                lost = None
                 if case == "loaded by the replaced dataset":
                     downloader = self.run_import({"c.zip": "c new"})
                     self.make_candidate(self.run_import(), {"c.zip": "c new"}, "published")
@@ -1107,9 +1123,13 @@ class RecoveryStartTests(SourceVersionTestCase):
                     self.publish({"a.zip": "second"})
                     recovery = self.recover(first, restored)
                     downloader = self.run_import({"c.zip": "c new"})
+                if case == "the same, and the recovery's own copy never read back":
+                    del recovery.evidence["retained_source_digests"]
+                    recovery.save()
+                    lost = recovery
                 self.make_candidate(recovery, restored, "published")
 
-                self.assert_next_imports_say(NOT_USED_BY_A_RECOVERY, downloader)
+                self.assert_next_imports_say(NOT_USED_BY_A_RECOVERY, downloader, lost=lost)
 
     def test_a_download_that_an_applied_recovery_held_is_reported_as_lost_after_it(self):
         restored = {"a.zip": "first"}
@@ -1132,3 +1152,20 @@ class RecoveryStartTests(SourceVersionTestCase):
                     shutil.rmtree(self.copy_of(lost))
 
                 self.assert_next_imports_say(UNAVAILABLE, downloader, lost=lost)
+
+    def test_a_download_lost_before_a_recovery_was_prepared_is_still_reported_as_lost(self):
+        restored = {"a.zip": "first"}
+        for case in ("the copy of the import after it", "its own copy"):
+            with self.subTest(case):
+                self.use_new_root(**{"c.zip": "c old"})
+                first = self.publish(restored)
+                downloader = self.run_import({"c.zip": "c new"})
+                if case == "the copy of the import after it":
+                    shutil.rmtree(self.copy_of(self.run_import()))
+                    self.assertIn(UNAVAILABLE, self._use_archive("c.zip").warnings[-1])
+                else:
+                    shutil.rmtree(self.copy_of(downloader))
+                recovery = self.recover(first, restored)
+                self.make_candidate(recovery, restored, "published")
+
+                self.assert_next_imports_say(UNAVAILABLE, downloader)
