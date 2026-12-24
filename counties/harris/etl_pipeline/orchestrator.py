@@ -477,9 +477,9 @@ class _HarrisImportExecution:
     def _earlier_year_advice(self, files: list[dict[str, Any]]) -> str | None:
         """Say how to load the earlier year whose files a property import found, if any.
 
-        When the files it used from disk are known to be of more than one year, it also says to
-        download them. ``files`` are the validated files' evidence. A recovery has no year to
-        name: it replays each file as the year recorded for it.
+        When the import skipped its download or extraction and its files are known to be of more
+        than one year, it also says to download them. ``files`` are the validated files' evidence.
+        A recovery has no year to name: it replays each file as the year recorded for it.
         """
         if self.is_recovery or HarrisImportStage.PROPERTY not in self.request.plan.stages:
             return None
