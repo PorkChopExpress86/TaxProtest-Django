@@ -80,8 +80,11 @@ docker compose -p taxprotest-dc-<hash> down -v
 Create a worktree from the main checkout:
 
 ```bash
-git worktree add --no-track ../TaxProtest-Django-wt/<name> -b <name> <base-branch>
+git worktree add --no-track .claude/worktrees/<name> -b <name> <base-branch>
 ```
+
+Git and the image build ignore that directory. Keep to it: Claude Code asks the user before it enters
+a worktree anywhere else, and no permission rule turns that off.
 
 `--no-track` matters when `<base-branch>` is a remote ref such as `origin/main`: without it the
 new branch tracks `main`, and a bare `git push` aims at it. Push a new branch with
@@ -89,8 +92,7 @@ new branch tracks `main`, and a bare `git push` aims at it. Push a new branch wi
 
 Then move your session into it, so that every later command and edit starts there and not in the
 main checkout, which can be production. In Claude Code, call `EnterWorktree` with `path` set to the
-worktree's full path. Call `ExitWorktree` with `action: "keep"` before you enter another worktree
-or remove this one.
+worktree's full path. Call `ExitWorktree` with `action: "keep"` before you remove it.
 
 ## After the merge
 
@@ -187,7 +189,7 @@ Review from a worktree detached at that branch, or from the branch's own worktre
 has one (`git worktree list`). From the main checkout:
 
 ```bash
-git worktree add --detach ../TaxProtest-Django-wt/<name> <branch>
+git worktree add --detach .claude/worktrees/<name> <branch>
 ```
 
 `--detach` works when another worktree already holds `<branch>`, and `<branch>` can be a

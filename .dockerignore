@@ -79,6 +79,9 @@ crates/*/target/
 # Celery beat schedule (regenerated at run time)
 taxprotest/var/
 
+# Other branches' checkouts (docs/guides/WORKTREES.md)
+.claude/worktrees/
+
 # Verify skill evidence and Playwright scratch, written to this checkout
 .scratch/
 .playwright-mcp/
