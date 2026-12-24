@@ -591,6 +591,10 @@ class ConcurrentDownloadTests(HcadSite, DownloadHcadTestCase):
                 self.assertEqual(self._versions(), change.leaves)
 
     def test_a_change_that_failed_does_not_stop_the_next(self):
+        # A thread that ran before the change is not one that it left running.
+        done = threading.Event()
+        self.addCleanup(done.set)
+        threading.Thread(target=done.wait, daemon=True).start()
         for name, change in CHANGES.items():
             for failure in (ConnectionError, KeyboardInterrupt):
                 with self.subTest(change=name, failure=failure), self.serving():
