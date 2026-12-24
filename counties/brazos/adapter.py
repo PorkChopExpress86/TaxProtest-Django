@@ -62,8 +62,9 @@ BRAZOS_PROFILE = CountyProfile(
     search_notice=(
         "Partial data: Brazos County coverage is smaller than Harris County's. Values and bedroom "
         "and bathroom counts come from BCAD's certified export, which has those counts for roughly "
-        "half of residential improvements. Situs address, living area, class code, and location "
-        "come from BCAD's GIS parcel data, which doesn't cover every property. "
+        "half of residential improvements. City and ZIP come from the certified export too. Situs "
+        "address, living area, class code, and location come from BCAD's GIS parcel data, which "
+        "doesn't cover every property. "
         "Comparable and report links are only shown for properties with the location data a "
         "comps analysis needs."
     ),
