@@ -1,16 +1,19 @@
-"""Run operator-requested Candidate lifecycle calls in the Celery worker, not the web request.
+"""Run county-neutral Import operations in the Celery worker.
 
-Each task loads its rows by id and makes exactly the lifecycle call the admin view used to
-make. The lifecycle opens its own Import operation, takes the county writer or is rejected
-(ADR-0011), rechecks authorization and evidence, and records a failure on that operation, so
-the task adds no status or retry of its own. Recovery prepares a new candidate each run, so
-these tasks are never retried or acknowledged late.
+An operator requests a Candidate lifecycle call in Django admin. Its task loads its rows by id
+and makes the call, which rechecks authorization and evidence. The source cleanup is requested
+by the beat schedule instead, and has no operator.
+
+Each call opens its own Import operation, takes the county writer or is rejected (ADR-0011), and
+records a failure on that operation, so the task adds no status or retry of its own. Recovery
+prepares a new candidate each run, so these tasks are never retried or acknowledged late.
 """
 
 from celery import shared_task
 from django.contrib.auth import get_user_model
 
 from counties.common import candidate_lifecycle, import_review
+from counties.common.import_retention import cleanup_sources
 from counties.common.models import ImportCandidate
 
 
@@ -47,5 +50,13 @@ def recover_dataset(candidate_id: str, user_id: int, reason: str, binding: str) 
         user=_operator(user_id),
         reason=reason,
         binding=binding,
+    )
+    return str(operation.pk)
+
+
+@shared_task
+def cleanup_import_sources(county: str) -> str:
+    operation = cleanup_sources(
+        county, actor="", reason="Scheduled monthly source cleanup", origin="celery"
     )
     return str(operation.pk)
