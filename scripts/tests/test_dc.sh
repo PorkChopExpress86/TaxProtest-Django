@@ -217,6 +217,9 @@ for checkout in "$production" "$worktree"; do
         if grep " compose " "$dc_log" | grep -qv " password=dc-only "; then
             fail "$where did not fix the throwaway credentials, so Compose would read .env"
         fi
+        if grep -E " (up|run) " "$dc_log" | grep -qv " --progress quiet "; then
+            fail "$where prints each container's state"
+        fi
         grep " run " "$dc_log" | grep -q " --no-deps " || fail "$where lets Compose recreate postgres"
         grep -q " up .*--wait .*--no-recreate .*postgres$" "$dc_log" || fail "$where did not start postgres safely"
         grep -B1 " up " "$dc_log" | head -1 | grep -q "^flock " || fail "$where started postgres unlocked"

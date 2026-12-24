@@ -29,8 +29,10 @@ for argument in "$@"; do
     *) commit="$argument" ;;
   esac
 done
-sha="$(git rev-parse --verify --quiet "${commit}^{commit}")" || {
-  echo "scripts/ci-wait: no commit '$commit' here (git fetch first?)" >&2
+find_commit() { git rev-parse --verify --quiet "${commit}^{commit}"; }
+# A pull request merged on GitHub leaves its merge commit there until the next fetch.
+sha="$(find_commit || { git fetch --quiet origin && find_commit; })" || {
+  echo "scripts/ci-wait: no commit '$commit' here or on origin" >&2
   exit 2
 }
 

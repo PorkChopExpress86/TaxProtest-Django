@@ -91,8 +91,18 @@ FAKE_ERROR="gh: not logged in" FIND_SECONDS=0 ci_wait
 [ "$status" = 1 ] || fail "a commit without a run exited $status"
 [[ "$output" == *"no run for"* ]] || fail "the missing run was not reported: $output"
 
+# A commit that is only on origin, as a merge on GitHub leaves it, is fetched.
+git clone -q "$repo" "$TEST_ROOT/github" 2>/dev/null
+git -C "$repo" remote add origin "$TEST_ROOT/github"
+git -C "$TEST_ROOT/github" -c user.name=t -c user.email=t@example.invalid \
+    commit -q --allow-empty -m merge
+FAKE_SHA="$(git -C "$TEST_ROOT/github" rev-parse HEAD)"
+ci_wait "$FAKE_SHA"
+[ "$status" = 0 ] || fail "a commit only on origin exited $status: $output"
+
 ci_wait no-such-commit
 [ "$status" = 2 ] || fail "an unknown commit exited $status"
+[[ "$output" == *"no commit 'no-such-commit' here or on origin"* ]] || fail "unclear: $output"
 ci_wait --nope
 [ "$status" = 2 ] || fail "an unknown flag exited $status"
 
