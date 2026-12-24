@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock, patch
 
+from bs4 import BeautifulSoup
 from django.test import TestCase
 from django.urls import reverse
 
@@ -10,6 +11,29 @@ class AboutPageTests(TestCase):
     def test_about_renders(self):
         response = self.client.get(reverse("about"))
         self.assertEqual(response.status_code, 200)
+
+    def test_about_names_the_hcad_files_the_site_loads(self):
+        response = self.client.get(reverse("about"))
+
+        page = BeautifulSoup(response.content, "html.parser")
+        self.assertEqual(
+            [code.text for code in page.find_all("code")],
+            [
+                "Real_acct_owner.zip",
+                "Real_building_land.zip",
+                "Real_jur_exempt.zip",
+                "Hearing_files.zip",
+                "Parcels.zip",
+            ],
+        )
+
+    def test_about_shows_and_links_to_hcads_download_address(self):
+        response = self.client.get(reverse("about"))
+
+        page = BeautifulSoup(response.content, "html.parser")
+        (link,) = page.select('main a[href*="hcad.org"]')
+        self.assertEqual(link["href"], "https://download.hcad.org/data/")
+        self.assertEqual(link.text.strip(), "https://download.hcad.org/data/")
 
 
 class HealthEndpointsTests(TestCase):
