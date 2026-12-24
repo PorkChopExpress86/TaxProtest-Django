@@ -428,6 +428,18 @@ class KeptFileTests(CleanupTestCase):
 
         self.assert_only_removes(own)
 
+    def test_a_folder_an_import_made_below_a_root(self):
+        """A Harris assessment history import makes its folders there."""
+        operation = self.operation()
+        own = self.own_files(operation)
+        downloads, _ = self.roots(FAKE_COUNTY)
+        below = downloads / "assessment_history" / ".imports" / str(operation.pk)
+        self.write(below / "roll.zip")
+        operation.evidence["working_sources"].append(str(below))
+        operation.save(update_fields=["evidence"])
+
+        self.assert_only_removes(*own)
+
 
 class WaitingCandidateTests(CleanupTestCase):
     def test_a_candidate_waiting_for_30_days_is_named(self):
