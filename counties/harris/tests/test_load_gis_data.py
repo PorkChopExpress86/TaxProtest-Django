@@ -201,8 +201,9 @@ class SkipDownloadTests(HcadSite, TransactionTestCase):
         PropertyRecord.objects.create(address="1 A St", account_number="P100", is_residential=True)
 
     def load(self, *flags: str) -> ImportOperation:
+        self.printed = io.StringIO()
         with self.serving():
-            call_command("load_gis_data", *flags, stdout=io.StringIO())
+            call_command("load_gis_data", *flags, stdout=self.printed)
         return ImportOperation.objects.first()
 
     def extract_by_hand(self, members: dict[str, bytes]) -> None:
@@ -310,6 +311,42 @@ class SkipDownloadTests(HcadSite, TransactionTestCase):
         operation = self.load("--skip-download")
 
         self.assert_stored(OLDER)
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
+
+    def test_the_extracted_files_are_loaded_after_a_zip_without_a_layer_is_removed(self):
+        for members in ({"notes.txt": b"no layer"}, {"Parcels.gpkg": b"not extracted"}):
+            with self.subTest(members=list(members)):
+                self.extract_by_hand(parcel_layer(OLDER))
+                self.archive.write_bytes(zipped(members))
+                operation = self.load("--skip-download")
+                self.assertEqual(operation.status, "completed_with_warnings")
+                self.assertEqual(operation.warnings, ["No GIS shapefile is available"])
+                self.assertIsNone(PropertyRecord.objects.get().longitude)
+                self.archive.unlink()
+
+                operation = self.load("--skip-download")
+
+                self.assert_stored(OLDER)
+                self.assertEqual((operation.status, operation.warnings), ("completed", []))
+                PropertyRecord.objects.update(longitude=None)
+
+    def test_a_removed_zip_without_a_layer_leaves_the_layer_an_earlier_import_extracted(self):
+        self.site[PARCELS.fallback_url] = zipped(parcel_layer(NEWER))
+        self.load()
+        # The next import takes this folder from the base root, and the layer from the last copy.
+        other = self.extracted.with_name("Hearing_files") / "hearings.txt"
+        other.parent.mkdir(parents=True)
+        other.write_text("hearings")
+        self.archive.write_bytes(zipped({"notes.txt": b"no layer"}))
+        operation = self.load("--skip-download")
+        used = self.archive.parent / ".imports" / str(operation.pk) / "Parcels.zip"
+        self.assertIn(f"No shapefile (.shp) found in {used}", self.printed.getvalue())
+        self.archive.unlink()
+        PropertyRecord.objects.update(longitude=None)
+
+        operation = self.load("--skip-download")
+
+        self.assert_stored(NEWER)
         self.assertEqual((operation.status, operation.warnings), ("completed", []))
 
     def test_neither_a_zip_nor_extracted_files_is_a_warning(self):
