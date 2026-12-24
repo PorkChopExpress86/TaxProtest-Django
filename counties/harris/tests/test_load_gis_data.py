@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 from django.core.management import CommandError, call_command
 from django.test import TestCase, TransactionTestCase, override_settings
 
+from counties.common.import_source_digests import is_source_file
 from counties.common.models import ImportOperation
 from counties.harris.etl_pipeline import ExtractManager
 from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_settings, extracted
@@ -392,6 +393,38 @@ class SkipDownloadTests(HcadSite, TransactionTestCase):
                 "No GIS shapefile is available",
             ],
         )
+
+    def test_a_zip_without_a_layer_never_mixes_the_files_of_two_extractions(self):
+        self.extract_by_hand(parcel_layer(OLDER))
+        # The next import takes this folder from the last copy, and the layer from the base root.
+        self.put_in_another_folder("hearings")
+        self.site[PARCELS.fallback_url] = zipped(parcel_layer(NEWER))
+        self.load()
+        changed = parcel_layer(CHANGED)
+        self.extract_by_hand({name: changed[name] for name in ("Parcels.shp", "Parcels.dbf")})
+        self.archive.write_bytes(zipped({"notes.txt": b"no layer"}))
+
+        operation = self.load("--skip-download")
+
+        self.assertEqual(operation.warnings, ["No GIS shapefile is available"])
+        own_folder = self.own_copy(operation) / self.extracted.name
+        own_files = {
+            path.name: path.read_bytes()
+            for path in own_folder.iterdir()
+            # A link would not be a copy: a later change to its target would show through it.
+            if is_source_file(path) and not path.is_symlink()
+        }
+        self.assertEqual(
+            own_files, {path.name: path.read_bytes() for path in self.extracted.iterdir()}
+        )
+
+    def test_a_zip_without_a_layer_is_a_warning_when_nothing_was_extracted(self):
+        self.archive.write_bytes(zipped({"notes.txt": b"no layer"}))
+
+        operation = self.load("--skip-download")
+
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertEqual(operation.warnings, ["No GIS shapefile is available"])
 
     def test_neither_a_zip_nor_extracted_files_is_a_warning(self):
         operation = self.load("--skip-download")
