@@ -1,3 +1,6 @@
+import errno
+import io
+import shutil
 import tempfile
 import warnings
 import zipfile
@@ -6,12 +9,16 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from django.core.management import CommandError, call_command
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 
 from counties.common.models import ImportOperation
+from counties.harris.etl_pipeline import ExtractManager
+from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_settings, extracted
 from counties.harris.models import PropertyRecord
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
-from counties.harris.tests.damaged_archives import corrupt_member, encrypt_member
+from counties.harris.tests.damaged_archives import break_checksum, corrupt_member, encrypt_member
+from counties.harris.tests.test_assessment_history_years import HcadSite
+from counties.harris.tests.test_default_import_year import zipped
 
 
 class CentroidCrsTests(TestCase):
@@ -152,3 +159,214 @@ class LoadGisDataDamagedArchiveTests(TestCase):
                 self.assertEqual(operation.status, "failed")
                 stored = [*operation.warnings, *operation.errors]
                 self.assertTrue(any("Parcels.zip" in text for text in stored), stored)
+
+
+PARCELS = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(HcadSourceId.GIS_PARCELS)
+
+#: The longitude of the test's parcel in an older layer, in a newer one, and in a layer that an
+#: operator changed by hand.
+OLDER, NEWER, CHANGED = -95.437, -95.122, -95.9
+
+
+def parcel_layer(longitude: float, name: str = "Parcels.shp") -> dict[str, bytes]:
+    """Return the files of a layer that holds the test's parcel at ``longitude``."""
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    parcels = gpd.GeoDataFrame({"ACCT": ["P100"]}, geometry=[Point(longitude, 29.76)], crs=4326)
+    driver = "OpenFileGDB" if name.endswith(".gdb") else "ESRI Shapefile"
+    with tempfile.TemporaryDirectory() as folder:
+        layer = Path(folder) / name
+        layer.parent.mkdir(exist_ok=True)
+        parcels.to_crs("EPSG:2278").to_file(layer, driver=driver)
+        files = [path for path in Path(folder).rglob("*") if path.is_file()]
+        return {str(path.relative_to(folder)): path.read_bytes() for path in files}
+
+
+def file_contents(root: Path) -> dict[Path, bytes]:
+    """Return every file under ``root`` with its bytes."""
+    return {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+
+class SkipDownloadTests(HcadSite, TransactionTestCase):
+    """``--skip-download`` stores the coordinates of the ``Parcels.zip`` on disk (#323)."""
+
+    def setUp(self):
+        super().setUp()
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(override_settings(**_runtime_settings(root)))
+        self.archive = Path(root) / "downloads" / PARCELS.filename
+        self.archive.parent.mkdir()
+        self.extracted = extracted(root, HcadSourceId.GIS_PARCELS)
+        PropertyRecord.objects.create(address="1 A St", account_number="P100", is_residential=True)
+
+    def load(self, *flags: str) -> ImportOperation:
+        with self.serving():
+            call_command("load_gis_data", *flags, stdout=io.StringIO())
+        return ImportOperation.objects.first()
+
+    def extract_by_hand(self, members: dict[str, bytes]) -> None:
+        """Put a layer's files in the base extract folder, with no record of where they are from."""
+        for name, content in members.items():
+            path = self.extracted / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+
+    def assert_stored(self, longitude: float) -> None:
+        self.assertAlmostEqual(float(PropertyRecord.objects.get().longitude), longitude, places=4)
+
+    def test_a_zip_replaced_after_an_import_is_loaded(self):
+        self.site[PARCELS.fallback_url] = zipped(parcel_layer(OLDER))
+        self.load()
+        self.assert_stored(OLDER)
+        self.archive.write_bytes(zipped(parcel_layer(NEWER)))
+
+        operation = self.load("--skip-download")
+
+        self.assert_stored(NEWER)
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
+
+    def test_a_zip_beside_files_extracted_before_it_is_loaded_without_an_earlier_import(self):
+        self.extract_by_hand(parcel_layer(OLDER))
+        self.archive.write_bytes(zipped(parcel_layer(NEWER)))
+
+        operation = self.load("--skip-download")
+
+        self.assert_stored(NEWER)
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
+
+    def test_a_zip_is_loaded_when_nothing_was_extracted(self):
+        self.archive.write_bytes(zipped(parcel_layer(NEWER)))
+
+        operation = self.load("--skip-download")
+
+        self.assert_stored(NEWER)
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
+
+    def test_a_zip_that_cannot_be_extracted_keeps_the_stored_coordinates(self):
+        self.extract_by_hand(parcel_layer(OLDER))
+        self.load("--skip-download")
+        self.assert_stored(OLDER)
+
+        for damage in (corrupt_member, encrypt_member, break_checksum):
+            with self.subTest(damage=damage.__name__):
+                self.archive.write_bytes(zipped(parcel_layer(NEWER)))
+                damage(self.archive, "Parcels.dbf")
+
+                with self.assertRaises(CommandError) as raised:
+                    self.load("--skip-download")
+
+                self.assert_stored(OLDER)
+                operation = ImportOperation.objects.first()
+                self.assertEqual(operation.status, "failed")
+                used = self.archive.parent / ".imports" / str(operation.pk) / "Parcels.zip"
+                self.assertIn(f"Cannot extract {used}: ", str(raised.exception))
+                self.assertIn(f"readable copy at {self.archive},", str(raised.exception))
+
+                self.archive.write_bytes(zipped(parcel_layer(NEWER)))
+                self.assertEqual(self.load("--skip-download").status, "completed")
+                self.assert_stored(NEWER)
+                PropertyRecord.objects.update(longitude=OLDER)
+
+    def test_a_layer_added_beside_the_zip_s_own_files_is_not_loaded(self):
+        # HCAD's zip holds a geodatabase, and any shapefile is preferred to one.
+        for zipped_layer, added_layer in (
+            ("Parcels.shp", "ParcelsCity.shp"),
+            ("Parcels.gdb", "mine.shp"),
+            ("Parcels/Parcels.gdb", "Parcels.gdb"),
+        ):
+            with self.subTest(zipped=zipped_layer, added=added_layer):
+                shutil.rmtree(self.extracted, ignore_errors=True)
+                self.archive.write_bytes(zipped(parcel_layer(NEWER, zipped_layer)))
+                call_command("etl_pipeline", "extract", stdout=io.StringIO())
+                self.extract_by_hand(parcel_layer(OLDER, added_layer))
+                before = file_contents(self.extracted.parent)
+
+                operation = self.load("--skip-download")
+
+                self.assert_stored(NEWER)
+                self.assertEqual((operation.status, operation.warnings), ("completed", []))
+                own_copy = self.extracted.parent / ".imports" / str(operation.pk)
+                after = file_contents(self.extracted.parent)
+                kept = {path for path in after if not path.is_relative_to(own_copy)}
+                self.assertEqual({path: after[path] for path in kept}, before)
+                PropertyRecord.objects.update(longitude=None)
+
+    def test_a_zip_kept_by_an_earlier_import_is_loaded_over_a_layer_changed_since(self):
+        self.extract_by_hand(parcel_layer(OLDER))
+        self.site[PARCELS.fallback_url] = zipped(parcel_layer(NEWER))
+        self.load()
+        self.assertFalse(self.archive.exists())
+        self.extract_by_hand(parcel_layer(CHANGED))
+
+        operation = self.load("--skip-download")
+
+        self.assert_stored(NEWER)
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
+
+    def test_the_extracted_files_are_loaded_when_there_is_no_zip(self):
+        self.extract_by_hand(parcel_layer(OLDER))
+
+        operation = self.load("--skip-download")
+
+        self.assert_stored(OLDER)
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
+
+    def test_neither_a_zip_nor_extracted_files_is_a_warning(self):
+        operation = self.load("--skip-download")
+
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertEqual(operation.warnings, ["No GIS shapefile is available"])
+
+    def test_an_unchanged_zip_is_extracted_only_once(self):
+        self.extract_by_hand(parcel_layer(OLDER))
+        self.archive.write_bytes(zipped(parcel_layer(NEWER)))
+        extract_zip = ExtractManager._extract_zip
+
+        for expected in (1, 0):
+            with (
+                self.subTest(expected=expected),
+                patch.object(
+                    ExtractManager, "_extract_zip", autospec=True, side_effect=extract_zip
+                ) as extracting,
+            ):
+                PropertyRecord.objects.update(longitude=None)
+
+                self.assertEqual(self.load("--skip-download").status, "completed")
+
+                self.assertEqual(extracting.call_count, expected)
+                self.assert_stored(NEWER)
+
+    def test_a_full_disk_is_named_and_the_same_zip_loads_afterwards(self):
+        self.archive.write_bytes(zipped(parcel_layer(NEWER)))
+        full = OSError(errno.ENOSPC, "No space left on device")
+
+        with (
+            patch.object(ExtractManager, "_extract_zip", side_effect=full),
+            self.assertRaisesMessage(CommandError, "No space left on device"),
+        ):
+            self.load("--skip-download")
+
+        self.assertEqual(ImportOperation.objects.first().status, "failed")
+        self.assertIsNone(PropertyRecord.objects.get().longitude)
+        self.load("--skip-download")
+        self.assert_stored(NEWER)
+
+    def test_a_damaged_zip_is_reported_with_the_good_one_a_failed_import_downloaded(self):
+        self.archive.write_bytes(zipped(parcel_layer(OLDER)))
+        corrupt_member(self.archive, "Parcels.dbf")
+        unloadable = {
+            name: content
+            for name, content in parcel_layer(NEWER).items()
+            if not name.endswith(".prj")
+        }
+        self.site[PARCELS.fallback_url] = zipped(unloadable)
+        with self.assertRaisesMessage(ValueError, "coordinate reference system is missing"):
+            self.load()
+        downloaded = self.archive.parent / ".imports" / str(ImportOperation.objects.first().pk)
+
+        with self.assertRaisesMessage(CommandError, "Cannot extract"):
+            self.load("--skip-download")
+
+        warnings_stored = ImportOperation.objects.first().warnings
+        self.assertTrue(any(str(downloaded) in text for text in warnings_stored), warnings_stored)
