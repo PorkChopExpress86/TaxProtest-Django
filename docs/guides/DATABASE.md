@@ -352,9 +352,13 @@ downloaded, the import records a warning with the path and SHA-256 of both.
 A recovery import supplies its files once it is applied, and counts from then. Before that it supplies
 nothing. It leaves out the files of the datasets published after the one it restores, and of those that
 an earlier recovery replaced, also where they are in the download folder. To load another version of a
-zip after a recovery, put it in the download folder after the recovery was made. To get a replaced
-dataset back, restore it with a recovery import: when the folder still holds its zip, putting the same
-file there again is no change.
+zip after a recovery, put it in the download folder after the recovery was made.
+
+To get a replaced dataset back, restore it with a recovery import while its files are kept
+([Old import files](#old-import-files)). Putting its zip in the download folder again is no change when
+the folder still holds it. This second recovery also leaves out what the first one had restored. For
+Brazos that can be the zip of an earlier year, also where it lies in the download folder, until an
+import, such as the history import, downloads that year again.
 
 The county can still offer a replaced file, and an import that downloads it brings it back. For Brazos,
 an import without `--year` then takes the newest year on disk, so after you restore an earlier year,
