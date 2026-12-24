@@ -216,6 +216,17 @@ class SkipDownloadTests(HcadSite, TransactionTestCase):
     def assert_stored(self, longitude: float) -> None:
         self.assertAlmostEqual(float(PropertyRecord.objects.get().longitude), longitude, places=4)
 
+    def put_in_another_folder(self, content: str) -> Path:
+        """Write a file in another folder of the base extract root, and return its path."""
+        path = self.extracted.with_name("Hearing_files") / "hearings.txt"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        return path
+
+    def own_copy(self, operation: ImportOperation) -> Path:
+        """Return the operation's own copy of the base extract root."""
+        return self.extracted.parent / ".imports" / str(operation.pk)
+
     def test_a_zip_replaced_after_an_import_is_loaded(self):
         self.site[PARCELS.fallback_url] = zipped(parcel_layer(OLDER))
         self.load()
@@ -287,7 +298,7 @@ class SkipDownloadTests(HcadSite, TransactionTestCase):
 
                 self.assert_stored(NEWER)
                 self.assertEqual((operation.status, operation.warnings), ("completed", []))
-                own_copy = self.extracted.parent / ".imports" / str(operation.pk)
+                own_copy = self.own_copy(operation)
                 after = file_contents(self.extracted.parent)
                 kept = {path for path in after if not path.is_relative_to(own_copy)}
                 self.assertEqual({path: after[path] for path in kept}, before)
@@ -334,9 +345,7 @@ class SkipDownloadTests(HcadSite, TransactionTestCase):
         self.site[PARCELS.fallback_url] = zipped(parcel_layer(NEWER))
         self.load()
         # The next import takes this folder from the base root, and the layer from the last copy.
-        other = self.extracted.with_name("Hearing_files") / "hearings.txt"
-        other.parent.mkdir(parents=True)
-        other.write_text("hearings")
+        self.put_in_another_folder("hearings")
         self.archive.write_bytes(zipped({"notes.txt": b"no layer"}))
         operation = self.load("--skip-download")
         used = self.archive.parent / ".imports" / str(operation.pk) / "Parcels.zip"
@@ -348,6 +357,41 @@ class SkipDownloadTests(HcadSite, TransactionTestCase):
 
         self.assert_stored(NEWER)
         self.assertEqual((operation.status, operation.warnings), ("completed", []))
+
+    def test_a_folder_changed_during_the_import_of_a_zip_without_a_layer_reaches_the_next(self):
+        other = self.put_in_another_folder("older hearings")
+        self.archive.write_bytes(zipped({"notes.txt": b"no layer"}))
+        extract_zip = ExtractManager._extract_zip
+
+        def change_other_folder(*args):
+            self.put_in_another_folder("newer hearings")
+            return extract_zip(*args)
+
+        with patch.object(
+            ExtractManager, "_extract_zip", autospec=True, side_effect=change_other_folder
+        ):
+            self.load("--skip-download")
+
+        operation = self.load("--skip-download")
+
+        copied = self.own_copy(operation) / other.relative_to(self.extracted.parent)
+        self.assertEqual(copied.read_text(), "newer hearings")
+
+    def test_a_zip_without_a_layer_leaves_one_warning_of_an_unavailable_copy(self):
+        self.extract_by_hand(parcel_layer(OLDER))
+        earlier = self.load("--skip-download")
+        shutil.rmtree(self.own_copy(earlier))
+        self.archive.write_bytes(zipped({"notes.txt": b"no layer"}))
+
+        operation = self.load("--skip-download")
+
+        self.assertEqual(
+            operation.warnings,
+            [
+                f"Retained sources of {earlier.pk} are unavailable; copied the base root",
+                "No GIS shapefile is available",
+            ],
+        )
 
     def test_neither_a_zip_nor_extracted_files_is_a_warning(self):
         operation = self.load("--skip-download")

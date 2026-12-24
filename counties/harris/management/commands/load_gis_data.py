@@ -1,6 +1,7 @@
 """Load GIS parcel coordinates through the authoritative Harris pipeline."""
 
 import shutil
+import tempfile
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -9,9 +10,9 @@ from django.core.management.base import BaseCommand, CommandError
 
 from counties.common.import_audit import audited_operation, record_sources
 from counties.common.import_source_digests import is_source_file
+from counties.common.import_source_selection import SourceSelection, link_file
 from counties.common.import_writers import (
     fenced_write,
-    read_only_source_root,
     warn_of_newer_version,
     working_source_root,
 )
@@ -45,17 +46,21 @@ def _extract_only(
 
 
 def _put_back_extracted(
-    extract_manager: ExtractManager, source: DataSource, base_extract_dir: Path
+    extract_manager: ExtractManager, source: DataSource, selection: SourceSelection
 ) -> None:
     """Give the Import operation's own copy the extracted files that the operation started from.
 
     The next import starts from this copy. Without them, it would find no extracted files after
     an operator removed the archive that replaced them here.
+
+    ``selection`` is the one that filled the copy. Selecting again would record the base root as
+    it is now, and the next import would miss a file that changed there in the meantime.
     """
     extract_manager.cleanup([source])
     folder = extract_manager.get_extract_path(source)
-    with read_only_source_root(base_extract_dir, extracted=True) as started_from:
-        extracted = started_from / folder.name
+    with tempfile.TemporaryDirectory() as links:
+        selection.copy_to(Path(links), link_file)
+        extracted = Path(links) / folder.name
         if extracted.exists():
             shutil.copytree(extracted, folder)
 
@@ -95,9 +100,9 @@ class Command(BaseCommand):
 
     def _handle(self, operation, *args, **options):
         config = ETLConfig.from_env()
-        base_download_dir, base_extract_dir = config.download_dir, config.extract_dir
+        base_download_dir = config.download_dir
         config.download_dir = working_source_root(base_download_dir)
-        config.extract_dir = working_source_root(base_extract_dir, extracted=True)
+        config.extract_dir = working_source_root(config.extract_dir, extracted=True)
         source = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(HcadSourceId.GIS_PARCELS)
         if options["url"] != source.url_template:
             source = replace(source, url_template=options["url"], fallback_url=None)
@@ -152,7 +157,8 @@ class Command(BaseCommand):
             searched = zip_on_disk or extract_dir
             self.stdout.write(self.style.ERROR(f"No shapefile (.shp) found in {searched}"))
             if zip_on_disk is not None:
-                _put_back_extracted(extract_manager, source, base_extract_dir)
+                selection = operation.source_selections[config.extract_dir]
+                _put_back_extracted(extract_manager, source, selection)
             return
 
         shapefile_path = str(shapefile)
