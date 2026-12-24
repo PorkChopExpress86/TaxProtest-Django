@@ -23,6 +23,7 @@ from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_setti
 from counties.harris.etl_pipeline.tests.test_import_publication import harris_request
 from counties.harris.models import PropertyRecord
 from counties.harris.source_catalog import HcadSourceId
+from counties.harris.tests.test_unrecorded_source_year import UNRECORDED_2026
 
 IMPORT_LOG = "etl_orchestrator"
 VALIDATION_GAP = "Completeness validation failed: Quality Code: only 0.0% populated (1 missing)"
@@ -183,7 +184,7 @@ class HarrisImportCompletenessTests(TransactionTestCase):
         self.assertEqual(result.errors, (VALIDATION_GAP,))
         operation = ImportOperation.objects.get()
         self.assertEqual(operation.errors, [VALIDATION_GAP])
-        self.assertEqual(operation.warnings, [VALIDATION_GAP])
+        self.assertEqual(operation.warnings, [*UNRECORDED_2026, VALIDATION_GAP])
         self.assertLoggedAtInfoOnly(records, QUALITY_PAST_FLOOR)
 
     def test_within_band_gaps_reach_the_import_log_at_info_and_add_no_stored_warnings(self):
@@ -194,7 +195,7 @@ class HarrisImportCompletenessTests(TransactionTestCase):
 
         self.assertEqual(result.status, HarrisImportStatus.AWAITING_REVIEW)
         self.assertEqual(result.errors, ())
-        self.assertEqual(ImportOperation.objects.get().warnings, [])
+        self.assertEqual(ImportOperation.objects.get().warnings, UNRECORDED_2026)
         self.assertLoggedAtInfoOnly(records, QUALITY_WITHIN_BAND)
 
     def test_the_check_prints_nothing_to_standard_output(self):
@@ -268,11 +269,11 @@ class HarrisImportCompletenessTests(TransactionTestCase):
         write_sources_for_accounts(self.root, count, without_building=without_building)
         return run_harris_import(request)
 
-    def test_a_complete_import_stores_no_warnings_and_awaits_review(self):
+    def test_a_complete_import_stores_no_completeness_warning_and_awaits_review(self):
         result = self.import_accounts(200)
 
         self.assertEqual(result.status, HarrisImportStatus.AWAITING_REVIEW)
-        self.assertEqual(ImportOperation.objects.get().warnings, [])
+        self.assertEqual(ImportOperation.objects.get().warnings, UNRECORDED_2026)
 
     def test_a_within_tolerance_gap_is_recorded_as_evidence_and_changes_nothing_else(self):
         gap = completeness_record(
@@ -290,7 +291,7 @@ class HarrisImportCompletenessTests(TransactionTestCase):
         # The same status and warnings as the complete import above.
         self.assertEqual(result.status, HarrisImportStatus.AWAITING_REVIEW)
         operation = ImportOperation.objects.get()
-        self.assertEqual(operation.warnings, [])
+        self.assertEqual(operation.warnings, UNRECORDED_2026)
         stored = [
             gap,
             completeness_record(

@@ -4,6 +4,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from counties.common.import_disposition import ImportDispositionKind
 from counties.harris.etl_pipeline import HarrisImportPlan
+from counties.harris.management.commands._stored_warnings import write_stored_warnings
 from counties.harris.tasks_new import _run_authoritative_import, run_etl_pipeline
 
 
@@ -91,6 +92,8 @@ class Command(BaseCommand):
             refresh_readiness=refresh_readiness,
             validate_contract=validate_completeness,
         )
+        # A failed run has raised by now, so there are no errors to print.
+        write_stored_warnings(self, result["operation_id"], printed_errors=())
         if disposition.kind is ImportDispositionKind.HELD:
             self.stdout.write(self.style.WARNING(disposition.notice))
             return

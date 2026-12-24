@@ -72,7 +72,9 @@ To see the result as a user does, open `/similar/HT0000000001/`: it shows the li
 ## Gotchas
 
 - Staged zips count as placed by hand, so they have no recorded year. Only the rows of the property
-  file show theirs: a building file of any year loads as the year the import asks for.
+  file show theirs: a building file of any year loads as the year the import asks for. Each import of
+  a staged building or parcels file therefore stores the warning "the year of this file is not
+  recorded", one for each of the two files.
 - `import_building_data` gets `--skip-download`, which also skips extracting: it loads the building
   files that the last successful import extracted. After a new building zip is staged it is refused
   with "extracted content does not match the retained archive", which is correct. Load that zip with

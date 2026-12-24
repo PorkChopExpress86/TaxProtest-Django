@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
+from html import unescape
 from io import StringIO
 from pathlib import Path
 from threading import Thread
@@ -38,7 +39,10 @@ from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_setti
 from counties.harris.etl_pipeline.tests.test_import_publication import harris_request
 from counties.harris.models import BuildingDetail, PropertyRecord
 from counties.harris.source_catalog import HcadSourceId
+from counties.harris.tests.test_assessment_history_years import HcadSite
+from counties.harris.tests.test_default_import_year import zipped
 from counties.harris.tests.test_readiness import publish_year
+from counties.harris.tests.test_unrecorded_source_year import UNRECORDED_2026
 
 #: The published values of every home the source files hold, unless a test says otherwise.
 MARKET, CAPPED = "300000", "250000"
@@ -205,6 +209,12 @@ class HistoryCheckTestCase(TransactionTestCase):
     def operation(result: HarrisImportResult) -> ImportOperation:
         return ImportOperation.objects.get(pk=result.operation_id)
 
+    def one_more_warning(self, operation: ImportOperation) -> str:
+        """The one warning stored after those of the source files, whose year is unrecorded."""
+        *first, last = operation.warnings
+        self.assertEqual(first, UNRECORDED_2026)
+        return last
+
 
 class AutomaticPublicationTests(HistoryCheckTestCase):
     def test_a_history_loaded_first_is_reported_with_the_command_that_loads_it_again(self):
@@ -217,10 +227,11 @@ class AutomaticPublicationTests(HistoryCheckTestCase):
         self.assertEqual(
             operation.warnings,
             [
+                *UNRECORDED_2026,
                 "The 2026 assessment history does not match the published property values for "
                 "4 of 4 searchable homes (100.00%). The history was loaded first, on 2026-07-04; "
                 f"the property values on {properties_loaded()}. Load the history again: "
-                f"{LOAD_HISTORY}"
+                f"{LOAD_HISTORY}",
             ],
         )
 
@@ -235,8 +246,9 @@ class AutomaticPublicationTests(HistoryCheckTestCase):
         self.assertEqual(
             operation.warnings,
             [
+                *UNRECORDED_2026,
                 "No 2026 assessment history is loaded, so 4 of 4 searchable homes (100.00%) do "
-                f"not match the published property values. Load it: {LOAD_HISTORY}"
+                f"not match the published property values. Load it: {LOAD_HISTORY}",
             ],
         )
 
@@ -245,20 +257,20 @@ class AutomaticPublicationTests(HistoryCheckTestCase):
         self.publish_baseline()
         add_history(["ELSEWHERE"], loaded=datetime(2026, 7, 4, tzinfo=UTC))
 
-        (warning,) = self.operation(run_harris_import(self.write_sources())).warnings
+        warning = self.one_more_warning(self.operation(run_harris_import(self.write_sources())))
 
         self.assertIn("4 of 4 searchable homes (100.00%). The history was loaded first", warning)
 
-    def test_matching_values_give_no_warning(self):
+    def test_matching_values_give_no_history_warning(self):
         self.publish_baseline()
         add_history(home_keys(4))
 
         operation = self.operation(run_harris_import(self.write_sources()))
 
-        self.assertEqual((operation.status, operation.warnings), ("published", []))
+        self.assertEqual((operation.status, operation.warnings), ("published", UNRECORDED_2026))
 
         newer = self.write_sources(market="280000")
-        self.assertEqual(len(self.operation(run_harris_import(newer)).warnings), 1)
+        self.one_more_warning(self.operation(run_harris_import(newer)))
 
     def test_one_percent_of_homes_is_allowed_and_one_home_more_is_reported(self):
         keys = home_keys(100)
@@ -269,19 +281,19 @@ class AutomaticPublicationTests(HistoryCheckTestCase):
         at_limit = self.operation(run_harris_import(self.write_sources(100)))
 
         self.assertEqual(PropertyRecord.objects.queryable().count(), 100)
-        self.assertEqual((at_limit.status, at_limit.warnings), ("published", []))
+        self.assertEqual((at_limit.status, at_limit.warnings), ("published", UNRECORDED_2026))
 
         AssessmentHistory.objects.filter(account_number=keys[1]).update(appraised_value=240000)
         over_limit = self.operation(run_harris_import(self.write_sources(100)))
 
-        (warning,) = over_limit.warnings
+        warning = self.one_more_warning(over_limit)
         self.assertIn("for 2 of 100 searchable homes (2.00%).", warning)
 
     def test_a_publication_that_loads_no_property_values_is_not_checked(self):
         self.publish_baseline()
         add_history(home_keys(4))
         request = self.write_sources()
-        self.assertEqual(self.operation(run_harris_import(request)).warnings, [])
+        self.assertEqual(self.operation(run_harris_import(request)).warnings, UNRECORDED_2026)
         AssessmentHistory.objects.update(assessed_value=1)
 
         for scope in ("building-only", "gis-only", "building-and-gis"):
@@ -293,7 +305,7 @@ class AutomaticPublicationTests(HistoryCheckTestCase):
                 self.assertNotIn("assessment history", " ".join(operation.warnings))
 
         # The same publication with property values does say it.
-        self.assertEqual(len(self.operation(run_harris_import(request)).warnings), 1)
+        self.one_more_warning(self.operation(run_harris_import(request)))
 
 
 class AdminApplyTests(HistoryCheckTestCase):
@@ -301,7 +313,7 @@ class AdminApplyTests(HistoryCheckTestCase):
         """The candidate is published last, but its values were loaded first."""
         self.publish_baseline()
         prepared = run_harris_import(self.write_sources(prepare=True))
-        self.assertEqual(self.operation(prepared).warnings, [])
+        self.assertEqual(self.operation(prepared).warnings, UNRECORDED_2026)
         add_history(home_keys(4), market="280000", loaded=datetime(2099, 1, 2, tzinfo=UTC))
 
         applied = self.apply_in_admin(prepared.candidate_id)
@@ -362,7 +374,7 @@ class AdminApplyTests(HistoryCheckTestCase):
         self.assertIn(LOAD_HISTORY, warning)
 
 
-class CommandOutputTests(HistoryCheckTestCase):
+class CommandOutputTests(HcadSite, HistoryCheckTestCase):
     """``etl_pipeline run`` and ``import_all_data`` print what the operation stored."""
 
     COMMANDS = (
@@ -402,6 +414,23 @@ class CommandOutputTests(HistoryCheckTestCase):
         assert operation is not None
         return operation, output.getvalue().splitlines()
 
+    def download_sources(self) -> None:
+        """Publish the written sources through an import that downloads them from HCAD.
+
+        That import records their year, so a later one that keeps them has nothing to warn of.
+        """
+        for source_id in (
+            HcadSourceId.REAL_ACCOUNT_OWNER,
+            HcadSourceId.REAL_BUILDING_LAND,
+            HcadSourceId.GIS_PARCELS,
+        ):
+            folder = extracted(self.root, source_id)
+            self.site[self.url(2026, source_id)] = zipped(
+                {path.name: path.read_bytes() for path in folder.iterdir()}
+            )
+        with self.serving():
+            call_command("etl_pipeline", "run", "--year", "2026", stdout=StringIO())
+
     def test_a_stored_warning_is_printed_before_the_last_line(self):
         add_history(home_keys(4), market="280000", loaded=datetime(2026, 7, 4, tzinfo=UTC))
         for arguments, last_line in self.COMMANDS:
@@ -409,13 +438,12 @@ class CommandOutputTests(HistoryCheckTestCase):
                 operation, lines = self.run_command(arguments)
 
                 self.assertEqual(operation.status, "published")
-                (warning,) = operation.warnings
-                self.assertIn("The history was loaded first", warning)
-                heading = lines.index("Warnings:")
+                self.assertIn("The history was loaded first", self.one_more_warning(operation))
+                printed = [f"  - {warning}" for warning in operation.warnings]
                 self.assertEqual(
-                    lines[heading - 1 : heading + 2], ["", "Warnings:", f"  - {warning}"]
+                    lines[lines.index("Warnings:") - 1 :],
+                    ["", "Warnings:", *printed, "", last_line],
                 )
-                self.assertEqual(lines[heading + 2 :], ["", last_line])
 
     def test_warnings_come_before_errors_and_leave_out_one_that_is_also_an_error(self):
         gap = "Completeness validation failed: Rooms are missing"
@@ -429,15 +457,24 @@ class CommandOutputTests(HistoryCheckTestCase):
         with patch("counties.harris.etl_pipeline.orchestrator.check_harris_completeness", check):
             operation, lines = self.run_command([*arguments, "--allow-partial"])
 
-        self.assertEqual(operation.warnings, ["Another warning", gap])
+        self.assertEqual(operation.warnings, [*UNRECORDED_2026, "Another warning", gap])
         self.assertEqual(operation.errors, [gap])
         printed = lines[lines.index("Warnings:") :]
         self.assertEqual(
-            printed[:5], ["Warnings:", "  - Another warning", "", "Errors:", f"  - {gap}"]
+            printed[:7],
+            [
+                "Warnings:",
+                *(f"  - {warning}" for warning in UNRECORDED_2026),
+                "  - Another warning",
+                "",
+                "Errors:",
+                f"  - {gap}",
+            ],
         )
 
     def test_nothing_is_printed_when_no_warning_is_stored(self):
         add_history(home_keys(4))
+        self.download_sources()
         for arguments, last_line in self.COMMANDS:
             with self.subTest(arguments[0]):
                 operation, lines = self.run_command(arguments)
@@ -463,7 +500,7 @@ class CommandOutputTests(HistoryCheckTestCase):
 
                     self.assertEqual(operation.status, "published")
                     self.assertNotIn("post_publication_failure", operation.evidence)
-                    (warning,) = operation.warnings
+                    warning = self.one_more_warning(operation)
                     self.assertTrue(
                         warning.startswith(f"The assessment history check failed: {stored}"),
                         warning,
@@ -488,9 +525,9 @@ class AdminImportListTests(HistoryCheckTestCase):
         quiet, shown = self.warning_cells()
 
         self.assertEqual(quiet, "Not recorded")
-        (warning,) = published.warnings
+        warning = self.one_more_warning(published)
         self.assertTrue(warning.startswith("No 2026 assessment history is loaded, so 4 of 4"))
-        self.assertEqual(strip_tags(shown), warning)
+        self.assertEqual(unescape(strip_tags(shown)), "".join(published.warnings))
 
     def test_each_warning_is_a_paragraph_of_its_own_and_escaped(self):
         ImportOperation.objects.create(
