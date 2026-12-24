@@ -103,8 +103,7 @@ kept from an earlier import's download. A zip that cannot be extracted stops the
 stored coordinates stay.
 
 A zip that holds no parcel layer changes no coordinates, and the import ends with a warning. Put a
-good `Parcels.zip` in the download folder. If the bad one is there, you can remove it instead: the
-next import then loads the extracted files.
+good `Parcels.zip` in the download folder.
 
 A zip equal to the one that was in the download folder at the last successful import gives way to
 one kept from an earlier import's download, so putting it there again is not enough. Remove it and
