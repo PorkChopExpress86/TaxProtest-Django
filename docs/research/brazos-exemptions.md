@@ -6,7 +6,7 @@
 >   by the Verification section. The others are deliberately left out.
 > - The `assessed_value` / `taxable_value` mapping predates the base-row rule. A
 >   `PropertyJurisdictionExemption` base row (`exemption_code=""`) stores the gross value and companion
->   rows store the reductions; never pre-net the base value (see `AGENTS.md` and `CONTEXT.md`).
+>   rows store the reductions; never pre-net the base value (see the docstring of `import_hcad_jur_exempt.py`).
 > - The `import_jur_exemptions` command was retired; HCAD data now comes from `import_hcad_jur_exempt`.
 > - The parser uses its own flat-dollar helper (`_money_flat`), as the doc advises, and
 >   `APPRAISAL_ENTITY_INFO.TXT` is loaded outside `INGEST_SPECS`.

@@ -18,11 +18,15 @@ report surface.
   The repository owner has approved running it without asking first. `.claude/workflows/review-branch.js`
   lists its arguments. Where you cannot run workflows, give the file's three briefs to separate
   reviewers.
+- Writing code: read `CODING_STANDARDS.md` first; the review checks the branch against it.
 - Building, triaging or filing an issue: start with `docs/agents/issue-tracker.md`. It says how to
   read an issue, check that it is open and unclaimed, and claim it. Labels:
   `docs/agents/triage-labels.md`.
 
-Check `git status` first and preserve unrelated work, runtime data, databases, and secrets.
+Edit and commit only in a worktree (`docs/guides/WORKTREES.md`, "Creating a worktree"). On the
+deployment host the main checkout is production: the live `taxprotest-*` containers run its files,
+and a deploy can reset it, which discards uncommitted edits. Preserve unrelated work, runtime data,
+databases, and secrets.
 
 ## Load-bearing architecture
 
@@ -34,33 +38,28 @@ Check `git status` first and preserve unrelated work, runtime data, databases, a
 - Django app labels are pinned: Harris is `data`, Brazos is `brazos_cad`, and common template-tag
   discovery is `counties_common`. Preserve table names, migration ownership, content types, and
   historical references such as `data.PropertyRecord`.
-- `AssessmentHistory`, `TaxUnitRate`, and `PropertyJurisdictionExemption` are shared tables whose
-  models live in `counties/common/tax_models.py` but whose `Meta.app_label` remains `data`. Scope
-  every read and write with `county=`; migrations remain in `counties/harris/migrations/`.
-- Runtime artifacts belong under `counties/<slug>/var/` through
-  `taxprotest/runtime_paths.py`; Celery beat state belongs under `taxprotest/var/`. Keep downloads,
-  extracts, logs, reports, generated databases, and `staticfiles/` out of source control.
+- `AssessmentHistory`, `TaxUnitRate` and `PropertyJurisdictionExemption`
+  (`counties/common/tax_models.py`) hold every county's rows. Pass `county=` on every read and write: a
+  write without it is stored as Harris and a read without it mixes counties, both without an error.
+- Runtime files go under `counties/<slug>/var/`; get the paths from `taxprotest/runtime_paths.py`.
 
 ## Data invariants
 
-- Harris queryable records satisfy both `is_residential=True` and `is_data_ready=True`.
-- Fresh Harris imports cross `run_harris_import(HarrisImportRequest)` in
-  `counties/harris/etl_pipeline/`; management commands and Celery tasks are adapters. Keep Celery
-  task names and `beat_schedule` synchronized when moving task code.
+- Harris search, comparables and reports read `PropertyRecord.objects.queryable()` only: residential
+  and data-ready.
+- Harris property, building and parcel imports run through `run_harris_import(HarrisImportRequest)` in
+  `counties/harris/etl_pipeline/`; commands and Celery tasks are adapters. The exception,
+  `load_gis_data`, changes the published rows at once, with no candidate to review.
+- A Celery task that moves or is renamed keeps the name `beat_schedule` uses, or the schedule changes
+  with it: the tests can miss a mismatch.
 - Candidate preparation, publication, admin apply, and recovery run through the shared Candidate
-  lifecycle (ADR-0018). Shared lifecycle, review, recovery, and admin code reach county behavior
-  only through the registered county candidate port and, after a publication, the registration's
-  optional history check, whose text becomes a warning (ADR-0022): never branch on a county name or
-  import county modules there. Before changing lifecycle, import writer, audit or review code in
-  `counties/common/`, read `.agents/skills/candidate-lifecycle-verification/SKILL.md`.
-- `refresh_brazos_annual` is the only year-matched certified CAD-plus-GIS publication path.
-  `enrich_brazos_coordinates` is a separately thresholded, coordinate-only fallback that preserves
-  the actual GIS source year.
-- Tax rates are stored as fractions (`0.00878300` means `0.878300%`). A
-  `PropertyJurisdictionExemption` base row stores gross value; companion exemption rows store the
-  reductions, a fixed amount and then a percentage of what is left. Do not pre-net the base value.
-- `AssessmentHistory.cap_account` is county-specific source data, not a portable boolean. Use
-  `counties/common/cap_status.py`; do not infer a cap type for counties without a typed source flag.
+  lifecycle (ADR-0018). That code reaches a county only through its registration (ADR-0022); guard
+  tests reject county names and imports there. Before changing `candidate_lifecycle.py`,
+  `candidate_transitions.py` or `import_{audit,review,states,writers}.py` in `counties/common/`, read
+  `.agents/skills/candidate-lifecycle-verification/SKILL.md`.
+- Tax rates are stored as fractions (`0.00878300` means `0.878300%`). A base
+  `PropertyJurisdictionExemption` row holds the gross value: do not pre-net it. Read a cap through
+  `counties/common/cap_status.py`, not from `cap_account`, whose values differ by county.
 
 ## Running tests and quality gates
 
@@ -68,33 +67,26 @@ Run all Django, pytest, lint, type, migration, and Celery commands inside Docker
 Python. Use `scripts/dc`: it runs them against a development Postgres of its own and gives each
 test run its own database (see `docs/guides/WORKTREES.md`).
 
-The deployment host's main checkout is production: its `taxprotest-*` containers serve the live
-site. There, a `docker compose up` or `run` that leaves out `docker-compose.prod.yml` recreates the
-live database container. Use `scripts/dc` instead. Plain Compose commands there get that file from
-`docker-compose.override.yml`, a server-only link; preview them with `docker compose --dry-run`.
+On the deployment host, plain `docker compose` commands in the main checkout act on the live stack,
+and so do the `make` targets that call them: `make down` stops the site. With
+`-f docker-compose.yml` alone, `up` or `run` recreates the live database container. Use `scripts/dc`
+instead; if you do need the live stack, preview with `docker compose --dry-run`.
 
-- Focused tests: `scripts/dc pytest path/to/test_module.py -q` (nearest suites live under
-  `counties/common/tests/`, `counties/<slug>/tests/`, and `taxprotest/tests/`). Add
-  `--show-capture=all` to see a failure's logs.
+- Focused tests: `scripts/dc pytest path/to/test_module.py -q`. Add `--show-capture=all` to see a
+  failure's logs.
 - Guard tests read source text, so a deletion, move, or rename can break one far from the edited
   module: after such a change also run `scripts/dc guards`. It finishes in seconds.
 - To show that tests guard a check, break it one way at a time with `scripts/mutants.py`; its
   docstring has the format.
-- Quality gates: run `scripts/dc fmt`, then `scripts/dc check` (runs `ruff check .`,
-  `black --check .`, `mypy taxprotest counties`, and `python manage.py makemigrations --check --dry-run`
-  in one container). For `crates/hcad_fast/` (ADR-0026), run `scripts/dc rust-check`.
-- Full suite: push the branch and inspect the CI run (`ci.yml`) rather than blocking on local
-  full-suite Docker runs (`scripts/ci-wait` waits for it); run `git diff --check` before finishing.
+- Quality gates: run `scripts/dc fmt`, then `scripts/dc check` (lint, format, types, migrations). For
+  `crates/hcad_fast/`, also run `scripts/dc rust-check`.
+- Full suite: push the branch and wait for its CI run with `scripts/ci-wait` rather than running the
+  whole suite locally.
 
-## Presentation and delivery
+## Delivery
 
-- Shared templates live under `templates/counties/`, extend `templates/base.html`, and use Tailwind
-  utilities. Preserve the identical county route set enforced by
-  `counties/common/tests/test_shared_pages.py`.
-- Use environment variables and `taxprotest/runtime_paths.py`; never hardcode credentials or
-  production data.
-- Merging to `main` deploys to production (`.github/workflows/deploy.yml`). Time a merge as a
-  release; an evidence-changing merge follows the ADR-0024 release rule. To check that rule, run
-  `python manage.py check_running_imports` on the live site: it lists each prepared, awaiting-review
-  or approved candidate, and marks those that a later publication left out of date. An unmarked one
-  can still be refused, when a command changed the live rows in place.
+- Merging to `main` deploys to production (`.github/workflows/deploy.yml`), so time it as a release.
+  A change to stored import evidence, such as a readiness rule, follows the ADR-0024 release rule:
+  first list the open candidates with
+  `docker exec taxprotest-web timeout 60 python manage.py check_running_imports`, which works from
+  any checkout on the deployment host.
