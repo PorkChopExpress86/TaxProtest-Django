@@ -17,7 +17,7 @@ adapter, not a new set of views and templates.
 - GIS coordinates (latitude/longitude) for location-aware results
 - Land-only property support with separate scoring weights
 - ARB protest evidence report with equity analysis and tax-impact estimate
-- CSV and PDF export of search results and protest comparables
+- CSV export of search results, and CSV and PDF export of the protest report
 - Admin ETL pipeline panel with GIS and building import triggers
 - Scheduled imports (Celery Beat)
 - Health check endpoints (`/healthz/`, `/readiness/`)
@@ -42,16 +42,21 @@ ones. `python3 scripts/env_setup.py --rotate` replaces the generated secrets (se
 docker compose up --build
 ```
 
-App will be available at http://localhost:8000
+App will be available at http://localhost:8020. On an empty database the first start downloads and
+imports the Harris data before the app answers; follow it with `docker compose logs -f web`.
 
 Services:
 - web (Django)
-- db (PostgreSQL)
+- postgres (PostgreSQL)
 - redis (Redis broker)
 - worker (Celery worker)
 - beat (Celery Beat scheduler)
 
 ## Data imports
+
+> [!WARNING]
+> `docker compose exec web` runs a command against the running stack's database. On the deployment
+> host that is the live site: read `docs/guides/DATABASE.md` before you run any of these there.
 
 The authoritative import path is `import_all_data`, which enforces residential building and GIS completeness before finishing:
 
@@ -63,16 +68,18 @@ docker compose exec web python manage.py import_all_data
 docker compose exec web python manage.py validate_data
 ```
 
-`import_all_data` publishes at once when its candidate qualifies. To review the candidate first, see
+`import_all_data` publishes at once when its candidate qualifies. The first import into an empty
+database is always held: create a superuser (see [Development](#development)), then approve and apply
+the candidate in Django admin. To review a later one before it is published, see
 [Review before publishing](docs/guides/DATABASE.md#review-before-publishing-harris).
 
 Manual stages are available when you need to rerun one part of the import:
 
 ```bash
-# Property records
+# Property records, from the files that `manage.py download_hcad` extracts
 docker compose exec web python manage.py load_hcad_real_acct
 
-# GIS coordinates
+# GIS coordinates: changes the published rows at once, with no candidate to review
 docker compose exec web python manage.py load_gis_data
 
 # Building details, features, and room counts
@@ -85,7 +92,7 @@ If upgrading an older database that may contain mixed or incomplete rows, previe
 # Preview legacy-row cleanup
 docker compose exec web python manage.py reconcile_property_data
 
-# Apply cleanup
+# Apply cleanup: deletes the rows the preview counts
 docker compose exec web python manage.py reconcile_property_data --apply
 ```
 
@@ -93,9 +100,9 @@ See `docs/guides/DATABASE.md` for the full ETL guide.
 
 ## Usage
 
-1. Browse to http://localhost:8000
+1. Browse to http://localhost:8020
 2. Search by address, owner, or ZIP
-3. Open a result and click "Similar" to view comparable properties
+3. Click "Similar" in a result's row to view comparable properties
 
 Similarity scoring uses weighted factors for residential properties (Harris weights shown):
 
@@ -131,7 +138,7 @@ counties/
   brazos/                 # Brazos County (BCAD): models, ETL, similarity, adapter
     var/                  #   downloads, extracted source files
 templates/                # HTML templates (Tailwind); counties/ holds the shared pages
-scripts/                  # Entrypoint, build-time download, setup, monitoring helpers
+scripts/                  # Entrypoint, build-time download, setup, deploy, dev container (dc)
 docker-compose.yml        # Docker services
 ```
 
@@ -143,19 +150,26 @@ redirected with an environment variable (`HCAD_DOWNLOAD_DIR`, `BCAD_EXTRACT_DIR`
 ### Adding a county
 
 1. Create `counties/<slug>/` as a Django app with its own models, ETL commands, and similarity scoring.
+   Add it to `INSTALLED_APPS`, register the county in its `AppConfig.ready()` as
+   `counties/brazos/apps.py` does, and add it to `COUNTY_RUNTIME_SPECS` in `taxprotest/runtime_paths.py`.
 2. Write `counties/<slug>/adapter.py`: a `CountyProfile` (labels, search fields, table columns) plus
    a `CountyAdapter` translating your models into the neutral `Subject` / `Comp` records.
 3. Add `counties/<slug>/urls.py` calling `county_urlpatterns(adapter)`, and include it from
    `taxprotest/urls.py`.
 
-Search, comparables, protest report, CSV, and PDF all come for free. `counties/common/tests/`
-asserts every registered county exposes the same route set.
+Search, comparables, protest report, CSV, and PDF all come for free. Add your adapter to `ADAPTERS`
+in `counties/common/tests/test_shared_pages.py`, which asserts that each one exposes the same route set.
 
-Common commands:
+Write a migration in the dev container. The running stack applies new ones each time it starts:
+
+```bash
+scripts/dc python manage.py makemigrations
+```
+
+These act on the running stack, which on the deployment host is the live site:
 
 ```bash
 docker compose exec web python manage.py shell
-docker compose exec web python manage.py makemigrations
 docker compose exec web python manage.py migrate
 docker compose exec web python manage.py createsuperuser
 docker compose logs -f web

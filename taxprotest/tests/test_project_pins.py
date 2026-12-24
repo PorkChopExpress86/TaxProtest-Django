@@ -1,4 +1,4 @@
-"""Project pins that AGENTS.md states: the mypy target and the Django app labels."""
+"""Project pins: the mypy target, and the Django app labels that AGENTS.md states."""
 
 from __future__ import annotations
 
