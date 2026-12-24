@@ -321,7 +321,8 @@ value differs between the two shows no tax totals, and says why. Which side to r
 - **Both come from HCAD's newest files:** HCAD's tax file is behind its property file. Load it again,
   as above, when HCAD posts a newer one.
 
-`download_hcad` stops at once with an error while another `download_hcad` is running.
+`download_hcad` and `etl_pipeline download`, `extract` and `cleanup` change the same files, so each of
+them stops at once with an error while one of them is already running.
 
 ### Which source files an import uses
 
