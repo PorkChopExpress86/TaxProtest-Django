@@ -7,9 +7,6 @@ class says otherwise, 2026 was published first through a real full import, and H
 
 from __future__ import annotations
 
-import io
-import zipfile
-
 from django.core.management import CommandError
 
 from counties.common.models import ImportOperation
@@ -25,8 +22,8 @@ from counties.harris.tests.test_default_import_year import (
     VALUES,
     DefaultImportYearTestCase,
     buildings_zip,
+    other_parcels_zip,
     owners_zip,
-    parcels_zip,
 )
 
 BUILDING_RUN = ("etl_pipeline", "run", "--scope", "building-only")
@@ -55,22 +52,8 @@ def parcels_warning(year: int) -> str:
 UNRECORDED_2026 = [buildings_warning(2026), parcels_warning(2026)]
 
 
-def other_parcels_zip() -> bytes:
-    """The same layer in a zip of its own: a byte-identical zip would be the downloaded file."""
-    archive = io.BytesIO(parcels_zip())
-    with zipfile.ZipFile(archive, "a") as contents:
-        contents.comment = b"another release"
-    return archive.getvalue()
-
-
 class UnrecordedYearTestCase(DefaultImportYearTestCase):
     maxDiff = None
-
-    def place(self, name: str, content: bytes) -> None:
-        """Put a zip in the download folder by hand."""
-        folder = self.root / "downloads"
-        folder.mkdir(exist_ok=True)
-        (folder / name).write_bytes(content)
 
     def place_buildings(self, year: int) -> None:
         self.place("Real_building_land.zip", buildings_zip(year))

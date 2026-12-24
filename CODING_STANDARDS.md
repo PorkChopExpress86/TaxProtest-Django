@@ -28,8 +28,8 @@ in, check every stored list, warning and message that follows it, including fail
 
 A message that tells the operator what to do is checked by doing it. List the states that print
 the message, follow its advice in each one, and report a state where the advice fails or loads
-something other than it says. (#335: "name the year: --year 2026" also appears with
-`--skip-download` when only the kept parcels file is of 2026, and fails there.)
+something other than it says. (#335: "name the year: --year 2026" also appeared with
+`--skip-download` when only the kept parcels file was of 2026, and failed there. Fixed in #356.)
 
 ## Checks that guard production
 

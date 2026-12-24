@@ -223,6 +223,10 @@ the image. The import takes it as the year above and stores a warning that names
 `Parcels.zip` that an import downloaded has no year to compare either, so it is only marked
 ([GIS.md](GIS.md#harris-county-hcad)).
 
+When the recorded years and the rows of the property file show that the files on disk are of
+different years, a full import with `--skip-download` is refused whatever year is named. Run it
+without `--skip-download` or `--skip-extract`.
+
 `etl_pipeline download` uses `ETL_DATA_YEAR`, then the current calendar year: before a building or
 GIS import with `--skip-download`, give it `--year` with the published source year.
 
