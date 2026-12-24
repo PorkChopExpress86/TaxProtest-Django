@@ -158,6 +158,9 @@ class MixedYearRecoveryTests(MixedYearTestCase):
 
         self.assertEqual(recovery.candidate.property_source_year, 2026)
         self.assertEqual(
+            (recovery.requested_year, recovery.candidate.request["data_year"]), (2027, 2027)
+        )
+        self.assertEqual(
             self.imported_as(recovery), {OWNERS: {2026}, BUILDINGS: {2027}, PARCELS: {2026}}
         )
         self.assertEqual(self.published(), (2026, VALUES[2026], AREAS[2026], PLACES[2026]))
@@ -401,6 +404,17 @@ class RefusedYearTests(MixedYearTestCase):
 
         self.assert_refused(
             publication, "real_acct.txt:2: source year 2026 differs from requested 2027"
+        )
+
+    def test_building_rows_of_another_year(self):
+        self.site[self.url(2026, BUILDINGS)] = dated_buildings(2026)
+        publication = self.publish_files(*BUILDING_RUN)
+        self.change_year(publication, BUILDINGS, 2027)
+
+        self.assert_refused(
+            publication,
+            "building_res.txt:2: source year 2026 differs from requested 2027; "
+            "extra_features.txt:2: source year 2026 differs from requested 2027",
         )
 
     def test_a_parcel_layer_of_another_year(self):
