@@ -17,7 +17,7 @@ import time
 import zipfile
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -384,6 +384,32 @@ def _hold_download(folder: Path, held) -> None:
         time.sleep(60)
 
 
+@contextmanager
+def _zips_stop_part_way(part_way, go_on) -> Iterator[None]:
+    """Set ``part_way`` once the start of a zip has arrived. The rest waits for ``go_on``."""
+
+    def arrive(response: requests.Response, chunk_size: int) -> Iterator[bytes]:
+        content = response.raw.read()
+        if response.request.method == "GET":
+            yield content[:50]
+            part_way.set()
+            go_on.wait(30)
+            content = content[50:]
+        yield content
+
+    with patch.object(requests.Response, "iter_content", arrive):
+        yield
+
+
+def _download_until_interrupted(ended) -> None:
+    """Run ``etl_pipeline download`` until Ctrl-C ends it, whatever its threads still do."""
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    with suppress(KeyboardInterrupt):
+        CHANGES["etl_pipeline download"].run(Mock())
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    ended.set()
+
+
 class ConcurrentDownloadTests(HcadSite, DownloadHcadTestCase):
     """No two commands or tasks change the HCAD files at once (#313, #327)."""
 
@@ -477,18 +503,9 @@ class ConcurrentDownloadTests(HcadSite, DownloadHcadTestCase):
         posted = self._post_newer_zip()
         part_way, go_on = threading.Event(), threading.Event()
 
-        def arrive_slowly(response: requests.Response, chunk_size: int) -> Iterator[bytes]:
-            content = response.raw.read()
-            if response.request.method == "GET":
-                yield content[:50]
-                part_way.set()
-                go_on.wait(30)
-                content = content[50:]
-            yield content
-
         with (
             self.serving(),
-            patch.object(requests.Response, "iter_content", arrive_slowly),
+            _zips_stop_part_way(part_way, go_on),
             ThreadPoolExecutor(1) as thread,
         ):
             first = thread.submit(CHANGES["etl_pipeline download"].run, Mock())
@@ -503,16 +520,46 @@ class ConcurrentDownloadTests(HcadSite, DownloadHcadTestCase):
             {path.name: path.read_bytes() for path in self.downloads.iterdir()}, {ARCHIVE: posted}
         )
 
+    def test_an_interrupted_download_stops_the_others_until_its_threads_end(self):
+        """A second Ctrl-C ends the wait for the threads, but the threads go on writing."""
+        posted = self._post_newer_zip()
+        fork = multiprocessing.get_context("fork")
+        part_way, ended, go_on = fork.Event(), fork.Event(), fork.Event()
+        with self.serving(), _zips_stop_part_way(part_way, go_on):
+            first = fork.Process(target=_download_until_interrupted, args=(ended,))
+            first.start()
+        try:
+            self.assertTrue(part_way.wait(30))
+            # A Ctrl-C just as a wait starts can go unnoticed until the wait ends, so repeat it.
+            while first.is_alive() and not ended.is_set():
+                os.kill(first.pid, signal.SIGINT)
+                ended.wait(1)
+
+            self._download_is_refused()
+            with self.assertRaisesMessage(CommandError, self._in_use()):
+                CHANGES["etl_pipeline cleanup --downloads"].run(Mock())
+        finally:
+            go_on.set()
+            first.join(30)
+
+        self.assertEqual(first.exitcode, 0)
+        self.assertEqual(
+            {path.name: path.read_bytes() for path in self.downloads.iterdir()}, {ARCHIVE: posted}
+        )
+        self._download()
+        self.assertIn("Done.", self.output.getvalue())
+
     def test_a_change_that_failed_does_not_stop_the_next(self):
         for name, change in CHANGES.items():
-            with self.subTest(change=name), self.serving():
-                self._start_with_older_files()
-                with self.assertRaises(ConnectionError):
-                    change.run(Mock(side_effect=ConnectionError))
+            for failure in (ConnectionError, KeyboardInterrupt):
+                with self.subTest(change=name, failure=failure), self.serving():
+                    self._start_with_older_files()
+                    with self.assertRaises(failure):
+                        change.run(Mock(side_effect=failure))
 
-                change.run(Mock())
+                    change.run(Mock())
 
-                self.assertEqual(self._versions(), change.leaves)
+                    self.assertEqual(self._versions(), change.leaves)
 
     def test_a_missing_download_folder_is_created(self):
         for name, versions in {

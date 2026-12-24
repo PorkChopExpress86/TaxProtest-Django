@@ -9,6 +9,7 @@ import fcntl
 import logging
 import os
 import shutil
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -117,10 +118,13 @@ def sole_download(folder: Path) -> Iterator[None]:
     ``folder`` is the download folder, also for a change to the extracted files only.
 
     The system releases the lock when its process ends, however it ends, so a killed holder
-    never blocks the next one. The folder itself is locked, because a lock file in it would
-    become one of the sources that imports copy.
+    never blocks the next one. A block that Ctrl-C ends while threads it started still run also
+    keeps the lock until its process ends. The folder itself is locked, because a lock file in it
+    would become one of the sources that imports copy.
     """
     descriptor = os.open(folder, os.O_RDONLY)
+    threads_before = set(threading.enumerate())
+    still_writing = False
     try:
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -130,8 +134,13 @@ def sole_download(folder: Path) -> Iterator[None]:
                 "Wait for it to end, then try again."
             ) from exc
         yield
+    except KeyboardInterrupt:
+        # A second Ctrl-C ends the wait for the download threads, but they go on writing.
+        still_writing = not threads_before.issuperset(threading.enumerate())
+        raise
     finally:
-        os.close(descriptor)
+        if not still_writing:
+            os.close(descriptor)
 
 
 @shared_task(bind=True)
