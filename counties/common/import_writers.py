@@ -147,8 +147,8 @@ def _hold(operation: ImportOperation, folder: Path, selection: SourceSelection) 
 def read_only_source_root(root: Path, *, extracted: bool = False) -> AbstractContextManager[Path]:
     """Give the files ``working_source_root`` would copy, without copying them.
 
-    They are in the base root, another operation's retained copy or, when some come from
-    each, a temporary folder of links to them, so the caller must not change them. The
+    They are in the base root, another operation's retained copy or, when neither holds exactly
+    these files, a temporary folder of links to them, so the caller must not change them. The
     operation records no working source, so no later operation reuses it.
 
     Requires an active ``county_writer(operation)`` reservation; raises ``FencedWriter`` otherwise.
@@ -174,10 +174,10 @@ def working_source_root(root: Path, *, extracted: bool = False) -> Path:
     """Isolate attempt-owned files, so a lost worker cannot overwrite another attempt.
 
     It starts from the newest reusable operation's copy of ``root``, except for what changed in
-    ``root`` itself since then. For a recovery, the files of datasets published after the one it
-    restores are left out, and the caller fills in the restored ones. Pass ``extracted`` for a
-    root whose folders hold what came out of archives, so that files of two extractions are never
-    mixed.
+    ``root`` itself since then. For a recovery, the files of the datasets that it or an earlier
+    applied recovery replaces are left out, and the caller fills in the restored ones. Pass
+    ``extracted`` for a root whose folders hold what came out of archives, so that files of two
+    extractions are never mixed.
 
     Requires an active ``county_writer(operation)`` reservation; raises ``FencedWriter`` otherwise.
     """
