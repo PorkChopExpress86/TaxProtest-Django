@@ -34,7 +34,8 @@ something other than it says. (#335: "name the year: --year 2026" also appears w
 ## Checks that guard production
 
 For a check that protects production or data, remove each protection in turn and confirm the
-check goes red. A check that stays green without its protection guards nothing.
+check goes red (`scripts/mutants.py`). A check that stays green without its protection guards
+nothing.
 
 ## Review scope
 
