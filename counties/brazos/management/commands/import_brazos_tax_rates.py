@@ -1,10 +1,10 @@
 """Custom management command: scrape Brazos County's (BCAD) published adopted
-tax rates into the shared counties.harris.models.TaxUnitRate table (county="brazos").
+tax rates into the shared counties.common.tax_models.TaxUnitRate table (county="brazos").
 
-Unlike Harris's import_tax_unit_rates (a manual TSV upload), BCAD publishes
-adopted rates as a static, scrapable HTML table -- no bulk export file exists
-for this (see docs/research/brazos-entity-tax-rates.md, wayfinder ticket #8).
-This command scrapes that page directly.
+BCAD publishes adopted rates as a static, scrapable HTML table -- no bulk export
+file exists for this (see docs/research/brazos-entity-tax-rates.md, wayfinder
+ticket #8). This command scrapes that page directly. Harris's rates come from
+import_hcad_jur_exempt.
 
 TaxUnitRate is shared with Harris (wayfinder ticket #9): counties.common.tax_impact
 .calculate_tax_impact() is reused verbatim across counties once its three
