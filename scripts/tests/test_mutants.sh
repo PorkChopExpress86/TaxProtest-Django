@@ -50,7 +50,7 @@ mutants "$LIMIT" bash tests.sh
 # Django and Compose also exit 1 when they cannot start, and then no test ran.
 mutants "$LIMIT" bash -c 'bash tests.sh >/dev/null || { echo "Traceback: cannot start"; exit 1; }'
 [ "$status" = 1 ] || fail "a mutant that no test caught exited $status"
-[[ "$output" == *"BROKEN    limit (exit 1)"*"cannot start"*"0 of 1 mutants caught"* ]] ||
+[[ "$output" == *"UNCLEAR   limit (exit 1)"*"cannot start"*"0 of 1 mutants caught"* ]] ||
     fail "a crash was counted as a catch: $output"
 
 # An edit made while the first command runs reaches no later copy.
@@ -60,13 +60,22 @@ MUTANTS_JOBS=1 mutants "$LIMIT${LIMIT/limit]/again]}" bash -c \
 [[ "$output" == *"2 of 2 mutants caught"* ]] || fail "a later copy held the edit: $output"
 printf '%s\n' "$before" >"$repo/code.py"
 
+# Every form in which a test names its failure counts, and a captured log line does not.
+for line in "FAILED tests::limit" "ERROR tests::limit" "SUBFAILED(i=1) tests::limit" "FAIL: limit"; do
+    # shellcheck disable=SC2016
+    mutants "$LIMIT" bash -c 'bash tests.sh >/dev/null || { echo "$1"; exit 1; }' - "$line"
+    [ "$status" = 0 ] || fail "'$line' was not counted as a catch: $output"
+done
+mutants "$LIMIT" bash -c 'bash tests.sh >/dev/null || { echo "ERROR    root:app.py:6 down"; exit 1; }'
+[[ "$output" == *"UNCLEAR   limit (exit 1)"* ]] || fail "a log line was counted as a catch: $output"
+
 mutants "$LIMIT$UNIT" bash tests.sh
 [ "$status" = 1 ] || fail "a surviving mutant exited $status"
 [[ "$output" == *"SURVIVED  unit"*"1 of 2 mutants caught"* ]] || fail "unclear survivor: $output"
 
 mutants "$MODE" bash tests.sh
-[ "$status" = 1 ] || fail "a broken mutant exited $status"
-[[ "$output" == *"BROKEN    mode (exit 4)"*"cannot start"* ]] || fail "unclear breakage: $output"
+[ "$status" = 1 ] || fail "an unclear mutant exited $status"
+[[ "$output" == *"UNCLEAR   mode (exit 4)"*"cannot start"* ]] || fail "unclear breakage: $output"
 [ "$(cat "$repo/code.py")" = "$before" ] || fail "the checkout itself was changed"
 
 mutants "$LIMIT" bash -c 'echo "already red"; exit 1'
@@ -84,7 +93,8 @@ refused "a missing text" "${LIMIT/limit = 5/limit = 9}" "limit: old occurs 0 tim
 refused "a repeated text" $'[a]\nfile = "code.py"\nold = " = "\nnew = ""\n' "a: old occurs 3 times"
 refused "an unchanged text" "${LIMIT/limit = 6/limit = 5}" "limit: old and new are the same"
 refused "a syntax error" "${LIMIT/limit = 6/limit = }" "limit: leaves code.py with a syntax error"
-for path in none.py ignored.txt deleted.txt ../repo/code.py "$repo/code.py"; do
+ln -s "$repo/code.py" "$repo/link.py"
+for path in none.py ignored.txt deleted.txt link.py ../repo/code.py "$repo/code.py"; do
     refused "the path $path" "${LIMIT/code.py/$path}" "limit: $path is not the path of a checkout file"
 done
 [ "$(cat "$repo/code.py")" = "$before" ] || fail "a refused mutant changed the checkout"
@@ -94,7 +104,10 @@ refused "an empty list" "" "no mutants given"
 # By its full path a script would test the checkout and not the copy, so nothing would be caught.
 mutants "$LIMIT" bash "$repo/tests.sh"
 [ "$status" = 2 ] || fail "a command that names the checkout exited $status: $output"
-[[ "$output" == *"it runs in a copy: use relative paths"* ]] || fail "unclear: $output"
+[[ "$output" == *"it runs in a copy: use paths from the root"* ]] || fail "unclear: $output"
+rm "$repo/link.py"
+mutants "$LIMIT" bash -c 'bash tests.sh' - "$repo-other/tests.sh"
+[ "$status" = 0 ] || fail "a command that names another directory exited $status: $output"
 
 # An unpacked archive of the repository is no checkout: nothing says which files belong to it.
 mkdir -p "$TEST_ROOT/archive/scripts"

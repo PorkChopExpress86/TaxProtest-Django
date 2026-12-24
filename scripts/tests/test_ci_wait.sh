@@ -107,14 +107,17 @@ FAKE_SHA="$(git -C "$TEST_ROOT/github" rev-parse HEAD)"
 ci_wait "origin/$(git -C "$TEST_ROOT/github" branch --show-current)"
 [ "$status" = 0 ] || fail "a stale branch of origin exited $status: $output"
 
-# Without a connection, a commit that is here is still waited on.
-git -C "$repo" remote set-url origin "$TEST_ROOT/unreachable"
-ci_wait "$FAKE_SHA"
-[ "$status" = 0 ] || fail "a known commit without a connection exited $status: $output"
-
 ci_wait no-such-commit
 [ "$status" = 2 ] || fail "an unknown commit exited $status"
 [[ "$output" == *"no commit 'no-such-commit' here or on a branch of origin"* ]] || fail "unclear: $output"
+# Without a connection, an id is still waited on, but a name can be out of date.
+git -C "$repo" remote set-url origin "$TEST_ROOT/unreachable"
+ci_wait "$FAKE_SHA"
+[ "$status" = 0 ] || fail "a known commit without a connection exited $status: $output"
+ci_wait "origin/$(git -C "$TEST_ROOT/github" branch --show-current)"
+[ "$status" = 2 ] || fail "a name that may be out of date exited $status: $output"
+[[ "$output" == *"may be out of date"*"give a commit id"* ]] || fail "unclear: $output"
+
 ci_wait --nope
 [ "$status" = 2 ] || fail "an unknown flag exited $status"
 

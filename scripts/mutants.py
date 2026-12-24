@@ -14,16 +14,18 @@ text to replace in it, which must occur there exactly once. ``-`` reads the TOML
     EOF
 
 The command runs in a copy of this checkout per mutant, uncommitted changes included, so the
-checkout itself never changes. Name files in the command by relative paths, which lead into the
-copy. MUTANTS_JOBS (default 4) copies run at once. One more copy stays unchanged and must pass,
+checkout itself never changes. The command starts in the copy's root: name files by their paths from
+there. MUTANTS_JOBS (default 4) copies run at once. One more copy stays unchanged and must pass,
 because a test that fails anyway catches nothing.
 
-A mutant is caught when the command exits 1 and names a failure, as pytest and scripts/tests do
-when a test fails. Any other failure, such as a mutant that stops pytest from starting, is "broken"
-and shows nothing about the tests: rewrite it. Exits 0 only when every mutant is caught.
+A mutant is caught when the command exits 1 and names a failed test, as pytest does. Any other
+failure is "unclear", and the end of its output says which it is: a mutant that stops the tests from
+starting shows nothing about them, so rewrite it; a shell test that ``set -e`` ended did catch it.
+Exits 0 only when every mutant is caught.
 """
 
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -36,7 +38,8 @@ from pathlib import Path
 from typing import NoReturn
 
 ROOT = Path(__file__).resolve().parents[1]
-FAILURE_PREFIXES = ("FAILED ", "ERROR ", "SUBFAILED", "FAIL: ")
+# pytest's summary lines and the ones scripts/tests print. A captured log line has more spaces.
+FAILURE = re.compile(r"FAILED |ERROR \S|SUBFAILED|FAIL: ")
 
 running: set[subprocess.Popen[str]] = set()
 stopping = threading.Event()
@@ -66,10 +69,10 @@ def read_mutants(source: str, files: list[str]) -> dict[str, dict[str, str]]:
     for name, mutant in mutants.items():
         if not isinstance(mutant, dict) or set(mutant) != {"file", "old", "new"}:
             stop(f"{name}: needs file, old and new, and nothing else")
-        # An absolute path or one with ".." would lead out of the copy, into a real file.
-        if mutant["file"] not in files:
-            stop(f"{name}: {mutant['file']} is not the path of a checkout file from its root")
+        # An absolute path, one with ".." or a link would lead out of the copy, into a real file.
         path = ROOT / mutant["file"]
+        if mutant["file"] not in files or path.is_symlink():
+            stop(f"{name}: {mutant['file']} is not the path of a checkout file from its root")
         original = path.read_text()
         found = original.count(mutant["old"])
         if found != 1:
@@ -128,7 +131,7 @@ def run(command: list[str], directory: Path) -> tuple[int, str]:
 
 def report(name: str, code: int, output: str) -> bool:
     """Print one mutant's result and return whether it was caught."""
-    failures = [line for line in output.splitlines() if line.startswith(FAILURE_PREFIXES)]
+    failures = [line for line in output.splitlines() if FAILURE.match(line)]
     # A crash while Django or Compose starts exits 1 too, and names no failure.
     caught = code == 1 and bool(failures)
     if caught:
@@ -138,7 +141,7 @@ def report(name: str, code: int, output: str) -> bool:
     elif code == 0:
         print(f"SURVIVED  {name}", flush=True)
     else:
-        print(f"BROKEN    {name} (exit {code}){last_lines(output)}", flush=True)
+        print(f"UNCLEAR   {name} (exit {code}){last_lines(output)}", flush=True)
     return caught
 
 
@@ -150,8 +153,10 @@ def main() -> int:
     if len(sys.argv) < 3 or sys.argv[1].startswith("--"):
         stop("usage: scripts/mutants.py <mutants.toml | -> <command...>")
     command, files = sys.argv[2:], checkout_files()
-    if any(str(ROOT) in word for word in command):
-        stop(f"the command names {ROOT}, but it runs in a copy: use relative paths")
+    # Not a sibling whose name only starts the same, such as a directory of worktrees.
+    names_root = re.compile(re.escape(str(ROOT)) + r"(?![\w.-])")
+    if any(names_root.search(word) for word in command):
+        stop(f"the command names {ROOT}, but it runs in a copy: use paths from the root")
     mutants = read_mutants(sys.argv[1], files)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     jobs = int(os.environ.get("MUTANTS_JOBS", "4"))

@@ -45,6 +45,20 @@ def look_up(host):
     return socket.getaddrinfo(host, 80)
 
 
+def look_up_and_hide_the_error(host):
+    try:
+        look_up(host)
+    except Exception:
+        pass
+
+
+look_up_and_hide_the_error("import.example.com")
+
+
+def test_first():
+    pass
+
+
 def test_public_name():
     look_up("hcad.example.com")
 
@@ -54,10 +68,7 @@ def test_public_address():
 
 
 def test_hidden_error():
-    try:
-        look_up(b"hidden.example.com")
-    except Exception:
-        pass
+    look_up_and_hide_the_error(b"hidden.example.com")
 
 
 def test_the_one_after():
@@ -88,10 +99,7 @@ def test_after_class_setup():
 class ClassTeardown(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
-        try:
-            look_up("teardown.example.com")
-        except Exception:
-            pass
+        look_up_and_hide_the_error("teardown.example.com")
 
     def test_nothing(self):
         pass
@@ -99,8 +107,23 @@ class ClassTeardown(unittest.TestCase):
 
 def test_after_class_teardown():
     pass
+
+
+class FailingTeardown(unittest.TestCase):
+    @classmethod
+    def tearDownClass(cls):
+        look_up("failing.example.com")
+
+    def test_nothing(self):
+        pass
+
+
+def test_after_failing_teardown():
+    pass
 """)
 
+        self.assertIn("ERROR test_sample.py::test_first", output)
+        self.assertIn("first test tried to reach import.example.com. Fake the request", output)
         self.assertIn("FAILED test_sample.py::test_public_name", output)
         self.assertIn("FAILED test_sample.py::test_public_address", output)
         self.assertIn("ERROR test_sample.py::test_hidden_error", output)
@@ -108,11 +131,14 @@ def test_after_class_teardown():
         self.assertIn("ERROR test_sample.py::ClassSetup::test_nothing", output)
         self.assertIn("ERROR test_sample.py::ClassTeardown::test_nothing", output)
         self.assertIn("tried to reach teardown.example.com. Fake the request", output)
+        self.assertIn("ERROR test_sample.py::FailingTeardown::test_nothing", output)
+        self.assertIn('>       look_up("failing.example.com")', output, "Its traceback is kept.")
         for innocent in (
             "test_the_one_after",
             "test_local",
             "test_after_class_setup",
             "test_after_class_teardown",
+            "test_after_failing_teardown",
         ):
             self.assertIn(f"PASSED test_sample.py::{innocent}", output)
             self.assertNotIn(f"ERROR test_sample.py::{innocent}", output)

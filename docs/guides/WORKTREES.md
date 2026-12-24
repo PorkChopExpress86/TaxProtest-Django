@@ -154,10 +154,10 @@ scripts/ci-wait                    # HEAD, after a push
 scripts/ci-wait <commit> --deploy  # a merge commit on main, then its production deploy
 ```
 
-It follows the exact commit, which it fetches when only GitHub has it, and exits non-zero unless CI
-passed. Wait on the newest commit: a newer push to a branch other than `main` cancels the run in
-progress (a concurrency group in `ci.yml`). With `--deploy` it also fails when the Deploy run
-skipped the deploy.
+It follows the exact commit and exits non-zero unless CI passed. Except for `HEAD` it fetches from
+origin first, so it knows a merge made on GitHub and `origin/main` is up to date. Wait on the newest
+commit: a newer push to a branch other than `main` cancels the run in progress (a concurrency group
+in `ci.yml`). With `--deploy` it also fails when the Deploy run skipped the deploy.
 
 A merge usually has exactly the files its branch was tested with. When those files passed CI in
 the last 24 hours, the run on `main` links to that run, skips its own jobs and succeeds in

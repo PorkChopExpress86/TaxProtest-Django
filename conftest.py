@@ -49,6 +49,15 @@ def pytest_configure(config):
         time_machine.travel(datetime.now(UTC) + timedelta(days=days)).start()
 
 
+def _take_internet_message() -> str:
+    asked = ", ".join(_internet_hosts)
+    _internet_hosts.clear()
+    return asked and (
+        "This test, the setup or teardown of its class or module, or an import before the first "
+        f"test tried to reach {asked}. Fake the request instead."
+    )
+
+
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_runtest_teardown():
     """Fail a test that asked for an internet host, even where the code under test hid the error.
@@ -56,16 +65,15 @@ def pytest_runtest_teardown():
     The last test of a class or module also answers for its teardown, which is part of this hook.
     """
     try:
-        return (yield)
-    finally:
-        asked = ", ".join(_internet_hosts)
-        _internet_hosts.clear()
-        if asked:
-            pytest.fail(
-                f"This test, or an import before the first test, tried to reach {asked}. "
-                "Fake the request instead.",
-                pytrace=False,
-            )
+        result = yield
+    except BaseException as error:
+        # The teardown's own error keeps its traceback, which can show where the lookup was made.
+        if message := _take_internet_message():
+            error.add_note(message)
+        raise
+    if message := _take_internet_message():
+        pytest.fail(message, pytrace=False)
+    return result
 
 
 @pytest.fixture(autouse=True, scope="session")
