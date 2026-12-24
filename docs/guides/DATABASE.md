@@ -130,7 +130,8 @@ One row per `(prop_id, tax_year)`.
 - `Parcels.zip`: GIS parcel boundary shapefiles (`ParcelsCity.shp`), from HCAD's yearly `Parcels_{year}_Oct.zip` when posted (see [GIS.md](GIS.md)).
 
 ### Brazos County (BCAD)
-- **Portal:** `https://brazoscad.org/certified-data-downloads/`, one certified export per tax year. BCAD's archive names vary; the imports save each as `bcad_certified_<year>.zip`.
+- **Portal:** `https://brazoscad.org/certified-data-downloads/`, with a certified export for each tax year and also a file layout. The imports take the `.zip` link marked certified, by its text or file name, and never one marked as a layout. BCAD's archive names vary; the imports save each as `bcad_certified_<year>.zip`.
+- **More than one certified export for a year:** no import chooses between them. A property import of that year stops before it downloads anything and names the addresses. The history import prints them, reports the year as `source_unavailable`, keeps any history already loaded for it, and loads the other years.
 - PACS fixed-width files: `APPRAISAL_INFO.TXT`, `APPRAISAL_LAND_DETAIL.TXT`, `APPRAISAL_IMPROVEMENT_INFO.TXT`, `APPRAISAL_IMPROVEMENT_DETAIL.TXT`, `APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT`, `APPRAISAL_ENTITY_INFO.TXT`.
 - GIS parcel shapefiles, named and foldered by release date (see [GIS.md](GIS.md)).
 

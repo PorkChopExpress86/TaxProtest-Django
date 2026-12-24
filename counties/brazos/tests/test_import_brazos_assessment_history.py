@@ -137,9 +137,9 @@ class YearRollupTests(SimpleTestCase):
 
 
 class ListArchivesTests(SimpleTestCase):
-    # Mirrors the real page structure confirmed live 2026-08-09: ten years
-    # (2016-2025), one anchor per year, plain "Download <year> Certified
-    # Data" link text -- no monthly/map-book noise like the GIS portal has.
+    # Three certified exports with the real page's plain "Download <year>
+    # Certified Data" link text, confirmed live 2026-08-09. The real page also
+    # lists a file layout for 2026 (see real_certified_links.py).
     PORTAL_FIXTURE_HTML = """
     <html><body>
     <a href="/wp-content/uploads/2025/08/2025-CERTIFIED-EXPORT.zip">Download 2025 Certified Data</a>
