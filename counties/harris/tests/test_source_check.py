@@ -369,6 +369,21 @@ class SourceCheckTests(DatedHcadSite, TestCase):
         self.assertIn('"data_importcandidate"."sources"', read)
         self.assertNotIn('"data_importcandidate"."evidence"', read)
 
+    def test_a_slow_answer_holds_neither_an_import_nor_the_worker_for_long(self):
+        self.post_next_year()
+        sent = []
+        request = requests.Session.request
+
+        def watched(session, method, url, **options):
+            writer_held = CountyWriter.objects.filter(operation__isnull=False).exists()
+            sent.append((options.get("timeout"), writer_held))
+            return request(session, method, url, **options)
+
+        with patch.object(requests.Session, "request", watched):
+            self.check(now=APRIL_1)
+
+        self.assertEqual(sent, [(15, False)] * 3)
+
     def test_a_running_import_refuses_the_check(self):
         running = ImportOperation.objects.create(county="harris", intent="full")
         CountyWriter.objects.create(county="harris", operation=running)
@@ -412,7 +427,8 @@ class CheckBetweenImportsTests(DatedHcadSite, DefaultImportYearTestCase):
         self.assertEqual(self.check().warnings, [NEWER_FILE.format(dated="2026-12-20")])
 
     def test_the_next_import_starts_from_the_same_files_as_without_the_check(self):
-        self.check()
+        # Later than the publication: an import looks through the newest operation first.
+        self.check(now=datetime.now(UTC))
 
         self.call("etl_pipeline", "run", "--scope", "building-only", "--skip-download")
 

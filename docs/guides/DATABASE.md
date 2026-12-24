@@ -209,12 +209,16 @@ parcels on purpose, name both:
 docker compose exec web python manage.py etl_pipeline run --scope building-only --year 2027
 ```
 
-With `--skip-download`, an import uses the files on disk. When an earlier import downloaded a file,
-its year is recorded, and a file of another year is refused. The year of a building or parcels file
-that was placed in the download folder by hand or by `etl_pipeline download` is not recorded: the
-import takes it as the year above and stores a warning that names the file. `etl_pipeline download`
-itself uses `ETL_DATA_YEAR`, then the current calendar year: before a building or GIS import with
-`--skip-download`, give it `--year` with the published source year.
+With `--skip-download`, an import uses the files on disk. Only an import records the year of a file it
+downloads, and a later import of another year then refuses that file. Any other building or parcels
+file has no recorded year: one placed in the download folder by hand, by `etl_pipeline download` or
+by `download_hcad`, one that `load_gis_data` downloaded, or one built into the image. The import
+takes it as the year above and stores a warning that names the file. An undated `Parcels.zip` that an
+import downloaded has no year to compare either, so it is only marked
+([GIS.md](GIS.md#harris-county-hcad)).
+
+`etl_pipeline download` uses `ETL_DATA_YEAR`, then the current calendar year: before a building or
+GIS import with `--skip-download`, give it `--year` with the published source year.
 
 `load_gis_data` is not part of this: it always asks for the current calendar year.
 
@@ -422,6 +426,12 @@ Configured in [`taxprotest/celery.py`](../../taxprotest/celery.py):
 The two imports load the files of the published source year, not of the calendar year
 ([Which year an import loads](#which-year-an-import-loads-harris)).
 
+Monitor worker and beat logs:
+```bash
+docker compose logs -f beat
+docker compose logs -f worker
+```
+
 ### When HCAD posts newer property values (Harris)
 
 No schedule loads property values. Instead, `check_hcad_sources` compares HCAD's property file for the
@@ -441,12 +451,6 @@ To load what a warning names, run each step yourself:
    check in between, are under [Individual Stage Commands](#individual-stage-commands-harris).
 
 After a new year is published, reports show no tax totals until that year's adopted rates are loaded.
-
-Monitor worker and beat logs:
-```bash
-docker compose logs -f beat
-docker compose logs -f worker
-```
 
 ---
 
