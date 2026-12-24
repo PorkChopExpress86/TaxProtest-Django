@@ -6,7 +6,7 @@ module is the one place that does both, so a fix to the download or extract
 logic (a timeout adjustment, a new failure mode) lands once instead of being
 re-applied to three near-identical copies.
 
-``open_archive`` is the one place that turns ``zipfile``'s errors into messages that name the
+``open_archive`` turns the ``zipfile`` errors its docstring lists into messages that name the
 zip. The extraction here and the check of the selected files in ``source_validation`` both
 open a zip through it (#326).
 
@@ -216,16 +216,16 @@ def verify_with_7z(archive: Path) -> None:
 
 @contextmanager
 def open_archive(archive: Path) -> Iterator[zipfile.ZipFile]:
-    """Open a zip to read its members, naming it in a ``CommandError`` if it cannot be read.
+    """Open a zip to read its members, naming it in a ``CommandError`` for the errors listed here.
 
-    An encrypted member is refused at once. A file that is not a valid zip, corrupt compressed
-    data and a file name that cannot be decoded are translated wherever they are found, on
-    opening the zip or in the ``with`` block. Corrupt data in a BZIP2, LZMA or Zstandard member
-    is not: each raises an error of its own, and BZIP2's is a plain ``OSError``, as a disk
-    fault's is.
+    An encrypted member is refused on opening the zip. ``BadZipFile``, ``zlib.error`` (corrupt
+    DEFLATE data) and ``UnicodeDecodeError`` (a file name that cannot be decoded) are translated
+    on opening the zip or in the ``with`` block.
 
-    ``NotImplementedError`` passes through. The zip then uses something ``zipfile`` lacks, which
-    ``7z`` may support, so each caller decides what to do.
+    Every other error passes through unchanged, so each caller decides what to do. Two matter:
+    ``OSError``, which corrupt BZIP2 data and bytes missing from the start or the middle can
+    raise just as a disk fault does, and ``NotImplementedError``, where the zip uses something
+    ``zipfile`` lacks and ``7z`` may support.
     """
     try:
         with zipfile.ZipFile(archive) as zf:
