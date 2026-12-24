@@ -196,6 +196,27 @@ app.conf.beat_schedule = {
         ),
         'options': {'expires': 3600 * 24},
     },
+    # Monthly removal of old import files, one entry for each county
+    'clean-up-harris-import-sources-monthly': {
+        'task': 'counties.common.tasks.cleanup_import_sources',
+        'kwargs': {'county': 'harris'},
+        'schedule': crontab(
+            day_of_month='1',
+            hour=4,
+            minute=0,
+        ),
+        'options': {'expires': 3600 * 12},
+    },
+    'clean-up-brazos-import-sources-monthly': {
+        'task': 'counties.common.tasks.cleanup_import_sources',
+        'kwargs': {'county': 'brazos'},
+        'schedule': crontab(
+            day_of_month='1',
+            hour=4,
+            minute=0,
+        ),
+        'options': {'expires': 3600 * 12},
+    },
 }
 ```
 
