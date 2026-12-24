@@ -1110,12 +1110,16 @@ class RecoveryStartTests(SourceVersionTestCase):
             "between preparing and applying",
             "the same, and the recovery's own copy never read back",
             "loaded by the replaced dataset",
+            "loaded by it, and the dataset restored once more",
         ):
             with self.subTest(case):
                 self.use_new_root(**{"c.zip": "c old"})
                 first = self.publish(restored)
                 lost = None
-                if case == "loaded by the replaced dataset":
+                if case in (
+                    "loaded by the replaced dataset",
+                    "loaded by it, and the dataset restored once more",
+                ):
                     downloader = self.run_import({"c.zip": "c new"})
                     self.make_candidate(self.run_import(), {"c.zip": "c new"}, "published")
                     recovery = self.recover(first, restored)
@@ -1128,6 +1132,9 @@ class RecoveryStartTests(SourceVersionTestCase):
                     recovery.save()
                     lost = recovery
                 self.make_candidate(recovery, restored, "published")
+                if case == "loaded by it, and the dataset restored once more":
+                    self.publish({"a.zip": "third"})
+                    self.make_candidate(self.recover(first, restored), restored, "published")
 
                 self.assert_next_imports_say(NOT_USED_BY_A_RECOVERY, downloader, lost=lost)
 
