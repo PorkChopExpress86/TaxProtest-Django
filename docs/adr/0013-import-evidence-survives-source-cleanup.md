@@ -14,8 +14,8 @@ retention a prerequisite for keeping the audit.
 Exact current published sources and unresolved blocked candidates are retained.
 Superseded or rejected sources are retained for 90 days after supersession or
 rejection, then may be removed while their audit records remain. A monthly task
-for each county removes them. Extracted working files need not be retained if the
-exact retained sources support replay.
+for each county removes those sources. Extracted working files need not be
+retained if the exact retained sources support replay.
 
 Audit records have no automatic expiry. Operators review both counties' import,
 publication, exception, and writer-recovery evidence in the shared Django admin
