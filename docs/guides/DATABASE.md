@@ -100,11 +100,12 @@ Database tables use the `brazos_cad_` prefix (app label `brazos_cad`):
 One row per `(prop_id, tax_year)`.
 - `prop_id` (`CharField(32)`): BCAD property identifier, 12 digits with leading zeros.
 - `owner_name`, `mailing_address`, `mailing_city`, `mailing_state`, `mailing_zip`: from the certified `APPRAISAL_INFO.TXT`.
+- `situs_address`: the property's street address, from `APPRAISAL_INFO.TXT`, or from the GIS parcel shapefile when that file has none for the property.
 - `situs_city`, `situs_zip`: the property's own, from `APPRAISAL_INFO.TXT`. In the 2024 and 2025 exports nearly every real property has neither. A ZIP that BCAD writes as zeros or in any form but `77845` or `77845-0663` is stored empty.
 - `total_value`, `land_value`, `improvement_value`: certified market value and its land and improvement parts, from `APPRAISAL_INFO.TXT`. `total_value` is before the agricultural deduction. Land valued for agriculture or timber is in `total_value` but not in `land_value`.
 - `homestead_cap_amount`, `circuit_breaker_cap_amount`: dollars each cap took off this tax year's value, from `APPRAISAL_INFO.TXT`. Zero means that cap did not apply.
 - `assessed_value`: from the certified `APPRAISAL_ENTITY_INFO.TXT`, after the agricultural deduction and any cap. That file has one row per taxing unit, and a unit that covers part of a property has only that part's value. The appraisal district's row is used, else the county's, else the largest.
-- `situs_address`, `state_class`, `class_code`, `living_area`, `year_built`, `latitude`, `longitude`: from the GIS parcel shapefile. No dollar value is taken from it.
+- `state_class`, `class_code`, `living_area`, `year_built`, `latitude`, `longitude`: from the GIS parcel shapefile. No dollar value is taken from it.
 - `is_residential`: not derived yet, always `False`.
 
 #### `PropertyImprovement` & `PropertyBuildingCharacteristic`
