@@ -178,12 +178,9 @@ def ppsf_distribution_chart(
     # The label of a subject outside the range is always long enough to run into the
     # average's, so the average drops to a row of its own below it.
     average_drop = 14 if subject_side or labels_overlap else 0
-    subject_line_top = 18 if average_drop else 6
-    if (
-        subject_x is not None
-        and not subject_side
-        and abs(subject_x - average_x) < AVERAGE_LABEL_WIDTH / 2
-    ):
+    # Below a label on the first row, whose baseline the template puts at 12.
+    subject_line_top = 18
+    if subject_x is not None and abs(subject_x - average_x) < AVERAGE_LABEL_WIDTH / 2:
         # The line would run through the average's label on its way down.
         subject_line_top += average_drop
     chart_top = 20 + average_drop

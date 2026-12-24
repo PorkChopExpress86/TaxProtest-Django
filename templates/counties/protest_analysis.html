@@ -265,7 +265,7 @@
             <title>${{ bar.low|floatformat:2 }} - ${{ bar.high|floatformat:2 }}: {{ bar.count }} home{{ bar.count|pluralize }}</title>
           </rect>
           {% endfor %}
-          <line x1="{{ ppsf_distribution_chart.average_x }}" y1="{{ ppsf_distribution_chart.average_drop|add:6 }}" x2="{{ ppsf_distribution_chart.average_x }}" y2="{{ ppsf_distribution_chart.axis_y }}" stroke="#2563eb" stroke-width="2" stroke-dasharray="3 3" />
+          <line x1="{{ ppsf_distribution_chart.average_x }}" y1="{{ ppsf_distribution_chart.average_drop|add:18 }}" x2="{{ ppsf_distribution_chart.average_x }}" y2="{{ ppsf_distribution_chart.axis_y }}" stroke="#2563eb" stroke-width="2" stroke-dasharray="3 3" />
           <text x="{{ ppsf_distribution_chart.average_x }}" y="{{ ppsf_distribution_chart.average_drop|add:12 }}" text-anchor="middle" font-size="11" fill="#1d4ed8">Avg</text>
           {% if ppsf_distribution_chart.subject_x is not None %}
           <line x1="{{ ppsf_distribution_chart.subject_x }}" y1="{{ ppsf_distribution_chart.subject_line_top }}" x2="{{ ppsf_distribution_chart.subject_x }}" y2="{{ ppsf_distribution_chart.axis_y }}" stroke="#dc2626" stroke-width="2" stroke-dasharray="4 3" />

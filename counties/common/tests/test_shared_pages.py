@@ -483,10 +483,18 @@ class PpsfDistributionCardTests(TestCase):
             for attributes, text in re.findall(r"<text\b([^>]*)>(.*?)</text>", card, re.DOTALL)
         }
 
-    def _home_marker(self, card):
-        """The attributes of the home's vertical line, the only one drawn in red."""
-        (attributes,) = re.findall(r'<line\b([^>]*stroke="#dc2626"[^>]*)>', card)
+    def _line(self, card, colour):
+        """The attributes of the only line drawn in the given colour."""
+        (attributes,) = re.findall(rf'<line\b([^>]*stroke="{colour}"[^>]*)>', card)
         return dict(re.findall(r'([\w-]+)="([^"]*)"', attributes))
+
+    def _home_marker(self, card):
+        """The attributes of the home's vertical line."""
+        return self._line(card, "#dc2626")
+
+    def _average_marker(self, card):
+        """The attributes of the average's vertical line."""
+        return self._line(card, "#2563eb")
 
     def test_a_home_outside_the_range_is_labelled_with_its_side_and_price(self):
         # Each label starts or ends at the edge its marker is on, so it runs into the chart.
@@ -534,8 +542,8 @@ class PpsfDistributionCardTests(TestCase):
                     self.assertNotIn("all comparables", card)
 
     def test_a_home_close_to_the_average_has_a_row_to_itself(self):
-        # The average is $124.67. Every label and line starts where it did before for $122.
-        rows = {122: ("12", "12", "6"), 125: ("12", "26", "18")}
+        # The average is $124.67.
+        rows = {122: ("12", "12", "18"), 125: ("12", "26", "18")}
         for adapter, key, make_subject in REPORT_READY_SUBJECTS:
             make_subject()
             for home, (home_y, average_y, line_top) in rows.items():
@@ -547,6 +555,39 @@ class PpsfDistributionCardTests(TestCase):
                     self.assertEqual(labels["Your Home"]["y"], home_y)
                     self.assertEqual(labels["Avg"]["y"], average_y)
                     self.assertEqual(self._home_marker(card)["y1"], line_top)
+
+    def test_each_line_starts_below_its_own_label(self):
+        spread = (120, 124, 130)
+        # The average is $129.80 here and $120.20 there, within half its label of an edge.
+        near_the_top, near_the_bottom = (120, *[130] * 49), (*[120] * 49, 130)
+        # The y of the home's label and line, then of the average's.
+        starts = {
+            (122, spread): ("12", "18", "12", "18"),
+            (125, spread): ("12", "18", "26", "32"),
+            (124.7, spread): ("12", "32", "26", "32"),
+            (175, spread): ("12", "18", "26", "32"),
+            (90, spread): ("12", "18", "26", "32"),
+            (135, near_the_top): ("12", "32", "26", "32"),
+            (115, near_the_bottom): ("12", "32", "26", "32"),
+        }
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+            for (home, comparables), expected in starts.items():
+                self._assess_subject_at(adapter, key, home)
+                with self.subTest(county=adapter.profile.slug, home=home):
+                    card = self._card(adapter, key, *comparables)
+
+                    labels = self._chart_labels(card)
+                    (home_label,) = [label for label in labels if "Your Home" in label]
+                    self.assertEqual(
+                        (
+                            labels[home_label]["y"],
+                            self._home_marker(card)["y1"],
+                            labels["Avg"]["y"],
+                            self._average_marker(card)["y1"],
+                        ),
+                        expected,
+                    )
 
     def test_comparables_without_a_spread_get_a_sentence_instead_of_a_chart(self):
         comparables = {

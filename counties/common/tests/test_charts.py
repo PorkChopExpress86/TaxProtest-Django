@@ -163,7 +163,8 @@ class PpsfDistributionChartTests(SimpleTestCase):
 
 
 class HomeLabelPlacementTests(SimpleTestCase):
-    """Where the "Your Home" label sits, for homes priced inside the comparables' range."""
+    """Where the "Your Home" label sits for a home inside the comparables' range, and where the
+    home's line starts."""
 
     # The widest each label was drawn at font size 11, centred on its x, across seven font
     # stacks measured in Chromium for issue #315.
@@ -211,6 +212,27 @@ class HomeLabelPlacementTests(SimpleTestCase):
         self.assertEqual(beside["average_drop"], crossing["average_drop"])
         self.assertLess(beside["subject_line_top"], average_baseline)
 
+    def test_a_line_at_an_edge_also_starts_below_an_average_label_it_would_cross(self):
+        # With 49 of 50 comparables at one price, the average is within half its label of that edge.
+        for comp_values, home in (([120] + [130] * 49, 135), ([130] + [120] * 49, 115)):
+            with self.subTest(home=home):
+                crossing = ppsf_distribution_chart(comp_values, home)
+                beside = ppsf_distribution_chart([120, 124, 130], home)
+
+                average_baseline = crossing["average_drop"] + 12
+                self.assertGreaterEqual(crossing["subject_line_top"], average_baseline + 4)
+                self.assertEqual(beside["average_drop"], crossing["average_drop"])
+                self.assertLess(beside["subject_line_top"], average_baseline)
+
+    def test_a_second_row_moves_the_bars_and_the_axis_down_by_14(self):
+        for home, bar_top, axis_y, height in ((121, 20, 190, 224), (125, 34, 204, 238)):
+            with self.subTest(home=home):
+                chart = ppsf_distribution_chart([120, 124, 130], home)
+
+                self.assertEqual(min(bar["y"] for bar in chart["bars"]), bar_top)
+                self.assertEqual(chart["axis_y"], axis_y)
+                self.assertEqual(chart["height"], height)
+
     def test_a_home_clear_of_the_average_and_the_edges_keeps_one_row(self):
         # The average, $124.67, is at x = 174.53.
         for home, x in ((121.0, 37.4), (123.5, 130.9), (126.0, 224.4), (129.0, 336.6)):
@@ -220,5 +242,5 @@ class HomeLabelPlacementTests(SimpleTestCase):
                 self.assertEqual(chart["subject_x"], x)
                 self.assertEqual(chart["subject_label_x"], x)
                 self.assertEqual(chart["average_drop"], 0)
-                self.assertEqual(chart["subject_line_top"], 6)
+                self.assertEqual(chart["subject_line_top"], 18)
                 self.assertEqual(chart["height"], 224)
