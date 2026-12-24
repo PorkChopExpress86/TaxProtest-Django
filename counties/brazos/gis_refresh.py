@@ -23,6 +23,10 @@ two cap amounts are the certified ones load_brazos_cad reads from
 APPRAISAL_INFO.TXT (see docs/research/brazos-values.md). This stage must not
 write any of them.
 
+Nor are situs_city/situs_zip, which load_brazos_cad reads from APPRAISAL_INFO.TXT.
+The shapefile's addr_city, addr_state and addr_zip are the owner's mailing address.
+This stage must not write situs_city or situs_zip.
+
 This stage UPDATES existing PropertyAccount rows (via bulk_update, joined
 on prop_id + tax_year) rather than the delete-then-recreate pattern
 load_brazos_cad uses for the fixed-width files -- PropertyAccount rows must
@@ -288,7 +292,8 @@ class GisRefreshStage:
                 # level). addr_city/addr_state/addr_zip are confirmed MAILING
                 # fields (see module docstring) -- do not use them here, that
                 # would reintroduce the exact mailing/situs conflation this
-                # command exists to fix. situs_state is safe to hardcode:
+                # command exists to fix, and would overwrite the certified city
+                # and ZIP load_brazos_cad stored. situs_state is safe to hardcode:
                 # every Brazos County parcel is in Texas.
                 "situs_state": "TX",
                 # total_value/land_value/improvement_value/assessed_value:

@@ -3,7 +3,7 @@
 Maps to the real BCAD certified-data files (verified against a real 2025
 export; see ``counties/brazos/parsers/pacs.py`` for the fixed-width field layout):
   - APPRAISAL_INFO.TXT               -> PropertyAccount (owner_name, mailing_*,
-    certified market/land/improvement values and cap amounts)
+    situs_city, situs_zip, certified market/land/improvement values and cap amounts)
   - APPRAISAL_LAND_DETAIL.TXT        -> PropertyLand
   - APPRAISAL_IMPROVEMENT_INFO.TXT   -> PropertyImprovement
   - APPRAISAL_IMPROVEMENT_DETAIL.TXT -> PropertyImprovementDetail
@@ -19,15 +19,13 @@ export; see ``counties/brazos/parsers/pacs.py`` for the fixed-width field layout
     also rolls up PropertyAccount.assessed_value (see below)
 
 PropertyAccount.state_class/latitude/longitude/living_area/year_built/
-class_code/situs_* are NOT sourced from APPRAISAL_INFO.TXT (wayfinder ticket #5),
-although that file does hold state codes (see INFO_LAYOUT in parsers/pacs.py).
-They're populated separately by ``load_brazos_gis`` from BCAD's GIS parcel
-shapefile (see docs/research/brazos-gis-parcel-shapefile.md, wayfinder
-tickets #4-#7), which is also the genuine property-location (situs) source
-— the address block actually present in APPRAISAL_INFO.TXT is the owner's
-*mailing* address (see mailing_address's docstring below), confirmed by
-cross-checking against the shapefile's separate mailing-address fields
-(ticket #4).
+class_code/situs_address/situs_state are NOT sourced from APPRAISAL_INFO.TXT
+(wayfinder ticket #5), although that file does hold state codes (see INFO_LAYOUT
+in parsers/pacs.py). They're populated separately by ``load_brazos_gis`` from
+BCAD's GIS parcel shapefile (see docs/research/brazos-gis-parcel-shapefile.md,
+wayfinder tickets #4-#7). That shapefile has no city or ZIP for the property, only
+the owner's *mailing* ones, so situs_city and situs_zip come from
+APPRAISAL_INFO.TXT.
 
 PropertyAccount.assessed_value is NOT sourced from the GIS shapefile either
 (despite carrying a plausible-looking "market" field) -- verified against
@@ -189,19 +187,20 @@ class PropertyAccount(models.Model):
     prop_id = models.CharField(max_length=32, db_index=True)
     tax_year = models.PositiveIntegerField(db_index=True)
 
-    # True physical (situs) location — sourced from the GIS parcel shapefile's
-    # situs_num/situs_stre/situs_st_1/situs_st_2/situs_unit fields via
-    # load_brazos_gis, NOT from APPRAISAL_INFO.TXT (that's mailing_* below).
-    # Empty until load_brazos_gis has been run for this tax_year.
+    # True physical (situs) location. situs_address is sourced from the GIS parcel
+    # shapefile's situs_num/situs_stre/situs_st_1/situs_st_2/situs_unit fields by the
+    # GIS stage, which also sets situs_state. Both are empty until that stage has run
+    # for this tax_year. situs_city and situs_zip come from the property's own address
+    # in APPRAISAL_INFO.TXT, via load_brazos_cad.
     situs_address = models.CharField(max_length=255, blank=True)
     situs_city = models.CharField(max_length=100, blank=True)
     situs_state = models.CharField(max_length=2, blank=True)
     situs_zip = models.CharField(max_length=10, blank=True)
 
-    # The owner's mailing address, sourced from APPRAISAL_INFO.TXT's address
+    # The owner's mailing address, sourced from APPRAISAL_INFO.TXT's owner address
     # block via load_brazos_cad -- confirmed NOT the property's physical
-    # location (see module docstring; cross-checked against the shapefile's
-    # separate mailing-address fields, wayfinder ticket #4).
+    # location (cross-checked against the shapefile's separate mailing-address
+    # fields, wayfinder ticket #4).
     mailing_address = models.CharField(max_length=255, blank=True)
     mailing_city = models.CharField(max_length=100, blank=True)
     mailing_state = models.CharField(max_length=2, blank=True)

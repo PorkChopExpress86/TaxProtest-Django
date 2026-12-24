@@ -187,6 +187,60 @@ class ParseInfoLineTests(SimpleTestCase):
         parsed = parse_info_line(line)
         self.assertEqual(parsed["mailing_zip"], "77845")
 
+    def test_the_property_and_the_owner_s_mailing_city_and_zip_are_kept_apart(self):
+        parsed = parse_info_line(
+            _line(
+                9714,
+                {
+                    (873, 923): "HOUSTON",
+                    (978, 983): "77002",
+                    (983, 987): "1234",
+                    (1109, 1139): "COLLEGE  STATATION",
+                    (1139, 1149): "77845",
+                },
+            )
+        )
+        self.assertEqual(
+            (parsed["situs_city"], parsed["situs_zip"]), ("COLLEGE STATATION", "77845")
+        )
+        self.assertEqual((parsed["mailing_city"], parsed["mailing_zip"]), ("HOUSTON", "77002-1234"))
+
+    def test_a_property_city_and_zip_that_fill_their_fields_are_read_whole_and_alone(self):
+        city = "NORTH AND SOUTH OF MILLICAN TX"
+        parsed = parse_info_line(
+            _line(
+                9714,
+                {
+                    (1099, 1109): "BOULEVARDS",
+                    (1109, 1139): city,
+                    (1139, 1149): "77806-0663",
+                    (1149, 1159): "0123456789",
+                },
+            )
+        )
+        self.assertEqual((parsed["situs_city"], parsed["situs_zip"]), (city, "77806-0663"))
+
+    def test_a_property_zip_is_kept_only_when_it_is_a_known_zip(self):
+        for written, stored in {
+            "77845": "77845",
+            "77806-0663": "77806-0663",
+            # BCAD writes zeros for a ZIP it does not know.
+            "00000": "",
+            "0": "",
+            "00000-1234": "",
+            "": "",
+            "TX": "",
+            "777840": "",
+            "778450663": "",
+            "77845-": "",
+            "77845-06": "",
+            "77845 0663": "",
+            "7784\u00b2": "",
+        }.items():
+            with self.subTest(written=written):
+                parsed = parse_info_line(_line(9714, {(1139, 1149): written}))
+                self.assertEqual(parsed["situs_zip"], stored)
+
     def _certified_values(self, real: RealInfoValues) -> dict[str, Decimal | None]:
         parsed = parse_info_line(_line(9247, real.slices()))
         return {
