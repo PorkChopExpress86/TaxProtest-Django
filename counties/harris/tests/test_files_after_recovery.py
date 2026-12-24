@@ -525,8 +525,14 @@ class RestoredDatasetAloneTests(RecoveredFilesTestCase):
                 if path.is_file():
                     path.write_bytes(b"damaged")
 
+        def make_unreadable(folder: Path) -> None:
+            for path in folder.rglob("*"):
+                if path.is_file():
+                    self.addCleanup(path.chmod, path.stat().st_mode)
+                    path.chmod(0)
+
         for placed in (False, True):
-            for change in (damage, shutil.rmtree):
+            for change in (damage, make_unreadable, shutil.rmtree):
                 with self.subTest(change=change.__name__, first_was_placed_by_hand=placed):
                     if placed:
                         self.place_zips(FIRST)

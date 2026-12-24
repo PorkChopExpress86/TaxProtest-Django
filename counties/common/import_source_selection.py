@@ -169,8 +169,8 @@ class SourceSelection:
     came out of archives, so its files are compared and taken together: files of two
     extractions are never mixed.
 
-    A ``recovery``, given as its operation's evidence, starts from the same files less those of
-    the datasets that ``_replaced_files`` names, on either side.
+    A ``recovery``, the entry of that name in its operation's evidence, starts from the same
+    files less those that ``_replaced_files`` names, on either side.
     """
 
     def __init__(
@@ -197,28 +197,43 @@ class SourceSelection:
         return path.split(os.sep, 1)[0] if self._extracted else path
 
     @cached_property
-    def _folders_left_out(self) -> list[list[Path]]:
-        """The extracted files among those left out, by the folder they were loaded from."""
-        folders = defaultdict(list)
+    def _folders_left_out(self) -> list[dict[Path, int]]:
+        """The size of each extracted file left out, by the folder that it was loaded from.
+
+        A file whose size cannot be read counts as gone.
+        """
+        folders: defaultdict[Path, dict[Path, int]] = defaultdict(dict)
         for path in self._left_out.values():
-            if path.suffix.lower() != ".zip" and path.is_file():
-                folders[path.parent].append(path)
+            if path.suffix.lower() == ".zip":
+                continue
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            folders[path.parent][path] = size
         return list(folders.values())
 
     def _zips_a_folder_left_out(self, path: Path) -> bool:
         """Say whether ``path`` is a zip of the extracted files that a dataset was loaded from.
 
-        An import that loaded extracted files without their zip recorded no digest of it.
+        An import that loaded extracted files without their zip recorded no digest of it. The
+        comparison needs those files still to be on disk and unchanged. One that is there but
+        cannot be read counts as held by a zip with a member of its size: leaving out a zip too
+        many is safe, and keeping one too many can load the replaced dataset.
         """
         if path.suffix.lower() != ".zip" or not self._folders_left_out:
             return False
         members = zip_members(path)
         sizes = {size for size, _ in members}
+
+        def holds(file: Path) -> bool:
+            try:
+                return size_and_checksum(file) in members
+            except OSError:
+                return True
+
         return any(
-            all(
-                file.stat().st_size in sizes and size_and_checksum(file) in members
-                for file in files
-            )
+            all(size in sizes and holds(file) for file, size in files.items())
             for files in self._folders_left_out
         )
 
@@ -241,6 +256,18 @@ class SourceSelection:
             copy = copies.get(copy.reused_id or "")
         return copy is not None
 
+    def _is_intact(self, prior: _RetainedCopy) -> bool:
+        """Say whether ``prior``'s copy still holds what its operation left in it.
+
+        For a recovery, a copy with a file that cannot be read does not.
+        """
+        try:
+            return tree_digests(prior.path) == prior.digests
+        except OSError:
+            if self._recovery is None:
+                raise
+            return False
+
     def start_from(self, prior: _RetainedCopy) -> None:
         """Take what ``prior`` kept wherever the base root is as that operation found it."""
         changed = self._changed_units(prior)
@@ -256,7 +283,7 @@ class SourceSelection:
         ):
             return  # the base root replaces everything that copy held or left out
         lost = held is None or not prior.path.exists()
-        if not lost and tree_digests(prior.path) != held:
+        if not lost and not self._is_intact(prior):
             if self._recovery is None:
                 raise RuntimeError(
                     f"Retained source files changed or are unavailable: {prior.operation.pk}"
@@ -351,6 +378,9 @@ class SourceSelection:
 
         ``None`` when the base file changed since that download: an operator chose it.
         """
+        # What the recoveries applied since the import at hand held in the file's place. One that
+        # could not read its copy as it ended does not say.
+        held_by_recoveries: set[str | None] = set()
         for copy in self._retained_copies:
             if copy.base_digests.get(path) != self.base_digests.get(path):
                 return None
@@ -362,16 +392,20 @@ class SourceSelection:
                 else held not in copy.replayed
             )
             if held is None or carried_over:
+                if copy.replayed is not None and copy.digests is not None:
+                    held_by_recoveries.add(held)
                 continue
             if held == self.digest(path):
                 return None
             operation = copy.operation
-            if _reusable_operations(self._county).filter(pk=operation.pk).exists():
-                reason = "a retained copy that held it was unavailable"
-            else:
+            if not _reusable_operations(self._county).filter(pk=operation.pk).exists():
                 candidate = ImportCandidate.objects.filter(operation=operation).first()
                 ended = candidate.state if candidate else operation.status
                 reason = f"the files of an import that ended {ended} are not reused"
+            elif held_by_recoveries - {held}:
+                reason = "a recovery import applied since then does not use it"
+            else:
+                reason = "a retained copy that held it was unavailable"
             return (
                 f"{copy.path / path} (SHA-256 {held}), which import {operation.pk} downloaded "
                 f"later: {reason}"
