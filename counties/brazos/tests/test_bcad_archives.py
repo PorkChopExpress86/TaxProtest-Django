@@ -11,7 +11,7 @@ import re
 import shutil
 import tempfile
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
 from decimal import Decimal
@@ -37,7 +37,11 @@ from counties.brazos.models import (
 from counties.brazos.parsers.pacs import ENTITY_INFO_DESCRIPTION
 from counties.brazos.portal import certified_archive_name
 from counties.brazos.tests.damaged_archives import (
+    break_last_checksum,
+    encrypt_last_member,
     repack_as_deflate64,
+    require_newer_zip_version,
+    write_corrupt_compressed_archive,
     write_undecodable_name_archive,
 )
 from counties.brazos.tests.test_import_brazos_assessment_history import _entity_info_line
@@ -590,6 +594,99 @@ class UndecodableFileNameTests(EnrichmentTestCase):
                 operation = ImportOperation.objects.latest("started_at")
                 self.assertEqual(operation.status, "failed")
                 self.assertIn(archive.name, operation.errors[0])
+
+
+class DamagedArchiveTests(EnrichmentTestCase):
+    """A property import that cannot read its archive names it and says why (#326).
+
+    Each kind of damage has a test of its own, because an import that is not a dry run holds
+    hundreds of database locks until the test ends.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.activate_partial(YEAR)
+        PropertyAccount.objects.create(prop_id=PROP_ID, tax_year=YEAR)
+        self.cad_archive = self.downloads / certified_archive_name(YEAR)
+
+    def property_rows(self) -> list[dict]:
+        return [
+            row
+            for model in (PropertyAccount, BrazosPropertySnapshot)
+            for row in model.objects.order_by("pk").values()
+        ]
+
+    def assert_named(self, damage: Callable[[Path], object], reason: str, *flags: str) -> None:
+        """Damage each archive an import reads, beside good extracted files, and import it."""
+        for command, archive in (
+            ("load_brazos_cad", self.cad_archive),
+            ("load_brazos_gis", self.gis_archive),
+            ("refresh_brazos_annual", self.cad_archive),
+            ("refresh_brazos_annual", self.gis_archive),
+        ):
+            self.stage_cad(JULY, assessed=NEWER_VALUE)
+            self.stage_gis(NEWER_PARCELS, newer=True)
+            for good, folder in ((self.cad_archive, ""), (self.gis_archive, "gis")):
+                with zipfile.ZipFile(good) as contents:
+                    contents.extractall(self.extracted / folder / str(YEAR))
+            damage(archive)
+            for mode, candidate_states in (((), ["blocked"]), (("--dry-run",), [])):
+                with self.subTest(command, archive=archive.name, mode=mode):
+                    before = self.property_rows()
+
+                    with self.assertRaises(CommandError) as raised:
+                        self.run_command(command, "--year", str(YEAR), *flags, *mode)
+
+                    operation = ImportOperation.objects.latest("started_at")
+                    self.assertEqual(operation.status, "failed")
+                    for error in (str(raised.exception), operation.errors[0]):
+                        self.assertIn(reason, error)
+                        self.assertIn(archive.name, error)
+                    self.assertEqual(self.property_rows(), before)
+                    candidates = ImportCandidate.objects.filter(operation=operation)
+                    self.assertEqual(
+                        list(candidates.values_list("state", flat=True)), candidate_states
+                    )
+
+    def test_a_file_name_that_cannot_be_decoded(self):
+        self.assert_named(
+            lambda archive: write_undecodable_name_archive(archive, "Parcels.shp", "content"),
+            "Archive holds a file name that cannot be decoded",
+            "--skip-extract",
+        )
+
+    def test_corrupt_compressed_data(self):
+        self.assert_named(
+            lambda archive: write_corrupt_compressed_archive(archive, "Parcels.shp"),
+            "Archive has corrupt compressed data",
+            "--skip-extract",
+        )
+
+    def test_an_encrypted_file(self):
+        self.assert_named(encrypt_last_member, "Archive is encrypted", "--skip-extract")
+
+    def test_a_newer_zip_version(self):
+        self.assert_named(require_newer_zip_version, "Archive cannot be read", "--skip-extract")
+
+    def test_a_newer_zip_version_that_7z_extracts(self):
+        self.assert_named(require_newer_zip_version, "Archive cannot be read")
+
+    def test_a_file_that_is_not_a_zip(self):
+        self.assert_named(
+            lambda archive: archive.write_bytes(b"not a zip"),
+            "Archive is not a valid zip",
+            "--skip-extract",
+        )
+
+    def test_a_zip_cut_short(self):
+        self.assert_named(
+            lambda archive: archive.write_bytes(archive.read_bytes()[:-30]),
+            "Archive is not a valid zip",
+            "--skip-extract",
+        )
+
+    def test_a_wrong_checksum(self):
+        self.assert_named(break_last_checksum, "Invalid archive integrity", "--skip-extract")
 
 
 class ForcedDownloadTests(EnrichmentTestCase):
