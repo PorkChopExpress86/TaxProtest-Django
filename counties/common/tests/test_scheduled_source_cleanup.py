@@ -305,6 +305,24 @@ class RemovalTests(CleanupTestCase):
                 [entry.result for entry in entries], ["completed_with_warnings", "completed"]
             )
 
+    def test_the_warning_and_the_retired_candidates_are_stored_before_the_first_file_goes(self):
+        waiting = self.candidate("prepared", created=30)
+        due = self.candidate("superseded", retired=90)
+        stored = []
+        unlink = Path.unlink
+
+        def read_then_unlink(path: Path) -> None:
+            stored.append(ImportOperation.objects.get(intent="source_cleanup"))
+            unlink(path)
+
+        with patch("pathlib.Path.unlink", read_then_unlink):
+            clean_up(FAKE_COUNTY)
+
+        self.assertEqual(self.files(), set(self.own_files(waiting.operation)))
+        named = f"{waiting.pk} (prepared, {waiting.created_at.date().isoformat()})"
+        self.assertEqual(stored[0].warnings, [WAITING.format(named)])
+        self.assertEqual(stored[0].evidence.get("retired_candidates"), [str(due.pk)])
+
     def test_a_running_import_refuses_the_cleanup(self):
         due = self.candidate("superseded", retired=90)
         running = ImportOperation.objects.create(county=FAKE_COUNTY, intent="annual")
