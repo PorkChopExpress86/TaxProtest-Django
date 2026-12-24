@@ -102,6 +102,10 @@ file must have exactly that name. Extracted files are used only when there is no
 kept from an earlier import's download. A zip that cannot be extracted stops the import, and the
 stored coordinates stay.
 
+A zip that holds no parcel layer changes no coordinates, and the import ends with a warning. Put a
+good `Parcels.zip` in the download folder. If the bad one is there, you can remove it instead: the
+next import then loads the extracted files.
+
 ### Brazos County GIS
 
 ```bash
