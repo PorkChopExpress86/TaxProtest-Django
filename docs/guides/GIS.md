@@ -92,9 +92,23 @@ docker compose exec web python manage.py validate_data
 # Load GIS parcel centroids (downloads Parcels.zip if needed)
 docker compose exec web python manage.py load_gis_data
 
-# Skip download if files already exist in counties/harris/var/downloads/
+# Load the Parcels.zip already on disk instead of downloading one
 docker compose exec web python manage.py load_gis_data --skip-download
 ```
+
+`--skip-download` loads the `Parcels.zip` in `counties/harris/var/downloads/`, or one kept from an
+earlier import's download ([which of the two](DATABASE.md#which-source-files-an-import-uses)). The
+file must have exactly that name. Extracted files are used only when there is no zip there and none
+kept from an earlier import's download. A zip that cannot be extracted stops the import, and the
+stored coordinates stay.
+
+A zip that holds no parcel layer changes no coordinates, and the import ends with a warning. Put a
+good `Parcels.zip` in the download folder.
+
+A zip equal to the one that was in the download folder at the last successful import gives way to
+one kept from an earlier import's download, so putting it there again is not enough. Remove it and
+import once with `--skip-download`. That import may find no shapefile and end with a warning, which
+is enough. Unless it failed, put the zip back and import again.
 
 ### Brazos County GIS
 

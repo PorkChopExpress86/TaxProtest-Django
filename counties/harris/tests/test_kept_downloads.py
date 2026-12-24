@@ -10,6 +10,7 @@ from unittest.mock import patch
 from django.core.management import CommandError, call_command
 from django.test import override_settings
 
+from counties.common.import_source_digests import is_source_file
 from counties.common.models import ImportOperation
 from counties.harris.etl_pipeline import (
     HarrisAcquisitionMode,
@@ -160,13 +161,13 @@ class KeptParcelDownloadTests(HcadSiteTestCase):
                 HCAD_DOWNLOAD_DIR=str(self.download_root), HCAD_EXTRACT_DIR=str(self.extract_root)
             )
         )
-        source = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(HcadSourceId.GIS_PARCELS)
-        self.layer = Path(DEFAULT_HCAD_SOURCE_CATALOG.extract_dirname(source.source_id))
+        self.source = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(HcadSourceId.GIS_PARCELS)
+        self.layer = Path(DEFAULT_HCAD_SOURCE_CATALOG.extract_dirname(self.source.source_id))
         self.older = self.extract_root / self.layer / "Parcels.shp"
         self.older.parent.mkdir()
         self.older.write_text("older layer")
-        served = self.write_archive(2026, source.source_id, "Parcels.shp", "newer layer")
-        self.site[source.fallback_url] = served.read_bytes()
+        served = self.write_archive(2026, self.source.source_id, "Parcels.shp", "newer layer")
+        self.site[self.source.fallback_url] = served.read_bytes()
         served.unlink()
 
     def load(self, *flags: str, fails: bool = False) -> str:
@@ -184,6 +185,19 @@ class KeptParcelDownloadTests(HcadSiteTestCase):
             call_command("load_gis_data", *flags, stdout=StringIO())
         return loaded[0]
 
+    def parcels_zip(self) -> Path:
+        """Make a zip that holds the newer layer and its attributes, outside the base roots."""
+        made = self.write_archive(2026, self.source.source_id, "Parcels.shp", "newer layer")
+        with zipfile.ZipFile(made, "a") as archive:
+            archive.writestr("Parcels.dbf", "newer attributes")
+        return made.rename(self.download_root.with_name("made.zip"))
+
+    def working_layer(self) -> dict[str, str]:
+        """Return the source files in the last import's own copy of the layer's folder."""
+        working = self.extract_root / ".imports" / str(ImportOperation.objects.first().pk)
+        files = (working / self.layer).iterdir()
+        return {path.name: path.read_text() for path in files if is_source_file(path)}
+
     def test_skip_download_keeps_the_newer_layer_when_the_base_root_gets_another_folder(self):
         self.assertEqual(self.load(), "newer layer")
         other = self.extract_root / "Hearing_files" / HEARING_MEMBER
@@ -192,22 +206,31 @@ class KeptParcelDownloadTests(HcadSiteTestCase):
 
         self.assertEqual(self.load("--skip-download"), "newer layer")
 
-    def test_a_layer_changed_in_the_base_root_never_takes_the_downloaded_attributes(self):
-        served = self.write_archive(2026, HcadSourceId.GIS_PARCELS, "Parcels.shp", "newer layer")
-        with zipfile.ZipFile(served, "a") as archive:
-            archive.writestr("Parcels.dbf", "newer attributes")
-        parcels = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(HcadSourceId.GIS_PARCELS)
-        self.site[parcels.fallback_url] = served.read_bytes()
-        served.unlink()
-        attributes = self.older.with_suffix(".dbf")
-        attributes.write_text("older attributes")
+    def test_the_downloaded_zip_replaces_every_file_of_a_layer_changed_in_the_base_root(self):
+        self.site[self.source.fallback_url] = self.parcels_zip().read_bytes()
+        self.older.with_suffix(".dbf").write_text("older attributes")
+        self.older.with_suffix(".prj").write_text("older projection")
         self.assertEqual(self.load(), "newer layer")
+        self.older.write_text("chosen layer")
+
+        self.assertEqual(self.load("--skip-download"), "newer layer")
+
+        self.assertEqual(
+            self.working_layer(), {"Parcels.shp": "newer layer", "Parcels.dbf": "newer attributes"}
+        )
+
+    def test_a_layer_changed_in_the_base_root_never_takes_the_attributes_of_a_removed_zip(self):
+        zip_on_disk = self.parcels_zip().rename(self.download_root / self.source.filename)
+        self.older.with_suffix(".dbf").write_text("older attributes")
+        self.assertEqual(self.load("--skip-download"), "newer layer")
+        zip_on_disk.unlink()
         self.older.write_text("chosen layer")
 
         self.assertEqual(self.load("--skip-download"), "chosen layer")
 
-        working = self.extract_root / ".imports" / str(ImportOperation.objects.first().pk)
-        self.assertEqual((working / self.layer / "Parcels.dbf").read_text(), "older attributes")
+        self.assertEqual(
+            self.working_layer(), {"Parcels.shp": "chosen layer", "Parcels.dbf": "older attributes"}
+        )
 
     def test_skip_download_warns_of_the_layer_a_failed_run_downloaded(self):
         older_zip = self.write_archive(2026, HcadSourceId.GIS_PARCELS, "Parcels.shp", "older layer")

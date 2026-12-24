@@ -1,23 +1,68 @@
 """Load GIS parcel coordinates through the authoritative Harris pipeline."""
 
+import shutil
+import tempfile
 from dataclasses import replace
 from datetime import datetime
+from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 
 from counties.common.import_audit import audited_operation, record_sources
+from counties.common.import_source_digests import is_source_file
+from counties.common.import_source_selection import SourceSelection, link_file
 from counties.common.import_writers import (
     fenced_write,
     warn_of_newer_version,
     working_source_root,
 )
 from counties.harris.etl_pipeline import DownloadManager, ETLConfig, ExtractManager
+from counties.harris.etl_pipeline.extract import ExtractResult
 from counties.harris.etl_pipeline.gis_loader import (
     load_gis_parcels,
     select_preferred_gis_shapefile,
 )
 from counties.harris.etl_pipeline.logging import ETLLogger
-from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
+from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, DataSource, HcadSourceId
+
+
+def _extract_only(
+    extract_manager: ExtractManager, source: DataSource, archive: Path
+) -> ExtractResult:
+    """Extract ``archive`` so that the source's extract folder holds no other source file.
+
+    ``extract_archive`` reuses what it extracted from the same archive before, and ignores any
+    file added beside it since. An added layer could then be loaded instead of the archive's.
+    This can empty the folder, so it must be the Import operation's own copy.
+    """
+    result = extract_manager.extract_archive(source, archive)
+    if result.success:
+        folder = extract_manager.get_extract_path(source)
+        extracted = {folder / name for name in result.files_extracted or ()}
+        if any(is_source_file(path) and path not in extracted for path in folder.rglob("*")):
+            extract_manager.cleanup([source])
+            result = extract_manager.extract_archive(source, archive)
+    return result
+
+
+def _put_back_extracted(
+    extract_manager: ExtractManager, source: DataSource, selection: SourceSelection
+) -> None:
+    """Give the Import operation's own copy the extracted files that the operation started from.
+
+    The next import starts from this copy. Without them, it would find no extracted files after
+    an operator removed the archive that replaced them here.
+
+    ``selection`` is the one that filled the copy. Selecting again would record the base root as
+    it is now, and the next import would miss a file that changed there in the meantime.
+    """
+    extract_manager.cleanup([source])
+    folder = extract_manager.get_extract_path(source)
+    with tempfile.TemporaryDirectory() as links:
+        selection.copy_to(Path(links), link_file)
+        extracted = Path(links) / folder.name
+        if extracted.exists():
+            shutil.copytree(extracted, folder)
 
 
 class Command(BaseCommand):
@@ -35,7 +80,11 @@ class Command(BaseCommand):
         parser.add_argument(
             "--skip-download",
             action="store_true",
-            help="Skip download and use existing extracted files",
+            help=(
+                f"Skip download and load the {default_source.filename} on disk: the one in the "
+                "download folder, or one that an earlier import downloaded and kept. Extracted "
+                "files are used only when there is no such zip"
+            ),
         )
         parser.add_argument(
             "--no-refresh-readiness",
@@ -51,7 +100,8 @@ class Command(BaseCommand):
 
     def _handle(self, operation, *args, **options):
         config = ETLConfig.from_env()
-        config.download_dir = working_source_root(config.download_dir)
+        base_download_dir = config.download_dir
+        config.download_dir = working_source_root(base_download_dir)
         config.extract_dir = working_source_root(config.extract_dir, extracted=True)
         source = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(HcadSourceId.GIS_PARCELS)
         if options["url"] != source.url_template:
@@ -60,7 +110,7 @@ class Command(BaseCommand):
         logger = ETLLogger(name="etl_orchestrator", operation_id=str(operation.pk))
         year = datetime.now().year
         download_manager = DownloadManager(config, logger, data_year=year)
-        source_url = source_year = None
+        source_url = source_year = zip_on_disk = None
         extract_manager = ExtractManager(config, logger)
         if not options["skip_download"]:
             self.stdout.write(
@@ -80,18 +130,35 @@ class Command(BaseCommand):
                 raise CommandError(f"GIS extraction failed: {extract_result.error}")
             self.stdout.write(self.style.SUCCESS(f"Extracted to {extract_result.extract_dir}"))
         else:
-            self.stdout.write("Skipping download and extraction, using existing files...")
-            # The files extracted from it are used, so an older archive means older files.
-            warning = warn_of_newer_version(extract_manager.get_archive_path(source))
+            self.stdout.write("Skipping download...")
+            archive = extract_manager.get_archive_path(source)
+            warning = warn_of_newer_version(archive)
             if warning is not None:
                 self.stdout.write(self.style.WARNING(warning))
+            if archive.exists():
+                self.stdout.write(self.style.SUCCESS(f"Extracting {archive}..."))
+                extract_result = _extract_only(extract_manager, source, archive)
+                if not extract_result.success:
+                    raise CommandError(
+                        f"Cannot extract {archive}: {extract_result.error}. The stored coordinates "
+                        "were not changed. If the zip is at fault, put a readable copy at "
+                        f"{base_download_dir / source.filename}, otherwise remove the cause. "
+                        "Then import again with --skip-download."
+                    )
+                zip_on_disk = archive
+            else:
+                self.stdout.write(f"No {source.filename} on disk, using the extracted files...")
 
         extract_dir = extract_manager.get_extract_path(source)
         shapefile = select_preferred_gis_shapefile(extract_dir)
 
         if shapefile is None:
             operation.warnings.append("No GIS shapefile is available")
-            self.stdout.write(self.style.ERROR(f"No shapefile (.shp) found in {extract_dir}"))
+            searched = zip_on_disk or extract_dir
+            self.stdout.write(self.style.ERROR(f"No shapefile (.shp) found in {searched}"))
+            if zip_on_disk is not None:
+                selection = operation.source_selections[config.extract_dir]
+                _put_back_extracted(extract_manager, source, selection)
             return
 
         shapefile_path = str(shapefile)
