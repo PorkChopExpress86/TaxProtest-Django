@@ -14,6 +14,7 @@ from counties.common.models import ImportOperation
 from counties.harris.models import PropertyRecord
 from counties.harris.source_catalog import DataSource, DataSourceType, HcadSourceId
 
+from .candidate import loaded_records
 from .config import ETLConfig
 from .extract import ZIP_READ_ERRORS, ExtractManager
 from .gis_loader import inspect_gis_parcels, select_preferred_gis_shapefile
@@ -151,16 +152,25 @@ def validate_harris_sources(
     *,
     reading: HcadSourceReading,
 ) -> HarrisSourceValidation:
-    """Validate the import's sources; ``reading`` is the import's HCAD source reading."""
+    """Validate the import's sources; ``reading`` is the import's HCAD source reading.
+
+    Each source must be of ``year``, or in a recovery of the year its files were imported as.
+    """
     result = HarrisSourceValidation()
     manager = ExtractManager(config)
-    gis_paths = []
+    gis_layers: list[tuple[Path, int]] = []
     unconfirmed_years: set[Path] = set()
     multi_fixtures_sources: list[tuple[DataSource, tuple[Path, ...]]] = []
     reused = reused_source(operation, config.download_dir)
+    expected_years = {source.source_id: year for source in sources}
     # A recovery replays recorded files, so its operator has no other file to choose.
-    is_recovery = "recovery" in operation.evidence
+    recovery = operation.evidence.get("recovery")
+    if recovery:
+        for source in sources:
+            records = loaded_records(recovery["sources"], recovery["source_operation_id"], source)
+            expected_years[source.source_id] = records[0]["requested_year"]
     for source in sources:
+        expected_year = expected_years[source.source_id]
         root = manager.get_extract_path(source)
         archive = manager.get_archive_path(source)
         acquired = operation.evidence.get("acquired_sources", {}).get(
@@ -168,15 +178,15 @@ def validate_harris_sources(
         ) or _recorded_download(source, archive, reused)
         if acquired:
             operation.evidence.setdefault("acquired_sources", {})[source.filename] = acquired
-            if acquired.get("source_year") is not None and acquired["source_year"] != year:
+            if acquired.get("source_year") is not None and acquired["source_year"] != expected_year:
                 result.errors.append(
                     f"{source.name}: acquired source year {acquired['source_year']} differs from "
-                    f"requested {year}"
+                    f"requested {expected_year}"
                 )
         # The rows of the property file carry its year; no other file's rows do.
         elif (
             source.source_id is not HcadSourceId.REAL_ACCOUNT_OWNER
-            and not is_recovery
+            and not recovery
             and (archive.exists() or root.exists())
         ):
             operation.warnings.append(_unrecorded_year_warning(source, year))
@@ -184,7 +194,7 @@ def validate_harris_sources(
             operation,
             [archive],
             source_id=source.source_id.value,
-            requested_year=year,
+            requested_year=expected_year,
             source_year=acquired.get("source_year"),
             source_url=acquired.get("source_url"),
         )
@@ -200,7 +210,7 @@ def validate_harris_sources(
             if layer is None:
                 result.errors.append(f"{source.name}: no requested GIS layer")
             else:
-                gis_paths.append(layer)
+                gis_layers.append((layer, expected_year))
                 paths = sorted(
                     path
                     for path in (
@@ -212,7 +222,7 @@ def validate_harris_sources(
                     operation,
                     paths,
                     source_id=source.source_id.value,
-                    requested_year=year,
+                    requested_year=expected_year,
                     source_year=acquired.get("source_year"),
                 )
                 # The parcel layer carries no tax year; a yearless download cannot be dated.
@@ -234,7 +244,7 @@ def validate_harris_sources(
                 operation,
                 [path],
                 source_id=source.source_id.value,
-                requested_year=year,
+                requested_year=expected_year,
                 source_year=None,
             )
             _check_archive_inputs(archive, [path], operation, result)
@@ -275,7 +285,11 @@ def validate_harris_sources(
         )
         rust_account_map = hcad_fast.AccountMap.from_dict(result.account_map)
 
-    for dataset in (HcadDataset.PROPERTY, HcadDataset.BUILDING, HcadDataset.EXTRA_FEATURE):
+    for dataset, source_id in (
+        (HcadDataset.PROPERTY, HcadSourceId.REAL_ACCOUNT_OWNER),
+        (HcadDataset.BUILDING, HcadSourceId.REAL_BUILDING_LAND),
+        (HcadDataset.EXTRA_FEATURE, HcadSourceId.REAL_BUILDING_LAND),
+    ):
         schema = dataset.value
         dataset_paths = [str(path) for path in reading.files(dataset)]
         fixtures_tables = (
@@ -295,7 +309,7 @@ def validate_harris_sources(
                 dataset_paths,
                 account_map=None if dataset is HcadDataset.PROPERTY else rust_account_map,
                 fixtures=fixtures_tables,
-                expected_year=year,
+                expected_year=expected_years.get(source_id, year),
             )
         except OSError as exc:
             result.errors.append(f"{schema}: unreadable source: {exc}")
@@ -342,9 +356,9 @@ def validate_harris_sources(
             result.errors.append(f"{path.name}: invalid layout; missing required columns")
         _append_problems(result, path.name, table.problems)
 
-    for path in gis_paths:
+    for path, expected_year in gis_layers:
         try:
-            inspection = inspect_gis_parcels(str(path), expected_source_year=year)
+            inspection = inspect_gis_parcels(str(path), expected_source_year=expected_year)
             coordinates = inspection.coordinates
             gis_file: dict[str, Any] = {
                 "path": str(path),

@@ -237,7 +237,7 @@ class HarrisPropertyFile:
 class HarrisReplay:
     """A replayed candidate's retained inputs, copied into the working roots before any phase.
 
-    ``seed`` copies the retained full inputs for the selected sources exactly; the candidate
+    ``seed`` copies the files that were loaded last for each selected source; the candidate
     module supplies it. ``property_source_year`` is the year the replayed property rows came from.
     """
 
@@ -478,7 +478,7 @@ class _HarrisImportExecution:
         """Say how to load the earlier year whose files a property import found, if any.
 
         ``files`` are the validated files' evidence. A recovery has no year to name: it replays
-        the recorded one.
+        each file as the year recorded for it.
         """
         if self.is_recovery or HarrisImportStage.PROPERTY not in self.request.plan.stages:
             return None

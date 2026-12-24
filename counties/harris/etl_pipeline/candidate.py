@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from functools import partial
+from itertools import pairwise
 from pathlib import Path
+from typing import Any
 
 from django.conf import settings
 
@@ -88,16 +90,59 @@ class HarrisCandidatePort:
         )
 
 
+def _import_of(record: dict[str, Any], own_import: str) -> str:
+    """The import that loaded the recorded file; a candidate's own records do not name theirs."""
+    return record.get("source_operation_id") or own_import
+
+
+def loaded_records(
+    recorded: list[dict[str, Any]], own_import: str, source: DataSource
+) -> list[dict[str, Any]]:
+    """Return the records of the files that the last import of ``source`` loaded, or refuse them.
+
+    ``recorded`` are the sources of a candidate that ``own_import`` prepared. Its own records come
+    before the inherited ones, so a source's first record is of the last import that loaded it.
+    Older files of the source are left out. The returned records share one ``requested_year``: the
+    year the files were imported as.
+    """
+    records = [item for item in recorded if item.get("source_id") == source.source_id.value]
+    for item in records:
+        # An import keeps its files in a folder of its own. With another import in its record, a
+        # file that was loaded would be left out below without a word.
+        if (".imports", _import_of(item, own_import)) not in pairwise(Path(item["path"]).parts):
+            raise ReplayRejected(
+                f"Retained Harris records do not say which import loaded each file of {source.name}"
+            )
+    loaded = [
+        item
+        for item in records
+        if _import_of(item, own_import) == _import_of(records[0], own_import)
+    ]
+    years = [item.get("requested_year") for item in loaded]
+    # Source validation accepts rows and parcels of any year when it is given none.
+    if any(type(year) is not int or year != years[0] for year in years):
+        raise ReplayRejected(
+            f"Retained Harris records do not give one year for the files of {source.name}"
+        )
+    return loaded
+
+
 def seed_sources(
     replayed: ImportCandidate,
     config: ETLConfig,
     sources: list[DataSource],
     operation: ImportOperation,
 ) -> None:
-    """Copy the replayed candidate's retained full inputs exactly into the working roots."""
+    """Copy the last loaded files of each source, as the replayed candidate retained them.
+
+    Records that do not say which files those are, or the one year they were imported as, are
+    refused before the first copy.
+    """
     retained = replayed.sources
+    own_import = str(replayed.operation_id)
+    loaded = {source.name: loaded_records(retained, own_import, source) for source in sources}
     owners = {
-        item.get("source_operation_id") or str(replayed.operation_id)
+        _import_of(item, own_import)
         for item in retained
         if item.get("source_id") == HcadSourceId.REAL_ACCOUNT_OWNER.value
     }
@@ -110,7 +155,7 @@ def seed_sources(
             )
     manager = ExtractManager(config)
     for source in sources:
-        selected = [item for item in retained if item.get("source_id") == source.source_id.value]
+        selected = loaded[source.name]
         if not selected:
             raise ReplayRejected(f"Retained full Harris inputs are unavailable for {source.name}")
         copied = set()
