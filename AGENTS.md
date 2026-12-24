@@ -15,8 +15,9 @@ report surface.
 - HCAD source fields: use `docs/hcad_docs/HCAD_DATA_REFERENCE.md` and the importer tests.
 - Code review: use the saved workflow `review-branch` (Standards, Spec and Correctness reviewers, then
   a skeptic for each) on a worktree of the branch under review, per `docs/guides/WORKTREES.md`.
-  `.claude/workflows/review-branch.js` lists its arguments. Where you cannot run workflows, give the
-  file's three briefs to separate reviewers.
+  The repository owner has approved running it without asking first. `.claude/workflows/review-branch.js`
+  lists its arguments. Where you cannot run workflows, give the file's three briefs to separate
+  reviewers.
 - Building, triaging or filing an issue: start with `docs/agents/issue-tracker.md`. It says how to
   read an issue, check that it is open and unclaimed, and claim it. Labels:
   `docs/agents/triage-labels.md`.
