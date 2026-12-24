@@ -10,10 +10,13 @@ from __future__ import annotations
 import csv
 import io
 import re
+from datetime import UTC, datetime
 from decimal import Decimal
 from inspect import unwrap
 from unittest.mock import patch
 
+import time_machine
+from bs4 import BeautifulSoup
 from django.db import connection
 from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
@@ -333,6 +336,55 @@ class HarrisPagesStillUseTheirOwnLabelsTests(TestCase):
             self.client.get(reverse("brazos_index")),
             "Values and bedroom and bathroom counts come from BCAD&#x27;s certified export",
         )
+
+
+class NavigationAndFooterTests(TestCase):
+    """The navigation and the footer, on the About page and on both counties' pages."""
+
+    @classmethod
+    def setUpTestData(cls):
+        for _adapter, _key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+
+    def _pages(self):
+        """Each page's address, mapped to its parsed HTML."""
+        urls = [reverse("about")]
+        for adapter, key, _make_subject in REPORT_READY_SUBJECTS:
+            urls.append(reverse(adapter.profile.url_name("index")))
+            for route in ("similar_properties", "protest_analysis"):
+                urls.append(reverse(adapter.profile.url_name(route), args=[key]))
+        pages = {}
+        for url in urls:
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200, url)
+            pages[url] = BeautifulSoup(response.content, "html.parser")
+        return pages
+
+    def test_every_navigation_link_leads_to_a_page(self):
+        expected = [
+            ("Home Values", "/"),
+            ("Harris County", "/"),
+            ("Brazos County", "/brazos/"),
+            ("About", "/about/"),
+        ]
+        for url, page in self._pages().items():
+            with self.subTest(page=url):
+                links = page.nav.find_all("a")
+                self.assertEqual(
+                    [(" ".join(link.text.split()), link["href"]) for link in links], expected
+                )
+                self.assertNotIn("Contact", [link.text.strip() for link in page.find_all("a")])
+
+    def test_the_footer_shows_the_year_of_the_clock(self):
+        for year in (2031, 2032):
+            with time_machine.travel(datetime(year, 6, 15, tzinfo=UTC)):
+                pages = self._pages()
+            for url, page in pages.items():
+                with self.subTest(page=url, year=year):
+                    self.assertIn(
+                        f"\N{COPYRIGHT SIGN} {year} Home Values. All rights reserved.",
+                        page.footer.text,
+                    )
 
 
 class PageCursorTests(TestCase):
