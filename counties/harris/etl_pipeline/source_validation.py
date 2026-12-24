@@ -163,7 +163,6 @@ def validate_harris_sources(
     multi_fixtures_sources: list[tuple[DataSource, tuple[Path, ...]]] = []
     reused = reused_source(operation, config.download_dir)
     expected_years = {source.source_id: year for source in sources}
-    # A recovery replays recorded files, so its operator has no other file to choose.
     recovery = operation.evidence.get("recovery")
     if recovery:
         for source in sources:
@@ -184,6 +183,7 @@ def validate_harris_sources(
                     f"requested {expected_year}"
                 )
         # The rows of the property file carry its year; no other file's rows do.
+        # A recovery replays recorded files, so its operator has no other file to choose.
         elif (
             source.source_id is not HcadSourceId.REAL_ACCOUNT_OWNER
             and not recovery
