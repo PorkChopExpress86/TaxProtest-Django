@@ -1,4 +1,4 @@
-"""Tests for the shared BCAD portal download helper."""
+"""Tests for the shared BCAD portal helpers: which links to use, downloads and extraction."""
 
 from __future__ import annotations
 
@@ -11,7 +11,13 @@ import requests
 from django.core.management import CommandError
 from django.test import SimpleTestCase
 
-from counties.brazos.portal import download_archive, extract_zip, resolve_timestamped_file
+from counties.brazos.portal import (
+    BCAD_PORTAL_URL,
+    certified_export_links,
+    download_archive,
+    extract_zip,
+    resolve_timestamped_file,
+)
 from counties.brazos.tests.damaged_archives import (
     repack_as_deflate64,
     write_corrupt_compressed_archive,
@@ -39,6 +45,72 @@ class FakeStream:
 
     def __exit__(self, exc_type, exc, tb):
         return False
+
+
+class CertifiedExportLinksTests(SimpleTestCase):
+    """What makes a link of the certified-data page a certified export, and of which year."""
+
+    UPLOADS = "https://brazoscad.org/wp-content/uploads"
+
+    def exports(self, *links: tuple[str, str]) -> dict[int | None, list[str]]:
+        # The last link makes the page valid when a case expects no other export.
+        links = (*links, ("Download 2016 Certified Data", "/2016.zip"))
+        page = "".join(f'<a href="{address}">{text}</a>' for text, address in links)
+        found = certified_export_links(page, BCAD_PORTAL_URL)
+        self.assertEqual(found.pop(2016), ["https://brazoscad.org/2016.zip"])
+        return found
+
+    def test_the_text_or_the_file_name_must_say_certified(self):
+        for text, name in (
+            ("Download 2026 Certified Data", "2026.zip"),
+            ("DOWNLOAD 2026 CERTIFIED DATA", "2026.ZIP"),
+            ("2026", "2026-CERTIFED-APPRAISAL-EXPORT-1.zip"),
+            ("2026", "2026-certification-export.zip"),
+        ):
+            with self.subTest(text, name=name):
+                address = f"{self.UPLOADS}/2026/08/{name}"
+                self.assertEqual(self.exports((text, address)), {2026: [address]})
+
+    def test_another_link_is_not_an_export(self):
+        for text, address in (
+            ("2026 maps", f"{self.UPLOADS}/2026/08/2026-Maps.zip"),
+            ("2026 maps", f"{self.UPLOADS}/certified/2026-Maps.zip"),
+            # Its full address holds the word, because the page's own address does.
+            ("2026 maps", "2026-Maps.zip"),
+            ("2026 Certified Export Layout", f"{self.UPLOADS}/2026/08/2026.zip"),
+            ("2026 CERTIFIED EXPORT LAYOUT", f"{self.UPLOADS}/2026/08/2026.zip"),
+            ("2026 Certified Data", f"{self.UPLOADS}/2026/08/2026-Export-Layout.zip"),
+            ("2026 Certified Data", f"{self.UPLOADS}/2026/08/2026-Certified-Data.pdf"),
+        ):
+            with self.subTest(text, address=address):
+                self.assertEqual(self.exports((text, address)), {})
+
+    def test_a_folder_named_layout_does_not_rule_an_export_out(self):
+        address = f"{self.UPLOADS}/layouts/2026-Certified-Export.zip"
+
+        self.assertEqual(self.exports(("2026", address)), {2026: [address]})
+
+    def test_the_year_is_read_from_the_text_then_the_file_name_and_never_the_folder(self):
+        for text, name, year in (
+            ("Download 2022 Certified Data", "2023-export.zip", 2022),
+            ("Certified Data", "Brazos-2022-Export.zip", 2022),
+            ("Certified Data", "Brazos%202022%20Export.zip", 2022),
+            ("Certified Data", "export.zip", None),
+        ):
+            with self.subTest(text, name=name):
+                address = f"{self.UPLOADS}/2023/08/{name}"
+                self.assertEqual(self.exports((text, address)), {year: [address]})
+
+    def test_a_year_lists_each_of_its_addresses_once_in_page_order(self):
+        first, second = f"{self.UPLOADS}/a.zip", f"{self.UPLOADS}/b.zip"
+
+        found = self.exports(
+            ("2026 Certified Data", first),
+            ("2026 Certified Data", second),
+            ("2026 Certified Data", "/wp-content/uploads/a.zip"),
+        )
+
+        self.assertEqual(found, {2026: [first, second]})
 
 
 class DownloadArchiveTests(SimpleTestCase):

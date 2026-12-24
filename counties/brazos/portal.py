@@ -1,4 +1,4 @@
-"""Shared BCAD portal download/extract/resolve helpers.
+"""Shared BCAD portal link/download/extract/resolve helpers.
 
 load_brazos_cad, load_brazos_gis, and import_brazos_assessment_history each
 stream-download one certified-export archive and extract it as a zip. This
@@ -6,13 +6,12 @@ module is the one place that does both, so a fix to the download or extract
 logic (a timeout adjustment, a new failure mode) lands once instead of being
 re-applied to three near-identical copies.
 
-Each command still owns its own portal-scraping logic (which URL to hit,
-which links on that page are real archives) -- that varies enough per portal
-(see load_brazos_gis's CERTIFIED_LINK_RE filter, import_brazos_assessment_history's
-multi-year "return every year found" vs. load_brazos_cad's single-latest) that
-unifying it would trade three small, real differences for one function with
-enough flags to reimplement them anyway. Only download/extract, which really
-were byte-for-byte identical, are shared here.
+``certified_export_links`` says which links of BCAD's certified-data page are
+certified exports, so that load_brazos_cad, refresh_brazos_annual and
+import_brazos_assessment_history agree on which file holds a year. Each still
+requests the page itself, because a property import needs one year and the
+history import needs many. The GIS stage scrapes another page, by a rule of its
+own (``CERTIFIED_LINK_RE`` in ``gis_refresh``).
 
 ``resolve_timestamped_file`` is also shared: locating the real, timestamp-
 prefixed file for a known target filename after extraction is the same
@@ -33,9 +32,10 @@ import zipfile
 import zlib
 from collections.abc import Callable
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 import requests
+from bs4 import BeautifulSoup
 from django.core.management.base import CommandError
 
 logger = logging.getLogger("brazos_cad")
@@ -50,7 +50,8 @@ EXPORT_TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}_\d{6}_")
 #: Bit 0 of a zip member's general-purpose flags.
 ZIP_ENCRYPTED_FLAG = 0x1
 
-#: BCAD's certified-data-downloads page: one certified PACS archive per tax year.
+#: BCAD's certified-data-downloads page: a certified PACS archive for each tax year, beside
+#: other zips such as a file layout (see ``certified_export_links``).
 BCAD_PORTAL_URL = "https://brazoscad.org/certified-data-downloads/"
 #: Name prefix of a retained certified archive, ``<prefix><year>.zip``.
 CERTIFIED_ARCHIVE_PREFIX = "bcad_certified_"
@@ -59,6 +60,52 @@ CERTIFIED_ARCHIVE_PREFIX = "bcad_certified_"
 def certified_archive_name(year: int) -> str:
     """File name a certified year's archive is retained under."""
     return f"{CERTIFIED_ARCHIVE_PREFIX}{year}.zip"
+
+
+def certified_export_links(page: str, page_url: str) -> dict[int | None, list[str]]:
+    """The certified exports BCAD's certified-data page lists: the addresses for each tax year.
+
+    The page also lists zips that are not exports, such as the layout of the 2026 files (#325).
+    A ``.zip`` link is a certified export when its text or file name contains "certif" and
+    neither contains "layout", in any case. The part-word is on purpose: BCAD's file names also
+    say "CERTIFICATION" and, for 2019, "CERTIFED".
+
+    The year comes from the text, else from the file name, and is ``None`` when neither has one.
+    The upload folder says nothing: ``/2023/08/`` holds the exports of 2016 to 2023. Addresses
+    are absolute and in page order, each listed once. A year with several is for the caller to
+    refuse, never to choose from.
+
+    Raises ``CommandError`` when the page lists no certified export.
+    """
+    exports: dict[int | None, list[str]] = {}
+    for anchor in BeautifulSoup(page, "lxml").find_all("a", href=True):
+        # str(): bs4 types an attribute value as possibly a list (the
+        # multi-valued-attribute case, e.g. `class`), which href never is.
+        href = str(anchor["href"])
+        if not ZIP_RE.search(href):
+            continue
+        text = anchor.get_text(" ", strip=True)
+        # Decoded, because "%202026" would read as the year 2020.
+        file_name = unquote(href.rsplit("/", 1)[-1])
+        label = f"{text} {file_name}".lower()
+        if "certif" not in label or "layout" in label:
+            continue
+        match = YEAR_RE.search(text) or YEAR_RE.search(file_name)
+        addresses = exports.setdefault(int(match.group(0)) if match else None, [])
+        address = urljoin(page_url, href)
+        if address not in addresses:
+            addresses.append(address)
+    if not exports:
+        raise CommandError(
+            f"No certified export .zip links found at {page_url}. "
+            "The portal layout may have changed."
+        )
+    return exports
+
+
+def several_exports_message(year: int, addresses: list[str]) -> str:
+    """Say that a year's certified export cannot be chosen, and between which files."""
+    return f"BCAD lists more than one certified export for {year}: {' and '.join(addresses)}"
 
 
 def select_offline_source_year(

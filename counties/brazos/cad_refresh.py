@@ -2,7 +2,8 @@
 
 Pipeline:
   1. Scrape BCAD's certified-data-downloads portal (``BCAD_PORTAL_URL``) to locate the
-     certified .zip archive for --year (the latest one when --year is omitted).
+     certified .zip archive for --year (the latest one when --year is omitted). Stop when
+     that year has more than one.
   2. Stream-download the archive into BCAD_DOWNLOAD_DIR (idempotent unless
      --force).
   3. Extract the archive to BCAD_EXTRACT_DIR/<year>/ and locate the real
@@ -48,7 +49,6 @@ from pathlib import Path
 from typing import Any, ClassVar, TypeVar, cast
 
 import requests
-from bs4 import BeautifulSoup
 from django.conf import settings
 from django.core.management.base import CommandError
 
@@ -79,13 +79,13 @@ from counties.brazos.portal import (
     BCAD_PORTAL_URL,
     CERTIFIED_ARCHIVE_PREFIX,
     USER_AGENT,
-    YEAR_RE,
-    ZIP_RE,
     certified_archive_name,
+    certified_export_links,
     download_archive,
     extract_zip,
     resolve_timestamped_file,
     select_offline_source_year,
+    several_exports_message,
 )
 from counties.brazos.source_validation import retain_sources
 from counties.brazos.stage_contract import (
@@ -217,20 +217,16 @@ class CadRefreshStage:
     def style(self):
         return self._reporter.style
 
-    @staticmethod
-    def _candidate_year(text: str) -> int | None:
-        match = YEAR_RE.search(text)
-        return int(match.group(0)) if match else None
-
     # ------------------------------------------------------------------ scrape
 
     def _scrape_archive(self, portal_url: str, year: int | None = None) -> tuple[str, int]:
         """Return (absolute_url, year) for a certified archive.
 
-        With ``year``, pick the link for that year, or fail before anything is
-        downloaded when the portal has none. Without it, pick the highest year
-        mentioned in any .zip link's text or href; if the year is missing, use
-        the last .zip link on the page. Fails loudly if no .zip is found.
+        ``certified_export_links`` says which links count. With ``year``, take
+        the export for that year; without it, the newest dated one, or the last
+        on the page, with year 0, when none has a year. Raises ``CommandError``
+        before anything is downloaded when the page lists no certified export,
+        none for ``year``, or more than one for the year to take.
         """
         self.stdout.write(f"Scraping BCAD portal: {portal_url}")
         try:
@@ -239,40 +235,21 @@ class CadRefreshStage:
         except requests.RequestException as exc:
             raise CommandError(f"Failed to fetch BCAD portal: {exc}") from exc
 
-        soup = BeautifulSoup(response.text, "lxml")
-        zip_links: list[tuple[int | None, str]] = []
-        for anchor in soup.find_all("a", href=True):
-            href = anchor["href"]
-            text = anchor.get_text(" ", strip=True)
-            if not ZIP_RE.search(href):
-                continue
-            link_year = self._candidate_year(text) or self._candidate_year(href)
-            zip_links.append((link_year, href))
-
-        if not zip_links:
+        exports = certified_export_links(response.text, portal_url)
+        offered = sorted(export_year for export_year in exports if export_year is not None)
+        if year is not None and year not in exports:
             raise CommandError(
-                f"No .zip archive links found at {portal_url}. "
-                "The portal layout may have changed."
+                f"BCAD portal has no certified archive for {year} "
+                f"(offered: {', '.join(map(str, offered)) or 'none with a year'})."
             )
-
-        if year is not None:
-            matching = [href for link_year, href in zip_links if link_year == year]
-            if not matching:
-                offered = sorted({link_year for link_year, _ in zip_links if link_year})
-                raise CommandError(
-                    f"BCAD portal has no certified archive for {year} "
-                    f"(offered: {', '.join(map(str, offered)) or 'none with a year'})."
-                )
-            absolute_url = requests.compat.urljoin(portal_url, matching[-1])
-            self.stdout.write(f"Requested archive: {absolute_url} (year={year})")
-            return absolute_url, year
-
-        # Prefer the highest year; fall back to the last link if none had a year.
-        zip_links.sort(key=lambda pair: (pair[0] is None, pair[0] or 0))
-        latest_year, href = zip_links[-1]
-        absolute_url = requests.compat.urljoin(portal_url, href)
-        self.stdout.write(f"Latest archive: {absolute_url} (year={latest_year or 'unknown'})")
-        return absolute_url, latest_year or 0
+        chosen_year = max(offered, default=None) if year is None else year
+        addresses = exports[chosen_year]
+        if chosen_year is not None and len(addresses) > 1:
+            raise CommandError(several_exports_message(chosen_year, addresses))
+        absolute_url = addresses[-1]
+        wanted = "Latest" if year is None else "Requested"
+        self.stdout.write(f"{wanted} archive: {absolute_url} (year={chosen_year or 'unknown'})")
+        return absolute_url, chosen_year or 0
 
     # ------------------------------------------------------------------ download
 

@@ -2,8 +2,8 @@
 certified-data-downloads archive (issue #13).
 
 BCAD keeps roughly a decade of past certified exports available at its
-certified-data-downloads portal (``portal.BCAD_PORTAL_URL``; 2016-2025 confirmed
-live as of 2026-08), each a standalone archive (``portal.certified_archive_name``)
+certified-data-downloads portal (``portal.BCAD_PORTAL_URL``; 2016-2026 confirmed
+live as of 2026-12), each a standalone archive (``portal.certified_archive_name``)
 in the same 17-file PACS format ``load_brazos_cad`` already parses for the current
 year.
 Unlike HCAD's ``real_acct.txt``, no file in this export carries a prior-year
@@ -62,7 +62,9 @@ its history rows, so a year that loaded earlier is not left showing old values
 (#227). A failure to obtain the source at all (``ACQUISITION_FAILURE_CATEGORIES``)
 leaves a year that is already available, and its rows, as they were. That
 includes ``--skip-extract`` for a year with no extracted files (#254), or whose
-extracted entity file did not come from the archive on disk (#283).
+extracted entity file did not come from the archive on disk (#283). It also
+includes a year for which BCAD's page lists more than one certified export, as
+this import never chooses between them (#325).
 
 Usage:
     python manage.py import_brazos_assessment_history
@@ -79,7 +81,6 @@ from pathlib import Path
 from typing import NamedTuple
 
 import requests
-from bs4 import BeautifulSoup
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
@@ -97,12 +98,12 @@ from counties.brazos.parsers.pacs import (
 from counties.brazos.portal import (
     BCAD_PORTAL_URL,
     USER_AGENT,
-    YEAR_RE,
-    ZIP_RE,
     certified_archive_name,
+    certified_export_links,
     download_archive,
     extract_zip,
     resolve_timestamped_file,
+    several_exports_message,
 )
 from counties.brazos.source_validation import came_from_archive
 from counties.brazos.tax_units import whole_property_rank
@@ -276,11 +277,11 @@ class Command(BaseCommand):
     # ------------------------------------------------------------------ portal
 
     def _list_archives(self, portal_url: str) -> dict[int, str]:
-        """Every (year -> absolute .zip url) pair BCAD's portal currently offers.
+        """The absolute .zip url of each year BCAD's portal offers one certified export for.
 
-        Unlike load_brazos_cad's _scrape_archive (which keeps only the
-        highest year), every link on this page is a certified-year archive --
-        no monthly/map-book noise to filter, unlike the GIS portal.
+        ``certified_export_links`` says which links count; one without a year is
+        left out. A year with more than one goes into ``_clashing_exports``
+        instead, with their addresses: this import never chooses between them.
         """
         self.stdout.write(f"Scraping BCAD portal: {portal_url}")
         try:
@@ -289,30 +290,25 @@ class Command(BaseCommand):
         except requests.RequestException as exc:
             raise CommandError(f"Failed to fetch BCAD portal: {exc}") from exc
 
-        soup = BeautifulSoup(response.text, "lxml")
-        archives: dict[int, str] = {}
-        for anchor in soup.find_all("a", href=True):
-            # str(): bs4 types an attribute value as possibly a list (the
-            # multi-valued-attribute case, e.g. `class`), which href never is.
-            href = str(anchor["href"])
-            text = anchor.get_text(" ", strip=True)
-            if not ZIP_RE.search(href):
-                continue
-            match = YEAR_RE.search(text) or YEAR_RE.search(href)
-            if not match:
-                continue
-            year = int(match.group(0))
-            archives[year] = requests.compat.urljoin(portal_url, href)
-
-        if not archives:
+        dated = {
+            year: addresses
+            for year, addresses in certified_export_links(response.text, portal_url).items()
+            if year is not None
+        }
+        if not dated:
             raise CommandError(
-                f"No dated .zip archive links found at {portal_url}. "
+                f"No dated certified export .zip links found at {portal_url}. "
                 "The portal layout may have changed."
             )
-        self.stdout.write(
-            f"  found {len(archives)} certified years: {sorted(archives)[0]}-{sorted(archives)[-1]}"
-        )
-        return archives
+        self.stdout.write(f"  found {len(dated)} certified years: {min(dated)}-{max(dated)}")
+        self._clashing_exports = {
+            year: addresses for year, addresses in dated.items() if len(addresses) > 1
+        }
+        return {
+            year: addresses[0]
+            for year, addresses in dated.items()
+            if year not in self._clashing_exports
+        }
 
     # ------------------------------------------------------------------ download/extract
 
@@ -482,6 +478,8 @@ class Command(BaseCommand):
             requested_year=options.get("end_year"),
         ) as operation:
             self._operation = operation
+            # Filled by ``_list_archives``: each year with several exports, and their addresses.
+            self._clashing_exports: dict[int, list[str]] = {}
             with self._source_roots(dry_run=options["dry_run"]) as roots:
                 self._handle(roots, **options)
 
@@ -562,8 +560,9 @@ class Command(BaseCommand):
 
         end_year = options.get("end_year")
         if end_year is None:
-            if archives:
-                end_year = max(archives)
+            offered = {*archives, *self._clashing_exports}
+            if offered:
+                end_year = max(offered)
             else:
                 raise CommandError(
                     "--end-year is required when --skip-download is set (no portal "
@@ -603,6 +602,9 @@ class Command(BaseCommand):
                     self._record_year_failure(
                         year, HistoricalCoverageFailure.SOURCE_UNAVAILABLE, dry_run=dry_run
                     )
+                    if year in self._clashing_exports:
+                        message = several_exports_message(year, self._clashing_exports[year])
+                        self.stdout.write(self.style.WARNING(f"  {message}"))
                     self.stdout.write(
                         self.style.WARNING(f"  source unavailable for {year}; continuing")
                     )
