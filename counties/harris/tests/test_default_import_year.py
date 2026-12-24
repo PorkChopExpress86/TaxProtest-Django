@@ -72,8 +72,12 @@ def zipped(members: dict[str, str | bytes]) -> bytes:
     return archive.getvalue()
 
 
+def owners_row(year: int, account: str = ACCOUNT) -> str:
+    return f"{account}\t{year}\tA1\t{VALUES[year]}\n"
+
+
 def owners_text(year: int, account: str = ACCOUNT) -> str:
-    return f"acct\tyr\tstate_class\ttot_appr_val\n{account}\t{year}\tA1\t{VALUES[year]}\n"
+    return f"acct\tyr\tstate_class\ttot_appr_val\n{owners_row(year, account)}"
 
 
 def owners_zip(year: int) -> bytes:
@@ -99,6 +103,14 @@ def parcels_zip() -> bytes:
             {"ACCT": [ACCOUNT]}, geometry=[Point(3100000, 13800000)], crs="EPSG:2278"
         ).to_file(Path(folder) / "ParcelsCity.shp")
         return zipped({path.name: path.read_bytes() for path in sorted(Path(folder).iterdir())})
+
+
+def other_parcels_zip() -> bytes:
+    """The same layer in a zip of its own: a byte-identical zip would be the downloaded file."""
+    archive = io.BytesIO(parcels_zip())
+    with zipfile.ZipFile(archive, "a") as contents:
+        contents.comment = b"another release"
+    return archive.getvalue()
 
 
 class DefaultImportYearTestCase(HcadSite, TransactionTestCase):
@@ -130,6 +142,12 @@ class DefaultImportYearTestCase(HcadSite, TransactionTestCase):
         self.site[self.url(year, BUILDINGS)] = buildings_zip(year)
         self.site[self.url(year, PARCELS)] = parcels_zip()
         self.site[UNDATED_PARCELS] = parcels_zip()
+
+    def place(self, name: str, content: bytes) -> None:
+        """Put a zip in the download folder by hand."""
+        folder = self.root / "downloads"
+        folder.mkdir(exist_ok=True)
+        (folder / name).write_bytes(content)
 
     def run_import(self, scope: str, year: int | None = None) -> HarrisImportResult:
         with self.serving():
@@ -416,6 +434,17 @@ class EarlierYearsFilesTests(DefaultImportYearTestCase):
             todays_error="GIS Parcels: acquired source year 2026",
         )
 
+    def test_a_placed_building_zip_has_no_known_year(self):
+        self.place("Real_building_land.zip", buildings_zip(2027))
+
+        with self.assertRaises(CommandError):
+            self.call("import_all_data", "--skip-download")
+
+        self.assert_refused(
+            self.BOTH.replace("Real Building Land", "GIS Parcels"),
+            todays_error="Real Account Owner: acquired source year 2026",
+        )
+
     def test_naming_the_year_as_advised_publishes_it(self):
         with patch.dict(os.environ, {"ETL_DATA_YEAR": "2026"}):
             self.call("import_all_data")
@@ -453,6 +482,173 @@ class EarlierYearsFilesTests(DefaultImportYearTestCase):
             self.recover(first)
 
         self.assert_fails_without_advice("acquired source year 2026 differs from requested 2027")
+
+
+class FilesOfTwoYearsTests(DefaultImportYearTestCase):
+    """A property import refused over files on disk of two years says to download them.
+
+    Each case then does that for 2026, and in the class below for 2027.
+    """
+
+    DOWNLOAD_THEM = (
+        " The files on disk are of more than one year, so for either year run an import that "
+        "downloads them, without --skip-download or --skip-extract."
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.publish(2026)
+        self.enter_january()
+
+    def published(self) -> tuple[int | None, int | None, float | None]:
+        """The published source year, and the published value and living area."""
+        return (
+            published_year(),
+            PropertyRecord.objects.get().value,
+            BuildingDetail.objects.get().heat_area,
+        )
+
+    def assert_refused(self, *command: str, files: str, ending: str = DOWNLOAD_THEM) -> None:
+        """The command loads nothing and shows its whole advice, with ``files`` as those of 2026."""
+        before = self.published()
+
+        with self.assertRaises(CommandError) as raised:
+            self.call(*command)
+
+        operation = self.last_operation()
+        advice = EarlierYearsFilesTests.BOTH.replace(
+            "Real Account Owner, Real Building Land", files
+        )
+        self.assertEqual((operation.status, operation.requested_year), ("failed", 2027))
+        self.assertEqual(operation.errors[0], advice + ending)
+        self.assertIn(advice + ending, "\n".join([*self.lines, str(raised.exception)]))
+        self.assertTrue(operation.evidence["validation"]["errors"])
+        self.assertNotIn("This import is for", str(operation.evidence["validation"]))
+        self.assertEqual(self.published(), before)
+
+    def follow_the_advice(self) -> None:
+        with patch.dict(os.environ, {"ETL_DATA_YEAR": "2026"}):
+            self.call("import_all_data")
+        self.assert_loaded(2026)
+
+    def assert_loaded(self, year: int) -> None:
+        operation = self.last_operation()
+        self.assertEqual((operation.status, operation.requested_year), ("published", year))
+        self.assertEqual(self.published(), (year, VALUES[year], AREAS[year]))
+
+    def dry_run_the_next_years_property_file(self) -> None:
+        self.post_year(2027)
+        self.call("etl_pipeline", "run", "--scope", "property-only", "--dry-run")
+        self.assertEqual(self.last_operation().status, "completed")
+
+    def test_placed_property_and_building_zips(self):
+        self.place("Real_acct_owner.zip", owners_zip(2027))
+        self.place("Real_building_land.zip", buildings_zip(2027))
+
+        for command in (
+            ("import_all_data",),
+            ("etl_pipeline", "run"),
+            ("etl_pipeline", "run", "--dry-run"),
+            ("etl_pipeline", "run", "--prepare-only"),
+        ):
+            with self.subTest(command):
+                self.assert_refused(*command, "--skip-download", files="GIS Parcels")
+        with self.assertRaisesMessage(RuntimeError, self.DOWNLOAD_THEM):
+            self.run_task(skip_download=True)
+
+        # HCAD has posted neither file of 2027 yet.
+        self.assert_refused(
+            "import_all_data", files="Real Account Owner, Real Building Land", ending=""
+        )
+        self.follow_the_advice()
+
+    def test_placed_property_and_parcels_zips(self):
+        self.place("Real_acct_owner.zip", owners_zip(2027))
+        self.place("Parcels.zip", other_parcels_zip())
+
+        self.assert_refused("import_all_data", "--skip-download", files="Real Building Land")
+        self.follow_the_advice()
+
+    def test_a_placed_property_zip(self):
+        self.place("Real_acct_owner.zip", owners_zip(2027))
+
+        self.assert_refused(
+            "import_all_data", "--skip-download", files="Real Building Land, GIS Parcels"
+        )
+        self.follow_the_advice()
+
+    def test_a_placed_property_zip_with_rows_of_two_years(self):
+        for one, other in ((2025, 2026), (2026, 2027)):
+            with self.subTest(years=(one, other)):
+                rows = owners_text(one) + owners_row(other, account="P200")
+                self.place("Real_acct_owner.zip", zipped({"real_acct.txt": rows}))
+
+                self.assert_refused(
+                    "import_all_data", "--skip-download", files="Real Building Land, GIS Parcels"
+                )
+        self.follow_the_advice()
+
+    def test_a_building_file_that_another_import_downloaded(self):
+        self.post_year(2027)
+        self.call("etl_pipeline", "run", "--scope", "building-only", "--year", "2027")
+        self.assertEqual(self.published(), (2026, VALUES[2026], AREAS[2027]))
+
+        self.assert_refused(
+            "import_all_data", "--skip-download", files="Real Account Owner, GIS Parcels"
+        )
+        self.follow_the_advice()
+
+    def test_parcels_that_another_import_downloaded(self):
+        self.post_year(2027)
+        self.call("etl_pipeline", "run", "--scope", "gis-only", "--year", "2027")
+        self.assertEqual(self.last_operation().status, "published")
+
+        self.assert_refused(
+            "import_all_data", "--skip-download", files="Real Account Owner, Real Building Land"
+        )
+        self.follow_the_advice()
+
+    def test_a_property_file_that_a_dry_run_downloaded(self):
+        self.dry_run_the_next_years_property_file()
+
+        self.assert_refused(
+            "etl_pipeline", "run", "--skip-download", files="Real Building Land, GIS Parcels"
+        )
+        self.follow_the_advice()
+
+    def test_an_extracted_property_file(self):
+        self.site[self.url(2027, OWNERS)] = owners_zip(2027)
+        self.place("Real_acct_owner.zip", self.site[self.url(2027, OWNERS)])
+        self.call("etl_pipeline", "extract")
+
+        self.assert_refused("import_all_data", "--skip-extract", files="Real Building Land")
+        self.assert_refused(
+            "import_all_data",
+            "--skip-download",
+            "--skip-extract",
+            files="Real Building Land, GIS Parcels",
+        )
+        self.follow_the_advice()
+
+    def test_a_property_file_loaded_beside_a_kept_zip(self):
+        source = self.root / "real_acct.txt"
+        source.write_text(owners_text(2026))
+        load = ("load_hcad_real_acct", str(source))
+        self.assert_refused(*load, files="Real Account Owner", ending="")
+
+        self.dry_run_the_next_years_property_file()
+
+        self.assert_refused(*load, files="Real Account Owner")
+        self.follow_the_advice()
+
+
+class FilesOfTwoYearsNextYearTests(FilesOfTwoYearsTests):
+    """The same cases, with the advice followed for 2027 once HCAD has posted it."""
+
+    def follow_the_advice(self) -> None:
+        self.post_year(2027)
+        self.call("import_all_data")
+        self.assert_loaded(2027)
 
 
 class NothingPublishedAdviceTests(DefaultImportYearTestCase):

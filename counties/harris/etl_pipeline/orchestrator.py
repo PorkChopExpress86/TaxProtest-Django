@@ -477,23 +477,28 @@ class _HarrisImportExecution:
     def _earlier_year_advice(self, files: list[dict[str, Any]]) -> str | None:
         """Say how to load the earlier year whose files a property import found, if any.
 
-        ``files`` are the validated files' evidence. A recovery has no year to name: it replays
-        each file as the year recorded for it.
+        When the files it used from disk are known to be of more than one year, it also says to
+        download them. ``files`` are the validated files' evidence. A recovery has no year to
+        name: it replays each file as the year recorded for it.
         """
         if self.is_recovery or HarrisImportStage.PROPERTY not in self.request.plan.stages:
             return None
         assert self.operation is not None
         acquired = self.operation.evidence.get("acquired_sources", {})
-        # Rows date a property file that was not downloaded; no other file's rows carry a year.
+        # The property file's rows carry its year, downloaded or not; no other file's rows do.
         row_years = {
             year
             for file in files
             if file["schema"] == HcadDataset.PROPERTY
             for year in file["observed_source_years"]
         }
+        known_years = set(row_years)
         earlier: dict[str, int] = {}
         for source in self.sources:
             year = acquired.get(source.filename, {}).get("source_year")
+            # A property file can lie beside a kept zip of another year, so both years count.
+            if year is not None:
+                known_years.add(year)
             if source.source_id is HcadSourceId.REAL_ACCOUNT_OWNER and len(row_years) == 1:
                 (year,) = row_years
             if year is not None and year < self.data_year:
@@ -504,12 +509,22 @@ class _HarrisImportExecution:
         published = published_year()
         if published is not None and found < published:
             return None
-        return (
+        advice = (
             f"This import is for {self.data_year}, but these files are for {found}: "
             f"{', '.join(earlier)}. HCAD may not have posted {self.data_year} yet. "
             f"To load {found}, name the year: --year {found}, or ETL_DATA_YEAR={found} "
             "for a command without that option."
         )
+        uses_files_on_disk = (
+            self.request.acquisition is HarrisAcquisitionMode.REUSE_DOWNLOADED
+            or self.request.extraction is HarrisExtractionMode.REUSE_EXTRACTED
+        )
+        if uses_files_on_disk and len(known_years) > 1:
+            advice += (
+                " The files on disk are of more than one year, so for either year run an import "
+                "that downloads them, without --skip-download or --skip-extract."
+            )
+        return advice
 
     def _record_stage(self, result: _StageResult, *, strict: bool) -> bool:
         frozen = result.freeze()
