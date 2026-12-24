@@ -6,6 +6,10 @@ module is the one place that does both, so a fix to the download or extract
 logic (a timeout adjustment, a new failure mode) lands once instead of being
 re-applied to three near-identical copies.
 
+``open_archive`` is the one place that turns ``zipfile``'s errors into messages that name the
+zip. The extraction here and the check of the selected files in ``source_validation`` both
+open a zip through it (#326).
+
 ``certified_export_links`` says which links of BCAD's certified-data page are
 certified exports, so that load_brazos_cad, refresh_brazos_annual and
 import_brazos_assessment_history agree on which file holds a year. The CAD stage
@@ -31,7 +35,8 @@ import shutil
 import subprocess
 import zipfile
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlparse
 
@@ -209,6 +214,35 @@ def verify_with_7z(archive: Path) -> None:
     _run_7z("verify", archive, "t")
 
 
+@contextmanager
+def open_archive(archive: Path) -> Iterator[zipfile.ZipFile]:
+    """Open a zip to read its members, naming it in a ``CommandError`` if it cannot be read.
+
+    An encrypted member is refused at once. A file that is not a valid zip, corrupt compressed
+    data and a file name that cannot be decoded are translated wherever they are found, on
+    opening the zip or in the ``with`` block. Corrupt data in a BZIP2, LZMA or Zstandard member
+    is not: each raises an error of its own, and BZIP2's is a plain ``OSError``, as a disk
+    fault's is.
+
+    ``NotImplementedError`` passes through. The zip then uses something ``zipfile`` lacks, which
+    ``7z`` may support, so each caller decides what to do.
+    """
+    try:
+        with zipfile.ZipFile(archive) as zf:
+            for info in zf.infolist():
+                if info.flag_bits & ZIP_ENCRYPTED_FLAG:
+                    raise CommandError(f"Archive is encrypted: {archive} ({info.filename})")
+            yield zf
+    except zipfile.BadZipFile as exc:
+        raise CommandError(f"Archive is not a valid zip: {archive} ({exc})") from exc
+    except zlib.error as exc:
+        raise CommandError(f"Archive has corrupt compressed data: {archive} ({exc})") from exc
+    except UnicodeDecodeError as exc:
+        raise CommandError(
+            f"Archive holds a file name that cannot be decoded: {archive} ({exc})"
+        ) from exc
+
+
 def extract_zip(
     archive: Path,
     extract_dir: Path,
@@ -238,11 +272,9 @@ def extract_zip(
 
     try:
         extract_root = extract_dir.resolve()
-        with zipfile.ZipFile(archive) as zf:
+        with open_archive(archive) as zf:
             infos = zf.infolist()
             for info in infos:
-                if info.flag_bits & ZIP_ENCRYPTED_FLAG:
-                    raise CommandError(f"Archive is encrypted: {archive} ({info.filename})")
                 normalized = info.filename.replace("\\", "/")
                 if normalized.startswith("/") or (len(normalized) >= 2 and normalized[1] == ":"):
                     raise CommandError(f"Unsafe zip member path in {archive}: {info.filename}")
@@ -258,14 +290,6 @@ def extract_zip(
         if dry_run:
             return
         _run_7z("extract", archive, "x", f"-o{extract_dir}", "-y")
-    except zipfile.BadZipFile as exc:
-        raise CommandError(f"Archive is not a valid zip: {archive} ({exc})") from exc
-    except zlib.error as exc:
-        raise CommandError(f"Archive has corrupt compressed data: {archive} ({exc})") from exc
-    except UnicodeDecodeError as exc:
-        raise CommandError(
-            f"Archive holds a file name that cannot be decoded: {archive} ({exc})"
-        ) from exc
 
     log(f"Extracted into {extract_dir}")
 

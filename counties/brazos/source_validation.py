@@ -13,7 +13,7 @@ from zipfile import BadZipFile, ZipFile
 
 from django.core.management.base import CommandError
 
-from counties.brazos.portal import verify_with_7z
+from counties.brazos.portal import open_archive, verify_with_7z
 from counties.brazos.stage_contract import StagePreparation
 from counties.common.import_audit import record_sources
 from counties.common.models import ImportOperation
@@ -37,7 +37,7 @@ def retain_sources(
     if not archive or not archive.is_file():
         return
     try:
-        with ZipFile(archive) as zipped:
+        with open_archive(archive) as zipped:
             if not _is_intact(zipped, archive):
                 raise CommandError(f"Invalid archive integrity: {archive.name}")
             for path in paths:
@@ -60,8 +60,10 @@ def retain_sources(
                 )
                 if not _member_is_file(zipped, names[0], path, expected):
                     raise CommandError(f"Selected input {path.name} differs from retained archive.")
-    except BadZipFile as exc:
-        raise CommandError(f"Invalid source archive: {archive.name}") from exc
+    except NotImplementedError as exc:
+        # ``_is_intact`` and ``_member_is_file`` handle a member that ``zipfile`` cannot
+        # decompress, so this is a zip it cannot open at all: one that needs a newer zip version.
+        raise CommandError(f"Archive cannot be read: {archive} ({exc})") from exc
 
 
 def _is_intact(zipped: ZipFile, archive: Path) -> bool:

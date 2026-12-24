@@ -1,4 +1,4 @@
-"""Write zips that ``zipfile`` cannot open, or cannot extract a member of (#263, #283, #314)."""
+"""Write zips ``zipfile`` cannot open, or cannot extract a member of (#263, #283, #314, #326)."""
 
 from __future__ import annotations
 
@@ -26,10 +26,34 @@ def write_encrypted_archive(archive: Path, member: str) -> None:
     """Write a zip whose member is marked as encrypted, so reading it needs a password."""
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(member, "some text")
+    encrypt_last_member(archive)
+
+
+def encrypt_last_member(archive: Path) -> None:
+    """Mark a zip's last member as encrypted, so reading it needs a password."""
+    with zipfile.ZipFile(archive) as zf:
+        header = zf.infolist()[-1].header_offset
     data = bytearray(archive.read_bytes())
     # Bit 0 of the general-purpose flags, in the local header and the directory entry.
-    data[6] |= 1
+    data[header + 6] |= 1
     data[data.rindex(b"PK\x01\x02") + 8] |= 1
+    archive.write_bytes(data)
+
+
+def break_last_checksum(archive: Path) -> None:
+    """Change the CRC-32 a zip records for its last member, which still decompresses."""
+    data = bytearray(archive.read_bytes())
+    data[data.rindex(b"PK\x01\x02") + 16] ^= 1
+    archive.write_bytes(data)
+
+
+def require_newer_zip_version(archive: Path) -> None:
+    """Make a good zip say that reading it needs a zip version later than any that exists.
+
+    ``zipfile`` refuses to open it. ``7z`` ignores the version and extracts it.
+    """
+    data = bytearray(archive.read_bytes())
+    data[data.rindex(b"PK\x01\x02") + 6] = 200
     archive.write_bytes(data)
 
 
