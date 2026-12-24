@@ -3,9 +3,10 @@
 > **Status: dated research snapshot (2026-08). Ingestion now exists.**
 > `load_brazos_gis` is a thin adapter over `GisRefreshStage` in `counties/brazos/gis_refresh.py`: it
 > reprojects EPSG:2277 to 4326, zero-pads `PROP_ID` to 12 digits, and updates `PropertyAccount`
-> (see `docs/guides/GIS.md`). It uses the `situs_*` fields, `living_are`, `class_cd`, `state_cd` and
+> (see `docs/guides/GIS.md`). It uses `living_are`, `class_cd`, `state_cd` and
 > `yr_built`, falling back to `yr_blt`: the two year fields are not duplicates (they disagree on about
-> 2.4% of parcels, always with `yr_blt >= yr_built`). It does **not** use `market`, `Land_Val` or
+> 2.4% of parcels, always with `yr_blt >= yr_built`). It uses the `situs_*` fields only for a property
+> whose street address the certified export leaves blank. It does **not** use `market`, `Land_Val` or
 > `Imprv_Val`: this shapefile is a rolling snapshot, so those values do not match the target tax year
 > (see [brazos-values.md](./brazos-values.md)). BCAD's catalog labels this archive "2025 Certified"; do
 > not infer the year from the filename (see

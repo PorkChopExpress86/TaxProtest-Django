@@ -1,8 +1,9 @@
 # Brazos true situs (property) address
 
-> **Status: dated research snapshot (2026-08). The Recommendation is implemented.**
-> `PropertyAccount.situs_address` is built from the shapefile's `situs_num`, `situs_stre`,
-> `situs_st_1`, `situs_st_2` and `situs_unit` by `counties/brazos/gis_refresh.py`, and the Brazos
+> **Status: dated research snapshot (2026-08). The Recommendation is implemented as the fallback.**
+> `PropertyAccount.situs_address` is read from the certified export first (see the correction below).
+> Where the export has none, `counties/brazos/gis_refresh.py` builds it from the shapefile's
+> `situs_num`, `situs_stre`, `situs_st_1`, `situs_st_2` and `situs_unit`. The Brazos
 > adapter shows it instead of the mailing block. The literal string `NULL` in `situs_stre` is
 > stripped, and the shapefile carries no situs city or zip. The owner-mailing block stays stored as
 > `mailing_*`. The shapefile's dollar fields mentioned under "Related findings" are not used; see
@@ -13,7 +14,10 @@
 > export leaves its city and ZIP nearly empty: of 79,143 real properties, 139 have a city and 10 a ZIP
 > that is not zeros. The 2026 export has a city for 79,653 of 81,812 and such a ZIP for 79,604.
 > `PropertyAccount.situs_city` (positions 1110-1139) and `situs_zip` (1140-1149, both 1-based and
-> inclusive) are loaded from it. `situs_address` still comes from the shapefile.
+> inclusive) are loaded from it. Since [#337](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/337)
+> `situs_address` is too: number (4460-4474), prefix (1040-1049), street (1050-1099), suffix
+> (1100-1109) and unit (4475-4479), in that order. In the 2026 export 81,625 of the 81,812 real
+> properties have one.
 
 Research for [wayfinder ticket #4](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/4) on the [Brazos County tax-analysis parity map](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/3).
 
