@@ -67,7 +67,7 @@ Data files are distributed by HCAD as self-extracting ZIP archives:
 - `units`, `length`, `width`, `cond_cd`, `act_yr`, `asd_val`: Dimensions, quantity, condition, year built, and appraised value.
 
 ### `jur_value.txt`, `jur_exempt.txt` & `jur_tax_dist_exempt_value_rate.txt` (Jurisdictions)
-- `appraised_val`, `taxable_val`: The value after any cap, and the value left after exemptions, per account and taxing unit. Both read `Pending` where HCAD has not set the value.
+- `appraised_val`, `taxable_val`: The value after any cap, and the value left after exemptions, per account and taxing unit. Where HCAD has not set the value, both read `Pending` or `Not Certified`, depending on the release.
 - `pct_district`: The share of the property inside the taxing unit, as a fraction rounded to four decimals. `appraised_val` is that share of the whole property's value. A few units that cover the whole property read `0.0000`, and a property that crosses the county line has no unit at `1.0000`.
 - `exempt_cat`, `exempt_val`: Each exemption's dollar amount. HCAD folds over-65 and disability amounts into `RES`.
 - `prop`, `curr`: Proposed and adopted tax rates per $100 of value. `0.000000` means not adopted yet.
