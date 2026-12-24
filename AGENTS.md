@@ -13,10 +13,11 @@ report surface.
   `docs/guides/`; verify commands against `docker-compose.yml` or `Makefile` before relying on prose.
 - Similarity behavior: use `docs/guides/SIMILARITY.md` and the county implementation/tests.
 - HCAD source fields: use `docs/hcad_docs/HCAD_DATA_REFERENCE.md` and the importer tests.
-- Code review: use the two-axis `mattpocock-skills:code-review` skill (Standards + Spec), with
-  `CODING_STANDARDS.md` as its Standards source, and add a third reviewer for correctness, which
-  looks only for bugs the change introduces and reproduces each one. Run it from a worktree on the
-  branch under review, per `docs/guides/WORKTREES.md`.
+- Code review: run the saved workflow `review-branch` with the Workflow tool, from a worktree on the
+  branch under review, per `docs/guides/WORKTREES.md`. The repository owner wants it for every branch
+  review, in place of the `code-review` skills, so it needs no further go-ahead.
+  `.claude/workflows/review-branch.js` lists its arguments. Without that tool, give the file's
+  Standards, Spec and Correctness briefs to separate reviewers.
 - Building, triaging or filing an issue: start with `docs/agents/issue-tracker.md`. It says how to
   read an issue, check that it is open and unclaimed, and claim it. Labels:
   `docs/agents/triage-labels.md`.
@@ -77,6 +78,8 @@ live database container. Use `scripts/dc` instead. Plain Compose commands there 
   `--show-capture=all` to see a failure's logs.
 - Guard tests read source text, so a deletion, move, or rename can break one far from the edited
   module: after such a change also run `scripts/dc guards`. It finishes in seconds.
+- To show that tests guard a check, break it one way at a time with `scripts/mutants.py`; its
+  docstring has the format.
 - Quality gates: run `scripts/dc fmt`, then `scripts/dc check` (runs `ruff check .`,
   `black --check .`, `mypy taxprotest counties`, and `python manage.py makemigrations --check --dry-run`
   in one container). For `crates/hcad_fast/` (ADR-0026), run `scripts/dc rust-check`.
