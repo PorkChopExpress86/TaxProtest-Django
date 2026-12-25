@@ -186,7 +186,7 @@ def fmt(x, digits=2):
 md = []
 md.append("# ETL Benchmark Report")
 md.append("")
-md.append("This report compares legacy and modern ETL stage runs with sampled container CPU and memory usage.")
+md.append("This report lists legacy and modern ETL stage runs with sampled container CPU and memory usage.")
 md.append("")
 md.append("| Stage | Elapsed (s) | CPU Avg % | CPU Peak % | RAM Avg (MiB) | RAM Peak (MiB) | Samples | Exit |")
 md.append("|---|---:|---:|---:|---:|---:|---:|---:|")
@@ -194,12 +194,6 @@ for r in rows:
     md.append(
         f"| {r['stage']} | {fmt(r['elapsed_seconds'])} | {fmt(r['cpu_avg_percent'])} | {fmt(r['cpu_peak_percent'])} | {fmt(r['mem_avg_mib'])} | {fmt(r['mem_peak_mib'])} | {fmt(r['samples'])} | {fmt(r['exit_code'])} |"
     )
-
-legacy_total = sum(r["elapsed_seconds"] for r in rows if r["stage"].startswith("legacy_"))
-modern_total = sum(r["elapsed_seconds"] for r in rows if r["stage"].startswith("modern_"))
-md.append("")
-md.append(f"- Legacy staged total: **{legacy_total}s**")
-md.append(f"- Modern staged total: **{modern_total}s**")
 
 report_path = outdir / "report.md"
 report_path.write_text("\n".join(md) + "\n")

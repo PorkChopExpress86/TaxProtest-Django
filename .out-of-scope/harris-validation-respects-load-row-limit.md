@@ -20,13 +20,12 @@ The row limit was a write option. It existed on one operator command, described
 there as being for testing, until #397 removed both. It told the staged load to
 stop early. It said nothing about which bytes were acquired, retained or trusted.
 
-The resulting difference is real: for a limited load, validation's per-dataset
-counts and its residential account map describe the whole file, while the
-load's counts describe the first N rows. That difference is already explained
-by stored evidence. The Import operation records the request, including the
-limit and append options, and Harris recovery reads them back to refuse
-automatic recovery for an append or limited publication. Anyone reading the
-operation can see the load was limited.
+The resulting difference was real: for a limited load, validation's per-dataset
+counts and its residential account map described the whole file, while the
+load's counts described the first N rows. Stored evidence explains it. A
+candidate from before #397 can hold the limit and append options in its
+request, and Harris recovery reads them to refuse automatic recovery for an
+append or limited publication.
 
 Making validation respect the limit would also change stored validation
 evidence for limited loads, which ADR-0024 treats as a contract, in order to
