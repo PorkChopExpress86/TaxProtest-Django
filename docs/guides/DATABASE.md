@@ -357,8 +357,14 @@ file, import again with `--force` and without `--skip-extract`. Two cases need m
   too. That is one of `import_brazos_assessment_history`, or of `load_brazos_cad --skip-ingest`.
 - **After `load_brazos_gis` has published**, it refuses to run again. Use `refresh_brazos_annual --force`.
 
-After a recovery import this warning can be expected. BCAD may still offer the file of the dataset that
-was replaced, and `--force` then loads that file again.
+Once a recovery import is applied, a later Brazos import can load the file of the replaced dataset
+again, without a warning, when:
+
+- **BCAD still offers that file** and the import downloads it. It does so with `--force`, and also
+  without it when it finds no zip for the year.
+- **The zip it finds is that file**, in the download folder or in the copy that another import kept.
+
+When it finds the restored dataset's zip, it uses that one, and the warning above can be expected.
 
 An import that failed, or whose candidate was rejected or superseded, supplies nothing. The one exception is
 `enrich_brazos_coordinates --apply` rejected only by its match-rate threshold: the next import uses
