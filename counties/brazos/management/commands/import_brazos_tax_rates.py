@@ -31,7 +31,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from counties.brazos.portal import USER_AGENT, YEAR_RE
 from counties.common.import_audit import audited_operation, record_sources
-from counties.common.import_writers import fenced_write, working_source_root
+from counties.common.import_writers import fenced_write, scratch_root
 from counties.common.tax_models import TaxUnitRate
 
 BCAD_RATES_URL = "https://brazoscad.org/tax-information/adopted-tax-rates/"
@@ -77,9 +77,10 @@ class Command(BaseCommand):
 
         soup = BeautifulSoup(response.text, "lxml")
         if not dry_run:
-            retained = (
-                working_source_root(Path(settings.BCAD_DOWNLOAD_DIR)) / "adopted-tax-rates.html"
-            )
+            # Nothing removes this page: it is the evidence of the rates.
+            folder = scratch_root(Path(settings.BCAD_DOWNLOAD_DIR))
+            folder.mkdir(parents=True)
+            retained = folder / "adopted-tax-rates.html"
             retained.write_bytes(response.content)
             record_sources(
                 operation,

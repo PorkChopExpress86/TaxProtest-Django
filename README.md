@@ -73,12 +73,11 @@ database is always held: create a superuser (see [Development](#development)), t
 the candidate in Django admin. To review a later one before it is published, see
 [Review before publishing](docs/guides/DATABASE.md#review-before-publishing-harris).
 
-Manual stages are available when you need to rerun one part of the import:
+Manual stages are available when you need to rerun one part of the import. Property values are loaded
+by a full import, not by a stage of their own: `load_hcad_real_acct` only checks a property file and
+publishes nothing.
 
 ```bash
-# Property records, from the files that `manage.py download_hcad` extracts
-docker compose exec web python manage.py load_hcad_real_acct
-
 # GIS coordinates: changes the published rows at once, with no candidate to review
 docker compose exec web python manage.py load_gis_data
 

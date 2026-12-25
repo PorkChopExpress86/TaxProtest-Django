@@ -129,7 +129,7 @@ One row per `(prop_id, tax_year)`.
 - `Real_building_land.zip`: Building characteristics (`building_res.txt`), extra features (`extra_features_detail1.txt`, `extra_features_detail2.txt`, `extra_features.txt`), room counts (`fixtures.txt`), land specs (`land.txt`).
 - `Hearing_files.zip`: Final hearing values for the assessment history (`arb_hearings_real.txt`).
 - `Real_jur_exempt.zip`: Taxable values, exemptions, and tax rates (`jur_value.txt`, `jur_exempt.txt`, `jur_tax_dist_exempt_value_rate.txt`).
-- `Parcels.zip`: GIS parcel boundary shapefiles (`ParcelsCity.shp`), from HCAD's yearly `Parcels_{year}_Oct.zip` when posted (see [GIS.md](GIS.md)).
+- `Parcels.zip`: GIS parcel boundaries in a file geodatabase (`Parcels.gdb`), from HCAD's yearly `Parcels_{year}_Oct.zip` when posted (see [GIS.md](GIS.md)).
 
 ### Brazos County (BCAD)
 - **Portal:** `https://brazoscad.org/certified-data-downloads/`, with a certified export for each tax year and also a file layout. The imports take the `.zip` link marked certified, by its text or file name, and never one marked as a layout. BCAD's archive names vary; the imports save each as `bcad_certified_<year>.zip`.
@@ -238,12 +238,10 @@ GIS import with `--skip-download`, give it `--year` with the published source ye
 
 #### Individual Stage Commands (Harris)
 
-When updating specific slices:
+Property values are loaded by a full import, not by a stage of their own. `load_hcad_real_acct` only
+checks a property file and publishes nothing. When updating specific slices:
 
 ```bash
-# Load property records only
-docker compose exec web python manage.py load_hcad_real_acct
-
 # Load GIS coordinates only
 docker compose exec web python manage.py load_gis_data --skip-download
 
@@ -323,7 +321,7 @@ output, and it says which side to replace:
   history again changes nothing. Publish newer property values with `etl_pipeline run --year 2026`.
 
 Neither the report nor the import compares the two while the published property values have no
-recorded source year, as after `load_hcad_real_acct`.
+recorded source year. Only values first published by an earlier release can be without one.
 
 No import compares the tax rows with the published property values, but the report does. A home whose
 value differs between the two shows no tax totals, and says why. Which side to replace:
@@ -339,6 +337,9 @@ them stops at once with an error while one of them is already running.
 
 ### Which source files an import uses
 
+`import_hcad_jur_exempt` and `import_brazos_tax_rates` supply nothing: the next import starts as if
+they had not run. This section is about the other imports.
+
 This holds for both counties. An import keeps its downloads in its own copy,
 `.imports/<operation id>/`, and never changes the download folder itself. The next import starts
 from the newest successful import's copy, file by file:
@@ -347,6 +348,26 @@ from the newest successful import's copy, file by file:
   version of a zip, put it there.
 - **Any other zip** is the copy's version, so a newer download is kept.
 - **Extracted files** are taken a whole folder at a time, from one side or the other.
+- **A download still in progress**, `<name>.part`, is left out.
+
+A Brazos import that finds a zip for the year this way uses it, also after BCAD has replaced its own
+file, unless you give `--force` without `--skip-download`. Without `--skip-download` it asks BCAD for
+the size of the file it offers now, and stores a warning when that is another size or BCAD does not
+give one. To load BCAD's file, import again with `--force` and without `--skip-download` or
+`--skip-extract`. Two cases need more:
+
+- **A dry run of `import_brazos_assessment_history`, or of `load_brazos_cad --skip-ingest`,**
+  downloads nothing and gives the same warning with `--force`, so leave out `--dry-run` too.
+- **After `load_brazos_gis` has published**, it refuses to run again. Use `refresh_brazos_annual --force`.
+
+Once a recovery import is applied, a later Brazos import can load the file of the replaced dataset
+again, without a warning, when:
+
+- **BCAD still offers that file** and the import downloads it. It does so with `--force`, and also
+  without it when it finds no zip for the year.
+- **The zip it finds is that file**, in the download folder or in the copy that another import kept.
+
+When it finds the restored dataset's zip, it uses that one, and the warning above can be expected.
 
 An import that failed, or whose candidate was rejected or superseded, supplies nothing. The one exception is
 `enrich_brazos_coordinates --apply` rejected only by its match-rate threshold: the next import uses
@@ -370,9 +391,10 @@ The county can still offer a replaced file, and an import that downloads it brin
 an import without `--year` then takes the newest year on disk, so after you restore an earlier year,
 name that year: `load_brazos_cad --skip-download --year 2025`.
 
-`load_gis_data --skip-download` loads the layer in its `Parcels.zip`, and never an extracted one
-while it has a zip. To load a parcel layer of your own, put it in a zip named `Parcels.zip` in the
-download folder.
+`load_gis_data` loads the layer in its `Parcels.zip`, downloaded or on disk, and never an extracted
+one while it has a zip. To load a parcel layer of your own, put it in a zip named `Parcels.zip` in the
+download folder and run the command with `--skip-download`. If that zip was already there at the last
+successful import, see [GIS.md](GIS.md#standalone-harris-gis-load).
 
 **A rejection does not ban the files.** The rejected import supplies nothing itself, but another
 import may have kept a copy of them, a zip may lie in the download folder, and the county may still
@@ -403,10 +425,10 @@ docker compose exec web python manage.py import_brazos_tax_rates
 
 # 3. Ingest multi-year certified assessment history (2021-2025)
 docker compose exec web python manage.py import_brazos_assessment_history --start-year 2021 --end-year 2025
-
-# 4. Validate ingested database against source files
-docker compose exec web python manage.py validate_brazos_against_source
 ```
+
+`validate_brazos_against_source` compares 50 properties with BCAD's 2025 values, and checks nothing
+when only another year is loaded.
 
 `load_brazos_cad` and `load_brazos_gis` remain available for targeted source
 recovery. They do not publish a complete annual property snapshot on their own.
@@ -434,7 +456,7 @@ recovery. They do not publish a complete annual property snapshot on their own.
 The modern Harris ETL uses a single-path, high-performance architecture:
 
 ```
-Source Files (.txt / .shp)
+Source Files (.txt / .gdb)
           │
           ▼
 ┌──────────────────┐
@@ -516,14 +538,33 @@ A candidate that is waiting or blocked keeps its files. Rejecting it under Impor
 admin starts the 90 days. An `approved` candidate can no longer be rejected.
 
 An import without a candidate, such as `load_gis_data`, has no dataset to retire. Each of its folders
-goes in the first cleanup at least 90 days after it ended, unless that import or another one recorded
-a source file in it. A folder with a recorded source file stays, for example the one with the
-extracted files that `load_gis_data` loaded. The cleanup also leaves the folders of a Harris
-assessment history import, which are under `assessment_history/.imports/`.
+goes in the first cleanup at least 90 days after it ended, except:
+
+- **A folder with a source file that this import or another one recorded**, for example the one with
+  the extracted files that `load_gis_data` loaded.
+- **The newest copy of the download folder, and that of the extracted files**, which the next import
+  [starts from](#which-source-files-an-import-uses). It can go once a newer import has a copy of its
+  own. An import that supplies nothing to the next one does not count as newer, and neither does one
+  whose candidate is not published yet.
+
+If source files in that newest copy were added, changed or deleted, an import that would start from it
+stops with `Retained source files changed or are unavailable: <operation id>`, and the cleanup keeps
+the copy. Put the files back as they were: remove what was added, and restore the same version of the
+others. An extracted file is in its zip, usually the one in the same import's copy of the download
+folder.
+
+The cleanup also leaves the folders of a Harris assessment history import, which are under
+`assessment_history/.imports/`.
+
+`import_hcad_jur_exempt` leaves nothing for the cleanup. It deletes its extracted files when it ends,
+also after a dry run or a failure, and warns when it cannot. With `--keep-extracted` they stay until
+someone deletes their `.imports/<operation id>/` folder. `import_brazos_tax_rates` keeps only the web
+page with the rates, for good.
 
 Each cleanup is an Import operation with the intent `source_cleanup`, in Imports in Django admin. Its
 Warnings column names each candidate of the county that has been waiting, or blocked with files left,
-for 30 days or more, and any file or folder it could not remove, which the next cleanup tries again.
+for 30 days or more, and any file or folder it could not remove. The next cleanup tries that again,
+unless the folder has become the newest copy since.
 A cleanup that meets a running import of its county ends `failed` and removes nothing.
 
 To run one by hand, which prints the same warnings:

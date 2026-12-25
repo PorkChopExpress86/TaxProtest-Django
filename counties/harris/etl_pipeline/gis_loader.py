@@ -17,6 +17,7 @@ from pathlib import Path
 
 from django.db import connection, transaction
 
+from counties.common.import_source_digests import is_source_file
 from counties.harris.models import PropertyRecord
 
 from .persistence import CopyPersistenceAdapter, _GeneratorIO
@@ -60,6 +61,20 @@ def select_preferred_gis_shapefile(root: Path) -> Path | None:
         )
 
     return max(shapefiles, key=priority)
+
+
+def gis_layer_files(layer: Path) -> list[Path]:
+    """Return a parcel layer's source files, sorted, because an import stores them in this order.
+
+    They are every file in a geodatabase's folder, or the files that share a shapefile's name.
+    """
+    files: Iterable[Path]
+    if layer.is_dir():
+        files = layer.rglob("*")
+    else:
+        # Compared as text: in a glob pattern, the "[1]" of "Parcels[1].shp" matches only a "1".
+        files = (path for path in layer.parent.iterdir() if path.name.startswith(f"{layer.stem}."))
+    return sorted(path for path in files if is_source_file(path))
 
 
 @dataclass(frozen=True)

@@ -5,7 +5,7 @@ Only _check_record is unit-tested here with synthetic PropertyAccount rows
 against counties/brazos/tests/fixtures/bcad_live_sample_2025.json) can't run
 inside manage.py test's isolated/empty test database. Run
 `python manage.py validate_brazos_against_source` directly against a
-populated database for that.
+database with 2025 rows loaded for that.
 """
 
 from __future__ import annotations
@@ -92,10 +92,35 @@ class CheckRecordTests(TestCase):
 
 class ValidateBrazosAgainstSourceCommandTests(TestCase):
     def test_missing_fixture_raises_command_error(self):
-        with self.assertRaises(CommandError):
+        with self.assertRaisesMessage(CommandError, "Fixture not found: /nonexistent/path.json"):
             call_command("validate_brazos_against_source", "--fixture", "/nonexistent/path.json")
 
+    def test_nothing_is_checked_without_2025_rows(self):
+        sampled = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))[0]
+        for loaded in ("no rows", "2026 only"):
+            if loaded == "2026 only":
+                PropertyAccount.objects.create(prop_id=sampled["prop_id"], tax_year=2026)
+            with self.subTest(loaded=loaded):
+                out = StringIO()
+                with self.assertRaises(CommandError) as raised:
+                    call_command("validate_brazos_against_source", stdout=out)
+                self.assertEqual(
+                    str(raised.exception),
+                    "Nothing was checked: this compares 2025 rows with BCAD's values for 2025, "
+                    "and no 2025 rows are loaded.",
+                )
+                self.assertNotIn("VALIDATION FAILED", out.getvalue())
+
     def test_missing_property_account_row_is_a_failure(self):
+        PropertyAccount.objects.create(prop_id="000000010013", tax_year=2025)
+        # The same property in another year does not stand in for its 2025 row.
+        PropertyAccount.objects.create(
+            prop_id="000000099999",
+            tax_year=2026,
+            situs_address="1 NOWHERE RD",
+            owner_name="NOBODY",
+            assessed_value=Decimal("1"),
+        )
         with tempfile.TemporaryDirectory() as tmp:
             fixture = Path(tmp) / "sample.json"
             fixture.write_text(
@@ -111,10 +136,11 @@ class ValidateBrazosAgainstSourceCommandTests(TestCase):
                 ),
                 encoding="utf-8",
             )
-            with self.assertRaises(CommandError):
+            with self.assertRaisesMessage(CommandError, "1 mismatch(es)"):
                 call_command("validate_brazos_against_source", "--fixture", str(fixture))
 
     def test_all_matching_records_pass(self):
+        out = StringIO()
         PropertyAccount.objects.create(
             prop_id="000000010013",
             tax_year=2025,
@@ -137,7 +163,8 @@ class ValidateBrazosAgainstSourceCommandTests(TestCase):
                 ),
                 encoding="utf-8",
             )
-            call_command("validate_brazos_against_source", "--fixture", str(fixture))
+            call_command("validate_brazos_against_source", "--fixture", str(fixture), stdout=out)
+        self.assertIn("(1 properties of 2025, from sample.json)", out.getvalue())
 
 
 class KnownDriftTests(TestCase):

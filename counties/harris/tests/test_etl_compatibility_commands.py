@@ -265,7 +265,6 @@ class LoadHcadRealAcctCommandTests(TestCase):
                 str(filepath),
                 chunk=125,
                 limit=2,
-                no_truncate=True,
             )
 
         mocked_import.assert_called_once()
@@ -279,5 +278,4 @@ class LoadHcadRealAcctCommandTests(TestCase):
         self.assertEqual(request.property_file.path, filepath)
         self.assertEqual(request.property_file.batch_size, 125)
         self.assertEqual(request.property_file.limit, 2)
-        self.assertTrue(request.property_file.append)
         self.assertEqual(request.origin, "command")

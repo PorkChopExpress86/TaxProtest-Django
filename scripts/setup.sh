@@ -58,16 +58,12 @@ echo -e "${GREEN}===============================================${NC}"
 echo -e "${YELLOW}Data import is now automated on container startup.${NC}"
 echo -e "${YELLOW}Check progress with: docker compose logs -f web${NC}"
 
-# Property Records
-# echo -e "\n${GREEN}[1/3] Importing Property Records...${NC}"
-# docker compose $COMPOSE_FILE exec web python manage.py load_hcad_real_acct
-
 # Building Data
-# echo -e "\n${GREEN}[2/3] Importing Building Data (with progress details)...${NC}"
+# echo -e "\n${GREEN}[1/2] Importing Building Data (with progress details)...${NC}"
 # docker compose $COMPOSE_FILE exec web python manage.py import_building_data
 
 # GIS Data
-# echo -e "\n${GREEN}[3/3] Importing GIS Data (with progress details)...${NC}"
+# echo -e "\n${GREEN}[2/2] Importing GIS Data (with progress details)...${NC}"
 # docker compose $COMPOSE_FILE exec web python manage.py load_gis_data
 
 echo -e "\n${GREEN}===============================================${NC}"

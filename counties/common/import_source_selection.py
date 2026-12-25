@@ -1,6 +1,7 @@
 """Choose the source files an Import operation starts from, and notice any newer it leaves behind.
 
-It also finds the rejected candidate that held a file in use.
+It also names the copies that the next operation may start from, and finds the rejected candidate
+that held a file in use.
 
 An operation's downloads and extractions stay in its own working copy, so the base root an
 operator fills can hold an older version of a file than an earlier operation's retained copy.
@@ -21,7 +22,7 @@ from zipfile import BadZipFile, ZipFile
 from django.db.models import Case, Q, QuerySet, When
 from django.db.models.functions import Coalesce
 
-from counties.common.import_source_digests import carry_digests, tree_digests
+from counties.common.import_source_digests import PART_SUFFIX, carry_digests, tree_digests
 from counties.common.import_states import CandidateState, LegacyOperationStatus, OperationStatus
 from counties.common.models import ImportCandidate, ImportOperation
 
@@ -186,13 +187,20 @@ class SourceSelection:
         self._county = county
         self._recovery = recovery
         self.root = root
-        self.base_digests = tree_digests(root)
         self._extracted = extracted
+        self.base_digests = tree_digests(root, self._is_whole)
         self.prior: _RetainedCopy | None = None
         self.unavailable: ImportOperation | None = None
         self._from_base: set[str] = set()
         self._left_out = _replaced_files(county, recovery) if recovery else {}
         self._base_left_out = self._units_left_out(root, self.base_digests)
+
+    def _is_whole(self, path: str) -> bool:
+        """Say whether ``path`` can be a source: a download in progress is not one.
+
+        The rule holds for a download folder, not for a folder of extracted files.
+        """
+        return self._extracted or not path.endswith(PART_SUFFIX)
 
     def _unit(self, path: str) -> str:
         """Name what ``path`` is compared as part of: its top folder, or the file alone."""
@@ -307,7 +315,7 @@ class SourceSelection:
 
     @property
     def folder(self) -> Path | None:
-        """The one folder that holds exactly the selected files, if there is one."""
+        """The one folder that holds the selected files and no other source, if there is one."""
         if self.prior is None:
             return None if self._base_left_out else self.root
         return None if self._from_base else self.prior.path
@@ -327,6 +335,9 @@ class SourceSelection:
     def _copy(
         self, source_root: Path, target: Path, copy: _Copy, wanted: Callable[[str], bool]
     ) -> None:
+        def taken(path: str) -> bool:
+            return self._is_whole(path) and wanted(path)
+
         def unwanted(directory: str, names: list[str]) -> set[str]:
             # A folder below can be another command's base root, with working copies of its own.
             folder = Path(directory)
@@ -335,14 +346,14 @@ class SourceSelection:
                 for name in names
                 if name == ".imports"
                 or not (folder / name).is_dir()
-                and not wanted(str((folder / name).relative_to(source_root)))
+                and not taken(str((folder / name).relative_to(source_root)))
             }
 
         for source in source_root.iterdir():
             if source.name == ".imports":
                 continue
             if source.is_dir():
-                if self._extracted and not wanted(source.name):
+                if self._extracted and not taken(source.name):
                     continue
                 shutil.copytree(
                     source,
@@ -351,9 +362,9 @@ class SourceSelection:
                     copy_function=copy,
                     dirs_exist_ok=True,
                 )
-            elif wanted(source.name):
+            elif taken(source.name):
                 copy(source, target / source.name)
-        carry_digests(source_root, target, wanted)
+        carry_digests(source_root, target, taken)
 
     @cached_property
     def _retained_copies(self) -> list[_RetainedCopy]:
@@ -447,6 +458,34 @@ def select_sources(
         evidence.setdefault("reused_from", {})[str(root)] = str(selection.prior.operation.pk)
     evidence.setdefault("base_sources", {})[str(root)] = selection.base_digests
     return selection
+
+
+def newest_copies(county: str) -> set[Path]:
+    """Return the working copies that the county's next import may start from, resolved.
+
+    For each base root that is the copy ``select_sources`` would find first. If that import's
+    candidate is not published, it is also the copy before it, and so on.
+    """
+    copies: set[Path] = set()
+    settled: set[str] = set()
+    operations = _reusable_operations(county).values_list(
+        "pk",
+        "candidate__state",
+        # Not ``evidence`` itself, which can be large.
+        "evidence__base_sources",
+        "evidence__working_sources",
+    )
+    for pk, state, base_sources, working_sources in operations:
+        for root in (base_sources or {}).keys() - settled:
+            copy = working_root(Path(root), pk)
+            if str(copy) not in (working_sources or []):
+                continue  # the operation only read the files
+            copies.add(copy.resolve())
+            # A prepared, awaiting-review or blocked candidate can still be rejected, and then
+            # no import starts from its copy.
+            if state in (None, CandidateState.PUBLISHED):
+                settled.add(root)
+    return copies
 
 
 def rejected_candidate_with(county: str, archive: str, digest: str) -> UUID | None:

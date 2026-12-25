@@ -129,9 +129,10 @@ def reused_source(operation: ImportOperation, working: Path) -> ReusedSource | N
 
 
 def scratch_root(root: Path) -> Path:
-    """Name a folder under ``root`` for files the active operation makes and removes itself.
+    """Name a folder under ``root`` for files that the active operation shares with no other.
 
-    Nothing records it, so no later operation copies it and source cleanup never sees it.
+    It is not recorded as a working source, so no later operation starts from it and source
+    cleanup never removes it. The operation removes it itself, or leaves it for good.
     It is where ``working_source_root`` would put its copy, so an operation uses one or the
     other for a root, never both.
 

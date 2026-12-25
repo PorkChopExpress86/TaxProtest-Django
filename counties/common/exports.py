@@ -57,7 +57,8 @@ def has_meaningful_export_filter(profile: CountyProfile, params: Mapping[str, st
     """Guard bulk exports behind a filter narrow enough to be a real search."""
     if profile.export_zip_filter:
         zip_code = str(params.get(profile.export_zip_filter, "")).strip()
-        if len(zip_code) == 5 and zip_code.isdigit():
+        # Text after a whole ZIP, as in a ZIP+4, only narrows the search.
+        if len(zip_code) >= 5 and zip_code[:5].isdigit():
             return True
 
     for name in profile.export_text_filters:
