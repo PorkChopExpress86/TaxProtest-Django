@@ -2,12 +2,16 @@
 
 An older zip lies in the download folder and an import has downloaded a newer one. Then 91 days
 pass, ``cleanup_import_sources`` runs, and the next import is told not to download.
+
+The cases in which source files of the newest copy changed follow the advice for that in
+``docs/guides/DATABASE.md``, "Old import files".
 """
 
 from __future__ import annotations
 
 import hashlib
 import shutil
+import zipfile
 from datetime import timedelta
 from pathlib import Path
 
@@ -30,6 +34,7 @@ from counties.harris.tests.test_default_import_year import (
 from counties.harris.tests.test_load_gis_data import NEWER, OLDER, parcel_layer
 
 BUILDINGS_ONLY = ("etl_pipeline", "run", "--scope", "building-only")
+FULL = ("etl_pipeline", "run", "--year", "2026")
 
 
 class NewestCopyTests(AdminDecisions, DefaultImportYearTestCase):
@@ -78,28 +83,23 @@ class NewestCopyTests(AdminDecisions, DefaultImportYearTestCase):
     def test_load_gis_data_stores_the_coordinates_of_the_newer_geodatabase(self):
         self.assert_the_newer_parcels_are_loaded_again("Parcels.gdb")
 
-    def test_a_changed_copy_stops_every_load_until_it_is_deleted(self):
+    def test_restoring_the_files_of_a_changed_copy_is_enough(self):
         PropertyRecord.objects.create(account_number=ACCOUNT, is_residential=True)
-        self.load_newer_parcels()
+        newer = self.load_newer_parcels()
         loaded = self.last_operation()
-        (self.download_copy(loaded) / "Parcels.zip").unlink()
+        archive = self.download_copy(loaded) / "Parcels.zip"
+        (layer,) = (self.root / "extracted" / ".imports" / str(loaded.pk)).rglob("Parcels.shp")
+        archive.unlink()
+        layer.write_bytes(b"changed")
         self.clean_up()
-        for flags in ((), ("--skip-download",)):
-            with (
-                self.subTest(flags),
-                self.assertRaisesMessage(
-                    RuntimeError,
-                    f"Retained source files changed or are unavailable: {loaded.pk}",
-                ),
-            ):
-                self.call("load_gis_data", *flags)
-        shutil.rmtree(self.download_copy(loaded))
-        PropertyRecord.objects.update(longitude=None)
+        self.assert_stopped_by_the_copy_of(loaded, "load_gis_data")
+        archive.write_bytes(newer)
+        self.assert_stopped_by_the_copy_of(loaded, "load_gis_data", "--skip-download")
+        with zipfile.ZipFile(archive) as contents:
+            layer.write_bytes(contents.read(layer.name))
 
-        self.call("load_gis_data")
-
-        self.assert_stored(NEWER)
         operation = self.load_kept_parcels()
+
         self.assert_stored(NEWER)
         self.assertEqual((operation.status, operation.warnings), ("completed", []))
 
@@ -148,33 +148,42 @@ class NewestCopyTests(AdminDecisions, DefaultImportYearTestCase):
 
         self.assert_the_buildings_are_published_again()
 
-    def test_rejecting_a_waiting_candidate_with_a_changed_copy_is_enough(self):
-        self.publish(2026)
-        self.call(*BUILDINGS_ONLY, "--prepare-only")
-        waiting = self.last_operation()
-        (self.download_copy(waiting) / "Real_building_land.zip").unlink()
-        self.assert_stopped_by_the_copy_of(waiting, *BUILDINGS_ONLY)
-        self.client.force_login(self.operator)
-        self.assertEqual(self.review(waiting.candidate, "rejected"), "rejected")
-
-        self.assert_the_buildings_are_published_again()
-
     def test_a_deleted_copy_of_the_published_dataset_needs_a_full_import(self):
-        full = ("etl_pipeline", "run", "--year", "2026")
         self.publish(2026)
         published = self.last_operation()
         (self.download_copy(published) / "Real_building_land.zip").unlink()
-        self.assert_stopped_by_the_copy_of(published, *full)
+        self.assert_stopped_by_the_copy_of(published, *FULL)
         shutil.rmtree(self.download_copy(published))
         with self.assertRaisesMessage(ImportReviewRejected, "Retained source unavailable"):
             self.call(*BUILDINGS_ONLY)
         with self.assertRaisesMessage(ReplayRejected, "Retained source unavailable"):
             self.recover(published)
 
-        self.call(*full)
+        self.call(*FULL)
 
         self.assert_published(self.last_operation(), year=2026, area=AREAS[2026])
         self.assert_the_buildings_are_published_again()
+
+    def test_a_deleted_copy_of_a_waiting_candidate_needs_a_full_import(self):
+        self.publish(2026)
+        self.client.force_login(self.operator)
+        for state in ("prepared", "approved"):
+            with self.subTest(state):
+                self.call(*BUILDINGS_ONLY, "--prepare-only")
+                waiting = self.last_operation()
+                if state == "approved":
+                    self.review(waiting.candidate, "approved")
+                self.assertEqual(waiting.candidate.state, state)
+                (self.download_copy(waiting) / "Real_building_land.zip").unlink()
+                self.assert_stopped_by_the_copy_of(waiting, *FULL)
+                shutil.rmtree(self.download_copy(waiting))
+                self.assertEqual(self.apply(waiting.candidate), state)
+                self.assertIn("Retained source unavailable", str(self.last_operation().errors))
+
+                self.call(*FULL)
+
+                self.assert_published(self.last_operation(), year=2026, area=AREAS[2026])
+                self.assert_the_buildings_are_published_again()
 
     def test_the_copy_of_a_dry_run_replaces_the_one_before_it(self):
         self.publish(2026)
