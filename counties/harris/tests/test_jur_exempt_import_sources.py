@@ -19,9 +19,9 @@ from counties.common.import_audit import audited_operation, record_sources
 from counties.common.import_writers import FencedWriter, working_source_root
 from counties.common.models import CountyWriter, ImportOperation
 from counties.common.tax_models import PropertyJurisdictionExemption
-from counties.harris.etl_pipeline.row_reader import SourceLayoutError
 from counties.harris.models import BuildingDetail
 from counties.harris.tests.damaged_archives import (
+    add_nameless_file,
     break_checksum,
     corrupt_member_part_way,
     encrypt_member,
@@ -57,13 +57,33 @@ def not_a_zip(archive: Path) -> None:
     archive.write_text("<html>Service unavailable</html>", encoding="utf-8")
 
 
+#: A ``jur_value.txt`` that lacks every column but ``acct``, and how the command describes it.
+VALUES_WITHOUT_COLUMNS = "acct\n0\n"
+MISSING_COLUMNS = (
+    "jur_value.txt: missing required column(s) tax_district, pct_district, appraised_val, "
+    "taxable_val; header is acct"
+)
+
+
 def without_value_columns(archive: Path) -> None:
     write_archive(archive, "newer", without=VALUE_MEMBER)
     with zipfile.ZipFile(archive, "a") as contents:
-        contents.writestr(VALUE_MEMBER, "acct\n0\n")
+        contents.writestr(VALUE_MEMBER, VALUES_WITHOUT_COLUMNS)
 
 
-UNREADABLE: tuple[Callable[[Path], None], ...] = (corrupt, wrong_checksum, encrypted, not_a_zip)
+def folder_without_value_columns(folder: Path) -> Path:
+    write_folder(folder, "newer")
+    (folder / VALUE_MEMBER).write_text(VALUES_WITHOUT_COLUMNS, encoding="utf-8")
+    return folder
+
+
+UNREADABLE: tuple[Callable[[Path], None], ...] = (
+    corrupt,
+    wrong_checksum,
+    encrypted,
+    not_a_zip,
+    add_nameless_file,
+)
 
 
 class JurExemptImportSourceTests(TestCase):
@@ -127,16 +147,21 @@ class JurExemptImportSourceTests(TestCase):
                     self.assertEqual(list(self.extracted.glob(f".imports/{operation.pk}/*")), [])
                     self.assertEqual(stored(), whole("loaded"))
 
+    def _no_source(self) -> str:
+        return (
+            f"Neither {self.archive} nor the folder {self.folder} exists. Download the zip first "
+            '(python manage.py etl_pipeline download --source "Real Jur Exempt" --year 2025, and '
+            "check that the URL it prints is of 2025)."
+        )
+
     def test_a_deleted_zip_is_not_replaced_by_the_files_checked_before(self):
         self._import(path=str(write_folder(self.root / "loaded", "loaded")))
         write_archive(self.archive, "older")
         self._import(dry_run=True)
 
         self.archive.unlink()
-        with self.assertRaisesMessage(CommandError, "Extract directory not found"):
-            self._import()
+        self._assert_refused(self._no_source())
 
-        self.assertEqual(self._last_operation().status, "failed")
         self.assertEqual(stored(), whole("loaded"))
 
     def test_the_zip_is_loaded_every_time_when_a_folder_exists_too(self):
@@ -252,40 +277,91 @@ class JurExemptImportSourceTests(TestCase):
 
     def test_a_failed_import_removes_its_own_folder_and_nothing_else(self):
         self._run_another_import()
-        cases: tuple[tuple[str, Callable[[], object], type[Exception]], ...] = (
-            ("Extract directory not found", lambda: None, CommandError),
+        cases: tuple[tuple[str, Callable[[], object]], ...] = (
+            (self._no_source(), lambda: None),
             (
                 f"Missing required file(s) in {self.folder}: {VALUE_MEMBER}",
                 lambda: (write_folder(self.folder, "older") / VALUE_MEMBER).unlink(),
-                CommandError,
             ),
             (
                 "Could not extract",
                 lambda: corrupt(write_archive(self.archive, "newer")),
-                CommandError,
             ),
             (
                 f"Missing required file(s) in {self.archive}: {VALUE_MEMBER}",
                 lambda: write_archive(self.archive, "newer", without=VALUE_MEMBER),
-                CommandError,
             ),
             (
-                "jur_value.txt: missing required column(s)",
+                f"Could not read the files in {self.archive}: {MISSING_COLUMNS}",
                 lambda: without_value_columns(self.archive),
-                SourceLayoutError,
             ),
         )
-        for message, stage, error in cases:
+        for message, stage in cases:
             with self.subTest(message):
                 stage()
                 before = self._files()
 
-                with self.assertRaisesMessage(error, message):
+                with self.assertRaisesMessage(CommandError, message):
                     self._import()
 
                 operation = self._last_operation()
                 self.assertEqual((operation.status, operation.warnings), ("failed", []))
                 self._assert_nothing_left(before)
+
+    def _assert_refused(self, message: str, **options) -> None:
+        """Import, and expect exactly this error, the stored rows kept and nothing left behind."""
+        rows, before = stored(), self._files()
+
+        with self.assertRaises(CommandError) as raised:
+            self._import(**options)
+
+        self.assertEqual(str(raised.exception), message)
+        self.assertNotIn(".imports", message)
+        operation = self._last_operation()
+        self.assertEqual((operation.status, operation.errors), ("failed", [message]))
+        self.assertEqual(stored(), rows)
+        self._assert_nothing_left(before)
+
+    def test_a_missing_column_names_the_files_that_the_user_gave(self):
+        self._import(path=str(write_folder(self.root / "loaded", "loaded")))
+        given = folder_without_value_columns(self.root / "given")
+        folder_without_value_columns(self.folder)
+
+        for source, options in ((given, {"path": str(given)}), (self.folder, {})):
+            with self.subTest(source=source):
+                self._assert_refused(
+                    f"Could not read the files in {source}: {MISSING_COLUMNS}", **options
+                )
+
+        without_value_columns(self.archive)
+        self._assert_refused(f"Could not read the files in {self.archive}: {MISSING_COLUMNS}")
+
+    def test_a_given_path_that_does_not_exist_is_named(self):
+        self._import(path=str(write_folder(self.root / "loaded", "loaded")))
+        missing = self.root / "missing"
+
+        self._assert_refused(f"Extract directory not found: {missing}", path=str(missing))
+
+    def test_a_zip_that_holds_a_file_without_a_usable_name_is_refused(self):
+        self._import(path=str(write_folder(self.root / "loaded", "loaded")))
+        for name in ("..", ".", "", "../.", "/.."):
+            with self.subTest(name=name):
+                add_nameless_file(write_archive(self.archive, "newer"), name)
+
+                self._assert_refused(
+                    f"Could not extract {self.archive}: it holds a file without a usable name "
+                    f"({name!r}). Replace it with a readable copy, then import again."
+                )
+
+    def test_a_zip_is_loaded_if_only_a_part_of_a_name_or_only_a_folder_is_nameless(self):
+        write_archive(self.archive, "newer")
+        with zipfile.ZipFile(self.archive, "a") as contents:
+            for name in ("./", "./notes.txt", "x/.."):
+                contents.writestr(name, "")
+
+        self._import()
+
+        self.assertEqual(stored(), whole("newer"))
 
     def test_an_import_that_loses_the_county_writer_removes_its_own_folder(self):
         self._run_another_import()
@@ -339,7 +415,7 @@ class JurExemptImportSourceTests(TestCase):
 
     def test_keep_extracted_after_a_failure_keeps_the_files_if_there_are_any(self):
         without_value_columns(self.archive)
-        with self.assertRaises(SourceLayoutError):
+        with self.assertRaisesMessage(CommandError, MISSING_COLUMNS):
             self._import(keep_extracted=True)
         self.assertEqual(
             set(self._kept(self._own_folder())),

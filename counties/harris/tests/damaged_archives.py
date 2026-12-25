@@ -1,6 +1,7 @@
 """Damage one member of a good zip in place, keeping its real name and the other members.
 
 Except with a garbled name, the archive still opens and only reading the damaged member fails.
+``add_nameless_file`` damages no member: it adds one that cannot be extracted.
 """
 
 from __future__ import annotations
@@ -83,6 +84,12 @@ def garble_member_name(archive: Path, member: str) -> None:
     data[central + 9] |= 0x08
     data[central + _CENTRAL_NAME_OFFSET] = 0xFF
     archive.write_bytes(data)
+
+
+def add_nameless_file(archive: Path, name: str = "..") -> None:
+    """Add a file whose name ``zipfile`` reads as empty, so extracting it is a ``ValueError``."""
+    with zipfile.ZipFile(archive, "a") as contents:
+        contents.writestr(name, "nameless")
 
 
 def _locate(archive: Path, member: str) -> tuple[bytearray, int, int]:
