@@ -1,7 +1,7 @@
 {% extends "admin/base_site.html" %}
 {% block content %}
 <p>County: {{ operation.get_county_display }}</p>
-<p>This removes managed files for rejected or superseded candidates at least 90 days after their recorded retirement. It also removes the folders of imports without a candidate, such as dry runs, at least 90 days after they ended. Current, unresolved, shared, and unknown legacy references remain protected. Audit records remain available.</p>
+<p>This removes managed files for rejected or superseded candidates at least 90 days after their recorded retirement. It also removes the folders of imports without a candidate, such as dry runs, at least 90 days after they ended. Current, unresolved, shared, and unknown legacy references remain protected. The newest copy, which the next import starts from, also stays. Audit records remain available.</p>
 <form method="post">{% csrf_token %}{{ form.as_p }}
 <input type="submit" value="Clean eligible county sources">
 </form>
