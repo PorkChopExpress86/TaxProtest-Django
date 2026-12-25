@@ -25,6 +25,7 @@ from counties.common.import_disposition import (
     ImportDispositionKind,
     disposition_for,
 )
+from counties.common.import_source_digests import PART_SUFFIX
 
 from .etl_pipeline.extract import ZIP_READ_ERRORS, replace_extract
 from .etl_pipeline.import_plan import HarrisImportPlan
@@ -64,7 +65,7 @@ def download_archive_with_fallback(
     candidate_urls = build_archive_candidate_urls(source, reference_year)
     last_error: Exception | None = None
 
-    part_path = local_path + ".part"
+    part_path = local_path + PART_SUFFIX
     for url in candidate_urls:
         try:
             with requests.get(url, stream=True, timeout=source.get("timeout", 300)) as r:

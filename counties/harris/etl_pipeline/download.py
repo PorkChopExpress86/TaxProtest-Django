@@ -18,6 +18,7 @@ from pathlib import Path
 import requests
 from requests.adapters import HTTPAdapter
 
+from counties.common.import_source_digests import PART_SUFFIX
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG
 
 from .config import DataSource, ETLConfig
@@ -333,7 +334,7 @@ class DownloadManager:
         # Ensure parent directory exists
         dest_path.parent.mkdir(parents=True, exist_ok=True)
 
-        part_path = dest_path.with_name(dest_path.name + ".part")
+        part_path = dest_path.with_name(dest_path.name + PART_SUFFIX)
         try:
             with self.session.get(
                 url,

@@ -347,6 +347,7 @@ from the newest successful import's copy, file by file:
   version of a zip, put it there.
 - **Any other zip** is the copy's version, so a newer download is kept.
 - **Extracted files** are taken a whole folder at a time, from one side or the other.
+- **A download still in progress**, `<name>.part`, is left out.
 
 An import that failed, or whose candidate was rejected or superseded, supplies nothing. The one exception is
 `enrich_brazos_coordinates --apply` rejected only by its match-rate threshold: the next import uses
