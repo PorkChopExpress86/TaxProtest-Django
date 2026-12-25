@@ -31,7 +31,7 @@ from counties.common.candidate_transitions import (
     source_year_from_evidence,
 )
 from counties.common.county_registry import registration_for
-from counties.common.import_audit import audited_operation, record_history_check
+from counties.common.import_audit import audited_operation, failure_text, record_history_check
 from counties.common.import_coverage import compare_coverage
 from counties.common.import_recovery import (
     ReplayRejected,
@@ -158,7 +158,8 @@ def candidate_operation(
 
     A failure after a committed publication is suppressed by ``audited_operation`` and
     recorded as an ending warning, so ``shape`` builds the result from the ending. Any
-    other failure is raised and leaves no ending.
+    other failure is raised and leaves no ending, and so is an interruption, also after a
+    committed publication.
     """
     with audited_operation(
         county,
@@ -216,10 +217,10 @@ def prepare(
 
     The candidate records the published baseline, the load's evidence, coverage
     against the published outcome populations, and its content identity, then ends
-    prepared, awaiting review, or blocked. A failed load blocks the candidate with its
-    error and is raised. Baseline sources are retained and evidence saved either way.
-    With ``automatic_publication``, a prepared candidate is published at once. A caller
-    that has just observed the published identity passes it as ``baseline``.
+    prepared, awaiting review, or blocked. A failed or interrupted load blocks the
+    candidate with its error and is raised. Baseline sources are retained and evidence
+    saved either way. With ``automatic_publication``, a prepared candidate is published at
+    once. A caller that has just observed the published identity passes it as ``baseline``.
     """
     if connection.vendor != "postgresql":
         raise ValueError("Durable candidate preparation requires PostgreSQL")
@@ -274,9 +275,9 @@ def prepare(
         else:
             operation.status = OperationStatus.FAILED
             operation.errors.extend(loaded.errors)
-    except Exception as exc:
+    except BaseException as exc:
         state = CandidateState.BLOCKED
-        error = str(exc)
+        error = failure_text(exc)
         raise
     finally:
         retain_baseline_sources(operation, inherited)
@@ -387,8 +388,9 @@ def publish(
                 },
                 result="published",
             )
-    except Exception:
-        # The cutover and its audit rolled back, so no publication was observed.
+    except BaseException:
+        # The cutover and its audit rolled back, so no publication was observed. An interruption
+        # can also come as they commit: ``audited_operation`` then restores the stored evidence.
         operation.evidence.pop("qualified_publication", None)
         raise
     if registration.history_check is not None:

@@ -50,6 +50,65 @@ def record_history_check(operation: ImportOperation, check: Callable[[], str | N
     return warning
 
 
+def interruption_behind(exc: BaseException) -> BaseException | None:
+    """Find the interruption that ``exc`` is, or that a failed cleanup replaced with ``exc``.
+
+    An interruption is an exception that is not an ``Exception``, such as Ctrl-C or the end of a
+    stopped worker's task. ``None`` for an ordinary failure, also one of a closing generator.
+    """
+    if not isinstance(exc, Exception):
+        return exc
+    behind = exc.__context__
+    while behind is not None and isinstance(behind, (Exception, GeneratorExit)):
+        behind = behind.__context__
+    return behind
+
+
+def failure_text(exc: BaseException) -> str:
+    """The text that the audit stores for ``exc``."""
+    interruption = interruption_behind(exc)
+    return str(exc) if interruption is None else f"Interrupted ({type(interruption).__name__})"
+
+
+@contextmanager
+def _raising_interruptions() -> Iterator[None]:
+    """Raise an interruption again where cleaning up after it, or recording it, failed."""
+    try:
+        yield
+    except Exception as exc:
+        interruption = interruption_behind(exc)
+        if interruption is None:
+            raise
+        raise interruption from exc
+
+
+def _save_ending(operation: ImportOperation, logged: list[str]) -> None:
+    operation.warnings = list(dict.fromkeys([*operation.warnings, *logged]))
+    operation.finished_at = timezone.now()
+    operation.save()
+
+
+def _end_interrupted(operation: ImportOperation, text: str, logged: list[str]) -> None:
+    """Save how an interrupted operation ended, as its stored status says.
+
+    The status in memory can come from a transaction that was rolled back. When the stored one
+    cannot be read, nothing is saved, and the entry stays like that of a killed worker.
+    """
+    evidence = operation.evidence
+    operation.refresh_from_db(
+        fields=["status", "publication_before", "publication_after", "evidence"]
+    )
+    # The interruption can arrive as a publication commits. ``publish`` then took back evidence
+    # in memory that is stored.
+    operation.evidence = {**operation.evidence, **evidence}
+    if operation.status == OperationStatus.RUNNING:
+        operation.status = OperationStatus.FAILED
+        operation.errors.append(text)
+    else:
+        operation.warnings.append(text)
+    _save_ending(operation, logged)
+
+
 @contextmanager
 def audited_operation(
     county: str,
@@ -67,6 +126,10 @@ def audited_operation(
     completes. A failure after a committed publication is recorded as a warning and
     not raised, because the published dataset is live. Any other failure fails the
     operation and is raised.
+
+    An interruption (``interruption_behind``) is always raised. It fails an operation whose
+    stored status is still running. Any other stored status stays, with a warning: a candidate
+    was saved, or a publication committed.
     """
     registration = registration_for(county)  # an unknown county records no operation
     operation = ImportOperation.objects.create(
@@ -82,48 +145,56 @@ def audited_operation(
     # In memory only: the failure that a committed publication suppressed, if any.
     operation.post_publication_failure = None
     # Its ending is saved before this lock goes, so no writer mistakes it for dead.
-    with operation_alive(operation):
+    with _raising_interruptions(), operation_alive(operation):
         try:
-            with (
-                import_warnings(
-                    registration.warning_logger, operation_id=str(operation.pk)
-                ) as warnings,
-                digest_once(),
-                county_writer(operation),
-            ):
-                _reconcile_dead_operations(operation)
-                yield operation
-            if operation.status == OperationStatus.RUNNING:
-                operation.status = (
-                    OperationStatus.COMPLETED_WITH_WARNINGS
-                    if operation.warnings
-                    else OperationStatus.COMPLETED
-                )
-            operation.status = OperationStatus(operation.status)
-        except Exception as exc:
-            if ImportOperation.objects.filter(
-                pk=operation.pk, status=OperationStatus.PUBLISHED
-            ).exists():
-                operation.refresh_from_db(
-                    fields=["status", "publication_before", "publication_after"]
-                )
-                operation.warnings.append(str(exc))
-                operation.evidence["post_publication_failure"] = str(exc)
-                operation.post_publication_failure = str(exc)
-                # Suppressed: the operation ends as published, with this failure as a warning.
-                return
-            if operation.status == OperationStatus.COMPLETED_WITH_WARNINGS:
-                operation.warnings.append(str(exc))
+            try:
+                with (
+                    import_warnings(
+                        registration.warning_logger, operation_id=str(operation.pk)
+                    ) as warnings,
+                    digest_once(),
+                    county_writer(operation),
+                ):
+                    _reconcile_dead_operations(operation)
+                    yield operation
+                if operation.status == OperationStatus.RUNNING:
+                    operation.status = (
+                        OperationStatus.COMPLETED_WITH_WARNINGS
+                        if operation.warnings
+                        else OperationStatus.COMPLETED
+                    )
+                operation.status = OperationStatus(operation.status)
+            except Exception as exc:
+                if interruption_behind(exc) is not None:
+                    raise
+                if ImportOperation.objects.filter(
+                    pk=operation.pk, status=OperationStatus.PUBLISHED
+                ).exists():
+                    operation.refresh_from_db(
+                        fields=["status", "publication_before", "publication_after"]
+                    )
+                    operation.warnings.append(str(exc))
+                    operation.evidence["post_publication_failure"] = str(exc)
+                    operation.post_publication_failure = str(exc)
+                    _save_ending(operation, warnings)
+                    # Suppressed: the operation ends as published, with this failure as a warning.
+                    return
+                if operation.status == OperationStatus.COMPLETED_WITH_WARNINGS:
+                    operation.warnings.append(str(exc))
+                else:
+                    # Publication values recorded by a rolled-back transaction were never observed.
+                    operation.refresh_from_db(fields=["publication_before", "publication_after"])
+                    operation.status = OperationStatus.FAILED
+                    operation.errors.append(str(exc))
+                _save_ending(operation, warnings)
+                raise
             else:
-                # Publication values recorded by a rolled-back transaction were never observed.
-                operation.refresh_from_db(fields=["publication_before", "publication_after"])
-                operation.status = OperationStatus.FAILED
-                operation.errors.append(str(exc))
+                _save_ending(operation, warnings)
+        except BaseException as exc:
+            # Also one that arrives while an ordinary ending is recorded above.
+            if interruption_behind(exc) is not None:
+                _end_interrupted(operation, failure_text(exc), warnings)
             raise
-        finally:
-            operation.warnings = list(dict.fromkeys([*operation.warnings, *warnings]))
-            operation.finished_at = timezone.now()
-            operation.save()
 
 
 def reconcile_dead_operations(county: str, *, actor: str) -> None:

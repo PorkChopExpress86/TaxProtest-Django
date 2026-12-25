@@ -1,8 +1,9 @@
 """One Import operation: reservation, warnings, and classified status for every county import."""
 
 import logging
+from contextlib import closing
 
-from django.db import connection
+from django.db import connection, transaction
 from django.test import TransactionTestCase
 
 from counties.common.county_registry import UnknownCounty
@@ -86,6 +87,194 @@ class ImportOperationTests(TransactionTestCase):
         self.assertEqual(
             operation.evidence["post_publication_failure"], "Extracted files could not be removed"
         )
+
+
+class InterruptedOperationTests(TransactionTestCase):
+    """An operation that Ctrl-C or a stopped worker ends says so and stays truthful (#392)."""
+
+    def publish(self, operation):
+        """Publish as a county does: the status and the identity commit together."""
+        with fenced_write():
+            operation.status = OperationStatus.PUBLISHED
+            operation.publication_after = {"snapshot_id": 7}
+            operation.save()
+
+    def test_an_interrupted_operation_is_failed_and_the_interruption_is_raised(self):
+        for interruption, error in (
+            (KeyboardInterrupt(), "Interrupted (KeyboardInterrupt)"),
+            (SystemExit(1), "Interrupted (SystemExit)"),
+        ):
+            with self.subTest(error):
+                with (
+                    self.assertRaises(type(interruption)) as raised,
+                    audited_operation("harris", "gis_coordinates") as operation,
+                ):
+                    logging.getLogger("etl_orchestrator").warning("Stage warning")
+                    raise interruption
+                self.assertIs(raised.exception, interruption)
+                operation.refresh_from_db()
+                self.assertEqual((operation.status, operation.errors), ("failed", [error]))
+                self.assertEqual(operation.warnings, ["Stage warning"])
+                self.assertIsNotNone(operation.finished_at)
+
+    def test_a_status_that_was_never_stored_does_not_hide_the_interruption(self):
+        with (
+            self.assertRaises(KeyboardInterrupt),
+            audited_operation("harris", "gis_coordinates") as operation,
+        ):
+            operation.status = OperationStatus.COMPLETED_WITH_WARNINGS
+            raise KeyboardInterrupt
+        operation.refresh_from_db()
+        self.assertEqual(operation.status, "failed")
+
+    def test_an_interrupted_publication_that_rolled_back_is_not_published(self):
+        with (
+            self.assertRaises(KeyboardInterrupt),
+            audited_operation("harris", "full") as operation,
+            transaction.atomic(),
+        ):
+            self.publish(operation)
+            raise KeyboardInterrupt
+        operation.refresh_from_db()
+        self.assertEqual(
+            (operation.status, operation.errors),
+            ("failed", ["Interrupted (KeyboardInterrupt)"]),
+        )
+        self.assertIsNone(operation.publication_after)
+
+    def test_an_interruption_after_publication_is_a_warning_and_still_raised(self):
+        with (
+            self.assertRaises(KeyboardInterrupt),
+            audited_operation("brazos", "annual") as operation,
+        ):
+            self.publish(operation)
+            raise KeyboardInterrupt
+        self.assert_published_with(operation, ["Interrupted (KeyboardInterrupt)"])
+
+    def assert_published_with(self, operation, warnings):
+        operation.refresh_from_db()
+        self.assertEqual(operation.status, "published")
+        self.assertEqual(operation.publication_after, {"snapshot_id": 7})
+        self.assertEqual((operation.errors, operation.warnings), ([], warnings))
+        self.assertIsNotNone(operation.finished_at)
+
+    def test_an_interruption_leaves_when_cleaning_up_after_it_fails(self):
+        def clean_up_badly(operation):
+            try:
+                raise KeyboardInterrupt
+            finally:
+                raise OSError("Temporary files could not be removed")
+
+        for published in (False, True):
+            with self.subTest(published=published):
+                with (
+                    self.assertRaises(KeyboardInterrupt),
+                    audited_operation("brazos", "annual") as operation,
+                ):
+                    if published:
+                        self.publish(operation)
+                    clean_up_badly(operation)
+                if published:
+                    self.assert_published_with(operation, ["Interrupted (KeyboardInterrupt)"])
+                else:
+                    operation.refresh_from_db()
+                    self.assertEqual(
+                        (operation.status, operation.errors),
+                        ("failed", ["Interrupted (KeyboardInterrupt)"]),
+                    )
+
+    def test_a_failure_while_a_generator_closes_is_an_ordinary_one(self):
+        def rows():
+            try:
+                yield 1
+            finally:
+                raise OSError("Source unreadable")
+
+        with self.assertRaises(OSError), audited_operation("harris", "full") as operation:
+            reading = rows()
+            next(reading)
+            reading.close()
+        operation.refresh_from_db()
+        self.assertEqual(operation.errors, ["Source unreadable"])
+
+    def test_an_interruption_while_a_failure_is_recorded_claims_no_publication(self):
+        """The failure rolled a publication back, and Ctrl-C comes as the record is read."""
+
+        def interrupt(execute, sql, params, many, context):
+            result = execute(sql, params, many, context)
+            if waiting and sql.startswith("SELECT") and '"data_importoperation"' in sql:
+                waiting.clear()
+                raise KeyboardInterrupt
+            return result
+
+        waiting: list[bool] = []
+        with (
+            self.assertRaises(KeyboardInterrupt),
+            connection.execute_wrapper(interrupt),
+            audited_operation("harris", "full") as operation,
+            transaction.atomic(),
+        ):
+            self.publish(operation)
+            waiting.append(True)
+            raise OSError("Final audit failed")
+        operation.refresh_from_db()
+        self.assertEqual(
+            (operation.status, operation.errors),
+            ("failed", ["Interrupted (KeyboardInterrupt)"]),
+        )
+        self.assertIsNone(operation.publication_after)
+
+    def test_a_second_interruption_while_the_first_is_recorded_claims_no_publication(self):
+        """The entry then looks like a killed worker's, which the next import ends."""
+
+        def interrupt_reading(execute, sql, params, many, context):
+            if sql.startswith("SELECT") and '"data_importoperation"."status"' in sql:
+                raise KeyboardInterrupt
+            return execute(sql, params, many, context)
+
+        with (
+            self.assertRaises(KeyboardInterrupt),
+            connection.execute_wrapper(interrupt_reading),
+            audited_operation("harris", "full") as operation,
+            transaction.atomic(),
+        ):
+            self.publish(operation)
+            raise KeyboardInterrupt
+        operation.refresh_from_db()
+        self.assertEqual((operation.status, operation.finished_at), ("running", None))
+        self.assertIsNone(operation.publication_after)
+
+        with audited_operation("harris", "full"):
+            pass
+        operation.refresh_from_db()
+        self.assertEqual(operation.status, "failed")
+
+    def test_an_interruption_leaves_although_the_database_session_is_lost(self):
+        with (
+            closing(connection),  # the next command has a session of its own
+            self.assertRaises(KeyboardInterrupt),
+            audited_operation("harris", "full") as operation,
+        ):
+            connection.connection.close()
+            raise KeyboardInterrupt
+        operation.refresh_from_db()
+        self.assertEqual((operation.status, operation.finished_at), ("running", None))
+
+    def test_a_database_session_lost_in_a_publication_leaves_no_claim_of_it(self):
+        with (
+            self.assertRaises(KeyboardInterrupt),
+            audited_operation("harris", "full") as operation,
+            transaction.atomic(),
+        ):
+            self.publish(operation)
+            connection.connection.close()
+            raise KeyboardInterrupt
+        operation.refresh_from_db()
+        self.assertEqual(
+            (operation.status, operation.errors),
+            ("failed", ["Interrupted (KeyboardInterrupt)"]),
+        )
+        self.assertIsNone(operation.publication_after)
 
 
 class RegisteredCountyOperationTests(TransactionTestCase):

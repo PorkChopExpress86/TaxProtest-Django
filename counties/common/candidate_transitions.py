@@ -43,9 +43,9 @@ def end_preparation(
     """Save how preparation ended: prepared, awaiting review, or blocked.
 
     The caller saves its Import operation first, in the same transaction. A blocked
-    candidate stores ``error`` when given and loses its staged schema. A preparation
-    interrupted before it decided passes ``CandidateState.PREPARING`` and is saved still
-    preparing; the next writer's reconciliation blocks it.
+    candidate stores ``error`` when given and loses its staged schema. An interrupted
+    preparation is blocked too. Only an interruption of this save itself leaves the candidate
+    preparing; the next writer's reconciliation then blocks it.
     """
     candidate.state = state
     if error is not None:
