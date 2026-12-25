@@ -1,4 +1,4 @@
-"""What imports make of a download in progress, ``<name>.part`` (#374)."""
+"""What imports and ``etl_pipeline cleanup`` make of downloads that have not finished (#374)."""
 
 import shutil
 import tempfile
@@ -17,6 +17,19 @@ from counties.harris.etl_pipeline.tests.test_source_reuse import _write_archive
 
 ARCHIVE = "Real_acct_owner.zip"
 PART = "Parcels.zip.part"
+
+#: The nine archives of the HCAD source catalog, and the folders that they are extracted to.
+NAMES = (
+    "Real_acct_owner",
+    "Real_acct_ownership_history",
+    "Real_building_land",
+    "Real_jur_exempt",
+    "Code_description_real",
+    "PP_files",
+    "Code_description_pp",
+    "Hearing_files",
+    "Parcels",
+)
 
 
 class DownloadInProgressTests(TestCase):
@@ -164,3 +177,52 @@ class DownloadInProgressTests(TestCase):
         name = "Real_acct_owner/notes.part"
         self.assertIn(name, self.copied(operation, self.extracted))
         self.assertIn(name, operation.evidence["base_sources"][str(self.extracted)])
+
+
+class CleanupTests(TestCase):
+    """A download or an extraction that was killed leaves ``<name>.part`` or ``<name>.partial``."""
+
+    #: What cleanup must keep: copies of imports, a history zip, and what an operator placed.
+    OTHERS = {
+        "downloads/.imports/1/Parcels.zip.part",
+        "downloads/assessment_history/2026/Real_acct_owner.zip",
+        "downloads/mine.zip.part",
+        "extracted/.imports/1/Parcels.partial/a.txt",
+        "extracted/mine.partial/a.txt",
+    }
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(self.settings(**_runtime_settings(str(self.root))))
+
+    def files(self) -> set[str]:
+        return {
+            str(path.relative_to(self.root))
+            for folder in ("downloads", "extracted")
+            for path in (self.root / folder).rglob("*")
+            if path.is_file()
+        }
+
+    def test_cleanup_removes_the_unfinished_files_with_the_finished_ones(self):
+        zips = {f"downloads/{name}.zip" for name in NAMES}
+        parts = {f"downloads/{name}.zip.part" for name in NAMES}
+        folders = {f"extracted/{name}/a.txt" for name in NAMES}
+        partials = {f"extracted/{name}.partial/a.txt" for name in NAMES}
+        for options, removed in (
+            ((), folders | partials),
+            (("--downloads",), zips | parts | folders | partials),
+            (("--downloads", "--no-extracts"), zips | parts),
+            (("--no-extracts",), set()),
+        ):
+            # A first download that was killed leaves no finished file beside the unfinished one.
+            for before in (zips | parts | folders | partials, parts | partials):
+                with self.subTest(options=options, finished_too=zips <= before):
+                    for folder in ("downloads", "extracted"):
+                        shutil.rmtree(self.root / folder, ignore_errors=True)
+                    for name in before | self.OTHERS:
+                        (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+                        (self.root / name).write_text("x")
+
+                    call_command("etl_pipeline", "cleanup", *options, stdout=StringIO())
+
+                    self.assertEqual(self.files(), (before - removed) | self.OTHERS)

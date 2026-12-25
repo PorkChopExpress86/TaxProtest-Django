@@ -44,13 +44,18 @@ _DAMAGE_ERRORS = (
 ZIP_READ_ERRORS = (zipfile.BadZipFile, OSError, *_DAMAGE_ERRORS)
 
 
+def _partial_folder(folder: Path) -> Path:
+    """Name the folder that ``replace_extract`` extracts to until ``folder`` is complete."""
+    return folder.with_name(f"{folder.name}.partial")
+
+
 def replace_extract(archive: Path | BinaryIO, folder: Path) -> None:
     """Make ``folder`` hold exactly the zip's files; if that fails, remove it and raise.
 
     The earlier folder goes before extraction starts, so a process killed part way leaves
     neither older files nor an incomplete set under the folder's name.
     """
-    partial = folder.with_name(f"{folder.name}.partial")
+    partial = _partial_folder(folder)
     for stale in (folder, partial):
         if stale.exists():
             shutil.rmtree(stale)
@@ -564,7 +569,7 @@ class ExtractManager:
         self,
         sources: list[DataSource] | None = None,
     ) -> None:
-        """Clean up extracted files.
+        """Clean up extracted files, and what a killed ``replace_extract`` left of them.
 
         Args:
             sources: Specific sources to clean (default: all)
@@ -572,9 +577,10 @@ class ExtractManager:
         if sources:
             for source in sources:
                 extract_path = self._get_extract_path(source)
-                if extract_path.exists():
-                    shutil.rmtree(extract_path)
-                    self.logger.debug(f"Removed {extract_path}")
+                for folder in (extract_path, _partial_folder(extract_path)):
+                    if folder.exists():
+                        shutil.rmtree(folder)
+                        self.logger.debug(f"Removed {folder}")
         else:
             # Clean entire extract directory
             if self.extract_dir.exists():

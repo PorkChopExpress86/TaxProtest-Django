@@ -493,18 +493,20 @@ class DownloadManager:
         sources: list[DataSource] | None = None,
         keep_archives: bool = False,
     ) -> None:
-        """Clean up downloaded files.
+        """Clean up downloaded files, and what a killed download left of one.
 
         Args:
             sources: Specific sources to clean (default: all)
-            keep_archives: Whether to keep ZIP/archive files
+            keep_archives: Whether to keep finished ZIP/archive files
         """
         sources = sources or DEFAULT_HCAD_SOURCE_CATALOG.ordered_sources()
 
         for source in sources:
             local_path = self.get_local_path(source)
-            if local_path.exists():
-                if keep_archives and source.file_format.value in ["zip", "tar", "tar.gz"]:
-                    continue
-                local_path.unlink()
-                self.logger.debug(f"Removed {local_path}")
+            unwanted = [local_path.with_name(local_path.name + PART_SUFFIX)]
+            if not (keep_archives and source.file_format.value in ["zip", "tar", "tar.gz"]):
+                unwanted.append(local_path)
+            for path in unwanted:
+                if path.exists():
+                    path.unlink()
+                    self.logger.debug(f"Removed {path}")
