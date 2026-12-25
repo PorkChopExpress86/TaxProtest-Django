@@ -7,6 +7,7 @@ import os
 import random
 import tempfile
 import zipfile
+from itertools import product
 from pathlib import Path
 from unittest.mock import patch
 
@@ -22,6 +23,7 @@ from counties.brazos.portal import (
     resolve_timestamped_file,
 )
 from counties.brazos.tests.damaged_archives import (
+    add_member_without_a_name,
     cut_out_bytes,
     repack_as_deflate64,
     write_corrupt_compressed_archive,
@@ -522,6 +524,54 @@ class ExtractZipTests(SimpleTestCase):
             with self.assertRaises(CommandError):
                 extract_zip(archive, extract_dir, dry_run=False, log=lambda _: None)
             self.assertFalse((root / "evil.txt").exists())
+
+    def test_a_file_without_a_usable_name_is_refused_before_anything_is_extracted(self):
+        for name, dry_run in product(("", "."), (False, True)):
+            with self.subTest(name=name, dry_run=dry_run), tempfile.TemporaryDirectory() as tmp:
+                archive = Path(tmp) / "unnamed.zip"
+                with zipfile.ZipFile(archive, "w") as zf:
+                    zf.writestr("data.txt", "rows")
+                    if name:
+                        zf.writestr(name, "rows")
+                if not name:
+                    add_member_without_a_name(archive)
+                extract_dir = Path(tmp) / "out"
+                extract_dir.mkdir()
+
+                with self.assertRaises(CommandError) as ctx:
+                    extract_zip(archive, extract_dir, dry_run=dry_run, log=lambda _: None)
+
+                self.assertEqual(
+                    str(ctx.exception),
+                    f"Archive holds a file without a usable name: {archive} ({name!r})",
+                )
+                self.assertEqual(list(extract_dir.iterdir()), [])
+
+    def test_a_name_of_two_dots_is_an_unsafe_path(self):
+        for dry_run in (False, True):
+            with self.subTest(dry_run=dry_run), tempfile.TemporaryDirectory() as tmp:
+                archive = Path(tmp) / "dots.zip"
+                with zipfile.ZipFile(archive, "w") as zf:
+                    zf.writestr("..", "rows")
+
+                with self.assertRaises(CommandError) as ctx:
+                    extract_zip(archive, Path(tmp) / "out", dry_run=dry_run, log=lambda _: None)
+
+                self.assertEqual(str(ctx.exception), f"Unsafe zip member path in {archive}: ..")
+
+    def test_an_archive_with_folder_entries_is_extracted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "folders.zip"
+            with zipfile.ZipFile(archive, "w") as zf:
+                # "./" leads to the root folder itself, as an unusable name does.
+                for name in ("./", "x/"):
+                    zf.writestr(name, "")
+                zf.writestr("x/data.txt", "rows")
+            extract_dir = Path(tmp) / "out"
+
+            extract_zip(archive, extract_dir, dry_run=False, log=lambda _: None)
+
+            self.assertEqual(self._files(extract_dir), ["x/data.txt"])
 
     def _folder_with_an_older_file(self) -> tuple[Path, Path]:
         tmp = tempfile.TemporaryDirectory()

@@ -37,6 +37,7 @@ from counties.brazos.parsers.pacs import ENTITY_INFO_DESCRIPTION
 from counties.brazos.portal import BCAD_PORTAL_URL, certified_archive_name
 from counties.brazos.readiness import BrazosActiveSnapshotReadiness
 from counties.brazos.tests.damaged_archives import (
+    add_member_without_a_name,
     repack_as_deflate64,
     write_corrupt_compressed_archive,
     write_encrypted_archive,
@@ -1608,6 +1609,19 @@ class UnextractableArchiveTests(HistoryImportSequenceTestCase):
         self.assertIn("sanity check: 1/1 properties satisfy", self.output.getvalue())
         self.assertFalse(BrazosHistoricalCoverage.objects.exists())
         self.assertFalse(AssessmentHistory.objects.exists())
+
+    def test_a_file_without_a_name_fails_only_its_own_year(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        for failed, years in ((2024, (2024, 2025)), (2026, (2025, 2026))):
+            with self.subTest(failed=failed):
+                AssessmentHistory.objects.all().delete()
+                self._stage_archive(failed, [REAL_2025_ROW])
+                add_member_without_a_name(self._archive(failed))
+
+                operation = self._run_with(*years)
+
+                self._assert_only_failed_year(operation, failed=failed, loaded=2025)
+                self.assertIn(certified_archive_name(failed), self.output.getvalue())
 
 
 class ReplacedArchiveTestCase(HistoryImportSequenceTestCase):
