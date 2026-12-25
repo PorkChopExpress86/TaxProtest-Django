@@ -18,10 +18,13 @@ limitations cannot conceal unexpected losses within supported outcomes.
 An explicitly authorized operator reviews the exact replacement, differences,
 exclusion reasons, and source evidence and records a reason for an exception.
 Scheduled imports cannot approve their own exceptions. An unexplained loss of
-more than 1% of previously eligible identities for any supported outcome blocks
-automatic publication. A claimed supported outcome with zero eligible records
-always blocks publication. First imports require review because no baseline
-exists. The 1% limit is an initial policy, not a measured source tolerance.
+more than 1% of previously eligible identities for any outcome blocks automatic
+publication, also when the replacement no longer supports that outcome. Two
+losses of an unsupported outcome are only recorded: tax, because its rates come
+from other imports (ADR-0012), and what an explicit Partial leaves out
+(ADR-0015). A claimed supported outcome with zero eligible records always blocks
+publication. First imports require review because no baseline exists. The 1%
+limit is an initial policy, not a measured source tolerance.
 
 Coverage exceptions never bypass malformed sources, wrong source years,
 conflicting identities, or source-integrity failures. Missing prerequisites keep

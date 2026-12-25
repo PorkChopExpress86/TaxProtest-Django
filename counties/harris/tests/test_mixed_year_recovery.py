@@ -1,9 +1,9 @@
 """A recovery restores a Harris dataset whose files were imported as different years (#355).
 
-Cases run the real commands against a fake HCAD site with the clock at January 2027, then recover
-and apply through the Candidate lifecycle. Unless a class says otherwise, 2026 was published first
-through a real full import. Values, living areas and the parcel's place differ between years, so a
-published row names the file it came from.
+Cases run the real commands and tasks against a fake HCAD site with the clock at January 2027, then
+recover and apply through the Candidate lifecycle. Unless a class says otherwise, 2026 was published
+first through a real full import. Values, living areas and the parcel's place differ between years,
+so a published row names the file it came from.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from shapely.geometry import Point
 
 from counties.common.candidate_lifecycle import apply
 from counties.common.import_recovery import ReplayRejected
+from counties.common.import_review import captured_binding, review_candidate
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.harris.etl_pipeline.candidate import source_roots
 from counties.harris.etl_pipeline.tests.test_harris_import import extracted
@@ -90,6 +91,30 @@ class MixedYearTestCase(UnrecordedYearTestCase):
     def publish_files(self, *command: str) -> ImportOperation:
         operation = self.run_command(*command)
         self.assertEqual((operation.status, operation.errors), ("published", []))
+        return operation
+
+    def publish_without_parcels(self) -> ImportOperation:
+        """Publish property values and buildings alone, which takes a review (#360).
+
+        The home has no coordinates afterwards.
+        """
+        operation = self.run_task(scope="property-and-building")
+        self.assertEqual((operation.status, operation.errors), ("awaiting_review", []))
+        candidate = operation.candidate
+        self.assertEqual(
+            candidate.evidence["coverage"]["review_reasons"],
+            ["comparable: unexplained loss exceeds 1%"],
+        )
+        review_candidate(
+            candidate,
+            user=self.operator,
+            reason="Publish without the parcels",
+            decision="approved",
+            expected_binding=captured_binding(candidate),
+        )
+        candidate.refresh_from_db()
+        self.apply(operation)
+        self.assertIsNone(PropertyRecord.objects.get().longitude)
         return operation
 
     def restore(self, operation: ImportOperation) -> ImportOperation:
@@ -231,10 +256,9 @@ class MixedYearRecoveryTests(MixedYearTestCase):
         self.assertEqual(self.published(), (2026, VALUES[2026], AREAS[2027], PLACES[2026]))
 
     def recover_a_publication_without_parcels(self) -> ImportOperation:
-        """Its homes have no coordinates, so the recovery, which has them, needs a review (#360)."""
-        publication = self.publish_files("import_all_data", "--skip-gis")
+        """Its home has no coordinates, so the recovery, which has them, needs a review too."""
+        publication = self.publish_without_parcels()
         self.assertEqual(publication.requested_year, 2027)
-        self.assertIsNone(PropertyRecord.objects.get().longitude)
 
         recovery = self.recover(publication)
 
@@ -281,7 +305,7 @@ class UnchangedRecoveryTests(MixedYearTestCase):
         with patch.dict(os.environ, {"ETL_DATA_YEAR": "2026"}):
             self.publish_files("load_hcad_real_acct", str(appended), "--no-truncate")
             self.publish_files(*GIS_RUN)
-            publication = self.publish_files("import_all_data", "--skip-gis")
+            publication = self.publish_without_parcels()
         self.assertEqual(PropertyRecord.objects.get().account_number, ACCOUNT)
 
         with self.assertRaisesMessage(ReplayRejected, "unavailable for append or limited"):

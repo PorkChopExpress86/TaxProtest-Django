@@ -76,23 +76,25 @@ def harris_request(root, key="P100", *, prepare=False):
     )
 
 
-def publish_baseline():
-    prop = PropertyRecord.objects.create(
-        account_number="P100",
-        address="Old address",
-        is_residential=True,
-        is_data_ready=True,
-        latitude=29.7,
-        longitude=-95.4,
-    )
-    BuildingDetail.objects.create(
-        property=prop,
-        account_number="P100",
-        building_number=1,
-        bedrooms=3,
-        bathrooms=2,
-        heat_area=1800,
-    )
+def publish_baseline(accounts=("P100",), *, value=None):
+    for key in accounts:
+        prop = PropertyRecord.objects.create(
+            account_number=key,
+            address="Old address",
+            is_residential=True,
+            is_data_ready=True,
+            value=value,
+            latitude=29.7,
+            longitude=-95.4,
+        )
+        BuildingDetail.objects.create(
+            property=prop,
+            account_number=key,
+            building_number=1,
+            bedrooms=3,
+            bathrooms=2,
+            heat_area=1800,
+        )
 
 
 def exchanging(sql: str, table: str) -> bool:
@@ -675,7 +677,8 @@ class FullLoadStagingTests(TransactionTestCase):
                 load=HarrisApply(validate_completeness=True),
             )
             result, seen = self.staged_secondary_indexes_during(request)
-        self.assertEqual(result.status, HarrisImportStatus.COMPLETED)
+        # Without the parcels stage the home would lose its coordinates.
+        self.assertEqual(result.status, HarrisImportStatus.AWAITING_REVIEW)
         self.assertEqual(seen, {"readiness": production, "validation": production})
 
     def test_a_building_only_refresh_leaves_a_still_ready_property_unwritten(self):

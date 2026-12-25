@@ -8,15 +8,22 @@ import tempfile
 from io import StringIO
 from pathlib import Path
 
+from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
 from django.test import TransactionTestCase
 
 from counties.brazos.models import BrazosPropertySnapshot, PropertyAccount, SnapshotOutcome
-from counties.brazos.tests.test_property_coverage import write_gis, write_pacs
+from counties.brazos.tests.test_property_coverage import (
+    publish_annual_snapshot,
+    write_gis,
+    write_pacs,
+)
+from counties.common.candidate_lifecycle import apply, recover
+from counties.common.import_recovery import replay_binding
+from counties.common.import_review import captured_binding, review_candidate
 from counties.common.models import ImportCandidate, ImportOperation
-from counties.common.tax_models import PropertyJurisdictionExemption, TaxUnitRate
 
 OFFLINE_2026 = ("--skip-download", "--skip-extract", "--year", "2026")
 ACCOUNTS = [str(number + 10013).zfill(12) for number in range(4)]
@@ -49,36 +56,7 @@ class BrazosImportResultTestCase(TransactionTestCase):
 
     def publish_completed_2025_snapshot(self):
         """A published baseline that a same-population 2026 import qualifies against."""
-        BrazosPropertySnapshot.objects.create(
-            tax_year=2025,
-            outcome=SnapshotOutcome.COMPLETED,
-            cad_source_year=2025,
-            gis_source_year=2025,
-        )
-        TaxUnitRate.objects.create(
-            county="brazos", tax_year=2025, tax_unit_code="C", adopted_rate="0.01"
-        )
-        for key in ACCOUNTS:
-            PropertyAccount.objects.create(
-                prop_id=key,
-                tax_year=2025,
-                owner_name="Published owner",
-                assessed_value=250000,
-                living_area=1800,
-                class_code="RV3",
-                year_built=1980,
-                latitude=30.6,
-                longitude=-96.3,
-                coordinate_source="bcad-certified-gis",
-                coordinate_source_year=2025,
-            )
-            PropertyJurisdictionExemption.objects.create(
-                county="brazos",
-                tax_year=2025,
-                account_number=key,
-                tax_unit_code="C",
-                taxable_value=250000,
-            )
+        publish_annual_snapshot(ACCOUNTS, 2025)
 
     def call(self, *args):
         output = StringIO()
@@ -166,6 +144,49 @@ class LoadBrazosCadResultTests(BrazosImportResultTestCase):
                 "tax_year=2026; year-matched GIS is still unavailable."
             ),
         )
+
+    def assert_comparables_left_out(self, candidate):
+        """The candidate gives up all comparables that are published now, without a review."""
+        coverage = candidate.evidence["coverage"]
+        comparable = coverage["outcomes"]["comparable"]
+        self.assertEqual((comparable["prior_ready"], comparable["total_ready"]), (4, 0))
+        self.assertEqual(coverage["review_reasons"], [])
+
+    def test_a_partial_snapshot_replaces_an_annual_one_of_the_same_year(self):
+        publish_annual_snapshot(ACCOUNTS, 2026)
+        write_pacs(self.root, ACCOUNTS, equity=True)
+
+        self.call("load_brazos_cad", *OFFLINE_2026)
+
+        _, candidate = self.finished("published", "published")
+        self.assert_comparables_left_out(candidate)
+
+    def test_a_partial_snapshot_can_be_recovered_over_an_annual_one(self):
+        operator = get_user_model().objects.create_superuser("operator")
+        self.publish_completed_2025_snapshot()
+        write_pacs(self.root, ACCOUNTS, equity=True)
+        self.call("load_brazos_cad", *OFFLINE_2026)
+        _, partial = self.finished("published", "published")
+        write_gis(self.root, ACCOUNTS)
+        self.call("refresh_brazos_annual", *OFFLINE_2026)
+        annual = ImportCandidate.objects.exclude(pk=partial.pk).get()
+        review_candidate(
+            annual,
+            user=operator,
+            reason="No earlier comparables",
+            decision="approved",
+            expected_binding=captured_binding(annual),
+        )
+        annual.refresh_from_db()
+        apply(annual, user=operator, reason="Publish the annual snapshot")
+        partial.refresh_from_db()
+
+        recovery = recover(
+            partial, user=operator, reason="Restore", binding=replay_binding(partial)
+        )
+
+        self.assertEqual((recovery.status, recovery.errors), ("prepared", []))
+        self.assert_comparables_left_out(recovery.candidate)
 
 
 class RefreshBrazosAnnualResultTests(BrazosImportResultTestCase):
