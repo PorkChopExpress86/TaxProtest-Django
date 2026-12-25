@@ -608,7 +608,8 @@ the full import. Until it has published, an import without `--force` can load ol
 The refresh fails when BCAD's newest GIS files are of another year. So before you delete the folder,
 copy its GIS zip to the download folder, as shown below. Do not copy it if the error names it, or if a
 newer version of the same zip is in the download folder or in the folder of a later import. A later
-import does not count if it was rejected, or if it failed and its candidate was never published.
+import that was rejected does not count, and neither does one that failed, unless
+[only its publication failed](#which-source-files-an-import-uses).
 
 ```bash
 docker compose exec web cp <folder>/bcad_gis_<year>.zip <folder>/../../
