@@ -25,9 +25,12 @@ class Command(BaseCommand):
     help = (
         "Check a property file (real_acct.txt) by loading it into a candidate. Property rows "
         "without buildings cannot be searched, so the candidate ends blocked and nothing is "
-        "published. To load property values, use import_all_data, or etl_pipeline run "
-        "--prepare-only to review the candidate before it is published. Each is a full import "
-        "that uses HCAD's downloaded files, not a file you name."
+        "published. If the import starts from HCAD's property zip, in the download folder or "
+        "kept by an earlier import, even a sound file fails with 'extracted content does not "
+        "match the retained archive' unless it is the one in that zip. To load property values, "
+        "use import_all_data, or etl_pipeline run --prepare-only to review the candidate before "
+        "it is published. Each is a full import that uses HCAD's downloaded files, not a file "
+        "you name."
     )
 
     def add_arguments(self, parser):
