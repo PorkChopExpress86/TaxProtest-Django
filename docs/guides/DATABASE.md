@@ -238,12 +238,10 @@ GIS import with `--skip-download`, give it `--year` with the published source ye
 
 #### Individual Stage Commands (Harris)
 
-When updating specific slices:
+Property values are loaded by a full import, not by a stage of their own. `load_hcad_real_acct` only
+checks a property file and publishes nothing. When updating specific slices:
 
 ```bash
-# Load property records only
-docker compose exec web python manage.py load_hcad_real_acct
-
 # Load GIS coordinates only
 docker compose exec web python manage.py load_gis_data --skip-download
 
@@ -323,7 +321,7 @@ output, and it says which side to replace:
   history again changes nothing. Publish newer property values with `etl_pipeline run --year 2026`.
 
 Neither the report nor the import compares the two while the published property values have no
-recorded source year, as after `load_hcad_real_acct`.
+recorded source year. Only values first published by an earlier release can be without one.
 
 No import compares the tax rows with the published property values, but the report does. A home whose
 value differs between the two shows no tax totals, and says why. Which side to replace:

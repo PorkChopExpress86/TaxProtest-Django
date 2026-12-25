@@ -481,10 +481,8 @@ class NoPublishedYearTests(DefaultImportYearTestCase):
 
     def test_the_published_values_have_no_recorded_year(self):
         publish_baseline()
-        source = self.root / "real_acct.txt"
-        source.write_text(owners_text(2026, account="P200"))
-        with patch.dict(os.environ, {"ETL_DATA_YEAR": "2026"}):
-            self.call("load_hcad_real_acct", str(source), "--no-truncate")
+        self.post_year(2026)
+        self.run_import("building-only", 2026)
         self.assertTrue(ImportCandidate.objects.filter(state="published").exists())
         self.enter_january()
 

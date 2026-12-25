@@ -581,15 +581,15 @@ class FullLoadStagingTests(TransactionTestCase):
         with tempfile.TemporaryDirectory() as root, self.settings(**_runtime_settings(root)):
             request = harris_request(root, prepare=True)
             partial = replace(request, plan=HarrisImportPlan.from_legacy_scope("property-only"))
-            appended = replace(
+            named = replace(
                 request,
                 property_file=HarrisPropertyFile(
-                    extracted(root, HcadSourceId.REAL_ACCOUNT_OWNER) / "real_acct.txt", append=True
+                    extracted(root, HcadSourceId.REAL_ACCOUNT_OWNER) / "real_acct.txt"
                 ),
             )
             self.assertTrue(self.load(request)[1].replaces_published)
             self.assertFalse(self.load(partial)[1].replaces_published)
-            self.assertFalse(self.load(appended)[1].replaces_published)
+            self.assertFalse(self.load(named)[1].replaces_published)
 
     def test_a_full_load_prepares_the_same_content_as_a_seeded_one(self):
         publish_baseline()

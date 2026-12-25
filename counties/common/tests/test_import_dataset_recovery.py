@@ -321,7 +321,7 @@ class ImportRecoveryTests(TransactionTestCase):
         self.assertNotEqual(report.context["tax_impact"].completeness, "complete")
 
     def test_harris_recovery_replays_full_inputs_without_current_facts(self):
-        from counties.harris.etl_pipeline import HarrisPropertyFile, run_harris_import
+        from counties.harris.etl_pipeline import run_harris_import
         from counties.harris.etl_pipeline.tests.test_harris_import import (
             _runtime_settings,
             extracted,
@@ -393,17 +393,16 @@ class ImportRecoveryTests(TransactionTestCase):
             )
             self.assertEqual(BuildingDetail.objects.get().heat_area, 1800)
             self.assertEqual(PropertyAccount.objects.get().owner_name, "Current owner")
-            append_file = Path(root) / "append.txt"
-            append_file.write_text("acct\tstate_class\ttot_appr_val\nP101\tA1\t100000\n")
-            appended = run_harris_import(
-                replace(request, property_file=HarrisPropertyFile(append_file, append=True))
-            )
-            self.assertTrue(appended.wrote_data)
-            historical = ImportCandidate.objects.get(pk=appended.candidate_id)
-            self.assertIsNone(historical.evidence["property_source_year"])
-            url = reverse(
-                "admin:data_importoperation_recover_dataset", args=[historical.operation_id]
-            )
+            published = list(PropertyRecord.objects.values())
+            # What an earlier release stored for a file that added rows to the published ones.
+            historical.refresh_from_db()
+            historical.request["property_file"] = {
+                "path": str(Path(root) / "append.txt"),
+                "append": True,
+                "limit": None,
+                "batch_size": 5000,
+            }
+            historical.save(update_fields=["request"])
             binding = self.client.get(url).context["form"]["binding"].value()
             refused = self.client.post(
                 url, {"reason": "Replay append publication", "binding": binding}, follow=True
@@ -414,4 +413,4 @@ class ImportRecoveryTests(TransactionTestCase):
             ).get()
             self.assertTrue(failed.audit_entries.filter(kind="dataset_recovery").exists())
             self.assertFalse(ImportCandidate.objects.filter(operation=failed).exists())
-            self.assertTrue(PropertyRecord.objects.filter(account_number="P101").exists())
+            self.assertEqual(list(PropertyRecord.objects.values()), published)
