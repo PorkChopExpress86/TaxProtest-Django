@@ -64,6 +64,24 @@ def consistent_published_read(view):
     return wrapped
 
 
+def refuse_null_characters(view):
+    """Answer 400 to a NUL character in the path or in a query or form value.
+
+    PostgreSQL's driver raises on text that holds one. This answers before anything reads the
+    database, and checks a value also where no query uses it. Of a repeated parameter it checks
+    the last value only, the one the views read.
+    """
+
+    @wraps(view)
+    def wrapped(request, *args, **kwargs):
+        sent = (request.path_info, *request.GET.values(), *request.POST.values())
+        if any("\0" in text for text in sent):
+            return HttpResponseBadRequest("The request contains a NUL character (%00).")
+        return view(request, *args, **kwargs)
+
+    return wrapped
+
+
 RESULTS_PER_PAGE = 200
 
 
@@ -292,5 +310,6 @@ __all__ = [
     "protest_analysis",
     "protest_analysis_export",
     "protest_analysis_pdf",
+    "refuse_null_characters",
     "similar_properties",
 ]
