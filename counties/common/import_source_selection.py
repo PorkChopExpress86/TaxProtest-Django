@@ -1,6 +1,7 @@
 """Choose the source files an Import operation starts from, and notice any newer it leaves behind.
 
-It also finds the rejected candidate that held a file in use.
+It also names the copies that the next operation may start from, and finds the rejected candidate
+that held a file in use.
 
 An operation's downloads and extractions stay in its own working copy, so the base root an
 operator fills can hold an older version of a file than an earlier operation's retained copy.
@@ -259,6 +260,34 @@ def select_sources(
         evidence.setdefault("reused_from", {})[str(root)] = str(selection.prior.operation.pk)
     evidence.setdefault("base_sources", {})[str(root)] = selection.base_digests
     return selection
+
+
+def newest_copies(county: str) -> set[Path]:
+    """Return the working copies that the county's next import may start from, resolved.
+
+    For each base root that is the copy ``select_sources`` would find first. If that import's
+    candidate is not published, it is also the copy before it, and so on.
+    """
+    copies: set[Path] = set()
+    settled: set[str] = set()
+    operations = _reusable_operations(county).values_list(
+        "pk",
+        "candidate__state",
+        # Not ``evidence`` itself, which can be large.
+        "evidence__base_sources",
+        "evidence__working_sources",
+    )
+    for pk, state, base_sources, working_sources in operations:
+        for root in (base_sources or {}).keys() - settled:
+            copy = working_root(Path(root), pk)
+            if str(copy) not in (working_sources or []):
+                continue  # the operation only read the files
+            copies.add(copy.resolve())
+            # A prepared, awaiting-review or blocked candidate can still be rejected, and then
+            # no import starts from its copy.
+            if state in (None, CandidateState.PUBLISHED):
+                settled.add(root)
+    return copies
 
 
 def rejected_candidate_with(county: str, archive: str, digest: str) -> UUID | None:

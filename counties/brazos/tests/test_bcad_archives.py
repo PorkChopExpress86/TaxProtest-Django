@@ -341,6 +341,15 @@ class EnrichmentTestCase(BcadArchiveTestCase):
     def latest_enrichment(self) -> ImportOperation:
         return ImportOperation.objects.filter(intent__startswith="coordinate_").latest("started_at")
 
+    def clean_up_91_days_later(self) -> None:
+        with patch(
+            "counties.common.import_retention.timezone.now",
+            return_value=timezone.now() + timedelta(days=91),
+        ):
+            call_command(
+                "cleanup_import_sources", county="brazos", reason="Expired", stdout=StringIO()
+            )
+
     def assert_refused(self, *flags: str) -> str:
         """Run a command that must fail before it changes a row, and return its error."""
         before = (self.longitude(self.TARGET), CoordinateEnrichmentAudit.objects.count())
@@ -485,19 +494,16 @@ class GisArchiveEvidenceTests(EnrichmentTestCase):
 
     def test_source_cleanup_removes_an_enrichment_s_copy_of_the_archive(self):
         self.stage_gis(OLDER_PARCELS)
-        operation = self.apply()
-        copy = self.downloads / ".imports" / str(operation.pk)
-        self.assertTrue((copy / self.gis_archive.name).is_file())
+        older, newer = (
+            self.downloads / ".imports" / str(self.apply().pk) / self.gis_archive.name
+            for _ in range(2)
+        )
+        self.assertTrue(older.is_file())
 
-        with patch(
-            "counties.common.import_retention.timezone.now",
-            return_value=timezone.now() + timedelta(days=91),
-        ):
-            call_command(
-                "cleanup_import_sources", county="brazos", reason="Expired", stdout=StringIO()
-            )
+        self.clean_up_91_days_later()
 
-        self.assertFalse(copy.exists())
+        self.assertFalse(older.parent.exists())
+        self.assertTrue(newer.is_file())
 
 
 class GisArchiveContentsTests(EnrichmentTestCase):
@@ -802,6 +808,17 @@ class ForcedDownloadTests(EnrichmentTestCase):
                 self.assertEqual(self.longitude(self.TARGET), NEWER_LONGITUDE)
                 self.assertEqual((operation.status, operation.warnings), ("completed", []))
                 self.assertEqual(bcad.downloaded, [])
+
+    def test_an_apply_after_a_source_cleanup_uses_the_newer_archive(self):
+        self.force()
+        self.assertEqual(self.longitude(self.TARGET), NEWER_LONGITUDE)
+        self.clean_up_91_days_later()
+        PropertyAccount.objects.update(longitude=None)
+
+        operation = self.apply()
+
+        self.assertEqual(self.longitude(self.TARGET), NEWER_LONGITUDE)
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
 
     def test_an_apply_after_one_rejected_only_by_its_threshold_uses_its_download(self):
         self.add_an_account_outside_the_archive()
