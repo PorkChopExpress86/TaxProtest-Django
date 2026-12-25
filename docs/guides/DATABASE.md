@@ -370,10 +370,10 @@ docker compose exec web python manage.py import_brazos_tax_rates
 
 # 3. Ingest multi-year certified assessment history (2021-2025)
 docker compose exec web python manage.py import_brazos_assessment_history --start-year 2021 --end-year 2025
-
-# 4. Validate ingested database against source files
-docker compose exec web python manage.py validate_brazos_against_source
 ```
+
+`validate_brazos_against_source` compares 50 properties with BCAD's 2025 values, and checks nothing
+when only another year is loaded.
 
 `load_brazos_cad` and `load_brazos_gis` remain available for targeted source
 recovery. They do not publish a complete annual property snapshot on their own.
