@@ -232,6 +232,9 @@ class RatesImportFilesTests(EnrichmentTestCase):
             with self.subTest(operation.status):
                 page = self.downloads / ".imports" / str(operation.pk) / "adopted-tax-rates.html"
                 self.assertEqual(self.files_kept_by(operation), {str(page): html.encode()})
+                self.assertEqual(
+                    [source["path"] for source in operation.evidence["sources"]], [str(page)]
+                )
 
     def test_a_dry_run_leaves_nothing(self):
         self.import_rates(FIXTURE_HTML, "--dry-run")
