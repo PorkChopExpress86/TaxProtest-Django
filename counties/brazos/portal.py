@@ -6,8 +6,8 @@ module is the one place that does both, so a fix to the download or extract
 logic (a timeout adjustment, a new failure mode) lands once instead of being
 re-applied to three near-identical copies.
 
-``open_archive`` turns the ``zipfile`` errors its docstring lists into messages that name the
-zip. The extraction here and the check of the selected files in ``source_validation`` both
+``open_archive`` turns the errors its docstring lists into messages that name the zip. The
+extraction here and the check of the selected files in ``source_validation`` both
 open a zip through it (#326).
 
 ``certified_export_links`` says which links of BCAD's certified-data page are
@@ -30,6 +30,7 @@ several timestamped copies" question to answer -- and stays where it is.
 from __future__ import annotations
 
 import logging
+import lzma
 import re
 import shutil
 import subprocess
@@ -42,6 +43,7 @@ from urllib.parse import unquote, urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
+from compression.zstd import ZstdError
 from django.core.management.base import CommandError
 
 logger = logging.getLogger("brazos_cad")
@@ -218,25 +220,32 @@ def verify_with_7z(archive: Path) -> None:
 def open_archive(archive: Path) -> Iterator[zipfile.ZipFile]:
     """Open a zip to read its members, naming it in a ``CommandError`` for the errors listed here.
 
-    An encrypted member is refused on opening the zip. ``BadZipFile``, ``zlib.error`` (corrupt
-    DEFLATE data) and ``UnicodeDecodeError`` (a file name that cannot be decoded) are translated
-    on opening the zip or in the ``with`` block.
+    An encrypted member is refused on opening the zip, and so is a zip with bytes missing before
+    its directory: ``zipfile`` then works out a negative position for a member. These errors are
+    translated on opening the zip or in the ``with`` block:
 
-    Every other error passes through unchanged, so each caller decides what to do. Two matter:
-    ``OSError``, which corrupt BZIP2 data and bytes missing from the start or the middle can
-    raise just as a disk fault does, and ``NotImplementedError``, where the zip uses something
-    ``zipfile`` lacks and ``7z`` may support.
+    - ``BadZipFile``, and ``UnicodeDecodeError`` for a file name that cannot be decoded.
+    - ``zlib.error``, ``LZMAError`` and ``ZstdError``, for corrupt DEFLATE, LZMA or Zstandard data.
+    - ``OSError``, in words that blame neither the zip nor the disk (#372). Corrupt BZIP2 data
+      raises it, and a disk fault or a full disk can, also on another file used in the block.
+
+    Every other error passes through unchanged. One matters: ``NotImplementedError``, where the
+    zip uses something ``zipfile`` lacks and ``7z`` may support.
     """
     try:
         with zipfile.ZipFile(archive) as zf:
             for info in zf.infolist():
+                if info.header_offset < 0:
+                    raise zipfile.BadZipFile("some of its bytes are missing or wrong")
                 if info.flag_bits & ZIP_ENCRYPTED_FLAG:
                     raise CommandError(f"Archive is encrypted: {archive} ({info.filename})")
             yield zf
     except zipfile.BadZipFile as exc:
         raise CommandError(f"Archive is not a valid zip: {archive} ({exc})") from exc
-    except zlib.error as exc:
+    except (zlib.error, lzma.LZMAError, ZstdError) as exc:
         raise CommandError(f"Archive has corrupt compressed data: {archive} ({exc})") from exc
+    except OSError as exc:
+        raise CommandError(f"Archive cannot be read or extracted: {archive} ({exc})") from exc
     except UnicodeDecodeError as exc:
         raise CommandError(
             f"Archive holds a file name that cannot be decoded: {archive} ({exc})"

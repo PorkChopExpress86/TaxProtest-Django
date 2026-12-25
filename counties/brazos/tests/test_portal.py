@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import errno
+import os
+import random
 import tempfile
 import zipfile
 from pathlib import Path
@@ -19,12 +22,22 @@ from counties.brazos.portal import (
     resolve_timestamped_file,
 )
 from counties.brazos.tests.damaged_archives import (
+    cut_out_bytes,
     repack_as_deflate64,
     write_corrupt_compressed_archive,
     write_encrypted_archive,
 )
 
 FULL_ARCHIVE = b"complete archive bytes"
+
+#: Every method ``zipfile`` can decompress.
+ZIP_METHODS = (
+    zipfile.ZIP_STORED,
+    zipfile.ZIP_DEFLATED,
+    zipfile.ZIP_BZIP2,
+    zipfile.ZIP_LZMA,
+    zipfile.ZIP_ZSTANDARD,
+)
 
 
 class FakeStream:
@@ -257,6 +270,46 @@ class ExtractZipTests(SimpleTestCase):
                 extract_zip(archive, Path(tmp) / "out", dry_run=False, log=lambda _: None)
 
         self.assertIn(str(archive), str(ctx.exception))
+
+    def test_an_archive_with_missing_bytes_is_not_a_valid_zip(self):
+        content = random.Random(372).randbytes(1000)
+        for method in ZIP_METHODS:
+            for place, start in (("start", 0), ("middle", 1000)):
+                with self.subTest(method=method, place=place), tempfile.TemporaryDirectory() as tmp:
+                    archive = Path(tmp) / "cut.zip"
+                    with zipfile.ZipFile(archive, "w", method) as zf:
+                        zf.writestr("first.txt", content)
+                        zf.writestr("second.txt", content)
+                    cut_out_bytes(archive, start)
+
+                    with self.assertRaises(CommandError) as ctx:
+                        extract_zip(archive, Path(tmp) / "out", dry_run=False, log=lambda _: None)
+
+                    self.assertEqual(
+                        str(ctx.exception),
+                        f"Archive is not a valid zip: {archive} "
+                        "(some of its bytes are missing or wrong)",
+                    )
+
+    def test_a_system_error_while_reading_or_writing_names_the_archive(self):
+        for target, number in (
+            ("zipfile.ZipExtFile.read", errno.EIO),
+            ("zipfile.shutil.copyfileobj", errno.ENOSPC),
+        ):
+            with self.subTest(target), tempfile.TemporaryDirectory() as tmp:
+                archive = Path(tmp) / "good.zip"
+                with zipfile.ZipFile(archive, "w") as zf:
+                    zf.writestr("data.txt", "rows")
+                fault = OSError(number, os.strerror(number))
+
+                with patch(target, side_effect=fault), self.assertRaises(CommandError) as ctx:
+                    extract_zip(archive, Path(tmp) / "out", dry_run=False, log=lambda _: None)
+
+                self.assertEqual(
+                    str(ctx.exception),
+                    f"Archive cannot be read or extracted: {archive} "
+                    f"([Errno {number}] {os.strerror(number)})",
+                )
 
     def test_encrypted_archive_raises_command_error_naming_the_archive(self):
         with tempfile.TemporaryDirectory() as tmp:

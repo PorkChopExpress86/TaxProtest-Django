@@ -38,6 +38,7 @@ from counties.brazos.parsers.pacs import ENTITY_INFO_DESCRIPTION
 from counties.brazos.portal import certified_archive_name
 from counties.brazos.tests.damaged_archives import (
     break_last_checksum,
+    cut_out_bytes,
     encrypt_last_member,
     repack_as_deflate64,
     require_newer_zip_version,
@@ -662,6 +663,37 @@ class DamagedArchiveTests(EnrichmentTestCase):
             "--skip-extract",
         )
 
+    def assert_corrupt_data_named(self, method: int, reason: str, *flags: str) -> None:
+        self.assert_named(
+            lambda archive: write_corrupt_compressed_archive(archive, "Parcels.shp", method),
+            reason,
+            *flags,
+        )
+
+    def test_corrupt_lzma_data(self):
+        self.assert_corrupt_data_named(zipfile.ZIP_LZMA, "Archive has corrupt compressed data")
+
+    def test_corrupt_lzma_data_beside_extracted_files(self):
+        self.assert_corrupt_data_named(
+            zipfile.ZIP_LZMA, "Archive has corrupt compressed data", "--skip-extract"
+        )
+
+    def test_corrupt_zstandard_data(self):
+        self.assert_corrupt_data_named(zipfile.ZIP_ZSTANDARD, "Archive has corrupt compressed data")
+
+    def test_corrupt_zstandard_data_beside_extracted_files(self):
+        self.assert_corrupt_data_named(
+            zipfile.ZIP_ZSTANDARD, "Archive has corrupt compressed data", "--skip-extract"
+        )
+
+    def test_corrupt_bzip2_data(self):
+        self.assert_corrupt_data_named(zipfile.ZIP_BZIP2, "Archive cannot be read or extracted")
+
+    def test_corrupt_bzip2_data_beside_extracted_files(self):
+        self.assert_corrupt_data_named(
+            zipfile.ZIP_BZIP2, "Archive cannot be read or extracted", "--skip-extract"
+        )
+
     def test_an_encrypted_file(self):
         self.assert_named(encrypt_last_member, "Archive is encrypted", "--skip-extract")
 
@@ -683,6 +715,19 @@ class DamagedArchiveTests(EnrichmentTestCase):
             lambda archive: archive.write_bytes(archive.read_bytes()[:-30]),
             "Archive is not a valid zip",
             "--skip-extract",
+        )
+
+    def test_bytes_missing_from_the_start(self):
+        self.assert_named(
+            lambda archive: cut_out_bytes(archive, 0),
+            "Archive is not a valid zip",
+            "--skip-extract",
+        )
+
+    def test_bytes_missing_from_the_middle(self):
+        self.assert_named(
+            lambda archive: cut_out_bytes(archive, archive.stat().st_size // 2),
+            "Archive is not a valid zip",
         )
 
     def test_a_wrong_checksum(self):
