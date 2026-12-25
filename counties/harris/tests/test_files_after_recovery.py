@@ -344,7 +344,7 @@ class RestoredFilesTests(RecoveredFilesTestCase):
 class ImportBetweenTests(RecoveredFilesTestCase):
     """An import without a candidate of its own ran after the replaced release was published.
 
-    All but the tax import kept a copy of that release's files.
+    All but the tax import kept a copy of source files that are newer than the restored ones.
     """
 
     def setUp(self):
