@@ -664,7 +664,8 @@ class CadRefreshStage:
             url, source_year = self._scrape_archive(BCAD_PORTAL_URL, options.tax_year)
             if not source_year:
                 raise CommandError(
-                    "Could not determine a tax year for the certified archive. Pass --year YYYY."
+                    "Could not determine a tax year for any certified export at "
+                    f"{BCAD_PORTAL_URL}. The portal layout may have changed."
                 )
 
         target_year = options.tax_year or source_year
