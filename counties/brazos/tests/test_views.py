@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import csv
 import re
 from decimal import Decimal
+from io import StringIO
 
 from django.db import connection
 from django.test import TestCase
@@ -103,6 +105,31 @@ class BrazosIndexViewTests(TestCase):
         self.assertIsNone(results[0]["protest_url"])
         self.assertIsNone(results[0]["similar_url"])
         self.assertNotContains(response, "/brazos/protest/000000010003/")
+
+    def test_export_accepts_a_zip_filter_that_starts_with_five_digits(self):
+        PropertyAccount.objects.create(
+            prop_id="000000010004", tax_year=2025, owner_name="ZIP NEIGHBOR", situs_zip="77845"
+        )
+        for zip_code, expected in {
+            "77845": ["000000010002", "000000010004"],
+            "77845-": ["000000010002"],
+            "77845-80": ["000000010002"],
+            "77845-8087": ["000000010002"],
+        }.items():
+            with self.subTest(zip_code=zip_code):
+                response = self.client.get(reverse("brazos_export_csv"), {"zip_code": zip_code})
+                self.assertEqual(response.status_code, 200)
+                rows = csv.DictReader(StringIO(response.content.decode()))
+                self.assertEqual(sorted(row["Prop ID"] for row in rows), expected)
+
+    def test_export_refuses_a_part_of_a_zip(self):
+        for zip_code in ("7784", "8087", "-8087"):
+            with self.subTest(zip_code=zip_code):
+                # The page finds the property, so only the export's own rule refuses it.
+                page = self.client.get(reverse("brazos_index"), {"zip_code": zip_code})
+                self.assertEqual(len(page.context["results"]), 1)
+                response = self.client.get(reverse("brazos_export_csv"), {"zip_code": zip_code})
+                self.assertEqual(response.status_code, 400)
 
 
 class BrazosSearchRowLinksTests(TestCase):

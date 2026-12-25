@@ -1,5 +1,7 @@
 """Choose the source files an Import operation starts from, and notice any newer it leaves behind.
 
+It also finds the rejected candidate that held a file in use.
+
 An operation's downloads and extractions stay in its own working copy, so the base root an
 operator fills can hold an older version of a file than an earlier operation's retained copy.
 """
@@ -13,6 +15,7 @@ from pathlib import Path
 from uuid import UUID
 
 from django.db.models import Q, QuerySet
+from django.db.models.functions import Coalesce
 
 from counties.common.import_source_digests import carry_digests, tree_digests
 from counties.common.import_states import CandidateState, LegacyOperationStatus, OperationStatus
@@ -246,3 +249,41 @@ def select_sources(
         evidence.setdefault("reused_from", {})[str(root)] = str(selection.prior.operation.pk)
     evidence.setdefault("base_sources", {})[str(root)] = selection.base_digests
     return selection
+
+
+def rejected_candidate_with(county: str, archive: str, digest: str) -> UUID | None:
+    """Return the rejected candidate that loaded a zip, if no candidate has published it since.
+
+    ``archive`` is the zip's file name. Of the rejected and superseded candidates that had this
+    version of it, the newest decides, by when it was published or, if it never was, made. There
+    is no result when that one is superseded, or when the published candidate has this version,
+    even from before the rejection. A rejected candidate counts only for a zip that it loaded
+    itself, any other also for one that it inherited.
+    """
+    earlier = (
+        ImportCandidate.objects.filter(
+            county=county,
+            sources__contains=[{"sha256": digest}],
+            state__in=(
+                CandidateState.REJECTED,
+                CandidateState.SUPERSEDED,
+                CandidateState.PUBLISHED,
+            ),
+        ).order_by(Coalesce("published_at", "created_at").desc())
+        # Not ``evidence``: it can be tens of megabytes a candidate.
+        .values_list("pk", "state", "sources")
+    )
+    had_it: list[tuple[UUID, str]] = []
+    for pk, state, sources in earlier:
+        # A candidate's own records come before the inherited ones, so its version is the first
+        # with this name. A later record can be of a version that it replaced.
+        record = next((item for item in sources if Path(item["path"]).name == archive), None)
+        if record is None or record["sha256"] != digest:
+            continue
+        if state == CandidateState.REJECTED and record.get("reference") == "inherited":
+            continue
+        had_it.append((pk, state))
+    if not had_it or any(state == CandidateState.PUBLISHED for _, state in had_it):
+        return None
+    newest, state = had_it[0]
+    return newest if state == CandidateState.REJECTED else None

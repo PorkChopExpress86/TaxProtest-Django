@@ -11,9 +11,11 @@ and dependent on an external site's availability. Instead,
 counties/brazos/tests/fixtures/bcad_live_sample_2025.json is a one-time snapshot
 (50 real prop_ids, chosen at random from ingested data, scraped via
 Playwright -- see the ticket/session notes for the scrape script) that
-serves as ground truth: this command re-checks it against whatever's
+serves as ground truth: this command re-checks it against the 2025 rows
 *currently* in the database, so it catches ingestion regressions without
-depending on BCAD's site being reachable at test time.
+depending on BCAD's site being reachable at test time. The sample holds BCAD's
+values for 2025, so when no 2025 rows are loaded the command checks nothing and
+fails.
 
 This is exactly the kind of check that caught a real bug once already: a
 first version of this command (an ad-hoc Playwright cross-check, not yet
@@ -22,9 +24,10 @@ fields were tagged with the wrong tax year -- see wayfinder ticket #3's map
 notes and the "Value-field sourcing gotcha" decision entry.
 
 To refresh the fixture (e.g. after ingesting a new tax year): re-run the
-Playwright scrape against a fresh random sample of ingested prop_ids and
-overwrite the JSON file. Not automated here since it requires a live
-Playwright browser, not just Django/the database.
+Playwright scrape against a fresh random sample of that year's ingested
+prop_ids, save it as bcad_live_sample_<year>.json and set FIXTURE_YEAR. Not
+automated here since it requires a live Playwright browser, not just
+Django/the database.
 
 BCAD's live record can legitimately drift from a frozen certified-export
 snapshot over time (a property sale, a post-certification ARB protest
@@ -61,11 +64,13 @@ from django.core.management.base import BaseCommand, CommandError
 
 from counties.brazos.models import PropertyAccount
 
+#: The tax year of the sample's values, and of the rows they are compared with.
+FIXTURE_YEAR = 2025
 FIXTURE_PATH = (
     Path(__file__).resolve().parent.parent.parent
     / "tests"
     / "fixtures"
-    / "bcad_live_sample_2025.json"
+    / f"bcad_live_sample_{FIXTURE_YEAR}.json"
 )
 
 
@@ -96,13 +101,20 @@ class Command(BaseCommand):
 
         if not fixture_path.exists():
             raise CommandError(f"Fixture not found: {fixture_path}")
+        if not PropertyAccount.objects.filter(tax_year=FIXTURE_YEAR).exists():
+            raise CommandError(
+                f"Nothing was checked: this compares {FIXTURE_YEAR} rows with BCAD's values for "
+                f"{FIXTURE_YEAR}, and no {FIXTURE_YEAR} rows are loaded."
+            )
 
         records = json.loads(fixture_path.read_text(encoding="utf-8"))
 
         self.stdout.write(self.style.SUCCESS("=" * 70))
         self.stdout.write(self.style.SUCCESS("  BRAZOS DATA VALIDATION AGAINST LIVE BCAD SOURCE"))
         self.stdout.write(
-            self.style.SUCCESS(f"  ({len(records)} properties, from {fixture_path.name})")
+            self.style.SUCCESS(
+                f"  ({len(records)} properties of {FIXTURE_YEAR}, from {fixture_path.name})"
+            )
         )
         self.stdout.write(self.style.SUCCESS("=" * 70))
 
@@ -112,11 +124,11 @@ class Command(BaseCommand):
 
         for record in records:
             prop_id = record["prop_id"]
-            account = PropertyAccount.objects.filter(prop_id=prop_id, tax_year=2025).first()
+            account = PropertyAccount.objects.filter(prop_id=prop_id, tax_year=FIXTURE_YEAR).first()
 
             if account is None:
                 missing += 1
-                msg = f"{prop_id}: no PropertyAccount row for tax_year=2025"
+                msg = f"{prop_id}: no PropertyAccount row for tax_year={FIXTURE_YEAR}"
                 self._fail(msg)
                 failures.append(msg)
                 continue
