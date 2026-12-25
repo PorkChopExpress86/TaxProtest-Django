@@ -65,10 +65,11 @@ def consistent_published_read(view):
 
 
 def refuse_null_characters(view):
-    """Answer 400 to a request with a NUL character in it, before anything reads the database.
+    """Answer 400 to a NUL character in the path or in a query or form value.
 
-    PostgreSQL's driver raises on text that holds one. Every value is checked, also one that no
-    query uses, so that a new page or field needs no check of its own.
+    PostgreSQL's driver raises on text that holds one. This answers before anything reads the
+    database, and checks a value also where no query uses it. Of a repeated parameter it checks
+    the last value only, the one the views read.
     """
 
     @wraps(view)
