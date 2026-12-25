@@ -68,6 +68,16 @@ def _digest(path):
     return digest.hexdigest()
 
 
+def has_observed_publication(candidate) -> bool:
+    """Whether ``candidate`` was published, so that dataset recovery can restore it."""
+    return (
+        candidate.state in (CandidateState.PUBLISHED, CandidateState.SUPERSEDED)
+        and candidate.operation.audit_entries.filter(
+            kind="publication", result="published"
+        ).exists()
+    )
+
+
 def verify_replay(request, operation, before):
     candidate = ImportCandidate.objects.get(pk=request.candidate_id, county=operation.county)
     operation.publication_before = before
@@ -84,12 +94,7 @@ def verify_replay(request, operation, before):
     operation.save(update_fields=["publication_before", "evidence"])
     if not request.reason.strip():
         raise ReplayRejected("A recovery reason is required")
-    if (
-        candidate.state not in (CandidateState.PUBLISHED, CandidateState.SUPERSEDED)
-        or not candidate.operation.audit_entries.filter(
-            kind="publication", result="published"
-        ).exists()
-    ):
+    if not has_observed_publication(candidate):
         raise ReplayRejected("The selected candidate has no observed publication to restore")
     if replay_binding(candidate) != request.binding:
         raise ReplayRejected("Historical source evidence changed; reload and review it again")
