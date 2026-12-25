@@ -44,8 +44,8 @@ def end_preparation(
 
     The caller saves its Import operation first, in the same transaction. A blocked
     candidate stores ``error`` when given and loses its staged schema. An interrupted
-    preparation is blocked too. Only an interruption of this save itself leaves the candidate
-    preparing; the next writer's reconciliation then blocks it.
+    preparation is blocked too. When this save is itself interrupted, or the database session
+    is lost, the candidate stays preparing until a later writer's reconciliation blocks it.
     """
     candidate.state = state
     if error is not None:

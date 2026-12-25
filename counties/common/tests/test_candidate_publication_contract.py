@@ -120,6 +120,7 @@ class PublicationContract:
             (interrupted.status, interrupted.errors, interrupted.warnings),
             ("failed", [INTERRUPTED], []),
         )
+        self.assertIsNone(interrupted.publication_before)
         self.assertIsNone(interrupted.publication_after)
         self.assertNotIn("qualified_publication", interrupted.evidence)
         self.assertEqual(published_identity(self.county), before)

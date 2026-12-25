@@ -188,6 +188,22 @@ class PreparationContract:
                 self.assertEqual(published_identity(self.county), published)
                 self.assertEqual(self.published_keys(), ["PUBLISHED"])
 
+    def test_a_cleanup_that_fails_after_an_interrupted_load_does_not_hide_the_interruption(self):
+        def clean_up_badly(candidate, operation):
+            try:
+                raise KeyboardInterrupt
+            finally:
+                raise OSError("Temporary files could not be removed")
+
+        with (
+            self.assertRaises(KeyboardInterrupt),
+            audited_operation(self.county, "fixture", actor="operator") as operation,
+        ):
+            prepare(operation, replace(self.fixture_load(operation), run=clean_up_badly))
+
+        candidate = ImportCandidate.objects.get(operation=operation)
+        self.assertEqual((candidate.state, candidate.evidence["error"]), ("blocked", INTERRUPTED))
+
     def test_an_automatic_publication_interrupted_before_its_commit_stays_prepared(self):
         self.write_candidate_rows(ready=True)
         published = published_identity(self.county)
@@ -236,6 +252,7 @@ class PreparationContract:
 
         operation = ImportOperation.objects.get(pk=operation.pk)
         self.assertEqual((operation.status, operation.finished_at), ("running", None))
+        self.assertEqual(operation.candidate.state, "preparing")
         recover_writer(operation, actor="operator", reason="The session was lost")
         with audited_operation(self.county, "fixture", actor="operator"):
             pass
