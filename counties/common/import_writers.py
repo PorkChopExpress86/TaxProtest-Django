@@ -17,6 +17,7 @@ from counties.common.import_source_digests import file_digest, tree_digests
 from counties.common.import_source_selection import (
     SourceSelection,
     link_file,
+    rejected_candidate_with,
     select_sources,
     working_root,
 )
@@ -201,12 +202,14 @@ def working_source_root(root: Path, *, reuse: bool = True, extracted: bool = Fal
 
 
 def warn_of_newer_version(archive: Path) -> str | None:
-    """Warn when ``archive`` is older than a version another import downloaded.
+    """Warn of a newer version of ``archive``, and of a rejected candidate that held it.
 
     Call it with the archive an import is about to use, once any download has ended. The
-    warning is recorded on the operation and returned, so the caller can show it. There is
-    none for an archive this operation downloaded, or one an operator put in the base root
-    after that import.
+    warning is recorded on the operation and returned, so the caller can show it. One warning
+    gives each reason that applies: the version that another import downloaded later, unless
+    the file in the base root has changed since, and the candidate that
+    ``rejected_candidate_with`` finds. There is none when ``archive`` is not the version the
+    operation started from.
 
     Requires an active ``county_writer(operation)`` reservation; raises ``FencedWriter`` otherwise.
     """
@@ -216,11 +219,21 @@ def warn_of_newer_version(archive: Path) -> str | None:
             continue
         path = str(archive.relative_to(folder))
         digest = file_digest(archive)
-        newer = selection.newer_version(path) if digest == selection.digest(path) else None
-        if newer is None:
+        if digest != selection.digest(path):
+            return None
+        newer = selection.newer_version(path)
+        rejected = rejected_candidate_with(operation.county, archive.name, digest)
+        if newer is None and rejected is None:
             return None
         named = archive.resolve() if archive.is_symlink() else archive
-        warning = f"Using {named} (SHA-256 {digest}), not {newer}"
+        warning = f"Using {named} (SHA-256 {digest})"
+        if newer is not None:
+            warning += f", not {newer}"
+        if rejected is not None:
+            warning += (
+                f". Rejected candidate {rejected} held this file, and no published candidate "
+                "has since"
+            )
         operation.warnings.append(warning)
         return warning
     return None
