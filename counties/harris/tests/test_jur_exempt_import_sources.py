@@ -255,12 +255,17 @@ class JurExemptImportSourceTests(TestCase):
         cases: tuple[tuple[str, Callable[[], object], type[Exception]], ...] = (
             ("Extract directory not found", lambda: None, CommandError),
             (
+                f"Missing required file(s) in {self.folder}: {VALUE_MEMBER}",
+                lambda: (write_folder(self.folder, "older") / VALUE_MEMBER).unlink(),
+                CommandError,
+            ),
+            (
                 "Could not extract",
                 lambda: corrupt(write_archive(self.archive, "newer")),
                 CommandError,
             ),
             (
-                "Missing required file(s)",
+                f"Missing required file(s) in {self.archive}: {VALUE_MEMBER}",
                 lambda: write_archive(self.archive, "newer", without=VALUE_MEMBER),
                 CommandError,
             ),

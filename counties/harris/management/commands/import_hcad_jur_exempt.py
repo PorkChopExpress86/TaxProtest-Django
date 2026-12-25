@@ -251,19 +251,20 @@ class Command(BaseCommand):
 
     # ------------------------------------------------------------------ setup
 
-    def _working_extract(self) -> Path:
+    def _working_extract(self) -> tuple[Path, Path]:
         """Fill this operation's scratch folder from the current archive, or else folder.
 
-        The returned folder is absent when there is no source.
+        Returns the filled folder, which is absent when there is no source, and its source.
         """
-        extract_root = Path(settings.HCAD_EXTRACT_DIR)
         archive = Path(settings.HCAD_DOWNLOAD_DIR) / ARCHIVE_FILENAME
+        folder = Path(settings.HCAD_EXTRACT_DIR) / EXTRACT_DIRNAME
         directory = self._scratch / EXTRACT_DIRNAME
         if archive.exists():
             self._extract(archive, directory)
-        elif (extract_root / EXTRACT_DIRNAME).is_dir():
-            shutil.copytree(extract_root / EXTRACT_DIRNAME, directory)
-        return directory
+            return directory, archive
+        if folder.is_dir():
+            shutil.copytree(folder, directory)
+        return directory, folder
 
     def _extract(self, archive: Path, directory: Path) -> None:
         self.stdout.write(f"Extracting {archive} -> {directory} ...")
@@ -282,9 +283,9 @@ class Command(BaseCommand):
 
     def _resolve_dir(self, option: str | None) -> Path:
         if option:
-            directory = Path(option)
+            directory = source = Path(option)
         else:
-            directory = self._working_extract()
+            directory, source = self._working_extract()
         if not directory.is_dir():
             raise CommandError(
                 f"Extract directory not found: {directory}. "
@@ -299,7 +300,8 @@ class Command(BaseCommand):
             if member.required and not (directory / member.label).is_file()
         ]
         if missing:
-            raise CommandError(f"Missing required file(s) under {directory}: {', '.join(missing)}")
+            # Without --path, directory is a copy that is not kept by default: name its source.
+            raise CommandError(f"Missing required file(s) in {source}: {', '.join(missing)}")
         return directory
 
     def _load_rates(
