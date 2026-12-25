@@ -5,6 +5,7 @@ import tempfile
 import warnings
 import zipfile
 from datetime import datetime
+from itertools import product
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -190,7 +191,10 @@ def file_contents(root: Path) -> dict[Path, bytes]:
 
 
 class SkipDownloadTests(HcadSite, TransactionTestCase):
-    """``--skip-download`` stores the coordinates of the ``Parcels.zip`` on disk (#323)."""
+    """The command stores the coordinates of its ``Parcels.zip`` (#323, #365).
+
+    Most cases use the zip on disk, with ``--skip-download``.
+    """
 
     def setUp(self):
         super().setUp()
@@ -206,6 +210,11 @@ class SkipDownloadTests(HcadSite, TransactionTestCase):
         with self.serving():
             call_command("load_gis_data", *flags, stdout=self.printed)
         return ImportOperation.objects.first()
+
+    def post_and_place(self, content: bytes) -> None:
+        """Serve ``content`` as this year's parcels, and put the same zip in the download folder."""
+        self.site[self.url(datetime.now().year, HcadSourceId.GIS_PARCELS)] = content
+        self.archive.write_bytes(content)
 
     def extract_by_hand(self, members: dict[str, bytes]) -> None:
         """Put a layer's files in the base extract folder, with no record of where they are from."""
@@ -283,19 +292,22 @@ class SkipDownloadTests(HcadSite, TransactionTestCase):
 
     def test_a_layer_added_beside_the_zip_s_own_files_is_not_loaded(self):
         # HCAD's zip holds a geodatabase, and any shapefile is preferred to one.
-        for zipped_layer, added_layer in (
+        layers = (
             ("Parcels.shp", "ParcelsCity.shp"),
             ("Parcels.gdb", "mine.shp"),
             ("Parcels/Parcels.gdb", "Parcels.gdb"),
-        ):
-            with self.subTest(zipped=zipped_layer, added=added_layer):
+        )
+        for flags, (zipped_layer, added_layer) in product(((), ("--skip-download",)), layers):
+            with self.subTest(flags=flags, zipped=zipped_layer, added=added_layer):
+                # An earlier case's copy, without an added layer, would supply the extracted files.
+                ImportOperation.objects.all().delete()
                 shutil.rmtree(self.extracted, ignore_errors=True)
-                self.archive.write_bytes(zipped(parcel_layer(NEWER, zipped_layer)))
+                self.post_and_place(zipped(parcel_layer(NEWER, zipped_layer)))
                 call_command("etl_pipeline", "extract", stdout=io.StringIO())
                 self.extract_by_hand(parcel_layer(OLDER, added_layer))
                 before = file_contents(self.extracted.parent)
 
-                operation = self.load("--skip-download")
+                operation = self.load(*flags)
 
                 self.assert_stored(NEWER)
                 self.assertEqual((operation.status, operation.warnings), ("completed", []))
@@ -434,19 +446,22 @@ class SkipDownloadTests(HcadSite, TransactionTestCase):
 
     def test_an_unchanged_zip_is_extracted_only_once(self):
         self.extract_by_hand(parcel_layer(OLDER))
-        self.archive.write_bytes(zipped(parcel_layer(NEWER)))
+        self.post_and_place(zipped(parcel_layer(NEWER)))
         extract_zip = ExtractManager._extract_zip
 
-        for expected in (1, 0):
+        for flags, expected in product(((), ("--skip-download",)), (1, 0)):
+            if expected:
+                # Without an earlier import, the files extracted by hand are the ones found.
+                ImportOperation.objects.all().delete()
             with (
-                self.subTest(expected=expected),
+                self.subTest(flags=flags, expected=expected),
                 patch.object(
                     ExtractManager, "_extract_zip", autospec=True, side_effect=extract_zip
                 ) as extracting,
             ):
                 PropertyRecord.objects.update(longitude=None)
 
-                self.assertEqual(self.load("--skip-download").status, "completed")
+                self.assertEqual(self.load(*flags).status, "completed")
 
                 self.assertEqual(extracting.call_count, expected)
                 self.assert_stored(NEWER)

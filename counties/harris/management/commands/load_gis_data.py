@@ -125,7 +125,7 @@ class Command(BaseCommand):
                 source_year = year
 
             self.stdout.write(self.style.SUCCESS(f"Extracting {source.filename}..."))
-            extract_result = extract_manager.extract_archive(source, download_result.local_path)
+            extract_result = _extract_only(extract_manager, source, download_result.local_path)
             if not extract_result.success:
                 raise CommandError(f"GIS extraction failed: {extract_result.error}")
             self.stdout.write(self.style.SUCCESS(f"Extracted to {extract_result.extract_dir}"))

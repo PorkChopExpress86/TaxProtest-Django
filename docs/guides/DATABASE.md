@@ -353,9 +353,10 @@ An import that failed, or whose candidate was rejected or superseded, supplies n
 its download. When a zip in use is older than one that such an import, or a copy since removed, had
 downloaded, the import records a warning with the path and SHA-256 of both.
 
-`load_gis_data --skip-download` loads the layer in its `Parcels.zip`, and never an extracted one
-while it has a zip. To load a parcel layer of your own, put it in a zip named `Parcels.zip` in the
-download folder.
+`load_gis_data` loads the layer in its `Parcels.zip`, downloaded or on disk, and never an extracted
+one while it has a zip. To load a parcel layer of your own, put it in a zip named `Parcels.zip` in the
+download folder and run the command with `--skip-download`. If that zip was already there at the last
+successful import, see [GIS.md](GIS.md#standalone-harris-gis-load).
 
 ---
 
