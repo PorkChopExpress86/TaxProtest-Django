@@ -10,12 +10,29 @@ from __future__ import annotations
 
 import tempfile
 from decimal import Decimal
+from io import StringIO
 from unittest.mock import MagicMock, patch
 
 from django.core.management import CommandError, call_command
 from django.test import TestCase
 
-from counties.common.models import ImportOperation
+from counties.brazos.models import PropertyAccount
+from counties.brazos.portal import certified_archive_name
+from counties.brazos.tests.test_bcad_archives import (
+    CAD_LINK,
+    GIS_LINK,
+    JULY,
+    NESTED_SEPTEMBER,
+    NEWER_LONGITUDE,
+    NEWER_PARCELS,
+    NEWER_VALUE,
+    OLDER_PARCELS,
+    OLDER_VALUE,
+    PROP_ID,
+    YEAR,
+    EnrichmentTestCase,
+)
+from counties.common.models import ImportCandidate, ImportOperation
 from counties.common.tax_impact import calculate_tax_impact
 from counties.common.tax_models import PropertyJurisdictionExemption, TaxUnitRate
 
@@ -186,3 +203,80 @@ class ImportBrazosTaxRatesTests(TestCase):
             ):
                 with self.assertRaises(CommandError):
                     call_command("import_brazos_tax_rates")
+
+
+class RatesImportFilesTests(EnrichmentTestCase):
+    """What a rates import leaves in the download folder, and what later imports start from."""
+
+    def import_rates(self, html: str = FIXTURE_HTML, *flags: str) -> None:
+        with patch(
+            "counties.brazos.management.commands.import_brazos_tax_rates.requests.get",
+            return_value=_mock_response(html),
+        ):
+            call_command("import_brazos_tax_rates", *flags, stdout=StringIO())
+
+    def test_an_import_keeps_only_its_page_and_no_cleanup_removes_it(self):
+        self.stage_gis(OLDER_PARCELS)
+        self.import_rates()
+        loaded = ImportOperation.objects.get(intent="tax_rates")
+        no_table = "<html><body>No table here.</body></html>"
+        with self.assertRaisesMessage(CommandError, "No <table> found"):
+            self.import_rates(no_table)
+        failed = ImportOperation.objects.get(intent="tax_rates", status="failed")
+        copies = [self.downloads / ".imports" / str(self.apply().pk) for _ in range(2)]
+
+        self.clean_up_91_days_later()
+
+        self.assertEqual([copy.exists() for copy in copies], [False, True])
+        for operation, html in ((loaded, FIXTURE_HTML), (failed, no_table)):
+            with self.subTest(operation.status):
+                page = self.downloads / ".imports" / str(operation.pk) / "adopted-tax-rates.html"
+                self.assertEqual(self.files_kept_by(operation), {str(page): html.encode()})
+                self.assertEqual(
+                    [source["path"] for source in operation.evidence["sources"]], [str(page)]
+                )
+
+    def test_a_dry_run_leaves_nothing(self):
+        self.import_rates(FIXTURE_HTML, "--dry-run")
+
+        self.assertEqual(list(self.downloads.iterdir()), [])
+
+    def test_a_rejected_export_is_not_loaded_after_a_rates_import(self):
+        archive = self.downloads / certified_archive_name(YEAR)
+        self.stage_cad(NESTED_SEPTEMBER, assessed=NEWER_VALUE)
+        newer = archive.read_bytes()
+        self.stage_cad(JULY, assessed=OLDER_VALUE)
+        first = self.publish("load_brazos_cad")
+        self.activate_target()  # so the next export waits for review
+        with self.portal(CAD_LINK, newer):
+            self.run_command("load_brazos_cad", "--year", str(YEAR), "--force", download=True)
+        rejected = ImportCandidate.objects.latest("created_at")
+        self.assertEqual(rejected.state, "awaiting_review")
+        self.import_rates()
+        self._review(rejected, "rejected")
+        PropertyAccount.objects.update(assessed_value=None)
+
+        published = self.publish("load_brazos_cad")
+
+        self.assertNotIn(published.pk, (first.pk, rejected.pk))
+        account = PropertyAccount.objects.get(prop_id=PROP_ID, tax_year=YEAR)
+        self.assertEqual(account.assessed_value, OLDER_VALUE)
+        self.assertEqual(
+            published.operation.evidence["reused_from"][str(self.downloads)],
+            str(first.operation_id),
+        )
+
+    def test_an_enrichment_after_a_rates_import_uses_the_newer_download(self):
+        self.stage_gis(NEWER_PARCELS, newer=True)
+        newer = self.gis_archive.read_bytes()
+        self.stage_gis(OLDER_PARCELS)
+        with self.portal(GIS_LINK, newer):
+            forced = self.apply("--force", download=True)
+        self.import_rates()
+        PropertyAccount.objects.update(longitude=None)
+
+        operation = self.apply()
+
+        self.assertEqual(self.longitude(self.TARGET), NEWER_LONGITUDE)
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
+        self.assertEqual(operation.evidence["reused_from"][str(self.downloads)], str(forced.pk))
