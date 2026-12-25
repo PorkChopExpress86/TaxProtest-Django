@@ -27,6 +27,7 @@ from counties.brazos.tests.damaged_archives import (
     write_corrupt_compressed_archive,
     write_encrypted_archive,
 )
+from counties.brazos.tests.fake_bcad import FakeBcad
 
 FULL_ARCHIVE = b"complete archive bytes"
 
@@ -151,7 +152,7 @@ class DownloadArchiveTests(SimpleTestCase):
                     log=lambda _: None,
                 )
 
-            self.assertEqual(result, destination)
+            self.assertEqual(result, "https://example.test/a.zip")
             self.assertEqual(destination.read_bytes(), FULL_ARCHIVE)
             self.assertEqual(sorted(destination.parent.iterdir()), [destination])
 
@@ -188,7 +189,7 @@ class DownloadArchiveTests(SimpleTestCase):
                     log=lambda _: None,
                 )
 
-            self.assertEqual(result, destination)
+            self.assertEqual(result, "https://example.test/a.zip")
             self.assertEqual(destination.read_bytes(), FULL_ARCHIVE)
             mock_get.assert_called_once()
 
@@ -196,7 +197,9 @@ class DownloadArchiveTests(SimpleTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             destination = Path(tmp) / "certified.zip"
             destination.write_bytes(b"cached")
-            with patch("counties.brazos.portal.requests.get") as mock_get:
+            site = FakeBcad()
+            site.files["https://example.test/a.zip"] = b"served"
+            with site.online():
                 download_archive(
                     "https://example.test/a.zip",
                     destination,
@@ -204,7 +207,8 @@ class DownloadArchiveTests(SimpleTestCase):
                     dry_run=False,
                     log=lambda _: None,
                 )
-            mock_get.assert_not_called()
+            self.assertEqual(site.requests, [("HEAD", "https://example.test/a.zip")])
+            self.assertEqual(destination.read_bytes(), b"cached")
 
             with patch(
                 "counties.brazos.portal.requests.get",
@@ -233,6 +237,119 @@ class DownloadArchiveTests(SimpleTestCase):
                 )
             mock_get.assert_not_called()
             self.assertFalse(destination.exists())
+
+
+class OfferedFileTests(SimpleTestCase):
+    """A zip on disk is used as it is, and compared with the file BCAD offers by size (#369)."""
+
+    URL = "https://example.test/2026%20Export.zip"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.archive = Path(tmp.name) / "bcad_certified_2026.zip"
+        self.archive.write_bytes(b"x" * 13_808)
+        self.site = FakeBcad()
+
+    def get_archive(self, *, force: bool = False, dry_run: bool = False) -> str:
+        with self.site.online():
+            return download_archive(
+                self.URL, self.archive, force=force, dry_run=dry_run, log=lambda _: None
+            )
+
+    def test_a_file_of_another_size_is_named_in_a_warning_and_gives_no_address(self):
+        self.site.files[self.URL] = b"y" * 14_120
+
+        with self.assertLogs("brazos_cad", "WARNING") as logs:
+            address = self.get_archive()
+
+        self.assertEqual(address, "")
+        self.assertEqual(
+            [record.getMessage() for record in logs.records],
+            [
+                "Using bcad_certified_2026.zip from disk (13,808 bytes), not the file BCAD "
+                "offers now: https://example.test/2026%20Export.zip (14,120 bytes). To load "
+                "BCAD's, run this again with --force and without --skip-extract."
+            ],
+        )
+        self.assertEqual(self.site.requests, [("HEAD", self.URL)])
+        self.assertEqual(self.archive.stat().st_size, 13_808)
+
+    def test_a_file_of_the_same_size_gives_its_address_without_a_warning(self):
+        self.site.files[self.URL] = b"y" * 13_808
+
+        with self.assertNoLogs("brazos_cad", "WARNING"):
+            self.assertEqual(self.get_archive(), self.URL)
+
+        self.assertEqual(self.site.requests, [("HEAD", self.URL)])
+
+    def test_a_size_bcad_does_not_give_is_a_warning_of_its_own(self):
+        same_size = {"Content-Length": "13808"}
+        for answer in (
+            requests.ConnectionError("connection refused"),
+            requests.Timeout("no answer"),
+            (404, same_size),
+            (405, {"Content-Length": "0"}),
+            (503, same_size),
+            (200, {}),
+            (200, {"Content-Length": "0"}),
+            (200, {"Content-Length": "unknown"}),
+        ):
+            with self.subTest(answer=answer):
+                self.site.heads[self.URL] = answer
+
+                with self.assertLogs("brazos_cad", "WARNING") as logs:
+                    address = self.get_archive()
+
+                self.assertEqual(address, "")
+                self.assertEqual(
+                    [record.getMessage() for record in logs.records],
+                    [
+                        "Using bcad_certified_2026.zip from disk (13,808 bytes). BCAD did not "
+                        "give the size of https://example.test/2026%20Export.zip, so it can be "
+                        "another file. To load BCAD's, run this again with --force and without "
+                        "--skip-extract."
+                    ],
+                )
+                self.assertEqual(self.site.requests, [("HEAD", self.URL)])
+
+    def test_the_size_is_that_of_the_file_an_address_leads_to(self):
+        moved = "https://example.test/moved.zip"
+        self.site.heads[self.URL] = (301, {"Location": moved, "Content-Length": "162"})
+        self.site.files[moved] = b"y" * 13_808
+
+        with self.assertNoLogs("brazos_cad", "WARNING"):
+            self.assertEqual(self.get_archive(), self.URL)
+
+        self.assertEqual(self.site.requests, [("HEAD", self.URL), ("HEAD", moved)])
+
+    def test_a_forced_download_asks_for_no_size(self):
+        self.site.files[self.URL] = b"y" * 14_120
+
+        with self.assertNoLogs("brazos_cad", "WARNING"):
+            self.assertEqual(self.get_archive(force=True), self.URL)
+
+        self.assertEqual(self.site.requests, [("GET", self.URL)])
+        self.assertEqual(self.archive.stat().st_size, 14_120)
+
+    def test_a_forced_dry_run_uses_the_zip_on_disk(self):
+        self.site.files[self.URL] = b"y" * 14_120
+
+        with self.assertLogs("brazos_cad", "WARNING") as logs:
+            self.assertEqual(self.get_archive(force=True, dry_run=True), "")
+
+        self.assertIn("not the file BCAD offers now", logs.output[0])
+        self.assertEqual(self.site.requests, [("HEAD", self.URL)])
+        self.assertEqual(self.archive.stat().st_size, 13_808)
+
+    def test_a_dry_run_without_a_zip_asks_nothing(self):
+        self.archive.unlink()
+
+        for force in (False, True):
+            with self.subTest(force=force):
+                self.assertEqual(self.get_archive(force=force, dry_run=True), "")
+                self.assertEqual(self.site.requests, [])
+                self.assertFalse(self.archive.exists())
 
 
 class ExtractZipTests(SimpleTestCase):

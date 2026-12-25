@@ -4,8 +4,9 @@ Pipeline:
   1. Scrape BCAD's certified-data-downloads portal (``BCAD_PORTAL_URL``) to locate the
      certified .zip archive for --year (the latest one when --year is omitted). Stop when
      that year has more than one.
-  2. Stream-download the archive into BCAD_DOWNLOAD_DIR (idempotent unless
-     --force).
+  2. Stream-download the archive into BCAD_DOWNLOAD_DIR. Without --force, a
+     zip already there is used instead, with a warning unless BCAD's file is
+     known to have the same size.
   3. Extract the archive to BCAD_EXTRACT_DIR/<year>/ and locate the real
      (timestamp-prefixed) APPRAISAL_*.TXT files.
   4. Parse each fixed-width .TXT file (see counties/brazos/parsers/pacs.py for the
@@ -253,7 +254,7 @@ class CadRefreshStage:
 
     # ------------------------------------------------------------------ download
 
-    def _download(self, url: str, destination: Path, *, force: bool, dry_run: bool) -> Path:
+    def _download(self, url: str, destination: Path, *, force: bool, dry_run: bool) -> str:
         return download_archive(
             url, destination, force=force, dry_run=dry_run, log=self.stdout.write
         )
@@ -686,7 +687,7 @@ class CadRefreshStage:
                     "Remove --skip-download or pass --year for an archive already on disk."
                 )
         else:
-            self._download(url, archive, force=options.force, dry_run=options.dry_run)
+            url = self._download(url, archive, force=options.force, dry_run=options.dry_run)
         warning = warn_of_newer_version(archive)
         if warning is not None:
             self.stdout.write(self.style.WARNING(warning))

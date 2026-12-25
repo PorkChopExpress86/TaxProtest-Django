@@ -145,6 +145,35 @@ def select_offline_source_year(
     return max(years) if years else None
 
 
+def _offered_size(url: str) -> int | None:
+    """Ask BCAD how many bytes the file at ``url`` has. ``None`` when it does not say."""
+    try:
+        # The download follows redirects, and a HEAD request does so only when told to.
+        response = requests.head(
+            url, headers={"User-Agent": USER_AGENT}, timeout=30, allow_redirects=True
+        )
+        response.raise_for_status()
+        return int(response.headers.get("Content-Length", 0)) or None
+    except (OSError, ValueError):  # ``requests.RequestException`` is an OSError.
+        return None
+
+
+def _is_offered_file(archive: Path, url: str) -> bool:
+    """Compare the zip on disk with the file BCAD offers, by size, and warn unless they match."""
+    size, offered = archive.stat().st_size, _offered_size(url)
+    if offered == size:
+        return True
+    using = f"Using {archive.name} from disk ({size:,} bytes)"
+    if offered is None:
+        using += f". BCAD did not give the size of {url}, so it can be another file."
+    else:
+        using += f", not the file BCAD offers now: {url} ({offered:,} bytes)."
+    logger.warning(
+        "%s To load BCAD's, run this again with --force and without --skip-extract.", using
+    )
+    return False
+
+
 def download_archive(
     url: str,
     destination: Path,
@@ -152,20 +181,26 @@ def download_archive(
     force: bool,
     dry_run: bool,
     log: Callable[[str], None],
-) -> Path:
-    """Stream-download ``url`` to ``destination``, skipping if already on disk."""
+) -> str:
+    """Stream-download ``url`` to ``destination``, unless a zip is there to use.
+
+    A zip on disk is used unless ``force`` is given. With ``dry_run``, which downloads nothing, it
+    is used even then. Returns the address the zip came from: ``url``, or ``""`` when there is no
+    zip or the one on disk is not known to be BCAD's file (#369).
+    """
     parsed = urlparse(url)
     if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
         raise CommandError(f"Unsupported download URL: {url}")
 
     destination.parent.mkdir(parents=True, exist_ok=True)
-    if destination.exists() and destination.stat().st_size > 0 and not force:
+    on_disk = destination.exists() and destination.stat().st_size > 0
+    if on_disk and (dry_run or not force):
         log(f"Archive already on disk: {destination}")
-        return destination
+        return url if _is_offered_file(destination, url) else ""
 
     if dry_run:
         log(f"[dry-run] would download {url} -> {destination}")
-        return destination
+        return ""
 
     log(f"Downloading {url} -> {destination}")
     part = destination.with_name(destination.name + ".part")
@@ -183,7 +218,7 @@ def download_archive(
         if isinstance(exc, requests.RequestException):
             raise CommandError(f"Failed to download {url}: {exc}") from exc
         raise
-    return destination
+    return url
 
 
 def _run_7z(action: str, archive: Path, *arguments: str) -> None:
