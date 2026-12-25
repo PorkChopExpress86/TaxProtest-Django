@@ -8,7 +8,7 @@ from django.urls import path
 
 from counties.common import views
 from counties.common.contracts import CountyAdapter
-from counties.common.views import consistent_published_read
+from counties.common.views import consistent_published_read, refuse_null_characters
 
 #: (view function, path suffix, URL-name suffix). ``<str:key>`` is the county's
 #: own property identifier — an HCAD account number, a BCAD prop_id, and so on.
@@ -33,10 +33,12 @@ def county_urlpatterns(adapter: CountyAdapter) -> list:
     for view, suffix, name in _ROUTES:
         if name == "export_csv" and not adapter.profile.supports_search_export:
             continue
+        # The refusal is the outer one: it answers before the publication lock is taken.
+        served = refuse_null_characters(consistent_published_read(view))
         patterns.append(
             path(
                 suffix,
-                partial(consistent_published_read(view), adapter=adapter),
+                partial(served, adapter=adapter),
                 name=adapter.profile.url_name(name),
             )
         )

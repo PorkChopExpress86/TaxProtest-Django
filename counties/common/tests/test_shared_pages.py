@@ -171,6 +171,56 @@ class EveryCountyHasTheSamePagesTests(SimpleTestCase):
             self.assertTrue(profile.comp_columns, f"{profile.slug} has no comparable columns")
 
 
+class NulCharacterIsRefusedTests(SimpleTestCase):
+    """PostgreSQL's driver raises on a NUL, so no shared page may send one to a query.
+
+    ``SimpleTestCase`` refuses every query, the publication lock's included, so each answer here
+    also came before the first one.
+    """
+
+    def assert_refused(self, response):
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.content.decode(), "The request contains a NUL character (%00).")
+
+    def test_search_page_refuses_a_nul_in_any_search_field(self):
+        for adapter in ADAPTERS:
+            url = reverse(adapter.profile.url_name("index"))
+            for field in adapter.profile.search_fields:
+                with self.subTest(url=url, field=field.name):
+                    self.assert_refused(self.client.get(url, {field.name: "77001\0"}))
+
+    def test_export_refuses_a_nul_in_any_search_field(self):
+        for adapter in ADAPTERS:
+            url = reverse(adapter.profile.url_name("export_csv"))
+            for field in adapter.profile.search_fields:
+                with self.subTest(url=url, field=field.name):
+                    self.assert_refused(self.client.get(url, {field.name: "77001\0"}))
+
+    def test_every_page_refuses_a_nul_in_a_setting_that_reaches_no_query(self):
+        for adapter in ADAPTERS:
+            for _view, suffix, name in _ROUTES:
+                args = ["KEY123"] if "<str:key>" in suffix else []
+                url = reverse(adapter.profile.url_name(name), args=args)
+                with self.subTest(url=url):
+                    self.assert_refused(self.client.get(url, {"min_score": "50\0"}))
+
+    def test_posted_search_refuses_a_nul_in_any_search_field(self):
+        for adapter in ADAPTERS:
+            url = reverse(adapter.profile.url_name("index"))
+            for field in adapter.profile.search_fields:
+                with self.subTest(url=url, field=field.name):
+                    self.assert_refused(self.client.post(url, {field.name: "77001\0"}))
+
+    def test_every_page_with_a_property_key_refuses_a_nul_in_it(self):
+        for adapter in ADAPTERS:
+            for _view, suffix, name in _ROUTES:
+                if "<str:key>" not in suffix:
+                    continue
+                url = reverse(adapter.profile.url_name(name), args=["KEY123\0"])
+                with self.subTest(url=url):
+                    self.assert_refused(self.client.get(url))
+
+
 class SharedEquityMathTests(SimpleTestCase):
     """The analysis is county-neutral, so it is tested on neutral records."""
 
