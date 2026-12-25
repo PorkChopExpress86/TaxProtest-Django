@@ -361,7 +361,8 @@ download folder.
 import may have kept a copy of them, a zip may lie in the download folder, and the county may still
 serve it. An import that uses a zip from disk which a rejected candidate had loaded records a warning
 that names the candidate, unless that version of the zip is also in the published dataset, or was in
-one published since. If you rejected the candidate because of the file, load another version of it:
+one published since. A recovery import, which restores a prior dataset, gives no such warning. If you
+rejected the candidate because of the file, load another version of it:
 
 - **Put the other version in the download folder**, then import again. For Harris use
   `etl_pipeline run` with `--skip-download`, because without it the import downloads the zip instead.
