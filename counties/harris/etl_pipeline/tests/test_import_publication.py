@@ -336,7 +336,6 @@ class HarrisPublicationTests(TransactionTestCase):
             self.assertEqual(applied.status, HarrisImportStatus.COMPLETED)
             self.assertTrue(applied.wrote_data)
             self.assertEqual(applied.candidate_id, prepared.candidate_id)
-            self.assertEqual(applied.warnings, ("Reporting failed after publication",))
             self.assertEqual(
                 ImportCandidate.objects.get(pk=prepared.candidate_id).state, "published"
             )
@@ -351,6 +350,7 @@ class HarrisPublicationTests(TransactionTestCase):
                     "Reporting failed after publication",
                 ],
             )
+            self.assertEqual(applied.warnings, tuple(operation.warnings))
             self.assertEqual(PropertyRecord.objects.get().address, "")
 
     def test_preview_and_prepare_cannot_apply_a_candidate(self):

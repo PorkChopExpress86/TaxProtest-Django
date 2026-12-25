@@ -4,6 +4,7 @@ These pins hold today's exit behaviour, printed text (with its style) and serial
 Celery result keys before adapters classify through the Import disposition (ADR-0023).
 """
 
+import logging
 import re
 import tempfile
 from contextlib import redirect_stdout
@@ -26,7 +27,7 @@ from counties.harris.etl_pipeline.tests.test_harris_import import (
 from counties.harris.etl_pipeline.tests.test_import_publication import harris_request
 from counties.harris.models import BuildingDetail, PropertyRecord
 from counties.harris.tasks_new import run_etl_pipeline
-from counties.harris.tests.test_unrecorded_source_year import buildings_warning
+from counties.harris.tests.test_unrecorded_source_year import UNRECORDED_2026, buildings_warning
 
 REUSE = ("--skip-download", "--skip-extract")
 VALIDATION_GAP = "Completeness validation failed: Quality Code: only 0.0% populated (1 missing)"
@@ -556,6 +557,46 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
             self.last_state,
             {"state": "SUCCESS", "meta": {"step": "Pipeline completed", **result}},
         )
+
+    def assert_shows_stored_warnings(self, result, operation, *expected):
+        """The task's result and last state have the operation's final warnings.
+
+        The copy of the result in the evidence was stored before the operation got them.
+        """
+        self.assertEqual(operation.warnings, list(expected))
+        self.assertEqual(result["warnings"], operation.warnings)
+        self.assertEqual(self.last_state["meta"]["warnings"], operation.warnings)
+        stored = operation.evidence["result"]
+        self.assertEqual(stored, {key: result[key] for key in stored} | {"warnings": []})
+
+    def test_a_publication_without_a_history_shows_its_warnings(self):
+        self.publish_baseline("P100")
+        self.write_full_sources()
+
+        result = self.run_task(data_year=2026, validate_contract=False)
+
+        operation, _ = self.finished("published", "published")
+        self.assert_shows_stored_warnings(
+            result,
+            operation,
+            *UNRECORDED_2026,
+            "No 2026 assessment history is loaded, so 1 of 1 searchable homes (100.00%) "
+            "do not match the published property values. Load it: python manage.py "
+            "import_assessment_history --start-year 2026 --end-year 2026",
+        )
+
+    def test_an_import_held_for_review_shows_its_warnings_also_one_only_logged(self):
+        def check(*args, **kwargs):
+            logging.getLogger("etl_orchestrator").warning("Only logged")
+            return CompletenessReport(lines=(), failures=())
+
+        self.write_full_sources()
+
+        with patch("counties.harris.etl_pipeline.orchestrator.check_harris_completeness", check):
+            result = self.run_task(data_year=2026)
+
+        operation, _ = self.finished("awaiting_review", "awaiting_review")
+        self.assert_shows_stored_warnings(result, operation, *UNRECORDED_2026, "Only logged")
 
     def test_prepare_only_holds_a_qualified_candidate_and_the_task_succeeds(self):
         self.publish_baseline("P100")
