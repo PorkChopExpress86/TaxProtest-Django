@@ -511,10 +511,24 @@ goes in the first cleanup at least 90 days after it ended, except:
 
 If source files in that newest copy were added, changed or deleted, an import that would start from it
 stops with `Retained source files changed or are unavailable: <operation id>`, and the cleanup keeps
-the copy. Delete each `.imports/<operation id>/` folder whose files changed, then import again. Without
-the copy of the download folder, imports use that folder's own version of a zip, which can be older,
-until one downloads the zip again. To download it, leave out `--skip-download`, and for Brazos add
-`--force`.
+the copy. If that import has a candidate, the import's evidence, under Imports in Django admin, gives
+its `candidate_id`, and Import candidates shows the candidate's state. The import's own status does not
+follow that state. Do the first of these that fits, then import again:
+
+- **Files were only added:** remove those files.
+- **Its candidate is `prepared` or `awaiting_review`:** reject the candidate. The folder can stay.
+- **Anything else:** delete each `.imports/<operation id>/` folder whose files changed. An `approved`
+  candidate, which cannot be rejected, can then no longer be applied.
+
+If you delete a folder of the `published` candidate, its dataset can no longer be restored with a
+recovery import, and only a full import can be published next. For Harris, name the published source
+year: `etl_pipeline run --year 2026`. For Brazos, run `refresh_brazos_annual --force` or
+`load_brazos_cad --force`. Until then a building-only or GIS-only import, scheduled or not, stops with
+`Retained source unavailable; prepare fresh evidence`.
+
+After a rejection or a deletion, an import can use an older version of a zip, from the copy before or
+from the download folder, until one downloads the zip again. To download it, leave out
+`--skip-download`, and for Brazos add `--force`.
 
 The cleanup also leaves the folders of a Harris assessment history import, which are under
 `assessment_history/.imports/`.

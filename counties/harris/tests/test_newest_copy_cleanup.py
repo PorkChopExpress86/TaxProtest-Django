@@ -13,6 +13,8 @@ from pathlib import Path
 
 from django.utils import timezone
 
+from counties.common.import_recovery import ReplayRejected
+from counties.common.import_review import ImportReviewRejected
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.common.tests.test_scheduled_source_cleanup import AdminDecisions
 from counties.harris.models import BuildingDetail, PropertyRecord
@@ -26,6 +28,8 @@ from counties.harris.tests.test_default_import_year import (
     zipped,
 )
 from counties.harris.tests.test_load_gis_data import NEWER, OLDER, parcel_layer
+
+BUILDINGS_ONLY = ("etl_pipeline", "run", "--scope", "building-only")
 
 
 class NewestCopyTests(AdminDecisions, DefaultImportYearTestCase):
@@ -117,15 +121,66 @@ class NewestCopyTests(AdminDecisions, DefaultImportYearTestCase):
         self.assert_the_newer_buildings_are_published_again("import_building_data")
 
     def test_a_building_only_pipeline_run_publishes_the_newer_buildings(self):
-        self.assert_the_newer_buildings_are_published_again(
-            "etl_pipeline", "run", "--scope", "building-only"
-        )
+        self.assert_the_newer_buildings_are_published_again(*BUILDINGS_ONLY)
+
+    def assert_the_buildings_are_published_again(self) -> None:
+        BuildingDetail.objects.update(heat_area=1)
+
+        self.call(*BUILDINGS_ONLY)
+
+        operation = self.last_operation()
+        self.assert_published(operation, year=2026, area=AREAS[2026])
+        self.assertEqual(operation.warnings, [])
+
+    def assert_stopped_by_the_copy_of(self, operation: ImportOperation, *command: str) -> None:
+        with self.assertRaisesMessage(
+            RuntimeError, f"Retained source files changed or are unavailable: {operation.pk}"
+        ):
+            self.call(*command)
+
+    def test_removing_a_file_added_to_the_published_copy_is_enough(self):
+        self.publish(2026)
+        published = self.last_operation()
+        added = self.download_copy(published) / "added.zip"
+        added.write_bytes(b"added")
+        self.assert_stopped_by_the_copy_of(published, *BUILDINGS_ONLY)
+        added.unlink()
+
+        self.assert_the_buildings_are_published_again()
+
+    def test_rejecting_a_waiting_candidate_with_a_changed_copy_is_enough(self):
+        self.publish(2026)
+        self.call(*BUILDINGS_ONLY, "--prepare-only")
+        waiting = self.last_operation()
+        (self.download_copy(waiting) / "Real_building_land.zip").unlink()
+        self.assert_stopped_by_the_copy_of(waiting, *BUILDINGS_ONLY)
+        self.client.force_login(self.operator)
+        self.assertEqual(self.review(waiting.candidate, "rejected"), "rejected")
+
+        self.assert_the_buildings_are_published_again()
+
+    def test_a_deleted_copy_of_the_published_dataset_needs_a_full_import(self):
+        full = ("etl_pipeline", "run", "--year", "2026")
+        self.publish(2026)
+        published = self.last_operation()
+        (self.download_copy(published) / "Real_building_land.zip").unlink()
+        self.assert_stopped_by_the_copy_of(published, *full)
+        shutil.rmtree(self.download_copy(published))
+        with self.assertRaisesMessage(ImportReviewRejected, "Retained source unavailable"):
+            self.call(*BUILDINGS_ONLY)
+        with self.assertRaisesMessage(ReplayRejected, "Retained source unavailable"):
+            self.recover(published)
+
+        self.call(*full)
+
+        self.assert_published(self.last_operation(), year=2026, area=AREAS[2026])
+        self.assert_the_buildings_are_published_again()
 
     def test_the_copy_of_a_dry_run_replaces_the_one_before_it(self):
         self.publish(2026)
         self.call("load_gis_data")
         loaded = self.last_operation()
-        self.call("etl_pipeline", "run", "--scope", "building-only", "--dry-run")
+        self.call(*BUILDINGS_ONLY, "--dry-run")
         dry_run = self.last_operation()
 
         self.clean_up()

@@ -47,6 +47,7 @@ from counties.brazos.tests.damaged_archives import (
 from counties.brazos.tests.test_import_brazos_assessment_history import _entity_info_line
 from counties.brazos.tests.test_load_brazos_gis import write_fixture_shapefile
 from counties.brazos.tests.test_property_coverage import write_pacs
+from counties.common.import_review import ImportReviewRejected
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.common.tax_models import AssessmentHistory
 
@@ -151,9 +152,9 @@ class BcadArchiveTestCase(TestCase):
         account = PropertyAccount.objects.get(prop_id=PROP_ID, tax_year=tax_year)
         return None if account.longitude is None else round(float(account.longitude), 5)
 
-    def publish(self, name: str, *flags: str) -> ImportCandidate:
+    def publish(self, name: str, *flags: str, download: bool = False) -> ImportCandidate:
         """Run a property import and apply its candidate, approving it when it waits for that."""
-        self.run_command(name, "--year", str(YEAR), *flags)
+        self.run_command(name, "--year", str(YEAR), *flags, download=download)
         candidate = ImportCandidate.objects.filter(county="brazos").latest("created_at")
         if candidate.state == "awaiting_review":
             self._approve_and_apply(candidate)
@@ -798,6 +799,31 @@ class ForcedDownloadTests(EnrichmentTestCase):
         self.assertEqual(self.longitude(self.TARGET), NEWER_LONGITUDE)
         self.assertEqual((operation.status, operation.warnings), ("completed", []))
 
+    def test_a_deleted_copy_of_the_published_dataset_needs_a_full_import(self):
+        published = self.publish("load_brazos_cad").operation
+        copy = self.downloads / ".imports" / str(published.pk)
+        (copy / certified_archive_name(YEAR)).unlink()
+        for command in ("load_brazos_cad", "load_brazos_gis"):
+            with (
+                self.subTest(command),
+                self.assertRaisesMessage(
+                    RuntimeError,
+                    f"Retained source files changed or are unavailable: {published.pk}",
+                ),
+            ):
+                self.publish(command)
+        shutil.rmtree(copy)
+        with self.assertRaisesMessage(ImportReviewRejected, "Retained source unavailable"):
+            self.publish("load_brazos_gis")
+
+        with self.portal(CAD_LINK, self.newer_certified):
+            self.publish("load_brazos_cad", "--force", download=True)
+
+        account = PropertyAccount.objects.get(prop_id=PROP_ID, tax_year=YEAR)
+        self.assertEqual(account.assessed_value, NEWER_VALUE)
+        self.publish("load_brazos_gis")
+        self.assertEqual(self.longitude(YEAR), OLDER_LONGITUDE)
+
     def test_an_apply_after_one_rejected_only_by_its_threshold_uses_its_download(self):
         self.add_an_account_outside_the_archive()
         with self.assertRaisesMessage(CommandError, "below the required threshold"):
@@ -933,6 +959,22 @@ class RejectedCandidateArchiveTests(BcadArchiveTestCase):
         account = PropertyAccount.objects.get(prop_id=PROP_ID, tax_year=YEAR)
         assert account.assessed_value is not None
         return int(account.assessed_value)
+
+    def test_an_approved_candidate_s_changed_copy_has_to_be_deleted(self):
+        candidate = self.load("--force", served=self.rejected_zip).candidate
+        copy = self.downloads / ".imports" / str(candidate.operation_id)
+        self._review(candidate, "approved")
+        (copy / self.archive.name).unlink()
+        self._review(candidate, "rejected")
+        candidate.refresh_from_db()
+        self.assertEqual(candidate.state, "approved")
+        with self.assertRaisesMessage(RuntimeError, "Retained source files changed"):
+            self.load()
+        shutil.rmtree(copy)
+
+        operation = self.load("--force", served=self.other_zip)
+
+        self.assertEqual(self.published_value(operation), OLDER_VALUE)
 
     def test_an_import_that_downloads_nothing_warns_until_the_file_is_published(self):
         candidate = self.reject_with_a_copy_kept()
