@@ -353,20 +353,10 @@ def _run_authoritative_import(
                 state="SUCCESS", meta={"step": disposition.notice, **result_dict}
             )
         return result_dict, disposition
-    if strict and not result.success:
-        if task_instance is not None:
-            task_instance.update_state(
-                state="FAILURE",
-                meta={"step": "Pipeline failed", "errors": result.errors[:3]},
-            )
-        errors = "; ".join(result.errors) if result.errors else "unknown failure"
-        raise RuntimeError(f"Authoritative ETL pipeline failed: {errors}")
-    if not strict and result.status.value == "failed":
-        if task_instance is not None:
-            task_instance.update_state(
-                state="FAILURE",
-                meta={"step": "Pipeline failed", "errors": result.errors[:3]},
-            )
+    failed = not result.success if strict else result.status.value == "failed"
+    if failed:
+        # Celery stores this error. A FAILURE state set here would hold none, and Celery cannot
+        # read one like that.
         errors = "; ".join(result.errors) if result.errors else "unknown failure"
         raise RuntimeError(f"Authoritative ETL pipeline failed: {errors}")
 
