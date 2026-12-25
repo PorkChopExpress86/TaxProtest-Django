@@ -107,7 +107,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 
 from counties.common.import_audit import audited_operation, record_sources
-from counties.common.import_writers import fenced_write, working_source_root
+from counties.common.import_writers import fenced_write, scratch_root
 from counties.common.tax_models import TaxUnitRate
 from counties.harris.etl_pipeline.extract import ZIP_READ_ERRORS, replace_extract
 from counties.harris.etl_pipeline.row_reader import iter_dict_rows
@@ -242,28 +242,26 @@ class Command(BaseCommand):
             "--keep-extracted",
             action="store_true",
             help=(
-                "Keep uncompressed extracted data files on disk after loading (default: false, "
-                "cleans up)"
+                "Keep the extracted files, also after a dry run or a failure, until someone "
+                "deletes them: no source cleanup does. They are in "
+                f"HCAD_EXTRACT_DIR/.imports/<operation id>/{EXTRACT_DIRNAME}. "
+                "(default: false, they are deleted when the import ends)"
             ),
         )
 
     # ------------------------------------------------------------------ setup
 
     def _working_extract(self) -> Path:
-        """Fill this operation's working copy from the current archive, or else folder.
+        """Fill this operation's scratch folder from the current archive, or else folder.
 
-        The working copy can start from an earlier operation's, so any extract that came with
-        it is replaced or removed. The returned folder is absent when there is no source.
+        The returned folder is absent when there is no source.
         """
         extract_root = Path(settings.HCAD_EXTRACT_DIR)
         archive = Path(settings.HCAD_DOWNLOAD_DIR) / ARCHIVE_FILENAME
-        directory = working_source_root(extract_root, extracted=True) / EXTRACT_DIRNAME
+        directory = self._scratch / EXTRACT_DIRNAME
         if archive.exists():
             self._extract(archive, directory)
-            return directory
-        if directory.is_dir():
-            shutil.rmtree(directory)
-        if (extract_root / EXTRACT_DIRNAME).is_dir():
+        elif (extract_root / EXTRACT_DIRNAME).is_dir():
             shutil.copytree(extract_root / EXTRACT_DIRNAME, directory)
         return directory
 
@@ -586,7 +584,24 @@ class Command(BaseCommand):
             requested_year=options["tax_year"],
         ) as operation:
             self._operation = operation
-            self._handle(operation, *args, **options)
+            self._scratch = scratch_root(Path(settings.HCAD_EXTRACT_DIR))
+            try:
+                self._handle(operation, *args, **options)
+            finally:
+                self._remove_scratch(keep_extracted=options["keep_extracted"])
+
+    def _remove_scratch(self, *, keep_extracted: bool) -> None:
+        # Not fenced: only this operation uses its scratch folder, and it must go even
+        # when the import is ending because it lost the county writer.
+        keeps_files = keep_extracted and (self._scratch / EXTRACT_DIRNAME).is_dir()
+        if keeps_files or not self._scratch.exists():
+            return
+        try:
+            shutil.rmtree(self._scratch)
+        except OSError as exc:
+            warning = f"Could not remove {self._scratch}: {exc}. No source cleanup removes it."
+            self._operation.warnings.append(warning)
+            self.stdout.write(self.style.WARNING(warning))
 
     def _handle(self, operation, *args, **options):
         tax_year: int = options["tax_year"]
@@ -852,13 +867,3 @@ class Command(BaseCommand):
                 f"{inserted:,}, every one reproducing HCAD's own taxable value."
             )
         )
-
-        if (
-            options.get("path") is None
-            and not options["keep_extracted"]
-            and not dry_run
-            and directory.exists()
-        ):
-            with fenced_write():
-                shutil.rmtree(directory)
-            self.stdout.write(self.style.SUCCESS("Cleaned up uncompressed extracted files."))
