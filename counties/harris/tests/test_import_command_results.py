@@ -399,6 +399,7 @@ class LoadHcadRealAcctResultTests(HarrisImportResultTestCase):
         )
         # Equality alone would let 0 through.
         self.assertIs(stored["append"], False)
+        self.assertIsNone(operation.candidate.evidence["property_source_year"])
 
     def test_without_a_path_it_imports_the_catalog_member_under_the_extract_root(self):
         self.write_property_source()
