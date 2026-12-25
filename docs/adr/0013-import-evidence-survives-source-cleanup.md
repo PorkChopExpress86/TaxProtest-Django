@@ -12,6 +12,8 @@ or rejection even when source working files are removed, without making raw-file
 retention a prerequisite for keeping the audit.
 
 Exact current published sources and unresolved blocked candidates are retained.
+So is the copy of the source files that the county's next import starts from
+(added for #382): without it, that import could load an older file again.
 Superseded or rejected sources are retained for 90 days after supersession or
 rejection, then may be removed while their audit records remain. A monthly task
 for each county removes those sources. Extracted working files need not be

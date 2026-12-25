@@ -499,10 +499,17 @@ A candidate that is waiting or blocked keeps its files. Rejecting it under Impor
 admin starts the 90 days. An `approved` candidate can no longer be rejected.
 
 An import without a candidate, such as `load_gis_data`, has no dataset to retire. Each of its folders
-goes in the first cleanup at least 90 days after it ended, unless that import or another one recorded
-a source file in it. A folder with a recorded source file stays, for example the one with the
-extracted files that `load_gis_data` loaded. The cleanup also leaves the folders of a Harris
-assessment history import, which are under `assessment_history/.imports/`.
+goes in the first cleanup at least 90 days after it ended, except:
+
+- **A folder with a source file that this import or another one recorded**, for example the one with
+  the extracted files that `load_gis_data` loaded.
+- **The newest copy of the download folder, and that of the extracted files**, which the next import
+  [starts from](#which-source-files-an-import-uses). It can go once a newer import has a copy of its
+  own. An import that supplies nothing to the next one does not count as newer, and neither does one
+  whose candidate is not published yet.
+
+The cleanup also leaves the folders of a Harris assessment history import, which are under
+`assessment_history/.imports/`.
 
 Each cleanup is an Import operation with the intent `source_cleanup`, in Imports in Django admin. Its
 Warnings column names each candidate of the county that has been waiting, or blocked with files left,
