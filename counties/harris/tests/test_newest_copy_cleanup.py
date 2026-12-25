@@ -7,6 +7,7 @@ pass, ``cleanup_import_sources`` runs, and the next import is told not to downlo
 from __future__ import annotations
 
 import hashlib
+import shutil
 from datetime import timedelta
 from pathlib import Path
 
@@ -72,6 +73,31 @@ class NewestCopyTests(AdminDecisions, DefaultImportYearTestCase):
 
     def test_load_gis_data_stores_the_coordinates_of_the_newer_geodatabase(self):
         self.assert_the_newer_parcels_are_loaded_again("Parcels.gdb")
+
+    def test_a_changed_copy_stops_every_load_until_it_is_deleted(self):
+        PropertyRecord.objects.create(account_number=ACCOUNT, is_residential=True)
+        self.load_newer_parcels()
+        loaded = self.last_operation()
+        (self.download_copy(loaded) / "Parcels.zip").unlink()
+        self.clean_up()
+        for flags in ((), ("--skip-download",)):
+            with (
+                self.subTest(flags),
+                self.assertRaisesMessage(
+                    RuntimeError,
+                    f"Retained source files changed or are unavailable: {loaded.pk}",
+                ),
+            ):
+                self.call("load_gis_data", *flags)
+        shutil.rmtree(self.download_copy(loaded))
+        PropertyRecord.objects.update(longitude=None)
+
+        self.call("load_gis_data")
+
+        self.assert_stored(NEWER)
+        operation = self.load_kept_parcels()
+        self.assert_stored(NEWER)
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
 
     def assert_the_newer_buildings_are_published_again(self, *command: str) -> None:
         # Placed before 2026 is published: a zip placed later is the operator's choice.

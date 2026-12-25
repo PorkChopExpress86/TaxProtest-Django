@@ -508,12 +508,20 @@ goes in the first cleanup at least 90 days after it ended, except:
   own. An import that supplies nothing to the next one does not count as newer, and neither does one
   whose candidate is not published yet.
 
+If source files in that newest copy were added, changed or deleted, an import that would start from it
+stops with `Retained source files changed or are unavailable: <operation id>`, and the cleanup keeps
+the copy. Delete each `.imports/<operation id>/` folder whose files changed, then import again. Without
+the copy of the download folder, imports use that folder's own version of a zip, which can be older,
+until one downloads the zip again. To download it, leave out `--skip-download`, and for Brazos add
+`--force`.
+
 The cleanup also leaves the folders of a Harris assessment history import, which are under
 `assessment_history/.imports/`.
 
 Each cleanup is an Import operation with the intent `source_cleanup`, in Imports in Django admin. Its
 Warnings column names each candidate of the county that has been waiting, or blocked with files left,
-for 30 days or more, and any file or folder it could not remove, which the next cleanup tries again.
+for 30 days or more, and any file or folder it could not remove. The next cleanup tries that again,
+unless the folder has become the newest copy since.
 A cleanup that meets a running import of its county ends `failed` and removes nothing.
 
 To run one by hand, which prints the same warnings:

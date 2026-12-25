@@ -771,6 +771,33 @@ class ForcedDownloadTests(EnrichmentTestCase):
         self.assertEqual(self.longitude(self.TARGET), NEWER_LONGITUDE)
         self.assertEqual((operation.status, operation.warnings), ("completed", []))
 
+    def test_a_changed_copy_stops_every_apply_until_it_is_deleted(self):
+        forced = self.force()
+        copy = self.downloads / ".imports" / str(forced.pk)
+        (copy / self.gis_archive.name).unlink()
+        self.clean_up_91_days_later()
+        for load in (self.force, self.apply):
+            with (
+                self.subTest(load.__name__),
+                self.assertRaisesMessage(
+                    CommandError,
+                    f"Retained source files changed or are unavailable: {forced.pk}",
+                ),
+            ):
+                load()
+        shutil.rmtree(copy)
+
+        with self.portal(GIS_LINK, self.newer_parcels):
+            self.apply(download=True)
+
+        # Without --force it takes the older zip in the download folder.
+        self.assertEqual(self.longitude(self.TARGET), OLDER_LONGITUDE)
+        self.force()
+        self.assertEqual(self.longitude(self.TARGET), NEWER_LONGITUDE)
+        operation = self.apply()
+        self.assertEqual(self.longitude(self.TARGET), NEWER_LONGITUDE)
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
+
     def test_an_apply_after_one_rejected_only_by_its_threshold_uses_its_download(self):
         self.add_an_account_outside_the_archive()
         with self.assertRaisesMessage(CommandError, "below the required threshold"):
