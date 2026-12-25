@@ -584,10 +584,9 @@ If an import then names another folder, start again at step 1. Before you delete
 - After a recovery import, the county can still offer the file that was replaced, and the full import
   then loads it.
 - The full import also replaces buildings or parcels that were loaded from another year, or with
-  `load_gis_data`. Run that import again after it, without `--skip-download`. If it had loaded a zip
-  that you put in the download folder, move that zip away before the full import. Put it back after it,
-  and run that import with `--skip-download`. If you do not move the zip, the full import's file is
-  loaded again, without a warning.
+  `load_gis_data`. Afterwards, run the import that loaded them again, without `--skip-download`. If
+  they came from a zip that you put in the download folder, move that zip away before the full import,
+  put it back afterwards, and run their import with `--skip-download` instead.
 - **The Harris history import** has folders of its own, under `assessment_history/.imports/`, with a
   folder for each year in them. Delete the one that the error names. In place of the full import, run
   `import_assessment_history` again for the years that were in it, without `--skip-download`.
@@ -596,8 +595,9 @@ If an import then names another folder, start again at step 1. Before you delete
 the full import. Until it has published, an import without `--force` can load older files too.
 
 The refresh fails when BCAD's newest GIS files are of another year. So before you delete the folder,
-copy its GIS zip to the download folder. Do not copy it if the error names it, or if the download
-folder or the folder of a later import has a newer one:
+copy its GIS zip to the download folder. Do not copy it if the error names it, or if a newer version of
+the same zip is in the download folder, or in the folder of a later import that neither failed nor was
+rejected:
 
 ```bash
 docker compose exec web cp <folder>/bcad_gis_<year>.zip <folder>/../../
