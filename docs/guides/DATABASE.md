@@ -406,9 +406,10 @@ successful import, see [GIS.md](GIS.md#standalone-harris-gis-load).
 import may have kept a copy of them, a zip may lie in the download folder, and the county may still
 serve it. An import that uses a zip from disk which a rejected candidate had loaded records a warning
 that names the candidate, unless that version of the zip is also in the published dataset, or was in
-one published since. There is no such warning from a recovery import, which restores a prior dataset,
-nor for a zip that a Harris import downloads, or finds unchanged at HCAD and so takes from disk. If
-you rejected the candidate because of the file, load another version of it:
+one published since. Rejecting a recovery import is no reason for the warning, because that only
+declines to go back to a prior dataset. There is no such warning from a recovery import either, which
+restores a prior dataset, nor for a zip that a Harris import downloads, or finds unchanged at HCAD and
+so takes from disk. If you rejected the candidate because of the file, load another version of it:
 
 - **Put the other version in the download folder**, then import again. For Harris use
   `etl_pipeline run` with `--skip-download`, because without it the import downloads the zip instead.

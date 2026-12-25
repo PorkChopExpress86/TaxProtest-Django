@@ -237,7 +237,7 @@ class PreparationContract:
         self.assertEqual(candidate.state, "published")
 
     def test_an_interruption_leaves_when_the_database_session_is_lost_with_it(self):
-        """Nothing can be recorded then, so the next import ends the entry."""
+        """The entry says so, and the next import blocks the candidate it left preparing."""
 
         def lose_session(candidate, operation):
             connection.connection.close()
@@ -251,7 +251,8 @@ class PreparationContract:
             prepare(operation, replace(self.fixture_load(operation), run=lose_session))
 
         operation = ImportOperation.objects.get(pk=operation.pk)
-        self.assertEqual((operation.status, operation.finished_at), ("running", None))
+        self.assertEqual((operation.status, operation.errors), ("failed", [INTERRUPTED]))
+        self.assertIsNotNone(operation.finished_at)
         self.assertEqual(operation.candidate.state, "preparing")
         recover_writer(operation, actor="operator", reason="The session was lost")
         with audited_operation(self.county, "fixture", actor="operator"):
