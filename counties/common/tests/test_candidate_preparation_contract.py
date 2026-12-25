@@ -1,20 +1,26 @@
 """Preparation behaves identically through the shared Candidate lifecycle for every county."""
 
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from django.db import DataError
+from django.db import DataError, connection
 from django.test import TransactionTestCase
 
 from counties.common.candidate_lifecycle import prepare, publish
 from counties.common.candidate_ports import published_identity
 from counties.common.import_audit import audited_operation
+from counties.common.import_writers import recover_writer
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.common.tests.candidate_contract import (
     BrazosCandidateContract,
     HarrisCandidateContract,
+    interrupted_publication,
 )
+from counties.common.tests.test_candidate_schema_retirement import schema_exists
+
+INTERRUPTED = "Interrupted (KeyboardInterrupt)"
 
 
 class PreparationContract:
@@ -151,6 +157,110 @@ class PreparationContract:
             },
             inherited,
         )
+
+    def interrupted_import(self, interruption=KeyboardInterrupt, **options):
+        """Prepare a candidate that is interrupted, and return what is stored of it."""
+        failure = options.pop("failure", None)
+        with (
+            self.assertRaises(interruption) as raised,
+            audited_operation(self.county, "fixture", actor="operator") as operation,
+        ):
+            prepare(operation, self.fixture_load(operation, failure=failure), **options)
+        if failure is not None:
+            self.assertIs(raised.exception, failure)
+        operation = ImportOperation.objects.get(pk=operation.pk)
+        self.assertIsNotNone(operation.finished_at)
+        return operation, ImportCandidate.objects.get(operation=operation)
+
+    def test_an_interrupted_load_fails_the_import_and_blocks_its_candidate(self):
+        published = published_identity(self.county)
+        for interruption, error in (
+            (KeyboardInterrupt(), INTERRUPTED),
+            (SystemExit(1), "Interrupted (SystemExit)"),
+        ):
+            with self.subTest(error):
+                operation, candidate = self.interrupted_import(
+                    type(interruption), failure=interruption
+                )
+                self.assertEqual((operation.status, operation.errors), ("failed", [error]))
+                self.assertEqual((candidate.state, candidate.evidence["error"]), ("blocked", error))
+                self.assertFalse(schema_exists(candidate))
+                self.assertEqual(published_identity(self.county), published)
+                self.assertEqual(self.published_keys(), ["PUBLISHED"])
+
+    def test_a_cleanup_that_fails_after_an_interrupted_load_does_not_hide_the_interruption(self):
+        def clean_up_badly(candidate, operation):
+            try:
+                raise KeyboardInterrupt
+            finally:
+                raise OSError("Temporary files could not be removed")
+
+        with (
+            self.assertRaises(KeyboardInterrupt),
+            audited_operation(self.county, "fixture", actor="operator") as operation,
+        ):
+            prepare(operation, replace(self.fixture_load(operation), run=clean_up_badly))
+
+        candidate = ImportCandidate.objects.get(operation=operation)
+        self.assertEqual((candidate.state, candidate.evidence["error"]), ("blocked", INTERRUPTED))
+
+    def test_an_automatic_publication_interrupted_before_its_commit_stays_prepared(self):
+        self.write_candidate_rows(ready=True)
+        published = published_identity(self.county)
+        with interrupted_publication(committed=False):
+            operation, candidate = self.interrupted_import(automatic_publication=True)
+
+        self.assertEqual(
+            (operation.status, operation.errors, operation.warnings),
+            ("prepared", [], [INTERRUPTED]),
+        )
+        self.assertIsNone(operation.publication_after)
+        self.assertNotIn("qualified_publication", operation.evidence)
+        self.assertEqual(candidate.state, "prepared")
+        self.assertTrue(schema_exists(candidate))
+        self.assertEqual(published_identity(self.county), published)
+
+    def test_an_automatic_publication_interrupted_after_its_commit_stays_published(self):
+        self.write_candidate_rows(ready=True)
+        with interrupted_publication(committed=True):
+            operation, candidate = self.interrupted_import(automatic_publication=True)
+
+        self.assertEqual(
+            (operation.status, operation.errors, operation.warnings),
+            ("published", [], [INTERRUPTED]),
+        )
+        self.assertEqual(
+            operation.publication_after,
+            published_identity(self.county) | {"candidate_id": str(candidate.pk)},
+        )
+        self.assertEqual(operation.evidence["qualified_publication"], "Observed atomic publication")
+        self.assertEqual(candidate.state, "published")
+
+    def test_an_interruption_leaves_when_the_database_session_is_lost_with_it(self):
+        """Nothing can be recorded then, so the next import ends the entry."""
+
+        def lose_session(candidate, operation):
+            connection.connection.close()
+            raise KeyboardInterrupt
+
+        with (
+            closing(connection),  # the next command has a session of its own
+            self.assertRaises(KeyboardInterrupt),
+            audited_operation(self.county, "fixture", actor="operator") as operation,
+        ):
+            prepare(operation, replace(self.fixture_load(operation), run=lose_session))
+
+        operation = ImportOperation.objects.get(pk=operation.pk)
+        self.assertEqual((operation.status, operation.finished_at), ("running", None))
+        self.assertEqual(operation.candidate.state, "preparing")
+        recover_writer(operation, actor="operator", reason="The session was lost")
+        with audited_operation(self.county, "fixture", actor="operator"):
+            pass
+        operation.refresh_from_db()
+        self.assertEqual(operation.status, "failed")
+        candidate = ImportCandidate.objects.get(operation=operation)
+        self.assertEqual(candidate.state, "blocked")
+        self.assertFalse(schema_exists(candidate))
 
 
 class HarrisPreparationContractTests(

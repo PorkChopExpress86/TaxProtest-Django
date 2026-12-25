@@ -10,12 +10,14 @@ from unittest.mock import patch
 
 from django.core.management import CommandError, call_command
 from django.test import override_settings
+from django.urls import reverse
 
 from counties.common.candidate_lifecycle import apply
 from counties.common.import_review import captured_binding, review_candidate
 from counties.common.import_source_digests import is_source_file
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.common.tax_models import AssessmentHistory
+from counties.common.tests.candidate_contract import interrupted_publication
 from counties.harris.etl_pipeline import (
     HarrisAcquisitionMode,
     HarrisImportRequest,
@@ -499,3 +501,37 @@ class RejectedCandidateFileTests(DefaultImportYearTestCase):
             operation.warnings,
             [f"Using {self.building_zip(operation, posted)}{self.held_by(candidate)}"],
         )
+
+
+class InterruptedPublicationTests(DefaultImportYearTestCase):
+    """Later imports start from the files of an import that Ctrl-C stopped as it published (#392).
+
+    2026 is published first. An older building zip then lies in the download folder, and HCAD
+    posts a newer one. The living areas of the zips differ, so the published one names its zip.
+    """
+
+    def test_its_applied_candidate_is_not_followed_by_the_older_zip(self):
+        self.publish(2026)
+        self.enter_january()
+        self.place("Real_building_land.zip", buildings_zip(2025))
+        self.site[self.url(2026, BUILDINGS)] = buildings_zip(2027)
+        command = ("etl_pipeline", "run", "--scope", "building-only")
+
+        with interrupted_publication(committed=False), self.assertRaises(KeyboardInterrupt):
+            self.call(*command)
+
+        interrupted = self.last_operation()
+        self.assertEqual(interrupted.status, "prepared")
+        self.assertEqual(BuildingDetail.objects.get().heat_area, AREAS[2026])
+
+        self.client.force_login(self.operator)
+        candidate = ImportCandidate.objects.get(operation=interrupted)
+        url = reverse("admin:data_importcandidate_apply", args=[candidate.pk])
+        self.client.post(url, {"reason": "Finish the interrupted import"})
+        self.assertEqual(BuildingDetail.objects.get().heat_area, AREAS[2027])
+
+        self.call(*command, "--skip-download")
+
+        following = self.last_operation()
+        self.assertEqual((following.status, following.warnings), ("published", []))
+        self.assertEqual(BuildingDetail.objects.get().heat_area, AREAS[2027])

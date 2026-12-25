@@ -5,6 +5,7 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.urls import reverse
 
+from counties.common.candidate_ports import out_of_date
 from counties.common.import_audit import reconcile_dead_operations
 from counties.common.import_states import CandidateState
 from counties.common.import_writers import WriterConflict
@@ -21,7 +22,8 @@ _LOCAL_SOURCES = (
     HcadSourceId.GIS_PARCELS,
 )
 
-# Candidate states that may still publish, with what the operator does next.
+# Candidate states that may still publish, with what the operator does next unless other data was
+# published since.
 _NEXT_STEP_FOR_PENDING = {
     CandidateState.PREPARING: "Wait for it to finish, then review it",
     CandidateState.AWAITING_REVIEW: "Review it, then apply it",
@@ -77,6 +79,13 @@ class Command(BaseCommand):
                         "Its worker stopped without releasing the county writer. Recover the "
                         f"county writer in Django admin {recovery}, then restart to block this "
                         "Candidate and import again"
+                    )
+                elif out_of_date(pending):
+                    # Importing here instead would keep the site down until the import ends, and
+                    # after a failed one. An approved candidate cannot even be rejected.
+                    next_step = (
+                        "This Candidate is out of date and cannot be published. Run "
+                        "import_all_data to load the missing data"
                     )
                 self.stdout.write(
                     self.style.WARNING(
