@@ -92,7 +92,7 @@ class CheckRecordTests(TestCase):
 
 class ValidateBrazosAgainstSourceCommandTests(TestCase):
     def test_missing_fixture_raises_command_error(self):
-        with self.assertRaises(CommandError):
+        with self.assertRaisesMessage(CommandError, "Fixture not found: /nonexistent/path.json"):
             call_command("validate_brazos_against_source", "--fixture", "/nonexistent/path.json")
 
     def test_nothing_is_checked_without_2025_rows(self):
