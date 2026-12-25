@@ -65,4 +65,5 @@ Preconditions:
 - The worker restarts when a source file changes, as `runserver` does, but first finishes the task it
   is running, on the old code. Edit no code while a task runs.
 - The admin site's pages say "queued" also when the task then fails. The status and errors are in
-  `Imports`, and those of the import you queued last are also under "Last Task".
+  `Imports`. "Last Task" also shows them for the import you last queued from the pipeline page or with
+  a "Trigger" button, not for an apply or a recovery.
