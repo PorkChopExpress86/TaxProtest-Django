@@ -911,10 +911,11 @@ class RejectedCandidateArchiveTests(BcadArchiveTestCase):
         self.other_zip = self.archive.read_bytes()
         self.archive.unlink()
 
-    def load(self, *flags: str, served: bytes = b"never downloaded") -> ImportOperation:
-        """Run ``load_brazos_cad`` without ``--skip-download``."""
-        with self.portal(CAD_LINK, served):
+    def load(self, *flags: str, served: bytes) -> ImportOperation:
+        """Run ``load_brazos_cad`` without ``--skip-download``. Only ``--force`` downloads."""
+        with self.portal(CAD_LINK, served) as bcad:
             self.run_command("load_brazos_cad", "--year", str(YEAR), *flags, download=True)
+        self.assertEqual(bool(bcad.downloaded), "--force" in flags)
         return ImportOperation.objects.latest("started_at")
 
     def reject_with_a_copy_kept(self) -> ImportCandidate:
@@ -942,7 +943,7 @@ class RejectedCandidateArchiveTests(BcadArchiveTestCase):
     def test_an_import_that_downloads_nothing_warns_until_the_file_is_published(self):
         candidate = self.reject_with_a_copy_kept()
 
-        operation = self.load()
+        operation = self.load(served=self.rejected_zip)
 
         warning = self.warning(operation, candidate)
         self.assertEqual(operation.warnings, [warning])
@@ -952,7 +953,7 @@ class RejectedCandidateArchiveTests(BcadArchiveTestCase):
         )
         self.assertEqual(self.published_value(operation), NEWER_VALUE)
 
-        self.assertEqual(self.load().warnings, [])
+        self.assertEqual(self.load(served=self.rejected_zip).warnings, [])
 
     def test_a_forced_download_of_the_same_file_warns_too(self):
         candidate = self.reject_with_a_copy_kept()
@@ -965,7 +966,7 @@ class RejectedCandidateArchiveTests(BcadArchiveTestCase):
         self.reject_with_a_copy_kept()
         self.archive.write_bytes(self.other_zip)
 
-        operation = self.load()
+        operation = self.load(served=self.other_zip)
 
         self.assertEqual(operation.warnings, [])
         self.assertEqual(self.published_value(operation), OLDER_VALUE)
@@ -983,7 +984,7 @@ class RejectedCandidateArchiveTests(BcadArchiveTestCase):
         candidate = self.reject_with_a_copy_kept()
 
         self.archive.write_bytes(self.other_zip)
-        operation = self.load()
+        operation = self.load(served=self.rejected_zip)
 
         self.assertEqual(operation.warnings, [self.warning(operation, candidate)])
         self.assertEqual(self.published_value(operation), NEWER_VALUE)
