@@ -8,6 +8,7 @@ from typing import Any
 import hcad_fast
 
 from counties.common.import_audit import record_sources
+from counties.common.import_source_selection import recorded_as
 from counties.common.import_writers import ReusedSource, reused_source
 from counties.common.models import ImportOperation
 from counties.harris.models import PropertyRecord
@@ -124,7 +125,8 @@ def _recorded_download(
         # A recovery stores an entry without either for a file that no import had recorded.
         if acquired.get("source_url") or acquired.get("source_year"):
             return acquired
-        earlier = evidence.get("reused_from", {}).get(str(reused.base_root))
+        reused_from = evidence.get("reused_from", {})
+        earlier = reused_from.get(recorded_as(reused.base_root, reused_from))
         if earlier is None:
             break
         reused = reused._replace(prior=ImportOperation.objects.get(pk=earlier))

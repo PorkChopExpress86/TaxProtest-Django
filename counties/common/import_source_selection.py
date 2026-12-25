@@ -11,7 +11,7 @@ import os
 import shutil
 import zlib
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -37,6 +37,19 @@ _Copy = Callable[[str | os.PathLike[str], str | os.PathLike[str]], object]
 
 def working_root(root: Path, operation_id: UUID | str) -> Path:
     return root / ".imports" / str(operation_id)
+
+
+def recorded_as(folder: Path, recorded: Collection[str]) -> str:
+    """The path under which ``recorded`` holds ``folder``: its own, or another that leads there.
+
+    Import evidence names each folder by the path configured at the time. When ``recorded`` does
+    not hold the folder, this is the folder's own path.
+    """
+    own = str(folder)
+    if own in recorded:
+        return own
+    place = folder.resolve()
+    return next((path for path in recorded if Path(path).resolve() == place), own)
 
 
 def link_file(source: str | os.PathLike[str], target: str | os.PathLike[str]) -> None:
@@ -118,17 +131,21 @@ class _RetainedCopy:
     def of(cls, operation: ImportOperation, root: Path) -> "_RetainedCopy | None":
         """Return ``None`` when the operation started no working copy from ``root``."""
         path = working_root(root, operation.pk)
-        base_digests = operation.evidence.get("base_sources", {}).get(str(root))
+        base_sources = operation.evidence.get("base_sources", {})
+        base_digests = base_sources.get(recorded_as(root, base_sources))
+        working_sources = operation.evidence.get("working_sources", [])
         # A recovery prepared before #357 recorded a working copy without its base root.
-        if str(path) not in operation.evidence.get("working_sources", []) or base_digests is None:
+        if recorded_as(path, working_sources) not in working_sources or base_digests is None:
             return None
+        retained = operation.evidence.get("retained_source_digests", {})
+        reused_from = operation.evidence.get("reused_from", {})
         recovery = operation.evidence.get("recovery")
         return cls(
             operation,
             path,
             base_digests,
-            operation.evidence.get("retained_source_digests", {}).get(str(path)),
-            operation.evidence.get("reused_from", {}).get(str(root)),
+            retained.get(recorded_as(path, retained)),
+            reused_from.get(recorded_as(root, reused_from)),
             frozenset(item["sha256"] for item in recovery["sources"]) if recovery else None,
         )
 
@@ -467,7 +484,7 @@ def newest_copies(county: str) -> set[Path]:
     candidate is not published, it is also the copy before it, and so on.
     """
     copies: set[Path] = set()
-    settled: set[str] = set()
+    settled: set[Path] = set()
     operations = _reusable_operations(county).values_list(
         "pk",
         "candidate__state",
@@ -476,15 +493,16 @@ def newest_copies(county: str) -> set[Path]:
         "evidence__working_sources",
     )
     for pk, state, base_sources, working_sources in operations:
-        for root in (base_sources or {}).keys() - settled:
-            copy = working_root(Path(root), pk)
-            if str(copy) not in (working_sources or []):
-                continue  # the operation only read the files
+        for root in map(Path, base_sources or {}):
+            folder = root.resolve()  # imports can have named it by different paths
+            copy = working_root(root, pk)
+            if folder in settled or str(copy) not in (working_sources or []):
+                continue  # a later import settled it, or this one only read the files
             copies.add(copy.resolve())
             # A prepared, awaiting-review or blocked candidate can still be rejected, and then
             # no import starts from its copy.
             if state in (None, CandidateState.PUBLISHED):
-                settled.add(root)
+                settled.add(folder)
     return copies
 
 
