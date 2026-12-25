@@ -129,7 +129,7 @@ One row per `(prop_id, tax_year)`.
 - `Real_building_land.zip`: Building characteristics (`building_res.txt`), extra features (`extra_features_detail1.txt`, `extra_features_detail2.txt`, `extra_features.txt`), room counts (`fixtures.txt`), land specs (`land.txt`).
 - `Hearing_files.zip`: Final hearing values for the assessment history (`arb_hearings_real.txt`).
 - `Real_jur_exempt.zip`: Taxable values, exemptions, and tax rates (`jur_value.txt`, `jur_exempt.txt`, `jur_tax_dist_exempt_value_rate.txt`).
-- `Parcels.zip`: GIS parcel boundary shapefiles (`ParcelsCity.shp`), from HCAD's yearly `Parcels_{year}_Oct.zip` when posted (see [GIS.md](GIS.md)).
+- `Parcels.zip`: GIS parcel boundaries in a file geodatabase (`Parcels.gdb`), from HCAD's yearly `Parcels_{year}_Oct.zip` when posted (see [GIS.md](GIS.md)).
 
 ### Brazos County (BCAD)
 - **Portal:** `https://brazoscad.org/certified-data-downloads/`, with a certified export for each tax year and also a file layout. The imports take the `.zip` link marked certified, by its text or file name, and never one marked as a layout. BCAD's archive names vary; the imports save each as `bcad_certified_<year>.zip`.
@@ -351,9 +351,10 @@ An import that failed, or whose candidate was rejected or superseded, supplies n
 its download. When a zip in use is older than one that such an import, or a copy since removed, had
 downloaded, the import records a warning with the path and SHA-256 of both.
 
-`load_gis_data --skip-download` loads the layer in its `Parcels.zip`, and never an extracted one
-while it has a zip. To load a parcel layer of your own, put it in a zip named `Parcels.zip` in the
-download folder.
+`load_gis_data` loads the layer in its `Parcels.zip`, downloaded or on disk, and never an extracted
+one while it has a zip. To load a parcel layer of your own, put it in a zip named `Parcels.zip` in the
+download folder and run the command with `--skip-download`. If that zip was already there at the last
+successful import, see [GIS.md](GIS.md#standalone-harris-gis-load).
 
 **A rejection does not ban the files.** The rejected import supplies nothing itself, but another
 import may have kept a copy of them, a zip may lie in the download folder, and the county may still
@@ -384,10 +385,10 @@ docker compose exec web python manage.py import_brazos_tax_rates
 
 # 3. Ingest multi-year certified assessment history (2021-2025)
 docker compose exec web python manage.py import_brazos_assessment_history --start-year 2021 --end-year 2025
-
-# 4. Validate ingested database against source files
-docker compose exec web python manage.py validate_brazos_against_source
 ```
+
+`validate_brazos_against_source` compares 50 properties with BCAD's 2025 values, and checks nothing
+when only another year is loaded.
 
 `load_brazos_cad` and `load_brazos_gis` remain available for targeted source
 recovery. They do not publish a complete annual property snapshot on their own.
@@ -415,7 +416,7 @@ recovery. They do not publish a complete annual property snapshot on their own.
 The modern Harris ETL uses a single-path, high-performance architecture:
 
 ```
-Source Files (.txt / .shp)
+Source Files (.txt / .gdb)
           │
           ▼
 ┌──────────────────┐
