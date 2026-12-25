@@ -4,16 +4,20 @@ import hashlib
 import shutil
 import tempfile
 from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from threading import Event, Thread
 from unittest.mock import patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from django.contrib.auth import get_user_model
 from django.core.management.base import CommandError
-from django.db import connections
+from django.db import connection, connections
 from django.test import TransactionTestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 
 from counties.brazos.cad_refresh import CadRefreshStage
 from counties.brazos.property_import import (
@@ -708,3 +712,216 @@ class PriorImportStatusTests(SourceVersionTestCase):
 
         self.assertEqual((operation.status, operation.warnings), ("completed", []))
         self.assertEqual(self.contents(self.copy_of(operation)), {"2025/x.txt": "placed by hand"})
+
+
+@dataclass(frozen=True)
+class Listed:
+    """One record of a candidate's ``sources``: a file, by its name and text."""
+
+    name: str
+    text: str
+    inherited: bool = False
+
+
+#: The zip that every import below uses, as a candidate's own record or an inherited one.
+USED = Listed("a.zip", "used")
+INHERITED = Listed("a.zip", "used", inherited=True)
+REPLACED_IT = (Listed("a.zip", "other"), INHERITED)
+
+
+@dataclass(frozen=True)
+class Earlier:
+    """A candidate made before the import, the earlier in a case the older."""
+
+    state: str
+    sources: tuple[Listed, ...] = (USED,)
+    county: str = FAKE_COUNTY
+    #: Its place in the order of publication, when that is not the one it was made in.
+    published: float | None = None
+
+
+class RejectedCandidateFileTests(SourceVersionTestCase):
+    """An import names the rejected candidate that held its zip, unless one published it since.
+
+    Each case lists the earlier candidates, oldest first (#361).
+    """
+
+    WAITING = ("prepared", "awaiting_review", "approved", "blocked")
+
+    #: The candidates, and the place of the one that the warning names.
+    WARNED: dict[str, tuple[tuple[Earlier, ...], int]] = {
+        "a rejected one": ((Earlier("rejected"),), 0),
+        "the newer of two rejected ones": ((Earlier("rejected"), Earlier("rejected")), 1),
+        "a superseded one is older": ((Earlier("superseded"), Earlier("rejected")), 1),
+        **{
+            f"a newer one is {state}": ((Earlier("rejected"), Earlier(state)), 0)
+            for state in WAITING
+        },
+        **{
+            f"a newer {state} one is another county's": (
+                (Earlier("rejected"), Earlier(state, county="harris")),
+                0,
+            )
+            for state in ("published", "superseded")
+        },
+        **{
+            f"a newer {state} one had another version": (
+                (Earlier("rejected"), Earlier(state, (Listed("a.zip", "other"),))),
+                0,
+            )
+            for state in ("published", "superseded")
+        },
+        **{
+            f"a newer {state} one had replaced the file it inherited": (
+                (Earlier("rejected"), Earlier(state, REPLACED_IT)),
+                0,
+            )
+            for state in ("published", "superseded")
+        },
+        "a newer rejected one only inherited it": (
+            (Earlier("rejected"), Earlier("rejected", (INHERITED,))),
+            0,
+        ),
+    }
+
+    SILENT: dict[str, tuple[Earlier, ...]] = {
+        "no candidate held it": (),
+        "a published one is older": (Earlier("published"), Earlier("rejected")),
+        "a published one is newer": (Earlier("rejected"), Earlier("published")),
+        "a superseded one is newer": (Earlier("rejected"), Earlier("superseded")),
+        "a superseded one was made earlier and published later": (
+            Earlier("superseded", published=1.5),
+            Earlier("rejected"),
+        ),
+        **{
+            f"a newer {state} one inherited it": (
+                Earlier("rejected"),
+                Earlier(state, (INHERITED,)),
+            )
+            for state in ("published", "superseded")
+        },
+        **{f"only a {state} one held it": (Earlier(state),) for state in WAITING},
+        "another county's was rejected": (Earlier("rejected", county="harris"),),
+        "the rejected one had another version": (Earlier("rejected", (Listed("a.zip", "other"),)),),
+        "the rejected one only inherited it": (Earlier("rejected", (INHERITED,)),),
+        "the rejected one had replaced it": (Earlier("rejected", REPLACED_IT),),
+    }
+
+    @staticmethod
+    def add_candidate(earlier: Earlier, place: int) -> ImportCandidate:
+        now = timezone.now()
+        candidate = ImportCandidate.objects.create(
+            operation=ImportOperation.objects.create(
+                county=earlier.county, intent="earlier", status="completed", finished_at=now
+            ),
+            county=earlier.county,
+            state=earlier.state,
+            storage_schema=f"{earlier.county}_candidate_{uuid4().hex}",
+            # Another file comes first, so the zip has to be found by its name.
+            sources=[
+                {
+                    "path": f"/imports/{listed.name}",
+                    "sha256": hashlib.sha256(listed.text.encode()).hexdigest(),
+                    **({"reference": "inherited"} if listed.inherited else {}),
+                }
+                for listed in (Listed("b.zip", "b"), *earlier.sources)
+            ],
+        )
+
+        def day(number: float):
+            return now + timedelta(days=number - 10)
+
+        published = None
+        if earlier.state in ("published", "superseded"):
+            published = day(place if earlier.published is None else earlier.published)
+        # ``created_at`` is set when the row is made, so only an update can change it.
+        ImportCandidate.objects.filter(pk=candidate.pk).update(
+            created_at=day(place), published_at=published
+        )
+        return candidate
+
+    def use_archive(self) -> tuple[ImportOperation, Path]:
+        with audited_operation(FAKE_COUNTY, "fixture") as operation:
+            archive = working_source_root(self.root) / "a.zip"
+            returned = warn_of_newer_version(archive)
+        self.assertEqual([returned] if returned else [], operation.warnings)
+        return operation, archive
+
+    def using(self, archive: Path) -> str:
+        return f"Using {archive} (SHA-256 {hashlib.sha256(b'used').hexdigest()})"
+
+    @staticmethod
+    def held_by(candidate: ImportCandidate) -> str:
+        return (
+            f". Rejected candidate {candidate.pk} held this file, and no published candidate "
+            "has since"
+        )
+
+    def test_the_rejected_candidate_is_named(self):
+        for case, (earlier, named) in self.WARNED.items():
+            with self.subTest(case):
+                self.use_new_root(**{"a.zip": "used"})
+                candidates = [
+                    self.add_candidate(candidate, place) for place, candidate in enumerate(earlier)
+                ]
+
+                operation, archive = self.use_archive()
+
+                self.assertEqual(
+                    operation.warnings, [self.using(archive) + self.held_by(candidates[named])]
+                )
+                self.assertEqual(operation.status, "completed_with_warnings")
+
+    def test_there_is_no_warning(self):
+        for case, earlier in self.SILENT.items():
+            with self.subTest(case):
+                self.use_new_root(**{"a.zip": "used"})
+                for place, candidate in enumerate(earlier):
+                    self.add_candidate(candidate, place)
+
+                self.assertEqual(self.use_archive()[0].warnings, [])
+
+    def test_a_later_download_that_is_not_reused_is_in_the_same_warning(self):
+        self.use_new_root(**{"a.zip": "used"})
+        candidate = self.add_candidate(Earlier("rejected"), 0)
+        failed = self.run_import({"a.zip": "bad"}, fails=True)
+
+        operation, archive = self.use_archive()
+
+        newer = self.copy_of(failed) / "a.zip"
+        self.assertEqual(
+            operation.warnings,
+            [
+                f"{self.using(archive)}, not {newer} "
+                f"(SHA-256 {hashlib.sha256(b'bad').hexdigest()}), which import {failed.pk} "
+                "downloaded later: the files of an import that ended failed are not reused"
+                + self.held_by(candidate)
+            ],
+        )
+
+    def test_a_version_that_the_import_did_not_start_from_has_no_warning(self):
+        self.use_new_root(**{"a.zip": "old"})
+        self.add_candidate(Earlier("rejected"), 0)
+
+        with audited_operation(FAKE_COUNTY, "fixture") as operation:
+            archive = working_source_root(self.root) / "a.zip"
+            archive.write_text("used")
+            self.assertIsNone(warn_of_newer_version(archive))
+
+        self.assertEqual(operation.warnings, [])
+
+    def test_one_query_a_zip_finds_the_candidate_without_reading_evidence(self):
+        self.run_import()  # makes the county's writer row, which later imports find
+        totals = {}
+        for candidates in (1, 5):
+            self.use_new_root(**{"a.zip": "used"})
+            for place in range(candidates):
+                self.add_candidate(Earlier("rejected"), place)
+
+            with CaptureQueriesContext(connection) as queries:
+                self.assertEqual(len(self.use_archive()[0].warnings), 1)
+
+            (asked,) = [query["sql"] for query in queries if "@>" in query["sql"]]
+            self.assertNotIn("evidence", asked)
+            totals[candidates] = len(queries)
+        self.assertEqual(totals[1], totals[5])
