@@ -7,10 +7,13 @@ own path or through a link. The Harris commands are in the county's test of the 
 from __future__ import annotations
 
 import shutil
+import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from counties.common.models import ImportCandidate, ImportOperation
+from counties.common.tests.fake_county import FAKE_COUNTY
 from counties.common.tests.test_import_writers import UNAVAILABLE
 from counties.common.tests.test_newest_copy_cleanup import NewestCopyTestCase
 
@@ -48,14 +51,50 @@ class SourceFolderSpellingTests(NewestCopyTestCase):
                     self.assertEqual(each.evidence["working_sources"], [copy])
                     self.assertEqual(list(each.evidence["retained_source_digests"]), [copy])
 
-    def test_a_lost_download_is_named_by_the_import_that_made_it(self):
-        """Not by the import that carried it on, which started with it."""
+    def test_a_newer_copy_made_under_the_other_path_wins(self):
+        for paths in CHANGED:
+            with self.case(*paths, **{"a.zip": "old"}) as second:
+                first = self.root
+                self.run_import({"a.zip": "1"})
+                self.root = second
+                self.run_import({"a.zip": "2"})
+                self.root = first
+
+                operation = self.run_import()
+
+                self.assertEqual(self.contents(self.copy_of(operation)), {"a.zip": "2"})
+
+    def download_and_carry_on(self) -> tuple[ImportOperation, ImportOperation]:
+        """Run an import that downloads "c new", and one that starts with it."""
+        downloader = self.run_import({"c.zip": "c new"})
+        follower = self.run_import()
+        self.assertEqual(self.contents(self.copy_of(follower)), {"c.zip": "c new"})
+        return downloader, follower
+
+    def test_a_rejected_download_is_named_by_the_import_that_made_it(self):
+        """Not by the rejected import that carried it on, which started with it."""
         for paths in CHANGED + UNCHANGED:
             with self.case(*paths, **{"c.zip": "c old"}) as second:
-                downloader = self.run_import({"c.zip": "c new"})
-                follower = self.run_import()
-                self.assertEqual(self.contents(self.copy_of(follower)), {"c.zip": "c new"})
-                shutil.rmtree(self.copy_of(follower))
+                downloader, follower = self.download_and_carry_on()
+                for each in (downloader, follower):
+                    ImportCandidate.objects.create(
+                        operation=each,
+                        county=FAKE_COUNTY,
+                        state="rejected",
+                        storage_schema=f"candidate_{each.pk.hex}",
+                    )
+                self.root = second
+
+                self.assert_next_imports_say(
+                    "the files of an import that ended rejected are not reused", downloader
+                )
+
+    def test_a_lost_download_is_named_by_the_import_that_made_it(self):
+        for paths in CHANGED + UNCHANGED:
+            with self.case(*paths, **{"c.zip": "c old"}) as second:
+                downloader, follower = self.download_and_carry_on()
+                for each in (downloader, follower):
+                    shutil.rmtree(self.copy_of(each))
                 self.root = second
 
                 self.assert_next_imports_say(UNAVAILABLE, downloader, lost=follower)
@@ -70,3 +109,74 @@ class SourceFolderSpellingTests(NewestCopyTestCase):
                 self.clean_up()
 
                 self.assert_copies(newest)
+
+
+class RepointedLinkTests(NewestCopyTestCase):
+    """An import ran through a link to another folder, and the link leads to the base root now.
+
+    The import kept its copy in the other folder, so it says nothing about the base root.
+    """
+
+    BASE = {"a.zip": "old"}
+    OTHER_FOLDERS: dict[str, dict[str, str | None]] = {
+        "the same files": {"a.zip": "old"},
+        "different files": {"a.zip": "other"},
+        "no files": {},
+        "files of other names": {"b.zip": "b"},
+    }
+
+    def import_through_a_link(self, files: dict[str, str | None]) -> ImportOperation:
+        """Import from another folder with ``files``, and point the link at the base root."""
+        base_root = self.root
+        self.other = Path(tempfile.mkdtemp(dir=self.temp))
+        self.write(self.other, files)
+        link = self.temp / f"link-{base_root.name}"
+        link.symlink_to(self.other)
+        self.root = link
+        operation = self.run_import()
+        self.root = base_root
+        link.unlink()
+        link.symlink_to(base_root)
+        return operation
+
+    def test_the_next_imports_start_from_the_base_root_s_own_copy(self):
+        for case, files in self.OTHER_FOLDERS.items():
+            with self.subTest(case):
+                self.use_new_root(**self.BASE)
+                self.run_import({"a.zip": "new"})
+                self.import_through_a_link(files)
+
+                for _ in range(2):
+                    operation = self._use_archive()
+
+                    self.assertEqual(self.contents(self.copy_of(operation)), {"a.zip": "new"})
+                    self.assertEqual((operation.status, operation.warnings), ("completed", []))
+
+    def test_a_cleanup_keeps_the_base_root_s_own_copy(self):
+        for case, files in self.OTHER_FOLDERS.items():
+            with self.subTest(case):
+                self.use_new_root(**self.BASE)
+                own = self.run_import({"a.zip": "new"})
+                through_link = self.import_through_a_link(files)
+
+                self.clean_up()
+
+                self.assert_copies(own)
+                self.assert_copies(through_link, root=self.other)
+                self.assertEqual(self.contents(self.copy_of(self.run_import())), {"a.zip": "new"})
+
+    def test_a_download_that_is_not_reused_is_still_reported(self):
+        for case, files in self.OTHER_FOLDERS.items():
+            with self.subTest(case):
+                self.use_new_root(**self.BASE)
+                failed = self.run_import({"a.zip": "new"}, fails=True)
+                self.import_through_a_link(files)
+
+                operation = self._use_archive()
+
+                self.assertEqual(self.contents(self.copy_of(operation)), {"a.zip": "old"})
+                self.assertIn(
+                    f"which import {failed.pk} downloaded later: the files of an import that "
+                    "ended failed are not reused",
+                    "".join(operation.warnings),
+                )

@@ -1,7 +1,8 @@
 """A Harris import finds the files that earlier ones kept under any path to their folder (#414).
 
-An older building zip lies in the download folder and 2026 was published from newer downloads.
-Then a building-only import runs without a download, with the source folders named otherwise.
+In most cases an older building zip lies in the download folder and 2026 was published from newer
+downloads. Then a building-only import runs without a download, with the source folders moved or
+named otherwise.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from counties.harris.tests.test_default_import_year import (
     AREAS,
     DefaultImportYearTestCase,
     buildings_zip,
+    parcels_zip,
 )
 
 FOLDERS = ("downloads", "extracted")
@@ -103,3 +105,32 @@ class SourceFolderSpellingTests(DefaultImportYearTestCase):
 
         self.assertIn("the year of this file is not recorded", warning)
         self.assertNotIn("reused_from", self.last_operation().evidence)
+
+    def assert_an_import_through_a_link_to_another_folder_is_passed_over(self, *command: str):
+        """Run ``command`` through a link to another folder, then point it at the source folders."""
+        self.publish_over_an_older_zip()
+        other = self.root / "other"
+        (other / "downloads").mkdir(parents=True)
+        for name, content in (
+            ("Real_building_land.zip", buildings_zip(2025)),
+            ("Parcels.zip", parcels_zip()),
+        ):
+            (other / "downloads" / name).write_bytes(content)
+        self.link.unlink()
+        self.link.symlink_to(other)
+        self.configure(self.link)
+        self.call(*command, "--skip-download")
+        self.assertTrue((other / "downloads" / ".imports" / str(self.last_operation().pk)).is_dir())
+        self.link.unlink()
+        self.link.symlink_to(self.root)
+        self.configure(self.root)
+
+        self.assert_the_next_two_imports_publish_2026()
+
+    def test_a_dry_run_through_a_link_that_led_to_another_folder(self):
+        self.assert_an_import_through_a_link_to_another_folder_is_passed_over(
+            "etl_pipeline", "run", "--scope", "building-only", "--dry-run"
+        )
+
+    def test_load_gis_data_through_a_link_that_led_to_another_folder(self):
+        self.assert_an_import_through_a_link_to_another_folder_is_passed_over("load_gis_data")

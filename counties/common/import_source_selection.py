@@ -149,6 +149,16 @@ class _RetainedCopy:
             frozenset(item["sha256"] for item in recovery["sources"]) if recovery else None,
         )
 
+    @property
+    def may_be_elsewhere(self) -> bool:
+        """Say whether the operation may have started from another folder than this base root.
+
+        It named the base root by a path that leads here today, and its copy is not here. The
+        copy was lost, or that path went through a link that led to another folder then.
+        """
+        recorded = self.operation.evidence["working_sources"]
+        return str(self.path) not in recorded and not self.path.is_dir()
+
 
 def _replaced_files(county: str, recovery: Mapping[str, Any]) -> dict[str, Path]:
     """The recorded files of the datasets that a recovery replaced, by digest.
@@ -413,6 +423,8 @@ class SourceSelection:
         recoveries: list[_RetainedCopy] = []
         for copy in self._retained_copies:
             if copy.base_digests.get(path) != self.base_digests.get(path):
+                if copy.may_be_elsewhere:
+                    continue  # it can be another folder's file that differs
                 return None
             held = (copy.digests or {}).get(path)
             # A recovery chose the files it replayed, even one that it had started with.
@@ -462,11 +474,19 @@ def select_sources(
     selection = SourceSelection(
         operation.county, root, extracted=extracted, recovery=evidence.get("recovery")
     )
+    doubtful: _RetainedCopy | None = None
     for prior in _reusable_operations(operation.county).exclude(pk=operation.pk):
         copy = _RetainedCopy.of(prior, root)
-        if copy is not None:
-            selection.start_from(copy)
-            break
+        if copy is None:
+            continue
+        if copy.may_be_elsewhere:
+            doubtful = doubtful or copy
+            continue
+        selection.start_from(copy)
+        break
+    else:
+        if doubtful is not None:
+            selection.start_from(doubtful)  # its copy is not here, so this can warn of the loss
     if selection.unavailable is not None:
         operation.warnings.append(
             f"Retained sources of {selection.unavailable.pk} are unavailable; {fallback}"
@@ -481,7 +501,8 @@ def newest_copies(county: str) -> set[Path]:
     """Return the working copies that the county's next import may start from, resolved.
 
     For each base root that is the copy ``select_sources`` would find first. If that import's
-    candidate is not published, it is also the copy before it, and so on.
+    candidate is not published, it is also the copy before it, and so on. A copy that is not on
+    disk does not count.
     """
     copies: set[Path] = set()
     settled: set[Path] = set()
@@ -498,6 +519,8 @@ def newest_copies(county: str) -> set[Path]:
             copy = working_root(root, pk)
             if folder in settled or str(copy) not in (working_sources or []):
                 continue  # a later import settled it, or this one only read the files
+            if not copy.is_dir():
+                continue  # lost, or made in another folder that a link in ``root`` led to then
             copies.add(copy.resolve())
             # A prepared, awaiting-review or blocked candidate can still be rejected, and then
             # no import starts from its copy.
