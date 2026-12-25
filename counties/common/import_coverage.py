@@ -27,7 +27,11 @@ def compare_coverage(
             hard_failures.append(f"{name}: zero eligible records for a supported outcome")
         if current.supported and not prior:
             review_reasons.append(f"{name}: eligible comparison baseline unavailable")
-        if current.supported and material_loss and not current.deliberately_absent:
+        # A loss counts also when the candidate no longer supports the outcome. Two such losses are
+        # only recorded: tax, whose rates come from other imports (ADR-0012), and what an explicit
+        # Partial import leaves out (ADR-0015).
+        only_recorded = current.deliberately_absent or (name == "tax" and not current.supported)
+        if material_loss and not only_recorded:
             review_reasons.append(f"{name}: unexplained loss exceeds 1%")
         outcomes[name] = {
             "supported": current.supported,

@@ -1,7 +1,7 @@
 {% extends "admin/base_site.html" %}
 {% block content %}
 <p>Candidate {{ candidate.id }} — {{ candidate.get_county_display }} — {{ candidate.state }}</p>
-<p>Approval does not publish. Review can authorize coverage loss or a first import; it cannot override source integrity, zero eligible supported outcomes, or missing prerequisites.</p>
+<p>Approval does not publish. Review can authorize coverage loss or a first import, also when the candidate no longer supports an outcome, but it does not make that outcome available. It cannot override source integrity or zero eligible supported outcomes.</p>
 <h2>Exact sources and years</h2><pre>{{ candidate.sources }}</pre>
 <h2>Comparison baseline</h2><pre>{{ candidate.baseline }}</pre>
 <h2>Qualification and coverage evidence</h2>{% include "admin/imports/evidence.html" %}

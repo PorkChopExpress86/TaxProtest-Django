@@ -159,6 +159,10 @@ docker compose exec web python manage.py reconcile_property_data --apply
 `import_all_data` publishes at once when its candidate qualifies. Any other candidate is held for
 review, and the published data stays as it is.
 
+The command refuses `--skip-gis` when it would load both property values and buildings, because
+loading property values replaces the rows that hold the coordinates. With `--skip-property` too, it
+loads only buildings and keeps the published values and coordinates.
+
 #### Review before publishing (Harris)
 
 To look at an import before it is published, stop at the prepared candidate:
@@ -369,6 +373,22 @@ name that year: `load_brazos_cad --skip-download --year 2025`.
 `load_gis_data --skip-download` loads the layer in its `Parcels.zip`, and never an extracted one
 while it has a zip. To load a parcel layer of your own, put it in a zip named `Parcels.zip` in the
 download folder.
+
+**A rejection does not ban the files.** The rejected import supplies nothing itself, but another
+import may have kept a copy of them, a zip may lie in the download folder, and the county may still
+serve it. An import that uses a zip from disk which a rejected candidate had loaded records a warning
+that names the candidate, unless that version of the zip is also in the published dataset, or was in
+one published since. There is no such warning from a recovery import, which restores a prior dataset,
+nor for a zip that a Harris import downloads, or finds unchanged at HCAD and so takes from disk. If
+you rejected the candidate because of the file, load another version of it:
+
+- **Put the other version in the download folder**, then import again. For Harris use
+  `etl_pipeline run` with `--skip-download`, because without it the import downloads the zip instead.
+  Putting the zip there that already lies there changes nothing. The Harris history import has a
+  folder of its own: put its zip in `assessment_history/<year>/` inside the download folder, and run
+  `import_assessment_history --skip-download` with `--start-year` and `--end-year` set to that year.
+- **Or download it, once the county has posted a corrected one**, with an import that downloads. For
+  Brazos add `--force`, because its imports do not download a zip that is already on disk.
 
 ---
 

@@ -32,7 +32,41 @@ from counties.common.models import ImportCandidate
 from counties.common.tax_models import PropertyJurisdictionExemption, TaxUnitRate
 
 
-def write_pacs(root, identities, *, owners=True, equity=False):
+def publish_annual_snapshot(identities, year):
+    """Publish ``identities`` as an annual snapshot of ``year``, ready for every outcome."""
+    BrazosPropertySnapshot.objects.create(
+        tax_year=year,
+        outcome=SnapshotOutcome.COMPLETED,
+        cad_source_year=year,
+        gis_source_year=year,
+    )
+    TaxUnitRate.objects.create(
+        county="brazos", tax_year=year, tax_unit_code="C", adopted_rate="0.01"
+    )
+    for key in identities:
+        PropertyAccount.objects.create(
+            prop_id=key,
+            tax_year=year,
+            owner_name="Published owner",
+            assessed_value=250000,
+            living_area=1800,
+            class_code="RV3",
+            year_built=1980,
+            latitude=30.6,
+            longitude=-96.3,
+            coordinate_source="bcad-certified-gis",
+            coordinate_source_year=year,
+        )
+        PropertyJurisdictionExemption.objects.create(
+            county="brazos",
+            tax_year=year,
+            account_number=key,
+            tax_unit_code="C",
+            taxable_value=250000,
+        )
+
+
+def write_pacs(root, identities, *, owners=True, equity=False, acreage=False):
     _stage_complete_pacs_export(root, 2026)
     for source in (root / "extracted" / "2026").glob("*.TXT"):
         original = source.read_text().rstrip("\n")
@@ -44,6 +78,8 @@ def write_pacs(root, identities, *, owners=True, equity=False):
             if equity and source.name == "APPRAISAL_ENTITY_INFO.TXT":
                 line[148:163] = list("000000000250000")
                 line[163:178] = list("000000000250000")
+            if acreage and source.name == "APPRAISAL_LAND_DETAIL.TXT":
+                line[69:83] = list("00000000002500")
             records.append("".join(line))
         source.write_text("\n".join(records) + "\n")
 
@@ -281,3 +317,27 @@ class BrazosCoverageTests(TransactionTestCase):
             self.assertFalse(coverage["outcomes"]["tax"]["supported"])
             self.assertTrue(coverage["automatic_publication_allowed"])
             self.assertEqual(BrazosPropertySnapshot.objects.get(is_active=True).tax_year, 2025)
+
+    def test_losing_every_comparable_or_report_is_held_for_review(self):
+        identities = [str(number + 10013).zfill(12) for number in range(4)]
+        publish_annual_snapshot(identities, 2025)
+        reports = "report: unexplained loss exceeds 1%"
+        for acreage, comparable, reasons in (
+            (False, 0, ["comparable: unexplained loss exceeds 1%", reports]),
+            # Land area alone still compares homes, but gives no report.
+            (True, 4, [reports]),
+        ):
+            with self.subTest(acreage=acreage), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                write_pacs(root, identities, acreage=acreage)
+                write_gis(root, identities, equity=False)
+
+                result = self.prepare(root, annual=True)
+
+                candidate = ImportCandidate.objects.get(pk=result.candidate_id)
+                coverage = candidate.evidence["coverage"]
+                self.assertEqual(candidate.state, "awaiting_review")
+                self.assertEqual(coverage["review_reasons"], reasons)
+                self.assertEqual(coverage["outcomes"]["comparable"]["total_ready"], comparable)
+                self.assertEqual(coverage["outcomes"]["tax"]["prior_ready"], 4)
+                self.assertEqual(BrazosPropertySnapshot.objects.get(is_active=True).tax_year, 2025)

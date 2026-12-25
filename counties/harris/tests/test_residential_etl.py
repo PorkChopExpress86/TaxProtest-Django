@@ -347,28 +347,13 @@ class ImportAllDataCommandTests(TestCase):
         self.assertIs(request.extraction, HarrisExtractionMode.REUSE_EXTRACTED)
 
     @patch("counties.harris.management.commands.import_all_data.run_harris_import")
-    def test_import_all_data_keeps_building_stage_when_gis_is_skipped(self, mocked_execute) -> None:
-        mocked_execute.return_value = SimpleNamespace(
-            success=True,
-            status=SimpleNamespace(value="completed"),
-            duration=0.1,
-            stages={},
-            errors=[],
-            operation_id=self.finished_operation("published"),
-        )
+    def test_import_all_data_refuses_to_load_property_values_without_gis(
+        self, mocked_execute
+    ) -> None:
+        with self.assertRaisesMessage(CommandError, "--skip-gis would leave every home without"):
+            call_command("import_all_data", skip_download=True, skip_gis=True)
 
-        call_command("import_all_data", skip_download=True, skip_gis=True)
-
-        mocked_execute.assert_called_once()
-        request = mocked_execute.call_args.args[0]
-        self.assertEqual(
-            request.plan,
-            HarrisImportPlan.from_stage_flags(
-                include_property=True,
-                include_building=True,
-                include_gis=False,
-            ),
-        )
+        mocked_execute.assert_not_called()
 
     @patch("counties.harris.management.commands.import_all_data.run_harris_import")
     def test_import_all_data_can_skip_contract_validation_for_startup_refresh(
