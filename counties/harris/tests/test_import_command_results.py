@@ -26,6 +26,7 @@ from counties.harris.etl_pipeline.tests.test_harris_import import (
 )
 from counties.harris.etl_pipeline.tests.test_import_publication import harris_request
 from counties.harris.models import BuildingDetail, PropertyRecord
+from counties.harris.readiness import published_year
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
 from counties.harris.tasks_new import run_etl_pipeline
 from counties.harris.tests.test_unrecorded_source_year import buildings_warning
@@ -359,6 +360,21 @@ class LoadHcadRealAcctResultTests(HarrisImportResultTestCase):
             f"candidate: {candidate.pk}. Review in Django admin /admin/data/importcandidate/."
         )
 
+    def publish_a_full_import(self):
+        self.publish_baseline("P100")
+        self.write_full_sources()
+        self.call("import_all_data", *REUSE, "--skip-contract-validation")
+        self.finished("published", "published")
+        self.assertIsNotNone(published_year())
+
+    @staticmethod
+    def published():
+        return (
+            published_year(),
+            list(PropertyRecord.objects.order_by("pk").values()),
+            list(BuildingDetail.objects.order_by("pk").values()),
+        )
+
     def test_blocked_candidate_prints_only_the_held_notice_and_exits_zero(self):
         source = self.write_property_source()
 
@@ -366,6 +382,24 @@ class LoadHcadRealAcctResultTests(HarrisImportResultTestCase):
 
         operation, candidate = self.finished("blocked", "blocked")
         self.assertEqual(lines, [warning(self.held("blocked", operation, candidate))])
+
+    def test_blocked_candidate_leaves_the_published_data_and_stores_the_file_it_read(self):
+        self.publish_a_full_import()
+        published = self.published()
+        source = self.write_property_source(account="P200")
+
+        self.call("load_hcad_real_acct", source)
+
+        operation = ImportOperation.objects.latest("started_at")
+        self.assertEqual((operation.status, operation.candidate.state), ("blocked", "blocked"))
+        self.assertEqual(self.published(), published)
+        stored = operation.candidate.request["property_file"]
+        self.assertEqual(
+            stored, {"path": source, "append": False, "limit": None, "batch_size": 5000}
+        )
+        # Equality alone would let 0 through.
+        self.assertIs(stored["append"], False)
+        self.assertIsNone(operation.candidate.evidence["property_source_year"])
 
     def test_without_a_path_it_imports_the_catalog_member_under_the_extract_root(self):
         self.write_property_source()
@@ -390,20 +424,25 @@ class LoadHcadRealAcctResultTests(HarrisImportResultTestCase):
         operation, candidate = self.finished("failed", "blocked")
         self.assertEqual(lines, [self.summary("failed", False, operation, candidate)])
 
-    def test_publication_prints_its_status_line_without_a_review_prompt(self):
-        self.publish_baseline("P100", "P200")
-        source = self.write_property_source()
+    def test_an_option_that_adds_to_the_published_rows_is_refused_before_an_operation(self):
+        self.publish_a_full_import()
+        published = self.published()
+        source = self.write_property_source(account="P200")
 
-        lines = self.call("load_hcad_real_acct", source, "--no-truncate")
+        for option in ("--no-truncate", "--truncate"):
+            with self.subTest(option):
+                _, lines = self.call_failing(
+                    CommandError,
+                    f"Error: unrecognized arguments: {option}",
+                    "load_hcad_real_acct",
+                    source,
+                    option,
+                )
 
-        operation, candidate = self.finished("published", "published")
-        self.assertEqual(
-            lines,
-            [
-                f"Status: completed; applied: True; operation: {operation.pk}; "
-                f"candidate: {candidate.pk}."
-            ],
-        )
+                self.assertEqual(lines, [])
+                # The full import's operation is still the only one.
+                self.finished("published", "published")
+                self.assertEqual(self.published(), published)
 
 
 class ImportBuildingDataResultTests(HarrisImportResultTestCase):
@@ -493,7 +532,6 @@ class PublishingHelpTests(SimpleTestCase):
             ("etl_pipeline", "run"),
             ("import_all_data",),
             ("import_building_data",),
-            ("load_hcad_real_acct",),
         ):
             with self.subTest(command):
                 text = self.help_of(*command)
@@ -508,8 +546,18 @@ class PublishingHelpTests(SimpleTestCase):
                 else:
                     self.assertIn("etl_pipeline run --prepare-only", text)
 
-    def test_the_property_file_help_says_that_the_alternative_reads_no_named_file(self):
-        self.assertIn("not a file you name", self.help_of("load_hcad_real_acct"))
+    def test_the_property_file_help_says_that_nothing_is_published(self):
+        text = self.help_of("load_hcad_real_acct")
+
+        for expected in (
+            "nothing is published",
+            "import_all_data",
+            "etl_pipeline run --prepare-only",
+            "not a file you name",
+        ):
+            with self.subTest(expected):
+                self.assertIn(expected, text)
+        self.assertNotIn("truncate", text.lower())
 
 
 class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
@@ -518,7 +566,8 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
             try:
                 return run_etl_pipeline.run(skip_download=True, skip_extract=True, **kwargs)
             finally:
-                self.last_state = update_state.call_args.kwargs
+                self.states = [call.kwargs for call in update_state.call_args_list]
+                self.last_state = self.states[-1]
 
     def assert_serialized(self, result, operation, candidate, *, status, wrote_data):
         self.assertEqual(set(result), RESULT_KEYS)
@@ -566,10 +615,7 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
             str(raised.exception), f"Authoritative ETL pipeline failed: {VALIDATION_GAP}"
         )
         self.finished("failed", "blocked")
-        self.assertEqual(
-            self.last_state,
-            {"state": "FAILURE", "meta": {"step": "Pipeline failed", "errors": (VALIDATION_GAP,)}},
-        )
+        self.assertNotIn("FAILURE", [state["state"] for state in self.states])
 
     def test_best_effort_partial_import_is_held_incomplete_and_the_task_succeeds(self):
         self.write_full_sources()
@@ -605,7 +651,8 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
         self.assertIsNone(result["candidate_id"])
         self.assertIs(result["wrote_data"], False)
         self.assertEqual(
-            self.last_state, {"state": "SUCCESS", "meta": {"step": "Pipeline completed"}}
+            self.last_state,
+            {"state": "SUCCESS", "meta": {"step": "Pipeline completed", **result}},
         )
 
     def test_publication_succeeds_as_pipeline_completed(self):
@@ -617,7 +664,8 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
         operation, candidate = self.finished("published", "published")
         self.assert_serialized(result, operation, candidate, status="completed", wrote_data=True)
         self.assertEqual(
-            self.last_state, {"state": "SUCCESS", "meta": {"step": "Pipeline completed"}}
+            self.last_state,
+            {"state": "SUCCESS", "meta": {"step": "Pipeline completed", **result}},
         )
 
     def test_prepare_only_holds_a_qualified_candidate_and_the_task_succeeds(self):

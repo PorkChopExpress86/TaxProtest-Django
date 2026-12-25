@@ -18,6 +18,7 @@ from pathlib import Path
 import requests
 from requests.adapters import HTTPAdapter
 
+from counties.common.import_source_digests import PART_SUFFIX
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG
 
 from .config import DataSource, ETLConfig
@@ -333,7 +334,7 @@ class DownloadManager:
         # Ensure parent directory exists
         dest_path.parent.mkdir(parents=True, exist_ok=True)
 
-        part_path = dest_path.with_name(dest_path.name + ".part")
+        part_path = dest_path.with_name(dest_path.name + PART_SUFFIX)
         try:
             with self.session.get(
                 url,
@@ -410,6 +411,9 @@ class DownloadManager:
     ) -> list[DownloadResult]:
         """Download multiple files, optionally in parallel.
 
+        An exception, Ctrl-C included, ends the batch: no further download starts. Parallel ones
+        in progress still finish.
+
         Args:
             sources: List of data sources to download
             max_parallel: Maximum concurrent downloads (default from config)
@@ -432,19 +436,24 @@ class DownloadManager:
                 results.append(result)
         else:
             with ThreadPoolExecutor(max_workers=max_parallel) as executor:
-                future_to_index = {
-                    executor.submit(self.download_file, source): idx
-                    for idx, source in enumerate(sources)
-                }
-                ordered_results: list[DownloadResult | None] = [None] * len(sources)
+                try:
+                    future_to_index = {
+                        executor.submit(self.download_file, source): idx
+                        for idx, source in enumerate(sources)
+                    }
+                    ordered_results: list[DownloadResult | None] = [None] * len(sources)
 
-                for completed_count, future in enumerate(as_completed(future_to_index), 1):
-                    idx = future_to_index[future]
-                    source = sources[idx]
-                    if progress_callback:
-                        progress_callback(source.name, completed_count, len(sources))
+                    for completed_count, future in enumerate(as_completed(future_to_index), 1):
+                        idx = future_to_index[future]
+                        source = sources[idx]
+                        if progress_callback:
+                            progress_callback(source.name, completed_count, len(sources))
 
-                    ordered_results[idx] = future.result()
+                        ordered_results[idx] = future.result()
+                except BaseException:
+                    # Leaving the pool then waits only for the downloads in progress.
+                    executor.shutdown(wait=False, cancel_futures=True)
+                    raise
 
                 results = [r for r in ordered_results if r is not None]
 
@@ -492,18 +501,20 @@ class DownloadManager:
         sources: list[DataSource] | None = None,
         keep_archives: bool = False,
     ) -> None:
-        """Clean up downloaded files.
+        """Clean up downloaded files, and what a killed download left of one.
 
         Args:
             sources: Specific sources to clean (default: all)
-            keep_archives: Whether to keep ZIP/archive files
+            keep_archives: Whether to keep finished ZIP/archive files
         """
         sources = sources or DEFAULT_HCAD_SOURCE_CATALOG.ordered_sources()
 
         for source in sources:
             local_path = self.get_local_path(source)
-            if local_path.exists():
-                if keep_archives and source.file_format.value in ["zip", "tar", "tar.gz"]:
-                    continue
-                local_path.unlink()
-                self.logger.debug(f"Removed {local_path}")
+            unwanted = [local_path.with_name(local_path.name + PART_SUFFIX)]
+            if not (keep_archives and source.file_format.value in ["zip", "tar", "tar.gz"]):
+                unwanted.append(local_path)
+            for path in unwanted:
+                if path.exists():
+                    path.unlink()
+                    self.logger.debug(f"Removed {path}")

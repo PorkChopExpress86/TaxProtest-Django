@@ -56,7 +56,7 @@ class ScrapeArchiveTests(SimpleTestCase):
             url, year = CadRefreshStage()._scrape_archive(BCAD_PORTAL_URL)
 
         self.assertTrue(url.endswith("certified_latest.zip"))
-        # Year is unknown — falls back to 0, indicating caller should pass --year.
+        # The year is unknown, so it falls back to 0, which prepare() refuses.
         self.assertEqual(year, 0)
 
     def test_raises_when_no_zip_links_found(self):

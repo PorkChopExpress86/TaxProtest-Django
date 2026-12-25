@@ -174,13 +174,13 @@ class Command(BaseCommand):
         cleanup_parser.add_argument(
             "--downloads",
             action="store_true",
-            help="Remove downloaded ZIP files",
+            help="Remove downloaded ZIP files, also unfinished ones (.zip.part)",
         )
         cleanup_parser.add_argument(
             "--extracts",
             action=argparse.BooleanOptionalAction,
             default=True,
-            help="Remove extracted files (default: True)",
+            help="Remove extracted files, also unfinished folders (.partial) (default: True)",
         )
 
         # List command

@@ -21,6 +21,7 @@ from counties.harris.etl_pipeline import (
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
 from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_settings, extracted
 from counties.harris.models import BuildingDetail, PropertyRecord
+from counties.harris.readiness import published_year
 from counties.harris.source_catalog import HcadSourceId
 from counties.harris.tasks_new import run_etl_pipeline
 
@@ -102,13 +103,13 @@ class HarrisCoverageTests(TransactionTestCase):
                 heat_area=1800,
             )
 
-    def run_task(self, scope):
+    def run_task(self, scope, *, data_year=2026):
         """Run the Celery task over the extracted files and return its operation."""
         with patch.object(run_etl_pipeline, "update_state"):
             run_etl_pipeline.run(
                 skip_download=True,
                 skip_extract=True,
-                data_year=2026,
+                data_year=data_year,
                 scope=scope,
                 validate_contract=False,
             )
@@ -224,6 +225,16 @@ class HarrisCoverageTests(TransactionTestCase):
             self.assertEqual(
                 PropertyJurisdictionExemption.objects.filter(county="harris").count(), 4
             )
+
+    def test_a_new_year_is_published_before_its_tax_rates_are_loaded(self):
+        with tempfile.TemporaryDirectory() as root, self.settings(**_runtime_settings(root)):
+            self.publish_ready_for_tax(root, 4)
+
+            operation = self.run_task("full", data_year=2027)
+
+            self.assertEqual((operation.status, published_year()), ("published", 2027))
+            self.assertEqual(self.ready(operation, "prior_ready")["tax"], 4)
+            self.assertEqual(self.ready(operation, "total_ready")["tax"], 0)
 
     def test_losing_every_coordinate_is_held_for_review(self):
         self.baseline(4)

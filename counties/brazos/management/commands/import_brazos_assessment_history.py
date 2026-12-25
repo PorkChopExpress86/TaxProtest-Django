@@ -312,7 +312,7 @@ class Command(BaseCommand):
 
     # ------------------------------------------------------------------ download/extract
 
-    def _download(self, url: str, destination: Path, *, force: bool, dry_run: bool) -> Path:
+    def _download(self, url: str, destination: Path, *, force: bool, dry_run: bool) -> str:
         return download_archive(
             url,
             destination,
@@ -595,6 +595,7 @@ class Command(BaseCommand):
             self.stdout.write(f"\n== {year} ==")
             archive = download_dir / certified_archive_name(year)
             extract_dir = extract_root / str(year)
+            source_url: str | None = None
 
             if not skip_download:
                 url = archives.get(year)
@@ -611,7 +612,9 @@ class Command(BaseCommand):
                     continue
                 try:
                     with fenced_write():
-                        self._download(url, archive, force=force, dry_run=dry_run)
+                        source_url = (
+                            self._download(url, archive, force=force, dry_run=dry_run) or None
+                        )
                 except (CommandError, OSError, requests.RequestException) as exc:
                     self._record_year_failure(
                         year, HistoricalCoverageFailure.SOURCE_DOWNLOAD_FAILED, dry_run=dry_run
@@ -706,7 +709,7 @@ class Command(BaseCommand):
                         [archive, entity_info_path],
                         source_year=year,
                         target_year=year,
-                        source_url=archives.get(year),
+                        source_url=source_url,
                     )
                 rollup = self._roll_up_year(entity_info_path, year, accounts)
                 rollups = rollup.rollups

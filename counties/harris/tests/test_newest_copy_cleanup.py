@@ -2,12 +2,15 @@
 
 An older zip lies in the download folder and an import has downloaded a newer one. Then 91 days
 pass, ``cleanup_import_sources`` runs, and the next import is told not to download.
+
+The cases in which source files of the newest copy changed follow the advice for that in
+``docs/guides/DATABASE.md``, "Old import files".
 """
 
 from __future__ import annotations
 
 import hashlib
-import shutil
+import zipfile
 from datetime import timedelta
 from pathlib import Path
 
@@ -26,6 +29,8 @@ from counties.harris.tests.test_default_import_year import (
     zipped,
 )
 from counties.harris.tests.test_load_gis_data import NEWER, OLDER, parcel_layer
+
+BUILDINGS_ONLY = ("etl_pipeline", "run", "--scope", "building-only")
 
 
 class NewestCopyTests(AdminDecisions, DefaultImportYearTestCase):
@@ -74,28 +79,23 @@ class NewestCopyTests(AdminDecisions, DefaultImportYearTestCase):
     def test_load_gis_data_stores_the_coordinates_of_the_newer_geodatabase(self):
         self.assert_the_newer_parcels_are_loaded_again("Parcels.gdb")
 
-    def test_a_changed_copy_stops_every_load_until_it_is_deleted(self):
+    def test_restoring_the_files_of_a_changed_copy_is_enough(self):
         PropertyRecord.objects.create(account_number=ACCOUNT, is_residential=True)
-        self.load_newer_parcels()
+        newer = self.load_newer_parcels()
         loaded = self.last_operation()
-        (self.download_copy(loaded) / "Parcels.zip").unlink()
+        archive = self.download_copy(loaded) / "Parcels.zip"
+        (layer,) = (self.root / "extracted" / ".imports" / str(loaded.pk)).rglob("Parcels.shp")
+        archive.unlink()
+        layer.write_bytes(b"changed")
         self.clean_up()
-        for flags in ((), ("--skip-download",)):
-            with (
-                self.subTest(flags),
-                self.assertRaisesMessage(
-                    RuntimeError,
-                    f"Retained source files changed or are unavailable: {loaded.pk}",
-                ),
-            ):
-                self.call("load_gis_data", *flags)
-        shutil.rmtree(self.download_copy(loaded))
-        PropertyRecord.objects.update(longitude=None)
+        self.assert_stopped_by_the_copy_of(loaded, "load_gis_data")
+        archive.write_bytes(newer)
+        self.assert_stopped_by_the_copy_of(loaded, "load_gis_data", "--skip-download")
+        with zipfile.ZipFile(archive) as contents:
+            layer.write_bytes(contents.read(layer.name))
 
-        self.call("load_gis_data")
-
-        self.assert_stored(NEWER)
         operation = self.load_kept_parcels()
+
         self.assert_stored(NEWER)
         self.assertEqual((operation.status, operation.warnings), ("completed", []))
 
@@ -117,15 +117,38 @@ class NewestCopyTests(AdminDecisions, DefaultImportYearTestCase):
         self.assert_the_newer_buildings_are_published_again("import_building_data")
 
     def test_a_building_only_pipeline_run_publishes_the_newer_buildings(self):
-        self.assert_the_newer_buildings_are_published_again(
-            "etl_pipeline", "run", "--scope", "building-only"
-        )
+        self.assert_the_newer_buildings_are_published_again(*BUILDINGS_ONLY)
+
+    def assert_the_buildings_are_published_again(self) -> None:
+        BuildingDetail.objects.update(heat_area=1)
+
+        self.call(*BUILDINGS_ONLY)
+
+        operation = self.last_operation()
+        self.assert_published(operation, year=2026, area=AREAS[2026])
+        self.assertEqual(operation.warnings, [])
+
+    def assert_stopped_by_the_copy_of(self, operation: ImportOperation, *command: str) -> None:
+        with self.assertRaisesMessage(
+            RuntimeError, f"Retained source files changed or are unavailable: {operation.pk}"
+        ):
+            self.call(*command)
+
+    def test_removing_a_file_added_to_the_published_copy_is_enough(self):
+        self.publish(2026)
+        published = self.last_operation()
+        added = self.download_copy(published) / "added.zip"
+        added.write_bytes(b"added")
+        self.assert_stopped_by_the_copy_of(published, *BUILDINGS_ONLY)
+        added.unlink()
+
+        self.assert_the_buildings_are_published_again()
 
     def test_the_copy_of_a_dry_run_replaces_the_one_before_it(self):
         self.publish(2026)
         self.call("load_gis_data")
         loaded = self.last_operation()
-        self.call("etl_pipeline", "run", "--scope", "building-only", "--dry-run")
+        self.call(*BUILDINGS_ONLY, "--dry-run")
         dry_run = self.last_operation()
 
         self.clean_up()

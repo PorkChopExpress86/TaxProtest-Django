@@ -169,7 +169,6 @@ class HarrisSourcePipeline:
                 if property_file.limit < 1:
                     raise ValueError("limit must be at least one")
                 limit = property_file.limit
-            truncate = not property_file.append
 
         if dataset in {HcadDataset.PROPERTY, HcadDataset.BUILDING}:
             payload = self._build_payload(

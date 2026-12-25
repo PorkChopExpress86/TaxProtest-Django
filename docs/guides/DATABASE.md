@@ -238,12 +238,10 @@ GIS import with `--skip-download`, give it `--year` with the published source ye
 
 #### Individual Stage Commands (Harris)
 
-When updating specific slices:
+Property values are loaded by a full import, not by a stage of their own. `load_hcad_real_acct` only
+checks a property file and publishes nothing. When updating specific slices:
 
 ```bash
-# Load property records only
-docker compose exec web python manage.py load_hcad_real_acct
-
 # Load GIS coordinates only
 docker compose exec web python manage.py load_gis_data --skip-download
 
@@ -323,7 +321,7 @@ output, and it says which side to replace:
   history again changes nothing. Publish newer property values with `etl_pipeline run --year 2026`.
 
 Neither the report nor the import compares the two while the published property values have no
-recorded source year, as after `load_hcad_real_acct`.
+recorded source year. Only values first published by an earlier release can be without one.
 
 No import compares the tax rows with the published property values, but the report does. A home whose
 value differs between the two shows no tax totals, and says why. Which side to replace:
@@ -350,6 +348,26 @@ from the newest successful import's copy, file by file:
   version of a zip, put it there.
 - **Any other zip** is the copy's version, so a newer download is kept.
 - **Extracted files** are taken a whole folder at a time, from one side or the other.
+- **A download still in progress**, `<name>.part`, is left out.
+
+A Brazos import that finds a zip for the year this way uses it, also after BCAD has replaced its own
+file, unless you give `--force` without `--skip-download`. Without `--skip-download` it asks BCAD for
+the size of the file it offers now, and stores a warning when that is another size or BCAD does not
+give one. To load BCAD's file, import again with `--force` and without `--skip-download` or
+`--skip-extract`. Two cases need more:
+
+- **A dry run of `import_brazos_assessment_history`, or of `load_brazos_cad --skip-ingest`,**
+  downloads nothing and gives the same warning with `--force`, so leave out `--dry-run` too.
+- **After `load_brazos_gis` has published**, it refuses to run again. Use `refresh_brazos_annual --force`.
+
+Once a recovery import is applied, a later Brazos import can load the file of the replaced dataset
+again, without a warning, when:
+
+- **BCAD still offers that file** and the import downloads it. It does so with `--force`, and also
+  without it when it finds no zip for the year.
+- **The zip it finds is that file**, in the download folder or in the copy that another import kept.
+
+When it finds the restored dataset's zip, it uses that one, and the warning above can be expected.
 
 An import that failed, or whose candidate was rejected or superseded, supplies nothing. The one exception is
 `enrich_brazos_coordinates --apply` rejected only by its match-rate threshold: the next import uses
@@ -514,10 +532,9 @@ goes in the first cleanup at least 90 days after it ended, except:
 
 If source files in that newest copy were added, changed or deleted, an import that would start from it
 stops with `Retained source files changed or are unavailable: <operation id>`, and the cleanup keeps
-the copy. Delete each `.imports/<operation id>/` folder whose files changed, then import again. Without
-the copy of the download folder, imports use that folder's own version of a zip, which can be older,
-until one downloads the zip again. To download it, leave out `--skip-download`, and for Brazos add
-`--force`.
+the copy. Put the files back as they were: remove what was added, and restore the same version of the
+others. An extracted file is in its zip, usually the one in the same import's copy of the download
+folder.
 
 The cleanup also leaves the folders of a Harris assessment history import, which are under
 `assessment_history/.imports/`.

@@ -18,7 +18,7 @@ from uuid import UUID
 from django.db.models import Q, QuerySet
 from django.db.models.functions import Coalesce
 
-from counties.common.import_source_digests import carry_digests, tree_digests
+from counties.common.import_source_digests import PART_SUFFIX, carry_digests, tree_digests
 from counties.common.import_states import CandidateState, LegacyOperationStatus, OperationStatus
 from counties.common.models import ImportCandidate, ImportOperation
 
@@ -96,11 +96,18 @@ class SourceSelection:
     def __init__(self, county: str, root: Path, *, extracted: bool):
         self._county = county
         self.root = root
-        self.base_digests = tree_digests(root)
         self._extracted = extracted
+        self.base_digests = tree_digests(root, self._is_whole)
         self.prior: _RetainedCopy | None = None
         self.unavailable: ImportOperation | None = None
         self._from_base: set[str] = set()
+
+    def _is_whole(self, path: str) -> bool:
+        """Say whether ``path`` can be a source: a download in progress is not one.
+
+        The rule holds for a download folder, not for a folder of extracted files.
+        """
+        return self._extracted or not path.endswith(PART_SUFFIX)
 
     def _unit(self, path: str) -> str:
         """Name what ``path`` is compared as part of: its top folder, or the file alone."""
@@ -131,7 +138,7 @@ class SourceSelection:
 
     @property
     def folder(self) -> Path | None:
-        """The one folder that holds exactly the selected files, if there is one."""
+        """The one folder that holds the selected files and no other source, if there is one."""
         if self.prior is None:
             return self.root
         return None if self._from_base else self.prior.path
@@ -154,6 +161,9 @@ class SourceSelection:
     def _copy(
         self, source_root: Path, target: Path, copy: _Copy, wanted: Callable[[str], bool]
     ) -> None:
+        def taken(path: str) -> bool:
+            return self._is_whole(path) and wanted(path)
+
         def unwanted(directory: str, names: list[str]) -> set[str]:
             # A folder below can be another command's base root, with working copies of its own.
             folder = Path(directory)
@@ -162,14 +172,14 @@ class SourceSelection:
                 for name in names
                 if name == ".imports"
                 or not (folder / name).is_dir()
-                and not wanted(str((folder / name).relative_to(source_root)))
+                and not taken(str((folder / name).relative_to(source_root)))
             }
 
         for source in source_root.iterdir():
             if source.name == ".imports":
                 continue
             if source.is_dir():
-                if self._extracted and not wanted(source.name):
+                if self._extracted and not taken(source.name):
                     continue
                 shutil.copytree(
                     source,
@@ -178,9 +188,9 @@ class SourceSelection:
                     copy_function=copy,
                     dirs_exist_ok=True,
                 )
-            elif wanted(source.name):
+            elif taken(source.name):
                 copy(source, target / source.name)
-        carry_digests(source_root, target, wanted)
+        carry_digests(source_root, target, taken)
 
     @cached_property
     def _retained_copies(self) -> list[_RetainedCopy]:

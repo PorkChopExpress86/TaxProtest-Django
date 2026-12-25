@@ -5,10 +5,13 @@ from __future__ import annotations
 import io
 import tarfile
 import tempfile
+import threading
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 import requests
 from django.test import SimpleTestCase
@@ -222,6 +225,69 @@ class DownloadManagerBoundaryTests(SimpleTestCase):
 
             self.assertEqual([r.source.name for r in results], ["slow", "fast"])
             self.assertTrue(all(r.success for r in results))
+
+
+class InterruptedBatchTests(SimpleTestCase):
+    """An interrupted batch of nine files, three at once, starts no further download (#374)."""
+
+    def interrupt(self, error: BaseException, *, while_queuing: bool = False) -> None:
+        """Raise ``error`` when the first download ends, or while the sixth is queued."""
+        started: list[str] = []
+        three_started, pool_closes = threading.Event(), threading.Event()
+
+        def answer(request, *, verify):
+            if request.method == "GET":
+                started.append(request.url)
+                if len(started) == 3:
+                    three_started.set()
+                # The first one ends once three have started, the others once the pool closes.
+                (three_started if request.url == started[0] else pool_closes).wait(30)
+            return 200, {}, b"whole"
+
+        class Pool(ThreadPoolExecutor):
+            queued = 0
+
+            def submit(self, *args, **kwargs):
+                self.queued += 1
+                if while_queuing and self.queued == 6:
+                    three_started.wait(30)
+                    raise error
+                return super().submit(*args, **kwargs)
+
+            def __exit__(self, *exc_info):
+                pool_closes.set()
+                return super().__exit__(*exc_info)
+
+        def one_ended(name: str, current: int, total: int) -> None:
+            raise error
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("counties.harris.etl_pipeline.download.ThreadPoolExecutor", Pool),
+        ):
+            manager = DownloadManager(_make_config(Path(tmp)), data_year=2026)
+            manager.session.mount("https://", _FakeAdapter(answer))
+            with self.assertRaises(type(error)) as raised:
+                manager.download_batch(
+                    DEFAULT_HCAD_SOURCE_CATALOG.ordered_sources(),
+                    max_parallel=3,
+                    progress_callback=one_ended,
+                )
+            files = {path.name: path.read_bytes() for path in manager.download_dir.iterdir()}
+
+        self.assertIs(raised.exception, error)
+        # The thread that the first one leaves free can take a fourth before the interruption.
+        self.assertIn(len(started), (3, 4))
+        self.assertEqual(list(files.values()), [b"whole"] * len(started))
+        self.assertFalse([name for name in files if not name.endswith(".zip")])
+
+    def test_an_interruption_when_the_first_download_ends(self):
+        for error in (KeyboardInterrupt(), ValueError("any other exception")):
+            with self.subTest(type(error).__name__):
+                self.interrupt(error)
+
+    def test_an_interruption_while_the_downloads_are_queued(self):
+        self.interrupt(KeyboardInterrupt(), while_queuing=True)
 
 
 class ExtractManagerBoundaryTests(SimpleTestCase):
