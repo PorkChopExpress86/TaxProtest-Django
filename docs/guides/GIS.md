@@ -43,10 +43,13 @@ The TaxProtest-Django application uses GIS data to:
   marks its own operation `source_year_unconfirmed` for both.
 - **Missing parcels:** a residential account without a parcel polygon stays searchable. Its
   comparables and report state that it has no location data.
-- **Format:** ESRI Shapefiles (`ParcelsCity.shp`, `.dbf`, `.shx`, `.prj`)
-- **Source Projection:** NAD83 / Texas South Central (EPSG:32039)
+- **Format:** a file geodatabase, `Parcels.gdb`, with one layer, `Parcels`, in HCAD's file of
+  October 2026. The imports still read a zip with ESRI shapefiles, the older format, and prefer
+  `ParcelsCity.shp` when it holds several.
+- **Source Projection:** NAD83 / Texas South Central, in US survey feet (EPSG:2278)
 - **Target Coordinate System:** WGS84 (EPSG:4326) for web compatibility
-- **Key Join Field:** `HCAD_NUM` matches `PropertyRecord.account_number`.
+- **Key Join Field:** `HCAD_NUM_1` matches `PropertyRecord.account_number`. It was `HCAD_NUM` before
+  October 2026, and the imports accept both.
 
 ### Brazos County (BCAD)
 - **Source:** Brazos County Appraisal District certified GIS shapefiles. The shapefile's name and

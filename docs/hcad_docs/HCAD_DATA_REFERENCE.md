@@ -6,15 +6,11 @@ Summary of the Harris County Appraisal District (HCAD) data files, archives, cod
 
 ## 1. GIS ReadMe
 
-- **Format:** ESRI Shapefile format, compatible with ArcGIS and GIS tools.
-- **Coordinate System:** State Plane Texas South Central (Zone 4204), Datum NAD 1983 (EPSG:32039), converted to WGS84 (EPSG:4326) during ingestion.
-- **Parcels Shapefile (`ParcelsCity.shp`):**
+- **Format:** File geodatabase (`Parcels.gdb`), compatible with ArcGIS and GIS tools. The older format is ESRI shapefiles (`ParcelsCity.shp`), which the imports still read.
+- **Coordinate System:** State Plane Texas South Central (Zone 4204), Datum NAD 1983, US survey feet (EPSG:2278), converted to WGS84 (EPSG:4326) during ingestion.
+- **Parcels Layer (`Parcels`):**
   - Polygons for every parcel in Harris County.
-  - Key field: `HCAD_NUM` (13-digit account number, joins with real property data).
-  - `BLK_NUM`, `LOT_NUM`, `CONDO_FLAG` (`1` = stacked for condos/undivided interest).
-- **Annotations:**
-  - Block number, easement names, lot numbers.
-  - Right-of-way annotation for Harris County.
+  - Key field: `HCAD_NUM_1` (13-digit account number, joins with real property data). It was `HCAD_NUM` before October 2026.
 
 ---
 
@@ -30,7 +26,7 @@ Data files are distributed by HCAD as self-extracting ZIP archives:
 | `Real_acct_ownership_history.zip` | `ownership_history.txt` | Historical ownership records. |
 | `Hearing_files.zip` | `arb_hearings_real.txt`, `arb_protest_real.txt` | Appraisal Review Board (ARB) hearings and protest records. |
 | `Code_description_real.zip` | `desc_r_*.txt` | Lookup descriptions for quality codes, condition codes, building styles, land use, school districts. |
-| `Parcels.zip` | `ParcelsCity.shp`, `.dbf`, `.shx`, `.prj` | Shapefiles for parcel boundaries and centroid calculation. |
+| `Parcels.zip` | `Parcels.gdb` (older format: `ParcelsCity.shp`, `.dbf`, `.shx`, `.prj`) | Parcel boundaries, for the centroid calculation. |
 
 ---
 

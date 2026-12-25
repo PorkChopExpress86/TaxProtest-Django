@@ -129,7 +129,7 @@ One row per `(prop_id, tax_year)`.
 - `Real_building_land.zip`: Building characteristics (`building_res.txt`), extra features (`extra_features_detail1.txt`, `extra_features_detail2.txt`, `extra_features.txt`), room counts (`fixtures.txt`), land specs (`land.txt`).
 - `Hearing_files.zip`: Final hearing values for the assessment history (`arb_hearings_real.txt`).
 - `Real_jur_exempt.zip`: Taxable values, exemptions, and tax rates (`jur_value.txt`, `jur_exempt.txt`, `jur_tax_dist_exempt_value_rate.txt`).
-- `Parcels.zip`: GIS parcel boundary shapefiles (`ParcelsCity.shp`), from HCAD's yearly `Parcels_{year}_Oct.zip` when posted (see [GIS.md](GIS.md)).
+- `Parcels.zip`: GIS parcel boundaries in a file geodatabase (`Parcels.gdb`), from HCAD's yearly `Parcels_{year}_Oct.zip` when posted (see [GIS.md](GIS.md)).
 
 ### Brazos County (BCAD)
 - **Portal:** `https://brazoscad.org/certified-data-downloads/`, with a certified export for each tax year and also a file layout. The imports take the `.zip` link marked certified, by its text or file name, and never one marked as a layout. BCAD's archive names vary; the imports save each as `bcad_certified_<year>.zip`.
@@ -402,7 +402,7 @@ recovery. They do not publish a complete annual property snapshot on their own.
 The modern Harris ETL uses a single-path, high-performance architecture:
 
 ```
-Source Files (.txt / .shp)
+Source Files (.txt / .gdb)
           │
           ▼
 ┌──────────────────┐
