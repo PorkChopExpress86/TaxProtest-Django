@@ -20,7 +20,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import CommandError
@@ -32,6 +31,7 @@ from counties.brazos.management.commands.import_brazos_tax_rates import BCAD_RAT
 from counties.brazos.models import BrazosPropertySnapshot, PropertyAccount
 from counties.brazos.parsers.pacs import ENTITY_INFO_DESCRIPTION, INFO_DESCRIPTION
 from counties.brazos.portal import BCAD_PORTAL_URL, certified_archive_name
+from counties.brazos.tests.fake_bcad import FakeBcad
 from counties.brazos.tests.test_bcad_archives import PROP_ID, BcadArchiveTestCase
 from counties.brazos.tests.test_import_brazos_assessment_history import _entity_info_line
 from counties.brazos.tests.test_import_brazos_tax_rates import FIXTURE_HTML
@@ -124,34 +124,23 @@ class RecoveredFilesTestCase(BcadArchiveTestCase):
     @contextmanager
     def bcad(self) -> Iterator[None]:
         """Stand in for BCAD's certified and GIS pages and the zips that they list."""
-        pages = {
-            BCAD_PORTAL_URL: "".join(
-                f'<a href="/{each.names[0]}">Download {each.year} Certified Data</a>'
-                for each in self.offered
-            ),
-            GIS_PORTAL_URL: "".join(
-                f'<a href="/{each.names[1]}">{each.year} Certified Shapefiles Download</a>'
-                for each in self.offered
-            ),
-            BCAD_RATES_URL: FIXTURE_HTML,
-        }
-        zips = {
-            name: content
-            for each in self.offered
-            for name, content in zip(each.names, (each.certified, each.parcels), strict=True)
-        }
-
-        def get(url: str, **kwargs) -> MagicMock:
-            if url in pages:
-                return MagicMock(text=pages[url], content=pages[url].encode())
-            name = url.rsplit("/", 1)[1]
-            self.downloaded.append(name)
-            answer = MagicMock()
-            answer.__enter__.return_value.iter_content.return_value = [zips[name]]
-            return answer
-
-        with patch("requests.get", side_effect=get):
+        site = FakeBcad()
+        for each in self.offered:
+            certified, layer = each.names
+            site.links[BCAD_PORTAL_URL].append(
+                (f"Download {each.year} Certified Data", f"/{certified}")
+            )
+            site.links[GIS_PORTAL_URL].append(
+                (f"{each.year} Certified Shapefiles Download", f"/{layer}")
+            )
+            site.files[f"https://brazoscad.org/{certified}"] = each.certified
+            site.files[f"https://brazoscad.org/{layer}"] = each.parcels
+        site.files[BCAD_RATES_URL] = FIXTURE_HTML.encode()
+        with site.online():
             yield
+        self.downloaded += [
+            url.rsplit("/", 1)[1] for url in site.downloaded if url.endswith(".zip")
+        ]
 
     def run_import(self, command: str, *flags: str) -> ImportOperation:
         """Run a command with exactly these flags, approving its candidate where it waits."""
@@ -171,9 +160,18 @@ class RecoveredFilesTestCase(BcadArchiveTestCase):
         return operation
 
     def assert_published(
-        self, operation: ImportOperation, export: Export, *, cad: bool = True, parcels: bool = True
+        self,
+        operation: ImportOperation,
+        export: Export,
+        *,
+        cad: bool = True,
+        parcels: bool = True,
+        replaced: bool = False,
     ) -> None:
-        """``operation`` published ``export``'s own files, with no warning about any file."""
+        """``operation`` published ``export``'s own files, with no warning about any file.
+
+        With ``replaced``, BCAD offers other files now, and the import warns of that for each zip.
+        """
         candidate = ImportCandidate.objects.get(operation=operation)
         self.assertEqual((candidate.state, operation.errors), ("published", []))
         certified, layer = export.names
@@ -188,7 +186,10 @@ class RecoveredFilesTestCase(BcadArchiveTestCase):
             },
             expected,
         )
-        self.assertEqual(operation.warnings, [])
+        self.assertEqual(
+            [warning.partition(" from disk ")[0] for warning in operation.warnings],
+            [f"Using {name}" for name in expected] if replaced else [],
+        )
         self.assert_home(export, parcels=parcels)
 
     def assert_home(self, export: Export, *, parcels: bool) -> None:
@@ -276,7 +277,11 @@ class RestoredFilesTests(RecoveredFilesTestCase):
                 operation = self.run_import(command, *flags)
 
                 self.assert_published(
-                    operation, export, cad=command != PARCELS, parcels=command != CAD
+                    operation,
+                    export,
+                    cad=command != PARCELS,
+                    parcels=command != CAD,
+                    replaced=export not in self.offered and KEPT not in flags,
                 )
         self.assertEqual(self.downloaded, [])
 
