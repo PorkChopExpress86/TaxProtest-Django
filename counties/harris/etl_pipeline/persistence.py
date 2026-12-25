@@ -484,6 +484,8 @@ class CopyPersistenceAdapter:
                 f"SELECT {quoted_columns} FROM {staging_table} ON CONFLICT DO NOTHING"
             )
             loaded = cursor.rowcount
+            # The next file of this dataset is loaded in the same transaction.
+            cursor.execute(f"DROP TABLE {staging_table}")
 
         rows.skipped += rows.candidates - loaded
         return loaded
@@ -539,6 +541,8 @@ class CopyPersistenceAdapter:
                 f"SELECT {quoted_columns} FROM {staging_table} ON CONFLICT DO NOTHING"
             )
             loaded = cursor.rowcount
+            # The next file of this dataset is loaded in the same transaction.
+            cursor.execute(f"DROP TABLE {staging_table}")
 
         skipped = stream.skipped + (stream.candidates - loaded)
         return loaded, stream.invalid, skipped

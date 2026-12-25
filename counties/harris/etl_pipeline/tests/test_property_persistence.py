@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from unittest import skipUnless
 
-from django.db import connection, connections
+from django.db import connection, connections, transaction
 from django.test import SimpleTestCase, TestCase
 
 from counties.harris.etl_pipeline.persistence import (
@@ -104,6 +104,36 @@ class PropertyPersistenceContractTests(TestCase):
             frozenset({PersistenceDataset.BUILDING, PersistenceDataset.EXTRA_FEATURE}),
         )
         self.assertTrue(PropertyRecord.objects.filter(account_number="COPY001").exists())
+
+    @skipUnless(connection.vendor == "postgresql", "COPY requires PostgreSQL")
+    def test_copy_adds_a_second_file_within_one_transaction(self) -> None:
+        persistence = HarrisPersistence(CopyPersistenceAdapter())
+        counts = []
+
+        # A candidate loads all of its files in one transaction.
+        with transaction.atomic():
+            for write_mode, accounts in (
+                (PersistenceWriteMode.REPLACE, ("BOTH001", "FIRST001")),
+                (PersistenceWriteMode.ADD_MISSING, ("BOTH001", "SECOND001")),
+            ):
+                result = persistence.persist(
+                    PersistenceRequest(
+                        dataset=PersistenceDataset.PROPERTY,
+                        rows=iter([self._property_row(account) for account in accounts]),
+                        write_mode=write_mode,
+                    )
+                )
+                counts.append((result.loaded, result.skipped))
+
+        self.assertEqual(counts, [(2, 0), (1, 1)])
+        self.assertEqual(
+            list(
+                PropertyRecord.objects.order_by("account_number").values_list(
+                    "account_number", flat=True
+                )
+            ),
+            ["BOTH001", "FIRST001", "SECOND001"],
+        )
 
     def test_production_factory_persists_property_with_the_active_adapter(self) -> None:
         result = persistence_for_connection().persist(
