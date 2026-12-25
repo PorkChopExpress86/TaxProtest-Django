@@ -369,8 +369,8 @@ An import that failed, or whose candidate was rejected or superseded, supplies n
 `enrich_brazos_coordinates --apply` rejected only by its match-rate threshold: the next import uses
 its download. When a zip in use is older than one that such an import, or a copy since removed, had
 downloaded, the import records a warning with the path and SHA-256 of both. It does the same for a
-later download that a recovery import applied since then does not use, unless the recovery restored
-its own version of that zip.
+later download that a recovery import applied since then does not use. Neither warning is given for a
+zip that a recovery restored, when the other version was downloaded before the recovery was applied.
 
 A recovery import supplies its files once it is applied, and counts from then. Before that it supplies
 nothing. It leaves out the files of the datasets published after the one it restores, and of those that
