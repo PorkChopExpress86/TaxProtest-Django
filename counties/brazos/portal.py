@@ -305,9 +305,10 @@ def extract_zip(
     folder alone.
 
     Raises ``CommandError`` for a missing, corrupt or encrypted archive, or one with a file
-    name that cannot be decoded. An archive ``zipfile`` can't decompress is extracted with
-    the system ``7z`` binary instead (#314): BCAD's 2023 certified export uses DEFLATE64,
-    which ``zipfile`` has never supported, and a later export could too.
+    name that cannot be decoded, names no file (#399) or leads out of the folder. An archive
+    ``zipfile`` can't decompress is extracted with the system ``7z`` binary instead (#314):
+    BCAD's 2023 certified export uses DEFLATE64, which ``zipfile`` has never supported, and a
+    later export could too.
     """
     if not archive.exists():
         raise CommandError(f"Archive not found: {archive}")
@@ -327,6 +328,12 @@ def extract_zip(
                 target = (extract_root / normalized).resolve()
                 if target != extract_root and extract_root not in target.parents:
                     raise CommandError(f"Unsafe zip member path in {archive}: {info.filename}")
+                if target == extract_root and not info.is_dir():
+                    # The name leads to the folder itself. For "" or ".", ``zipfile`` raises
+                    # ValueError, but only on extracting it.
+                    raise CommandError(
+                        f"Archive holds a file without a usable name: {archive} ({info.filename!r})"
+                    )
             if dry_run:
                 log(f"[dry-run] would extract {len(infos)} files into {extract_dir}")
                 return

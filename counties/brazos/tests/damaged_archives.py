@@ -1,6 +1,6 @@
 """Write zips ``zipfile`` cannot open, or cannot extract a member of.
 
-For #263, #283, #314, #326 and #372.
+For #263, #283, #314, #326, #372 and #399.
 """
 
 from __future__ import annotations
@@ -99,4 +99,13 @@ def write_undecodable_name_archive(archive: Path, member: str, content: str) -> 
     entry = data.rindex(b"PK\x01\x02")
     data[entry + 9] |= 0x08  # The flag that marks the name as UTF-8.
     data[entry + 46] = 0xFF  # The name starts 46 bytes in; no UTF-8 text holds this byte.
+    archive.write_bytes(data)
+
+
+def add_member_without_a_name(archive: Path) -> None:
+    """Add a file to a good zip whose name ``zipfile`` reads as empty: its first byte is zero."""
+    with zipfile.ZipFile(archive, "a") as zf:
+        zf.writestr("unnamed.txt", "rows")
+    data = bytearray(archive.read_bytes())
+    data[data.rindex(b"PK\x01\x02") + 46] = 0  # The name starts 46 bytes in.
     archive.write_bytes(data)
