@@ -35,6 +35,13 @@ from counties.brazos.tests.test_bcad_archives import (
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.common.tax_impact import calculate_tax_impact
 from counties.common.tax_models import PropertyJurisdictionExemption, TaxUnitRate
+from counties.common.tests.lost_session import (
+    LOCK_CHECK,
+    LOGGER,
+    WARNING,
+    LostSessionAssertions,
+    session_ends_before,
+)
 
 FIXTURE_HTML = """
 <html><body>
@@ -203,6 +210,29 @@ class ImportBrazosTaxRatesTests(TestCase):
             ):
                 with self.assertRaises(CommandError):
                     call_command("import_brazos_tax_rates")
+
+
+class LostTaxRateSessionTests(LostSessionAssertions):
+    def test_an_import_whose_session_ends_after_its_commit_stores_its_ending(self):
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(self.settings(BCAD_DOWNLOAD_DIR=root))
+        with (
+            patch(
+                "counties.brazos.management.commands.import_brazos_tax_rates.requests.get",
+                return_value=_mock_response(FIXTURE_HTML),
+            ),
+            self.assertLogs(LOGGER, "WARNING") as logged,
+            session_ends_before(LOCK_CHECK),
+        ):
+            call_command("import_brazos_tax_rates", stdout=StringIO())
+
+        self.assertEqual([record.getMessage() for record in logged.records], [WARNING])
+        self.assertEqual(TaxUnitRate.objects.filter(county="brazos").count(), 2)
+        operation = ImportOperation.objects.get(intent="tax_rates")
+        self.assert_ended(operation, "completed_with_warnings")
+        self.assertEqual(operation.evidence["source_year"], 2025)
+        self.assertEqual(len(operation.evidence["sources"]), 1)
+        self.assert_recovery_required(operation)
 
 
 class RatesImportFilesTests(EnrichmentTestCase):
