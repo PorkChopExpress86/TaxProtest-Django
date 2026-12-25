@@ -673,6 +673,18 @@ class PriorImportStatusTests(SourceVersionTestCase):
             "rejected candidate": (False, self._give_candidate("rejected")),
             "superseded candidate": (False, self._give_candidate("superseded")),
             "published candidate": (True, self._give_candidate("published")),
+            **{
+                f"failed, {state} candidate": (reused, self._fail_with_candidate(state))
+                for state, reused in (
+                    ("prepared", True),
+                    ("awaiting_review", True),
+                    ("approved", True),
+                    ("published", True),
+                    ("blocked", False),
+                    ("rejected", False),
+                    ("superseded", False),
+                )
+            },
         }
 
     @staticmethod
@@ -691,7 +703,17 @@ class PriorImportStatusTests(SourceVersionTestCase):
 
         return end
 
-    def test_only_a_successful_import_s_download_is_used_again(self):
+    @classmethod
+    def _fail_with_candidate(cls, state: str) -> Callable[[ImportOperation], None]:
+        """End as an import does when its publication, or anything else after its load, failed."""
+
+        def end(operation: ImportOperation) -> None:
+            cls._end_as("failed")(operation)
+            cls._give_candidate(state)(operation)
+
+        return end
+
+    def test_an_import_s_download_is_used_again_when_all_its_files_were_good(self):
         for case, (reused, end) in self.cases.items():
             with self.subTest(case):
                 self.use_new_root(**{"a.zip": "old"})
@@ -1101,6 +1123,24 @@ class RecoveryStartTests(SourceVersionTestCase):
                 self.assertEqual(
                     operation.evidence["reused_from"], {str(self.root): str(second.operation_id)}
                 )
+
+    def test_a_failed_recovery_supplies_its_files_once_its_candidate_is_published(self):
+        self.use_new_root(**{"a.zip": "older"})
+        first = self.publish({"a.zip": "first"})
+        self.publish({"a.zip": "second"})
+        recovery = self.recover(first, {"a.zip": "first"})
+        ImportOperation.objects.filter(pk=recovery.pk).update(status="failed")
+        candidate = self.make_candidate(recovery, {"a.zip": "first"}, "prepared")
+        self.assertEqual(self.contents(self.copy_of(self._use_archive())), {"a.zip": "second"})
+
+        ImportCandidate.objects.filter(state="published").update(state="superseded")
+        candidate.state, candidate.published_at = "published", timezone.now()
+        candidate.save()
+        operation = self._use_archive()
+
+        self.assertEqual(self.contents(self.copy_of(operation)), {"a.zip": "first"})
+        self.assertEqual(operation.warnings, [])
+        self.assertEqual(operation.evidence["reused_from"], {str(self.root): str(recovery.pk)})
 
     def test_a_recovery_hides_no_newer_download_of_a_file_it_did_not_replay(self):
         self.use_new_root(**{"a.zip": "older", "c.zip": "c old"})
