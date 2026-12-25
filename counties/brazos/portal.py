@@ -46,6 +46,8 @@ from bs4 import BeautifulSoup
 from compression.zstd import ZstdError
 from django.core.management.base import CommandError
 
+from counties.common.import_source_digests import PART_SUFFIX
+
 logger = logging.getLogger("brazos_cad")
 
 USER_AGENT = "TaxProtest-Django/1.0 (+brazos_cad loader)"
@@ -203,7 +205,7 @@ def download_archive(
         return ""
 
     log(f"Downloading {url} -> {destination}")
-    part = destination.with_name(destination.name + ".part")
+    part = destination.with_name(destination.name + PART_SUFFIX)
     try:
         with requests.get(
             url, headers={"User-Agent": USER_AGENT}, timeout=DOWNLOAD_TIMEOUT, stream=True

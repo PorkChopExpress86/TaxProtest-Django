@@ -28,6 +28,7 @@ from counties.brazos.tests.damaged_archives import (
     write_encrypted_archive,
 )
 from counties.brazos.tests.fake_bcad import FakeBcad
+from counties.common.import_source_digests import PART_SUFFIX
 
 FULL_ARCHIVE = b"complete archive bytes"
 
@@ -144,6 +145,8 @@ class DownloadArchiveTests(SimpleTestCase):
                     )
                 self.assertEqual(sorted(destination.parent.iterdir()), [])
 
+                # A killed download leaves its unfinished file, which the next download replaces.
+                destination.with_name(destination.name + PART_SUFFIX).write_bytes(b"unfinished")
                 result = download_archive(
                     "https://example.test/a.zip",
                     destination,

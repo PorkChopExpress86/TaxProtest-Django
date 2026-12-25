@@ -566,7 +566,8 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
             try:
                 return run_etl_pipeline.run(skip_download=True, skip_extract=True, **kwargs)
             finally:
-                self.last_state = update_state.call_args.kwargs
+                self.states = [call.kwargs for call in update_state.call_args_list]
+                self.last_state = self.states[-1]
 
     def assert_serialized(self, result, operation, candidate, *, status, wrote_data):
         self.assertEqual(set(result), RESULT_KEYS)
@@ -614,10 +615,7 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
             str(raised.exception), f"Authoritative ETL pipeline failed: {VALIDATION_GAP}"
         )
         self.finished("failed", "blocked")
-        self.assertEqual(
-            self.last_state,
-            {"state": "FAILURE", "meta": {"step": "Pipeline failed", "errors": (VALIDATION_GAP,)}},
-        )
+        self.assertNotIn("FAILURE", [state["state"] for state in self.states])
 
     def test_best_effort_partial_import_is_held_incomplete_and_the_task_succeeds(self):
         self.write_full_sources()
@@ -653,7 +651,8 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
         self.assertIsNone(result["candidate_id"])
         self.assertIs(result["wrote_data"], False)
         self.assertEqual(
-            self.last_state, {"state": "SUCCESS", "meta": {"step": "Pipeline completed"}}
+            self.last_state,
+            {"state": "SUCCESS", "meta": {"step": "Pipeline completed", **result}},
         )
 
     def test_publication_succeeds_as_pipeline_completed(self):
@@ -665,7 +664,8 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
         operation, candidate = self.finished("published", "published")
         self.assert_serialized(result, operation, candidate, status="completed", wrote_data=True)
         self.assertEqual(
-            self.last_state, {"state": "SUCCESS", "meta": {"step": "Pipeline completed"}}
+            self.last_state,
+            {"state": "SUCCESS", "meta": {"step": "Pipeline completed", **result}},
         )
 
     def test_prepare_only_holds_a_qualified_candidate_and_the_task_succeeds(self):
