@@ -47,8 +47,9 @@ Pipeline:
      "... Certified Shapefiles Download" .zip link (the page also lists
      older years, a monthly-update variant, and unrelated map-book
      downloads, so link text -- not just file extension -- must be checked).
-  2. Stream-download the archive into BCAD_DOWNLOAD_DIR (idempotent unless
-     --force).
+  2. Stream-download the archive into BCAD_DOWNLOAD_DIR. Without --force, a
+     zip already there is used instead, with a warning unless BCAD's file is
+     known to have the same size.
   3. Extract to BCAD_EXTRACT_DIR/gis/ and locate the .shp file.
   4. Read via geopandas, reproject EPSG:2277 (NAD83 / Texas Central, US
      feet) -> EPSG:4326 (WGS84) for lat/long, same as Harris's
@@ -207,7 +208,7 @@ class GisRefreshStage:
 
     # ------------------------------------------------------------------ download / extract
 
-    def _download(self, url: str, destination: Path, *, force: bool, dry_run: bool) -> Path:
+    def _download(self, url: str, destination: Path, *, force: bool, dry_run: bool) -> str:
         return download_archive(
             url, destination, force=force, dry_run=dry_run, log=self.stdout.write
         )
@@ -416,7 +417,7 @@ class GisRefreshStage:
                     "an archive already on disk."
                 )
         else:
-            self._download(url, archive, force=options.force, dry_run=options.dry_run)
+            url = self._download(url, archive, force=options.force, dry_run=options.dry_run)
         warning = warn_of_newer_version(archive)
         if warning is not None:
             self.stdout.write(self.style.WARNING(warning))

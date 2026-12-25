@@ -1559,6 +1559,21 @@ class UnextractableArchiveTests(HistoryImportSequenceTestCase):
 
         self._assert_only_failed_year(operation, failed=2026, loaded=2025)
 
+    def test_corrupt_data_of_any_method_fails_only_its_own_year(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        for method in (zipfile.ZIP_LZMA, zipfile.ZIP_ZSTANDARD, zipfile.ZIP_BZIP2):
+            for failed, years in ((2024, (2024, 2025)), (2026, (2025, 2026))):
+                with self.subTest(method=method, failed=failed):
+                    AssessmentHistory.objects.all().delete()
+                    write_corrupt_compressed_archive(
+                        self._archive(failed), ENTITY_INFO_FILENAME, method
+                    )
+
+                    operation = self._run_with(*years)
+
+                    self._assert_only_failed_year(operation, failed=failed, loaded=2025)
+                    self.assertIn(certified_archive_name(failed), self.output.getvalue())
+
     def test_an_encrypted_archive_does_not_stop_a_later_year(self):
         write_encrypted_archive(self._archive(2024), ENTITY_INFO_FILENAME)
         self._stage_archive(2025, [REAL_2025_ROW])

@@ -346,6 +346,25 @@ from the newest successful import's copy, file by file:
 - **Any other zip** is the copy's version, so a newer download is kept.
 - **Extracted files** are taken a whole folder at a time, from one side or the other.
 
+A Brazos import that finds a zip for the year this way uses it, also after BCAD has replaced its own
+file, unless you give `--force` without `--skip-download`. Without `--skip-download` it asks BCAD for
+the size of the file it offers now, and stores a warning when that is another size or BCAD does not
+give one. To load BCAD's file, import again with `--force` and without `--skip-download` or
+`--skip-extract`. Two cases need more:
+
+- **A dry run of `import_brazos_assessment_history`, or of `load_brazos_cad --skip-ingest`,**
+  downloads nothing and gives the same warning with `--force`, so leave out `--dry-run` too.
+- **After `load_brazos_gis` has published**, it refuses to run again. Use `refresh_brazos_annual --force`.
+
+Once a recovery import is applied, a later Brazos import can load the file of the replaced dataset
+again, without a warning, when:
+
+- **BCAD still offers that file** and the import downloads it. It does so with `--force`, and also
+  without it when it finds no zip for the year.
+- **The zip it finds is that file**, in the download folder or in the copy that another import kept.
+
+When it finds the restored dataset's zip, it uses that one, and the warning above can be expected.
+
 An import that failed, or whose candidate was rejected or superseded, supplies nothing. The one exception is
 `enrich_brazos_coordinates --apply` rejected only by its match-rate threshold: the next import uses
 its download. When a zip in use is older than one that such an import, or a copy since removed, had
