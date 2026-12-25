@@ -1,11 +1,11 @@
-"""Which files a Brazos import loads once a recovery is applied (#357).
+"""Which files a Brazos import loads after a recovery is applied (#357) or rejected (#410).
 
-Cases run the real commands against a fake BCAD site, then recover and apply through the Candidate
-lifecycle. BCAD's zips carry their year in the name, and an import without ``--year`` takes the
-newest year on disk, so a zip of the replaced dataset can be loaded under a name that the restored
-one does not have. Each export has values of its own and shares no file with another export, and
-an import's own record names the zips that it loaded, because the published rows look right after
-an import that failed.
+Cases run the real commands against a fake BCAD site, then recover, and apply or reject, through
+the Candidate lifecycle. BCAD's zips carry their year in the name, and an import without ``--year``
+takes the newest year on disk, so a zip of the replaced dataset can be loaded under a name that the
+restored one does not have. Each export has values of its own and shares no file with another
+export, and an import's own record names the zips that it loaded, because the published rows look
+right after an import that failed.
 """
 
 from __future__ import annotations
@@ -39,6 +39,7 @@ from counties.brazos.tests.test_load_brazos_gis import write_fixture_shapefile
 from counties.common.candidate_lifecycle import apply, recover
 from counties.common.import_recovery import replay_binding
 from counties.common.models import ImportCandidate, ImportOperation
+from counties.common.tax_models import AssessmentHistory
 
 CAD, REFRESH, PARCELS = "load_brazos_cad", "refresh_brazos_annual", "load_brazos_gis"
 KEPT = "--skip-download"
@@ -367,6 +368,32 @@ class RestoredFilesTests(RecoveredFilesTestCase):
         self.assertEqual(self.restore(self.publish_both()).status, "prepared")
 
         self.assert_every_import_loads(SECOND, KEPT)
+
+
+class RejectedRecoveryTests(RecoveredFilesTestCase):
+    """A dataset of 2025 is replaced by one of 2026, and a recovery of it is rejected (#410)."""
+
+    def setUp(self):
+        super().setUp()
+        first = self.publish_export(EARLIER)
+        self.publish_export(SECOND)
+        candidate = ImportCandidate.objects.get(operation=self.restore(first))
+        self._review(candidate, "rejected")
+        candidate.refresh_from_db()
+        self.assertEqual(candidate.state, "rejected")
+
+    def test_a_property_import_loads_the_files_without_a_warning(self):
+        operation = self.run_import(CAD, KEPT, "--year", "2025")
+
+        operation.refresh_from_db()
+        self.assertEqual(operation.status, "published")
+        self.assert_published(operation, EARLIER, parcels=False)
+
+    def test_a_history_import_loads_the_files_without_a_warning(self):
+        self.load_history(KEPT, year=2025)
+
+        rows = AssessmentHistory.objects.filter(county="brazos", tax_year=2025)
+        self.assertEqual([row.assessed_value for row in rows], [EARLIER.value])
 
 
 class EarlierYearTests(RecoveredFilesTestCase):
