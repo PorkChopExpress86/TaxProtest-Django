@@ -10,14 +10,21 @@ The cases in which source files of the newest copy changed follow the advice for
 from __future__ import annotations
 
 import hashlib
+import json
+import shutil
 import zipfile
 from datetime import timedelta
+from html import unescape
 from pathlib import Path
+from unittest.mock import patch
 
+from django.urls import reverse
 from django.utils import timezone
 
+from counties.common.import_review import ImportReviewRejected
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.common.tests.test_scheduled_source_cleanup import AdminDecisions
+from counties.harris.etl_pipeline.completeness import CompletenessFailure, CompletenessReport
 from counties.harris.models import BuildingDetail, PropertyRecord
 from counties.harris.tests.test_default_import_year import (
     ACCOUNT,
@@ -30,10 +37,11 @@ from counties.harris.tests.test_default_import_year import (
 )
 from counties.harris.tests.test_load_gis_data import NEWER, OLDER, parcel_layer
 
+FULL = ("etl_pipeline", "run", "--year", "2026")
 BUILDINGS_ONLY = ("etl_pipeline", "run", "--scope", "building-only")
 
 
-class NewestCopyTests(AdminDecisions, DefaultImportYearTestCase):
+class NewestCopyCase(AdminDecisions, DefaultImportYearTestCase):
     county = "harris"
 
     def clean_up(self) -> None:
@@ -45,6 +53,14 @@ class NewestCopyTests(AdminDecisions, DefaultImportYearTestCase):
     def download_copy(self, operation: ImportOperation) -> Path:
         return self.root / "downloads" / ".imports" / str(operation.pk)
 
+    def assert_stopped_by_the_copy_of(self, operation: ImportOperation, *command: str) -> None:
+        with self.assertRaisesMessage(
+            RuntimeError, f"Retained source files changed or are unavailable: {operation.pk}"
+        ):
+            self.call(*command)
+
+
+class NewestCopyTests(NewestCopyCase):
     def load_newer_parcels(self, layer: str = "Parcels.shp") -> bytes:
         """Load the zip that HCAD serves, which is newer than the one in the download folder."""
         self.place("Parcels.zip", zipped(parcel_layer(OLDER, layer)))
@@ -128,12 +144,6 @@ class NewestCopyTests(AdminDecisions, DefaultImportYearTestCase):
         self.assert_published(operation, year=2026, area=AREAS[2026])
         self.assertEqual(operation.warnings, [])
 
-    def assert_stopped_by_the_copy_of(self, operation: ImportOperation, *command: str) -> None:
-        with self.assertRaisesMessage(
-            RuntimeError, f"Retained source files changed or are unavailable: {operation.pk}"
-        ):
-            self.call(*command)
-
     def test_removing_a_file_added_to_the_published_copy_is_enough(self):
         self.publish(2026)
         published = self.last_operation()
@@ -192,3 +202,133 @@ class NewestCopyTests(AdminDecisions, DefaultImportYearTestCase):
                 f"{candidate.pk} held this file, and no published candidate has since"
             ],
         )
+
+
+class LostFileTests(NewestCopyCase):
+    """A file of the newest copy was changed or lost, and nobody has that version any more."""
+
+    def assert_fails_with(self, message: str, *command: str) -> None:
+        """The command raises ``message``, and Imports in Django admin shows it."""
+        with self.assertRaises((RuntimeError, ImportReviewRejected)) as raised:
+            self.call(*command)
+        self.assertEqual(str(raised.exception), message)
+        operation = self.last_operation()
+        self.assertEqual((operation.status, operation.errors), ("failed", [message]))
+        self.client.force_login(self.operator)
+        page = self.client.get(reverse("admin:data_importoperation_changelist"))
+        self.assertIn(json.dumps([message]), unescape(page.content.decode()))
+
+    def test_the_error_names_the_folder_and_what_is_wrong_with_each_file(self):
+        self.publish(2026)
+        published = self.last_operation()
+        folder = self.download_copy(published)
+        (folder / "Real_building_land.zip").unlink()
+        (folder / "Parcels.zip").write_bytes(b"changed")
+        (folder / "added.zip").write_bytes(b"added")
+
+        self.assert_fails_with(
+            f"Retained source files changed or are unavailable: {published.pk}. In {folder}, "
+            "missing: Real_building_land.zip; changed: Parcels.zip; added: added.zip. "
+            'See "Old import files" in docs/guides/DATABASE.md',
+            *BUILDINGS_ONLY,
+        )
+
+    def test_the_error_names_five_files_of_a_kind_and_counts_the_others(self):
+        self.publish(2026)
+        published = self.last_operation()
+        folder = self.download_copy(published)
+        for number in range(1, 8):
+            (folder / f"added{number}.zip").write_bytes(b"added")
+
+        self.assert_fails_with(
+            f"Retained source files changed or are unavailable: {published.pk}. In {folder}, "
+            "added: added1.zip, added2.zip, added3.zip, added4.zip, added5.zip and 2 more. "
+            'See "Old import files" in docs/guides/DATABASE.md',
+            *BUILDINGS_ONLY,
+        )
+
+    def test_an_import_that_needs_a_file_of_a_deleted_folder_names_it(self):
+        self.publish(2026)
+        folder = self.download_copy(self.last_operation())
+        shutil.rmtree(folder)
+
+        self.assert_fails_with(
+            f"Retained source unavailable: {folder / 'Real_acct_owner.zip'}; "
+            "prepare fresh evidence",
+            *BUILDINGS_ONLY,
+        )
+
+    def lose_the_buildings_of_the_newest_copy(self) -> ImportOperation:
+        """Delete the newest building zip that was kept, so that every import stops."""
+        newest = self.last_operation()
+        (self.download_copy(newest) / "Real_building_land.zip").unlink()
+        for command in (BUILDINGS_ONLY, (*BUILDINGS_ONLY, "--skip-download"), FULL):
+            self.assert_stopped_by_the_copy_of(newest, *command)
+        self.assert_stopped_by_the_copy_of(newest, "load_gis_data")
+        return newest
+
+    def publish_newer_buildings_than_the_download_folder_has(self) -> None:
+        self.place("Real_building_land.zip", buildings_zip(2025))
+        self.publish(2026)
+
+    def assert_the_newer_buildings_load_without_a_download(self) -> None:
+        BuildingDetail.objects.update(heat_area=1)
+
+        self.call(*BUILDINGS_ONLY, "--skip-download")
+
+        operation = self.last_operation()
+        self.assert_published(operation, year=2026, area=AREAS[2026])
+        self.assertEqual(operation.warnings, [])
+        self.call("load_gis_data", "--skip-download")
+        self.assertEqual(self.last_operation().status, "completed")
+
+    def assert_a_full_import_replaces_the_deleted_folder(self) -> None:
+        newest = self.lose_the_buildings_of_the_newest_copy()
+
+        shutil.rmtree(self.download_copy(newest))
+        self.call(*FULL)
+
+        full = self.last_operation()
+        self.assert_published(full, year=2026, area=AREAS[2026])
+        self.assertIn(
+            f"Retained sources of {newest.pk} are unavailable; copied the base root", full.warnings
+        )
+        self.assert_the_newer_buildings_load_without_a_download()
+
+    def test_the_way_out_for_the_copy_of_the_published_dataset(self):
+        self.publish_newer_buildings_than_the_download_folder_has()
+
+        self.assert_a_full_import_replaces_the_deleted_folder()
+
+    def test_the_way_out_for_the_copy_of_an_import_without_a_candidate(self):
+        self.publish_newer_buildings_than_the_download_folder_has()
+        self.call("load_gis_data")
+
+        self.assert_a_full_import_replaces_the_deleted_folder()
+
+    def assert_rejecting_the_candidate_is_enough(self, state: str) -> None:
+        newest = self.lose_the_buildings_of_the_newest_copy()
+        candidate = ImportCandidate.objects.get(operation=newest)
+        self.assertEqual(candidate.state, state)
+        self.client.force_login(self.operator)
+
+        self.assertEqual(self.review(candidate, "rejected"), "rejected")
+
+        self.assert_the_newer_buildings_load_without_a_download()
+
+    def test_the_way_out_for_the_copy_of_a_prepared_candidate(self):
+        self.publish_newer_buildings_than_the_download_folder_has()
+        self.call(*FULL, "--prepare-only")
+
+        self.assert_rejecting_the_candidate_is_enough("prepared")
+
+    def test_the_way_out_for_the_copy_of_a_blocked_candidate(self):
+        self.publish_newer_buildings_than_the_download_folder_has()
+        failure = CompletenessFailure("Quality Code", "Quality Code: only 0.0% populated")
+        with patch(
+            "counties.harris.etl_pipeline.orchestrator.check_harris_completeness",
+            return_value=CompletenessReport(lines=(), failures=(failure,)),
+        ):
+            self.call(*FULL, "--allow-partial")
+
+        self.assert_rejecting_the_candidate_is_enough("blocked")

@@ -56,6 +56,13 @@ class ReviewContract:
         Path(self.candidate.sources[0]["path"]).write_text("changed")
         self.assert_rejected("Retained source changed")
 
+    def test_the_rejection_names_a_changed_or_deleted_source(self):
+        source = Path(self.candidate.sources[-1]["path"])
+        source.write_text("changed")
+        self.assert_rejected(f"Retained source changed: {source}; prepare fresh evidence")
+        source.unlink()
+        self.assert_rejected(f"Retained source unavailable: {source}; prepare fresh evidence")
+
     def test_failed_source_validation_is_rejected(self):
         operation = self.candidate.operation
         operation.evidence["validation"]["valid"] = False

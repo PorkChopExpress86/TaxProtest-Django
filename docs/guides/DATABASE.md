@@ -546,13 +546,54 @@ its folders goes in the first cleanup at least 90 days after it ended, except:
 
 If source files in that newest copy were added, changed or deleted, an import that would start from it
 stops with `Retained source files changed or are unavailable: <operation id>`, and the cleanup keeps
-the copy. Put the files back as they were: remove what was added, and restore the same version of the
-others. An extracted file is in its zip, usually the one in the same import's copy of the download
-folder.
+the copy. The error also names the folder, and its missing, changed and added files. Put them back as
+they were: remove what was added, and restore the same version of the others. An extracted file is in
+its zip, usually the one in the same import's copy of the download folder.
 
 This does not stop a recovery import, unless a changed or deleted file belongs to the dataset it
 restores. Otherwise it starts without that copy, and records a warning that begins with
 `Retained sources of <operation id> are unavailable`.
+
+**If nobody has that version of a file any more**, do this for Harris. Do it too when an import, or
+applying a candidate, stops with `Retained source unavailable: <file>; prepare fresh evidence` or
+`Retained source changed: <file>; prepare fresh evidence`. The import's id is in that path.
+
+1. **Find the candidate of the import that the error names.** Under Import candidates in Django admin,
+   it was made soon after that import started, and its page names the import under Operation. If it is
+   waiting (`prepared` or `awaiting_review`) or `blocked`, reject it and leave the folder alone. The
+   next import starts from the copy before it.
+2. **Otherwise delete the folder that the error names**, `.imports/<operation id>/`, if it is still
+   there. This covers a published, superseded or `approved` candidate, and an import without one. The
+   path in the error is the one inside the container. Then run a full import that downloads, for the
+   year of the published dataset:
+
+   ```bash
+   docker compose exec web rm -r <folder>
+   docker compose exec web python manage.py etl_pipeline run --year <published year>
+   ```
+
+   It warns that the retained sources are unavailable, which is expected. Until it has published, do
+   not run an import with `--skip-download`: it can load older files.
+
+If an import then names another folder, start again at step 1. Before you delete a folder:
+
+- The dataset that the lost file belonged to can no longer be restored with a recovery import.
+- After a recovery import, the county can still offer the file that was replaced, and the full import
+  then loads it.
+- **The Harris history import** has folders of its own, under `assessment_history/.imports/`, with a
+  folder for each year in them. Delete the one that the error names. In place of the full import, run
+  `import_assessment_history` again for the years that were in it, without `--skip-download`.
+
+**For Brazos** the steps are the same, with `refresh_brazos_annual --year <published year> --force` as
+the full import. Until it has published, an import without `--force` can load older files too. Two
+cases need more:
+
+- **BCAD's newest GIS files are of another year.** The refresh then fails.
+  `load_brazos_cad --year <published year> --force` still works, but it publishes at once without
+  coordinates, comparables and reports.
+- **The folder also has certified zips of other years**, which a history import downloaded. The refresh
+  does not download those. Run `import_brazos_assessment_history` with `--force` for these years after
+  it.
 
 The cleanup also leaves the folders of a Harris assessment history import, which are under
 `assessment_history/.imports/`.
