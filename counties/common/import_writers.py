@@ -47,6 +47,10 @@ LOST_SESSION_WARNING = (
     "recovers it"
 )
 
+LOST_SESSION_RECOVERED_WARNING = (
+    "The import lost its database session, and its county writer was recovered before it ended"
+)
+
 # A database that restarts refuses sessions at first. The tries are a second apart.
 _RECONNECT_TRIES = 60
 
@@ -316,6 +320,22 @@ def _reconnect() -> None:
             sleep(1)
 
 
+def _lost_session_warning(operation: ImportOperation) -> str:
+    """Say what became of the county writer that ``operation`` could not release.
+
+    An operator can have recovered it while the import ran on without a query. A read that fails
+    must not fail the import, so the writer then counts as reserved, which it nearly always is.
+    """
+    try:
+        reserved = CountyWriter.objects.filter(
+            county=operation.county, operation=operation
+        ).exists()
+    except Error:
+        _reconnect()
+        reserved = True
+    return LOST_SESSION_WARNING if reserved else LOST_SESSION_RECOVERED_WARNING
+
+
 @contextmanager
 def county_writer(operation: ImportOperation) -> Iterator[None]:
     """Reserve the operation's county for it, and release the county as the block ends.
@@ -398,8 +418,9 @@ def county_writer(operation: ImportOperation) -> Iterator[None]:
             except Error:
                 _reconnect()
             if reserved and not released:
-                operation.warnings.append(LOST_SESSION_WARNING)
-                logger.warning(LOST_SESSION_WARNING)
+                warning = _lost_session_warning(operation)
+                operation.warnings.append(warning)
+                logger.warning(warning)
 
 
 @contextmanager

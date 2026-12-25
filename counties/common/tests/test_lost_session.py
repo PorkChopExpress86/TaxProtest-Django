@@ -4,15 +4,21 @@ from __future__ import annotations
 
 import tempfile
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from threading import Event, Thread
 from unittest.mock import patch
 
 from django.db import OperationalError, connection
 
 from counties.common.import_audit import audited_operation
 from counties.common.import_states import OperationStatus
-from counties.common.import_writers import fenced_write, working_source_root, writer_status
+from counties.common.import_writers import (
+    fenced_write,
+    recover_writer,
+    working_source_root,
+    writer_status,
+)
 from counties.common.models import ImportOperation
 from counties.common.tests.fake_county import FAKE_COUNTY, registered_fake_county
 from counties.common.tests.lost_session import (
@@ -25,6 +31,9 @@ from counties.common.tests.lost_session import (
     session_ends_before,
 )
 
+RECOVERED_WARNING = (
+    "The import lost its database session, and its county writer was recovered before it ended"
+)
 SLEEP = "counties.common.import_writers.sleep"
 
 
@@ -172,5 +181,72 @@ class LostSessionTests(LostSessionAssertions):
         self.assert_ended(
             operation, "published", warnings=(WARNING, "Interrupted (KeyboardInterrupt)")
         )
+        self.assert_evidence(operation)
+        self.assert_recovery_required(operation)
+
+    @contextmanager
+    def recovered_elsewhere(self, operation: ImportOperation, *, then_import: bool) -> Iterator:
+        """Recover the operation's writer from another session, as Django admin does.
+
+        With ``then_import``, another import holds the county until the block ends.
+        """
+        ready, finish = Event(), Event()
+
+        def work():
+            try:
+                recover_writer(
+                    ImportOperation.objects.get(pk=operation.pk), actor="operator", reason="Lost"
+                )
+                if then_import:
+                    with audited_operation(FAKE_COUNTY, "following"):
+                        ready.set()
+                        finish.wait(60)
+            finally:
+                ready.set()
+                connection.close()
+
+        worker = Thread(target=work)
+        worker.start()
+        try:
+            self.assertTrue(ready.wait(60))
+            yield
+        finally:
+            finish.set()
+            worker.join(60)
+
+    def test_a_writer_recovered_before_the_import_ends_is_not_reported_as_reserved(self):
+        for then_import in (False, True):
+            with self.subTest(then_import=then_import):
+                with self.assertLogs(LOGGER, "WARNING") as logged, ExitStack() as elsewhere:
+                    with self.importing() as operation:
+                        end_session()
+                        elsewhere.enter_context(
+                            self.recovered_elsewhere(operation, then_import=then_import)
+                        )
+                    status = writer_status(FAKE_COUNTY)
+
+                self.assertEqual(
+                    [entry.getMessage() for entry in logged.records], [RECOVERED_WARNING]
+                )
+                self.assert_ended(
+                    operation, "completed_with_warnings", warnings=(RECOVERED_WARNING,)
+                )
+                self.assert_evidence(operation)
+                if then_import:
+                    following = ImportOperation.objects.get(intent="following")
+                    self.assertEqual(status, f"Active writer: {following.pk}")
+                    self.assertEqual((following.status, following.errors), ("completed", []))
+                else:
+                    self.assertEqual(status, "Available")
+
+    def test_an_ending_is_saved_although_reading_the_reservation_fails(self):
+        """The session is lost twice: before the release, and again as the reservation is read."""
+        with (
+            session_ends_before('FROM "data_countywriter"', nth=3),  # taking the writer reads twice
+            self.importing() as operation,
+        ):
+            end_session()
+
+        self.assert_ended(operation, "completed_with_warnings")
         self.assert_evidence(operation)
         self.assert_recovery_required(operation)
