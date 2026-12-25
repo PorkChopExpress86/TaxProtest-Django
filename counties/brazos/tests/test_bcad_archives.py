@@ -161,15 +161,18 @@ class BcadArchiveTestCase(TestCase):
         self.assertEqual(candidate.state, "published")
         return candidate
 
-    def _approve_and_apply(self, candidate: ImportCandidate) -> None:
+    def _review(self, candidate: ImportCandidate, decision: str) -> None:
         user, _ = get_user_model().objects.get_or_create(
             username="reviewer", defaults={"is_staff": True, "is_superuser": True}
         )
         self.client.force_login(user)
         url = reverse("admin:data_importcandidate_review", args=[candidate.pk])
         binding = self.client.get(url).context["form"]["binding"].value()
-        decision = {"decision": "approved", "reason": "Verified fixture", "binding": binding}
-        self.assertEqual(self.client.post(url, decision).status_code, 302)
+        form = {"decision": decision, "reason": "Verified fixture", "binding": binding}
+        self.assertEqual(self.client.post(url, form).status_code, 302)
+
+    def _approve_and_apply(self, candidate: ImportCandidate) -> None:
+        self._review(candidate, "approved")
         response = self.client.post(
             reverse("admin:data_importcandidate_apply", args=[candidate.pk]),
             {"reason": "Publish fixture"},
@@ -841,3 +844,97 @@ class ForcedDownloadTests(EnrichmentTestCase):
         forced = self.force("--keep-extracted")
         shutil.rmtree(self.downloads / ".imports" / str(forced.pk))
         self.assertIn("did not come from", self.assert_refused("--skip-extract", *APPLY))
+
+
+class RejectedCandidateArchiveTests(BcadArchiveTestCase):
+    """A zip that a rejected candidate held is used again, with a warning that says so (#361).
+
+    A first ``load_brazos_cad`` downloads the zip and waits for review, as a county's first import
+    does. The history import then keeps a copy of the zip, and the candidate is rejected.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.archive = self.downloads / certified_archive_name(YEAR)
+        self.stage_cad(NESTED_SEPTEMBER, assessed=NEWER_VALUE)
+        self.rejected_zip = self.archive.read_bytes()
+        self.stage_cad(JULY, assessed=OLDER_VALUE)
+        self.other_zip = self.archive.read_bytes()
+        self.archive.unlink()
+
+    def load(self, *flags: str, served: bytes = b"never downloaded") -> ImportOperation:
+        """Run ``load_brazos_cad`` without ``--skip-download``."""
+        with self.portal(CAD_LINK, served):
+            self.run_command("load_brazos_cad", "--year", str(YEAR), *flags, download=True)
+        return ImportOperation.objects.latest("started_at")
+
+    def reject_with_a_copy_kept(self) -> ImportCandidate:
+        candidate = self.load("--force", served=self.rejected_zip).candidate
+        self.assertEqual(candidate.state, "awaiting_review")
+        self.kept_by = self.import_history("--all-accounts")
+        self._review(candidate, "rejected")
+        candidate.refresh_from_db()
+        self.assertEqual(candidate.state, "rejected")
+        return candidate
+
+    def warning(self, operation: ImportOperation, candidate: ImportCandidate) -> str:
+        used = self.downloads / ".imports" / str(operation.pk) / self.archive.name
+        return (
+            f"Using {used} (SHA-256 {hashlib.sha256(self.rejected_zip).hexdigest()}). Rejected "
+            f"candidate {candidate.pk} held this file, and no published candidate has since"
+        )
+
+    def published_value(self, operation: ImportOperation) -> int:
+        self._approve_and_apply(operation.candidate)
+        account = PropertyAccount.objects.get(prop_id=PROP_ID, tax_year=YEAR)
+        assert account.assessed_value is not None
+        return int(account.assessed_value)
+
+    def test_an_import_that_downloads_nothing_warns_until_the_file_is_published(self):
+        candidate = self.reject_with_a_copy_kept()
+
+        operation = self.load()
+
+        warning = self.warning(operation, candidate)
+        self.assertEqual(operation.warnings, [warning])
+        self.assertEqual(self.output.getvalue().count(warning), 1)
+        self.assertEqual(
+            operation.evidence["reused_from"][str(self.downloads)], str(self.kept_by.pk)
+        )
+        self.assertEqual(self.published_value(operation), NEWER_VALUE)
+
+        self.assertEqual(self.load().warnings, [])
+
+    def test_a_forced_download_of_the_same_file_warns_too(self):
+        candidate = self.reject_with_a_copy_kept()
+
+        operation = self.load("--force", served=self.rejected_zip)
+
+        self.assertEqual(operation.warnings, [self.warning(operation, candidate)])
+
+    def test_another_version_put_in_the_download_folder_is_loaded_without_a_warning(self):
+        self.reject_with_a_copy_kept()
+        self.archive.write_bytes(self.other_zip)
+
+        operation = self.load()
+
+        self.assertEqual(operation.warnings, [])
+        self.assertEqual(self.published_value(operation), OLDER_VALUE)
+
+    def test_a_forced_download_of_another_version_is_loaded_without_a_warning(self):
+        self.reject_with_a_copy_kept()
+
+        operation = self.load("--force", served=self.other_zip)
+
+        self.assertEqual(operation.warnings, [])
+        self.assertEqual(self.published_value(operation), OLDER_VALUE)
+
+    def test_placing_the_zip_that_is_already_there_changes_nothing(self):
+        self.archive.write_bytes(self.other_zip)
+        candidate = self.reject_with_a_copy_kept()
+
+        self.archive.write_bytes(self.other_zip)
+        operation = self.load()
+
+        self.assertEqual(operation.warnings, [self.warning(operation, candidate)])
+        self.assertEqual(self.published_value(operation), NEWER_VALUE)
