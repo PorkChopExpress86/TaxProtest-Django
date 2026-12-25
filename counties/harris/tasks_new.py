@@ -25,6 +25,7 @@ from counties.common.import_disposition import (
     ImportDispositionKind,
     disposition_for,
 )
+from counties.common.import_source_digests import PART_SUFFIX
 
 from .etl_pipeline.extract import ZIP_READ_ERRORS, replace_extract
 from .etl_pipeline.import_plan import HarrisImportPlan
@@ -64,7 +65,7 @@ def download_archive_with_fallback(
     candidate_urls = build_archive_candidate_urls(source, reference_year)
     last_error: Exception | None = None
 
-    part_path = local_path + ".part"
+    part_path = local_path + PART_SUFFIX
     for url in candidate_urls:
         try:
             with requests.get(url, stream=True, timeout=source.get("timeout", 300)) as r:
@@ -353,25 +354,18 @@ def _run_authoritative_import(
                 state="SUCCESS", meta={"step": disposition.notice, **result_dict}
             )
         return result_dict, disposition
-    if strict and not result.success:
-        if task_instance is not None:
-            task_instance.update_state(
-                state="FAILURE",
-                meta={"step": "Pipeline failed", "errors": result.errors[:3]},
-            )
-        errors = "; ".join(result.errors) if result.errors else "unknown failure"
-        raise RuntimeError(f"Authoritative ETL pipeline failed: {errors}")
-    if not strict and result.status.value == "failed":
-        if task_instance is not None:
-            task_instance.update_state(
-                state="FAILURE",
-                meta={"step": "Pipeline failed", "errors": result.errors[:3]},
-            )
+    failed = not result.success if strict else result.status.value == "failed"
+    if failed:
+        # Celery stores this error. A FAILURE state set here would hold none, and Celery cannot
+        # read one like that.
         errors = "; ".join(result.errors) if result.errors else "unknown failure"
         raise RuntimeError(f"Authoritative ETL pipeline failed: {errors}")
 
     if task_instance is not None:
-        task_instance.update_state(state="SUCCESS", meta={"step": "Pipeline completed"})
+        # Celery keeps this state as the task's result, not the value returned after it.
+        task_instance.update_state(
+            state="SUCCESS", meta={"step": "Pipeline completed", **result_dict}
+        )
 
     return result_dict, disposition
 
@@ -485,9 +479,7 @@ def _download_hcad_data(
     success_count = sum(1 for r in results if r.success)
     total_bytes = sum(r.bytes_downloaded for r in results)
 
-    task.update_state(state="SUCCESS", meta={"step": "Download completed"})
-
-    return {
+    downloaded = {
         "sources_total": len(sources),
         "sources_success": success_count,
         "bytes_downloaded": total_bytes,
@@ -501,6 +493,8 @@ def _download_hcad_data(
             for r in results
         ],
     }
+    task.update_state(state="SUCCESS", meta={"step": "Download completed", **downloaded})
+    return downloaded
 
 
 @shared_task(bind=True)
@@ -542,9 +536,7 @@ def _extract_hcad_data(task: Task) -> dict[str, Any]:
     success_count = sum(1 for r in results if r.success)
     total_files = sum(len(r.files_extracted or []) for r in results)
 
-    task.update_state(state="SUCCESS", meta={"step": "Extraction completed"})
-
-    return {
+    extracted = {
         "archives_total": len(sources),
         "archives_success": success_count,
         "files_extracted": total_files,
@@ -558,3 +550,5 @@ def _extract_hcad_data(task: Task) -> dict[str, Any]:
             for r in results
         ],
     }
+    task.update_state(state="SUCCESS", meta={"step": "Extraction completed", **extracted})
+    return extracted

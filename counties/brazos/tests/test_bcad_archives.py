@@ -17,7 +17,7 @@ from datetime import timedelta
 from decimal import Decimal
 from io import StringIO
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import CommandError, call_command
@@ -38,12 +38,14 @@ from counties.brazos.parsers.pacs import ENTITY_INFO_DESCRIPTION
 from counties.brazos.portal import certified_archive_name
 from counties.brazos.tests.damaged_archives import (
     break_last_checksum,
+    cut_out_bytes,
     encrypt_last_member,
     repack_as_deflate64,
     require_newer_zip_version,
     write_corrupt_compressed_archive,
     write_undecodable_name_archive,
 )
+from counties.brazos.tests.fake_bcad import FakeBcad
 from counties.brazos.tests.test_import_brazos_assessment_history import _entity_info_line
 from counties.brazos.tests.test_load_brazos_gis import write_fixture_shapefile
 from counties.brazos.tests.test_property_coverage import write_pacs
@@ -134,26 +136,21 @@ class BcadArchiveTestCase(TestCase):
         call_command(name, *flags, stdout=self.output, stderr=self.output)
 
     @contextmanager
-    def portal(self, link_text: str, archive: bytes) -> Iterator[None]:
-        """Stand in for BCAD: a page with one ``link_text`` link, which serves ``archive``."""
-
-        def get(url: str, **kwargs) -> MagicMock:
-            if not url.endswith("/served.zip"):
-                return MagicMock(text=f'<a href="/served.zip">{link_text}</a>')
-            download = MagicMock()
-            download.__enter__.return_value.iter_content.return_value = [archive]
-            return download
-
-        with patch("requests.get", side_effect=get):
-            yield
+    def portal(self, link_text: str, archive: bytes) -> Iterator[FakeBcad]:
+        """Stand in for BCAD: each page has one ``link_text`` link, which serves ``archive``."""
+        bcad = FakeBcad()
+        bcad.links = dict.fromkeys(bcad.links, [(link_text, "/served.zip")])
+        bcad.files["https://brazoscad.org/served.zip"] = archive
+        with bcad.online():
+            yield bcad
 
     def longitude(self, tax_year: int) -> float | None:
         account = PropertyAccount.objects.get(prop_id=PROP_ID, tax_year=tax_year)
         return None if account.longitude is None else round(float(account.longitude), 5)
 
-    def publish(self, name: str, *flags: str) -> ImportCandidate:
+    def publish(self, name: str, *flags: str, download: bool = False) -> ImportCandidate:
         """Run a property import and apply its candidate, approving it when it waits for that."""
-        self.run_command(name, "--year", str(YEAR), *flags)
+        self.run_command(name, "--year", str(YEAR), *flags, download=download)
         candidate = ImportCandidate.objects.filter(county="brazos").latest("created_at")
         if candidate.state == "awaiting_review":
             self._approve_and_apply(candidate)
@@ -671,6 +668,37 @@ class DamagedArchiveTests(EnrichmentTestCase):
             "--skip-extract",
         )
 
+    def assert_corrupt_data_named(self, method: int, reason: str, *flags: str) -> None:
+        self.assert_named(
+            lambda archive: write_corrupt_compressed_archive(archive, "Parcels.shp", method),
+            reason,
+            *flags,
+        )
+
+    def test_corrupt_lzma_data(self):
+        self.assert_corrupt_data_named(zipfile.ZIP_LZMA, "Archive has corrupt compressed data")
+
+    def test_corrupt_lzma_data_beside_extracted_files(self):
+        self.assert_corrupt_data_named(
+            zipfile.ZIP_LZMA, "Archive has corrupt compressed data", "--skip-extract"
+        )
+
+    def test_corrupt_zstandard_data(self):
+        self.assert_corrupt_data_named(zipfile.ZIP_ZSTANDARD, "Archive has corrupt compressed data")
+
+    def test_corrupt_zstandard_data_beside_extracted_files(self):
+        self.assert_corrupt_data_named(
+            zipfile.ZIP_ZSTANDARD, "Archive has corrupt compressed data", "--skip-extract"
+        )
+
+    def test_corrupt_bzip2_data(self):
+        self.assert_corrupt_data_named(zipfile.ZIP_BZIP2, "Archive cannot be read or extracted")
+
+    def test_corrupt_bzip2_data_beside_extracted_files(self):
+        self.assert_corrupt_data_named(
+            zipfile.ZIP_BZIP2, "Archive cannot be read or extracted", "--skip-extract"
+        )
+
     def test_an_encrypted_file(self):
         self.assert_named(encrypt_last_member, "Archive is encrypted", "--skip-extract")
 
@@ -692,6 +720,19 @@ class DamagedArchiveTests(EnrichmentTestCase):
             lambda archive: archive.write_bytes(archive.read_bytes()[:-30]),
             "Archive is not a valid zip",
             "--skip-extract",
+        )
+
+    def test_bytes_missing_from_the_start(self):
+        self.assert_named(
+            lambda archive: cut_out_bytes(archive, 0),
+            "Archive is not a valid zip",
+            "--skip-extract",
+        )
+
+    def test_bytes_missing_from_the_middle(self):
+        self.assert_named(
+            lambda archive: cut_out_bytes(archive, archive.stat().st_size // 2),
+            "Archive is not a valid zip",
         )
 
     def test_a_wrong_checksum(self):
@@ -728,11 +769,15 @@ class ForcedDownloadTests(EnrichmentTestCase):
         self.add_an_unrelated_zip()
 
         for download in (False, True):
-            with self.subTest(download=download), self.portal(CAD_LINK, b"never downloaded"):
+            with (
+                self.subTest(download=download),
+                self.portal(CAD_LINK, self.newer_certified) as bcad,
+            ):
                 operation = self.import_history("--all-accounts", download=download)
 
                 self.assertEqual(self.history(), [Decimal(NEWER_VALUE)])
                 self.assertEqual((operation.status, operation.warnings), ("completed", []))
+                self.assertEqual(bcad.downloaded, [])
 
     def test_a_history_dry_run_reads_the_newer_archive_when_an_unrelated_zip_is_added(self):
         self.add_an_unrelated_zip()
@@ -754,11 +799,15 @@ class ForcedDownloadTests(EnrichmentTestCase):
         self.add_an_unrelated_zip()
 
         for download in (False, True):
-            with self.subTest(download=download), self.portal(GIS_LINK, b"never downloaded"):
+            with (
+                self.subTest(download=download),
+                self.portal(GIS_LINK, self.newer_parcels) as bcad,
+            ):
                 operation = self.apply(download=download)
 
                 self.assertEqual(self.longitude(self.TARGET), NEWER_LONGITUDE)
                 self.assertEqual((operation.status, operation.warnings), ("completed", []))
+                self.assertEqual(bcad.downloaded, [])
 
     def test_an_apply_after_a_source_cleanup_uses_the_newer_archive(self):
         self.force()
@@ -879,10 +928,11 @@ class RejectedCandidateArchiveTests(BcadArchiveTestCase):
         self.other_zip = self.archive.read_bytes()
         self.archive.unlink()
 
-    def load(self, *flags: str, served: bytes = b"never downloaded") -> ImportOperation:
-        """Run ``load_brazos_cad`` without ``--skip-download``."""
-        with self.portal(CAD_LINK, served):
+    def load(self, *flags: str, served: bytes) -> ImportOperation:
+        """Run ``load_brazos_cad`` without ``--skip-download``. Only ``--force`` downloads."""
+        with self.portal(CAD_LINK, served) as bcad:
             self.run_command("load_brazos_cad", "--year", str(YEAR), *flags, download=True)
+        self.assertEqual(bool(bcad.downloaded), "--force" in flags)
         return ImportOperation.objects.latest("started_at")
 
     def reject_with_a_copy_kept(self) -> ImportCandidate:
@@ -910,7 +960,7 @@ class RejectedCandidateArchiveTests(BcadArchiveTestCase):
     def test_an_import_that_downloads_nothing_warns_until_the_file_is_published(self):
         candidate = self.reject_with_a_copy_kept()
 
-        operation = self.load()
+        operation = self.load(served=self.rejected_zip)
 
         warning = self.warning(operation, candidate)
         self.assertEqual(operation.warnings, [warning])
@@ -920,7 +970,7 @@ class RejectedCandidateArchiveTests(BcadArchiveTestCase):
         )
         self.assertEqual(self.published_value(operation), NEWER_VALUE)
 
-        self.assertEqual(self.load().warnings, [])
+        self.assertEqual(self.load(served=self.rejected_zip).warnings, [])
 
     def test_a_forced_download_of_the_same_file_warns_too(self):
         candidate = self.reject_with_a_copy_kept()
@@ -933,7 +983,7 @@ class RejectedCandidateArchiveTests(BcadArchiveTestCase):
         self.reject_with_a_copy_kept()
         self.archive.write_bytes(self.other_zip)
 
-        operation = self.load()
+        operation = self.load(served=self.other_zip)
 
         self.assertEqual(operation.warnings, [])
         self.assertEqual(self.published_value(operation), OLDER_VALUE)
@@ -951,7 +1001,7 @@ class RejectedCandidateArchiveTests(BcadArchiveTestCase):
         candidate = self.reject_with_a_copy_kept()
 
         self.archive.write_bytes(self.other_zip)
-        operation = self.load()
+        operation = self.load(served=self.rejected_zip)
 
         self.assertEqual(operation.warnings, [self.warning(operation, candidate)])
         self.assertEqual(self.published_value(operation), NEWER_VALUE)

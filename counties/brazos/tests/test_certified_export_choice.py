@@ -343,10 +343,27 @@ class UndatedExportTests(CertifiedPageTestCase):
 
     def test_a_page_with_only_undated_exports_offers_no_year(self):
         links = [("Certified Data", "https://brazoscad.org/files/Certified-Export.zip")]
-        with self.bcad(links) as requested:
-            with self.assertRaisesMessage(CommandError, "Could not determine a tax year"):
-                self.run_command("load_brazos_cad", download=True)
-            self.assertEqual(requested, [BCAD_PORTAL_URL])
+        for flags, message in (
+            (
+                (),
+                "Could not determine a tax year for any certified export at "
+                "https://brazoscad.org/certified-data-downloads/. The portal layout may have "
+                "changed.",
+            ),
+            (
+                ("--year", "2026"),
+                "BCAD portal has no certified archive for 2026 (offered: none with a year).",
+            ),
+        ):
+            for command in ("load_brazos_cad", "refresh_brazos_annual"):
+                with self.subTest(command, flags=flags), self.bcad(links) as requested:
+                    with self.assertRaises(CommandError) as raised:
+                        self.run_command(command, *flags, download=True)
+
+                    self.assertEqual(str(raised.exception), message)
+                    operation = self.latest_operation()
+                    self.assertEqual((operation.status, operation.errors), ("failed", [message]))
+                    self.assertEqual(requested, [BCAD_PORTAL_URL])
         with self.bcad(links) as requested:
             operation = self.load_history("--start-year", "2026", "--end-year", "2026")
 

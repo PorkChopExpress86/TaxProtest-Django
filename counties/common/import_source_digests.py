@@ -10,6 +10,9 @@ from pathlib import Path
 PROVENANCE_FILENAME = ".source-provenance.json"
 """Records what produced the directory holding it; it describes sources and is never one."""
 
+PART_SUFFIX = ".part"
+"""Ends the name a download is written under. The file loses it, at any moment, when it is whole."""
+
 # Device, inode, size, and modification and change times: any write to a file changes
 # at least one of these, so a digest is reused only for the bytes it was read from.
 _StatKey = tuple[int, int, int, int, int]
@@ -65,12 +68,15 @@ def _files(root: Path) -> Iterator[Path]:
             yield Path(directory) / filename
 
 
-def tree_digests(root: Path) -> dict[str, str]:
-    """Digest every source file under ``root``, keyed by its path relative to ``root``."""
+def tree_digests(root: Path, wanted: Callable[[str], bool] = lambda path: True) -> dict[str, str]:
+    """Digest the source files under ``root``, keyed by their paths relative to ``root``.
+
+    ``wanted`` says, by that path, which of them to digest. The others are not opened.
+    """
     return {
-        str(source.relative_to(root)): file_digest(source)
+        path: file_digest(source)
         for source in _files(root)
-        if is_source_file(source)
+        if wanted(path := str(source.relative_to(root))) and is_source_file(source)
     }
 
 

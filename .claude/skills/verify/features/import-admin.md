@@ -35,6 +35,9 @@ Preconditions:
 - **Status.** Open the pipeline page again. Within a few seconds "Last Task" shows State `SUCCESS`, a
   Step that starts "Harris import prepared; published data unchanged", and a Result with
   `"status": "prepared"` and `"wrote_data": false`. `/similar/HT0000000001/` still shows 2,200 sqft.
+  An import that publishes shows the Step "Pipeline completed" and a Result with
+  `"status": "completed"` and its `operation_id`. One that fails shows State `FAILURE`, no Step, and
+  the reason under Error.
 - **Conflict.** Tick "Prepare only" and "Skip load" and queue. The page shows "Prepare only cannot be
   combined with Skip load, which prepares no candidate." and "Last Task" does not change.
 - **Apply.** Open the newest candidate and click "Apply qualified candidate". Fill "Application
@@ -62,4 +65,5 @@ Preconditions:
 - The worker restarts when a source file changes, as `runserver` does, but first finishes the task it
   is running, on the old code. Edit no code while a task runs.
 - The admin site's pages say "queued" also when the task then fails. The status and errors are in
-  `Imports`.
+  `Imports`. "Last Task" also shows them for the import you last queued from the pipeline page or with
+  a "Trigger" button, not for an apply or a recovery.

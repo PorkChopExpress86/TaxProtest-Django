@@ -1,4 +1,7 @@
-"""Write zips ``zipfile`` cannot open, or cannot extract a member of (#263, #283, #314, #326)."""
+"""Write zips ``zipfile`` cannot open, or cannot extract a member of.
+
+For #263, #283, #314, #326 and #372.
+"""
 
 from __future__ import annotations
 
@@ -8,18 +11,32 @@ import zipfile
 from pathlib import Path
 
 
-def write_corrupt_compressed_archive(archive: Path, member: str) -> None:
+def write_corrupt_compressed_archive(
+    archive: Path, member: str, method: int = zipfile.ZIP_DEFLATED
+) -> None:
     """Write a zip whose member no longer decompresses.
 
     Damaging the start of the compressed data stops the decompressor itself. Damage
     elsewhere is usually found by the checksum, which raises ``BadZipFile`` instead.
     """
-    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+    with zipfile.ZipFile(archive, "w", method) as zf:
         zf.writestr(member, "some compressible text " * 50)
     data = bytearray(archive.read_bytes())
     start = 30 + len(member)  # The local header is 30 bytes, then the name.
+    if method == zipfile.ZIP_LZMA:
+        start += 4  # Damage to these, a version and a length, is found by the checksum.
     data[start : start + 8] = b"\xff" * 8
     archive.write_bytes(data)
+
+
+def cut_out_bytes(archive: Path, start: int) -> None:
+    """Remove 100 bytes from a zip, as a damaged copy can have lost.
+
+    Its directory is untouched when the bytes come from before it. ``zipfile`` then opens the
+    zip and works out a negative position for its first member.
+    """
+    data = archive.read_bytes()
+    archive.write_bytes(data[:start] + data[start + 100 :])
 
 
 def write_encrypted_archive(archive: Path, member: str) -> None:

@@ -6,8 +6,8 @@ module is the one place that does both, so a fix to the download or extract
 logic (a timeout adjustment, a new failure mode) lands once instead of being
 re-applied to three near-identical copies.
 
-``open_archive`` turns the ``zipfile`` errors its docstring lists into messages that name the
-zip. The extraction here and the check of the selected files in ``source_validation`` both
+``open_archive`` turns the errors its docstring lists into messages that name the zip. The
+extraction here and the check of the selected files in ``source_validation`` both
 open a zip through it (#326).
 
 ``certified_export_links`` says which links of BCAD's certified-data page are
@@ -30,6 +30,7 @@ several timestamped copies" question to answer -- and stays where it is.
 from __future__ import annotations
 
 import logging
+import lzma
 import re
 import shutil
 import subprocess
@@ -42,7 +43,10 @@ from urllib.parse import unquote, urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
+from compression.zstd import ZstdError
 from django.core.management.base import CommandError
+
+from counties.common.import_source_digests import PART_SUFFIX
 
 logger = logging.getLogger("brazos_cad")
 
@@ -143,6 +147,35 @@ def select_offline_source_year(
     return max(years) if years else None
 
 
+def _offered_size(url: str) -> int | None:
+    """Ask BCAD how many bytes the file at ``url`` has. ``None`` when it does not say."""
+    try:
+        # The download follows redirects, and a HEAD request does so only when told to.
+        response = requests.head(
+            url, headers={"User-Agent": USER_AGENT}, timeout=30, allow_redirects=True
+        )
+        response.raise_for_status()
+        return int(response.headers.get("Content-Length", 0)) or None
+    except (OSError, ValueError):  # ``requests.RequestException`` is an OSError.
+        return None
+
+
+def _is_offered_file(archive: Path, url: str) -> bool:
+    """Compare the zip on disk with the file BCAD offers, by size, and warn unless they match."""
+    size, offered = archive.stat().st_size, _offered_size(url)
+    if offered == size:
+        return True
+    using = f"Using {archive.name} from disk ({size:,} bytes)"
+    if offered is None:
+        using += f". BCAD did not give the size of {url}, so it can be another file."
+    else:
+        using += f", not the file BCAD offers now: {url} ({offered:,} bytes)."
+    logger.warning(
+        "%s To load BCAD's, run this again with --force and without --skip-extract.", using
+    )
+    return False
+
+
 def download_archive(
     url: str,
     destination: Path,
@@ -150,23 +183,29 @@ def download_archive(
     force: bool,
     dry_run: bool,
     log: Callable[[str], None],
-) -> Path:
-    """Stream-download ``url`` to ``destination``, skipping if already on disk."""
+) -> str:
+    """Stream-download ``url`` to ``destination``, unless a zip is there to use.
+
+    A zip on disk is used unless ``force`` is given. With ``dry_run``, which downloads nothing, it
+    is used even then. Returns the address the zip came from: ``url``, or ``""`` when there is no
+    zip or the one on disk is not known to be BCAD's file (#369).
+    """
     parsed = urlparse(url)
     if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
         raise CommandError(f"Unsupported download URL: {url}")
 
     destination.parent.mkdir(parents=True, exist_ok=True)
-    if destination.exists() and destination.stat().st_size > 0 and not force:
+    on_disk = destination.exists() and destination.stat().st_size > 0
+    if on_disk and (dry_run or not force):
         log(f"Archive already on disk: {destination}")
-        return destination
+        return url if _is_offered_file(destination, url) else ""
 
     if dry_run:
         log(f"[dry-run] would download {url} -> {destination}")
-        return destination
+        return ""
 
     log(f"Downloading {url} -> {destination}")
-    part = destination.with_name(destination.name + ".part")
+    part = destination.with_name(destination.name + PART_SUFFIX)
     try:
         with requests.get(
             url, headers={"User-Agent": USER_AGENT}, timeout=DOWNLOAD_TIMEOUT, stream=True
@@ -181,7 +220,7 @@ def download_archive(
         if isinstance(exc, requests.RequestException):
             raise CommandError(f"Failed to download {url}: {exc}") from exc
         raise
-    return destination
+    return url
 
 
 def _run_7z(action: str, archive: Path, *arguments: str) -> None:
@@ -218,25 +257,32 @@ def verify_with_7z(archive: Path) -> None:
 def open_archive(archive: Path) -> Iterator[zipfile.ZipFile]:
     """Open a zip to read its members, naming it in a ``CommandError`` for the errors listed here.
 
-    An encrypted member is refused on opening the zip. ``BadZipFile``, ``zlib.error`` (corrupt
-    DEFLATE data) and ``UnicodeDecodeError`` (a file name that cannot be decoded) are translated
-    on opening the zip or in the ``with`` block.
+    An encrypted member is refused on opening the zip, and so is a zip with bytes missing before
+    its directory: ``zipfile`` then works out a negative position for a member. These errors are
+    translated on opening the zip or in the ``with`` block:
 
-    Every other error passes through unchanged, so each caller decides what to do. Two matter:
-    ``OSError``, which corrupt BZIP2 data and bytes missing from the start or the middle can
-    raise just as a disk fault does, and ``NotImplementedError``, where the zip uses something
-    ``zipfile`` lacks and ``7z`` may support.
+    - ``BadZipFile``, and ``UnicodeDecodeError`` for a file name that cannot be decoded.
+    - ``zlib.error``, ``LZMAError`` and ``ZstdError``, for corrupt DEFLATE, LZMA or Zstandard data.
+    - ``OSError``, in words that blame neither the zip nor the disk (#372). Corrupt BZIP2 data
+      raises it, and a disk fault or a full disk can, also on another file used in the block.
+
+    Every other error passes through unchanged. One matters: ``NotImplementedError``, where the
+    zip uses something ``zipfile`` lacks and ``7z`` may support.
     """
     try:
         with zipfile.ZipFile(archive) as zf:
             for info in zf.infolist():
+                if info.header_offset < 0:
+                    raise zipfile.BadZipFile("some of its bytes are missing or wrong")
                 if info.flag_bits & ZIP_ENCRYPTED_FLAG:
                     raise CommandError(f"Archive is encrypted: {archive} ({info.filename})")
             yield zf
     except zipfile.BadZipFile as exc:
         raise CommandError(f"Archive is not a valid zip: {archive} ({exc})") from exc
-    except zlib.error as exc:
+    except (zlib.error, lzma.LZMAError, ZstdError) as exc:
         raise CommandError(f"Archive has corrupt compressed data: {archive} ({exc})") from exc
+    except OSError as exc:
+        raise CommandError(f"Archive cannot be read or extracted: {archive} ({exc})") from exc
     except UnicodeDecodeError as exc:
         raise CommandError(
             f"Archive holds a file name that cannot be decoded: {archive} ({exc})"
