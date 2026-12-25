@@ -38,7 +38,6 @@ from counties.harris.tests.test_default_import_year import (
     VALUES,
     building_files,
     buildings_zip,
-    owners_text,
     owners_zip,
     zipped,
 )
@@ -298,15 +297,19 @@ class UnchangedRecoveryTests(MixedYearTestCase):
         return json.loads(json.dumps(evidence).replace(str(operation.pk), "{operation}"))
 
     def test_an_appended_file_that_was_replaced_since_still_refuses_the_recovery(self):
-        publish_baseline()
-        appended = self.root / "appended.txt"
-        appended.write_text(owners_text(2026, account="P200"))
-        self.post_year(2026)
+        self.publish(2026)
+        older = self.last_operation().candidate
+        # What an earlier release stored for a file that added rows to the published ones.
+        older.request["property_file"] = {
+            "path": str(self.root / "appended.txt"),
+            "append": True,
+            "limit": None,
+            "batch_size": 5000,
+        }
+        older.save(update_fields=["request"])
         with patch.dict(os.environ, {"ETL_DATA_YEAR": "2026"}):
-            self.publish_files("load_hcad_real_acct", str(appended), "--no-truncate")
-            self.publish_files(*GIS_RUN)
             publication = self.publish_without_parcels()
-        self.assertEqual(PropertyRecord.objects.get().account_number, ACCOUNT)
+        self.assertNotIn("property_file", publication.candidate.request)
 
         with self.assertRaisesMessage(ReplayRejected, "unavailable for append or limited"):
             self.recover(publication)

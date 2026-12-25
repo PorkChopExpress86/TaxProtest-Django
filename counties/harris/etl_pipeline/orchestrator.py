@@ -228,7 +228,6 @@ HarrisLoadIntent = HarrisPreview | HarrisApply | HarrisPrepare
 @dataclass(frozen=True)
 class HarrisPropertyFile:
     path: Path
-    append: bool = False
     limit: int | None = None
     batch_size: int = 5000
 
@@ -960,7 +959,8 @@ def harris_candidate_load(
     if request.property_file is not None:
         identity["property_file"] = {
             "path": str(request.property_file.path),
-            "append": request.property_file.append,
+            # Kept for the stored shape (ADR-0024). Older records can hold true.
+            "append": False,
             "limit": request.property_file.limit,
             "batch_size": request.property_file.batch_size,
         }
@@ -991,7 +991,7 @@ def harris_candidate_load(
             result=result,
         )
 
-    # A partial plan or a property file keeps published rows, so inherits their sources.
+    # A partial plan or a property file starts from the published rows, so inherits their sources.
     carries_published = not request.plan.is_full or request.property_file is not None
     return CandidateLoad(
         identity=identity,

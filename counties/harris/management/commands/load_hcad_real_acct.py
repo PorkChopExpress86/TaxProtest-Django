@@ -23,10 +23,14 @@ def default_real_acct_path() -> Path:
 
 class Command(BaseCommand):
     help = (
-        "Load HCAD Real Account (real_acct.txt) into PropertyRecord table. A candidate that "
-        "qualifies is published at once; any other is held for review. To review a candidate "
-        "before it is published, use etl_pipeline run --prepare-only instead: a full import that "
-        "uses HCAD's downloaded files, not a file you name."
+        "Check a property file (real_acct.txt) by loading it into a candidate. Property rows "
+        "without buildings cannot be searched, so the candidate ends blocked and nothing is "
+        "published. If the import starts from HCAD's property zip, in the download folder or "
+        "kept by an earlier import, even a sound file fails with 'extracted content does not "
+        "match the retained archive' unless it is the one in that zip. To load property values, "
+        "use import_all_data, or etl_pipeline run --prepare-only to review the candidate before "
+        "it is published. Each is a full import that uses HCAD's downloaded files, not a file "
+        "you name."
     )
 
     def add_arguments(self, parser):
@@ -40,17 +44,6 @@ class Command(BaseCommand):
         parser.add_argument("--chunk", type=int, default=5000, help="Bulk insert chunk size")
         parser.add_argument(
             "--limit", type=int, default=None, help="Limit number of rows to insert (for testing)"
-        )
-        parser.add_argument(
-            "--truncate",
-            action="store_true",
-            default=True,
-            help="Truncate table before import (default: True)",
-        )
-        parser.add_argument(
-            "--no-truncate",
-            action="store_true",
-            help="Do NOT truncate table before import (append to existing data)",
         )
         parser.add_argument(
             "--no-refresh-readiness",
@@ -78,7 +71,6 @@ class Command(BaseCommand):
                 ),
                 property_file=HarrisPropertyFile(
                     path=filepath,
-                    append=options.get("no_truncate", False),
                     limit=options.get("limit"),
                     batch_size=options["chunk"],
                 ),

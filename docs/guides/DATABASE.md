@@ -129,7 +129,7 @@ One row per `(prop_id, tax_year)`.
 - `Real_building_land.zip`: Building characteristics (`building_res.txt`), extra features (`extra_features_detail1.txt`, `extra_features_detail2.txt`, `extra_features.txt`), room counts (`fixtures.txt`), land specs (`land.txt`).
 - `Hearing_files.zip`: Final hearing values for the assessment history (`arb_hearings_real.txt`).
 - `Real_jur_exempt.zip`: Taxable values, exemptions, and tax rates (`jur_value.txt`, `jur_exempt.txt`, `jur_tax_dist_exempt_value_rate.txt`).
-- `Parcels.zip`: GIS parcel boundary shapefiles (`ParcelsCity.shp`), from HCAD's yearly `Parcels_{year}_Oct.zip` when posted (see [GIS.md](GIS.md)).
+- `Parcels.zip`: GIS parcel boundaries in a file geodatabase (`Parcels.gdb`), from HCAD's yearly `Parcels_{year}_Oct.zip` when posted (see [GIS.md](GIS.md)).
 
 ### Brazos County (BCAD)
 - **Portal:** `https://brazoscad.org/certified-data-downloads/`, with a certified export for each tax year and also a file layout. The imports take the `.zip` link marked certified, by its text or file name, and never one marked as a layout. BCAD's archive names vary; the imports save each as `bcad_certified_<year>.zip`.
@@ -238,12 +238,10 @@ GIS import with `--skip-download`, give it `--year` with the published source ye
 
 #### Individual Stage Commands (Harris)
 
-When updating specific slices:
+Property values are loaded by a full import, not by a stage of their own. `load_hcad_real_acct` only
+checks a property file and publishes nothing. When updating specific slices:
 
 ```bash
-# Load property records only
-docker compose exec web python manage.py load_hcad_real_acct
-
 # Load GIS coordinates only
 docker compose exec web python manage.py load_gis_data --skip-download
 
@@ -323,7 +321,7 @@ output, and it says which side to replace:
   history again changes nothing. Publish newer property values with `etl_pipeline run --year 2026`.
 
 Neither the report nor the import compares the two while the published property values have no
-recorded source year, as after `load_hcad_real_acct`.
+recorded source year. Only values first published by an earlier release can be without one.
 
 No import compares the tax rows with the published property values, but the report does. A home whose
 value differs between the two shows no tax totals, and says why. Which side to replace:
@@ -349,14 +347,34 @@ from the newest successful import's copy, file by file:
 - **Extracted files** are taken a whole folder at a time, from one side or the other.
 - **A download still in progress**, `<name>.part`, is left out.
 
+A Brazos import that finds a zip for the year this way uses it, also after BCAD has replaced its own
+file, unless you give `--force` without `--skip-download`. Without `--skip-download` it asks BCAD for
+the size of the file it offers now, and stores a warning when that is another size or BCAD does not
+give one. To load BCAD's file, import again with `--force` and without `--skip-download` or
+`--skip-extract`. Two cases need more:
+
+- **A dry run of `import_brazos_assessment_history`, or of `load_brazos_cad --skip-ingest`,**
+  downloads nothing and gives the same warning with `--force`, so leave out `--dry-run` too.
+- **After `load_brazos_gis` has published**, it refuses to run again. Use `refresh_brazos_annual --force`.
+
+Once a recovery import is applied, a later Brazos import can load the file of the replaced dataset
+again, without a warning, when:
+
+- **BCAD still offers that file** and the import downloads it. It does so with `--force`, and also
+  without it when it finds no zip for the year.
+- **The zip it finds is that file**, in the download folder or in the copy that another import kept.
+
+When it finds the restored dataset's zip, it uses that one, and the warning above can be expected.
+
 An import that failed, or whose candidate was rejected or superseded, supplies nothing. The one exception is
 `enrich_brazos_coordinates --apply` rejected only by its match-rate threshold: the next import uses
 its download. When a zip in use is older than one that such an import, or a copy since removed, had
 downloaded, the import records a warning with the path and SHA-256 of both.
 
-`load_gis_data --skip-download` loads the layer in its `Parcels.zip`, and never an extracted one
-while it has a zip. To load a parcel layer of your own, put it in a zip named `Parcels.zip` in the
-download folder.
+`load_gis_data` loads the layer in its `Parcels.zip`, downloaded or on disk, and never an extracted
+one while it has a zip. To load a parcel layer of your own, put it in a zip named `Parcels.zip` in the
+download folder and run the command with `--skip-download`. If that zip was already there at the last
+successful import, see [GIS.md](GIS.md#standalone-harris-gis-load).
 
 **A rejection does not ban the files.** The rejected import supplies nothing itself, but another
 import may have kept a copy of them, a zip may lie in the download folder, and the county may still
@@ -418,7 +436,7 @@ recovery. They do not publish a complete annual property snapshot on their own.
 The modern Harris ETL uses a single-path, high-performance architecture:
 
 ```
-Source Files (.txt / .shp)
+Source Files (.txt / .gdb)
           │
           ▼
 ┌──────────────────┐
