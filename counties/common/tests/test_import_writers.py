@@ -1237,12 +1237,15 @@ class Earlier:
     county: str = FAKE_COUNTY
     #: Its place in the order of publication, when that is not the one it was made in.
     published: float | None = None
+    #: The intent of the import that made it.
+    intent: str = "earlier"
 
 
 class RejectedCandidateFileTests(SourceVersionTestCase):
     """An import names the rejected candidate that held its zip, unless one published it since.
 
-    Each case lists the earlier candidates, oldest first (#361).
+    Each case lists the earlier candidates, oldest first (#361). A rejected recovery does not count
+    (#410).
     """
 
     WAITING = ("prepared", "awaiting_review", "approved", "blocked")
@@ -1281,6 +1284,10 @@ class RejectedCandidateFileTests(SourceVersionTestCase):
             (Earlier("rejected"), Earlier("rejected", (INHERITED,))),
             0,
         ),
+        "a newer rejected one is a recovery": (
+            (Earlier("superseded"), Earlier("rejected"), Earlier("rejected", intent="recovery")),
+            1,
+        ),
     }
 
     SILENT: dict[str, tuple[Earlier, ...]] = {
@@ -1304,6 +1311,14 @@ class RejectedCandidateFileTests(SourceVersionTestCase):
         "the rejected one had another version": (Earlier("rejected", (Listed("a.zip", "other"),)),),
         "the rejected one only inherited it": (Earlier("rejected", (INHERITED,)),),
         "the rejected one had replaced it": (Earlier("rejected", REPLACED_IT),),
+        "the rejected one is a recovery": (
+            Earlier("superseded"),
+            Earlier("rejected", intent="recovery"),
+        ),
+        "a newer superseded one is a recovery": (
+            Earlier("rejected"),
+            Earlier("superseded", intent="recovery"),
+        ),
     }
 
     @staticmethod
@@ -1311,7 +1326,7 @@ class RejectedCandidateFileTests(SourceVersionTestCase):
         now = timezone.now()
         candidate = ImportCandidate.objects.create(
             operation=ImportOperation.objects.create(
-                county=earlier.county, intent="earlier", status="completed", finished_at=now
+                county=earlier.county, intent=earlier.intent, status="completed", finished_at=now
             ),
             county=earlier.county,
             state=earlier.state,
