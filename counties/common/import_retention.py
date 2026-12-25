@@ -11,6 +11,7 @@ from django.utils import timezone
 from counties.common.candidate_staging import drop_candidate_schema
 from counties.common.county_registry import registration_for
 from counties.common.import_audit import audited_operation
+from counties.common.import_disposition import PREVIEW_INTENT
 from counties.common.import_source_selection import newest_copies
 from counties.common.import_states import (
     RETIRED_CANDIDATE_STATES,
@@ -110,11 +111,22 @@ def _file_state(candidate, path, protected):
     return "removable" if path.is_file() else "unavailable"
 
 
+def _is_gone(path):
+    """Say whether nothing is at ``path``. A file that cannot be read is not gone."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
 def _folder_state(operation, path, protected):
     """Say what a cleanup may do with a folder of ``operation``; only a "removable" one goes."""
     if not _working_directory(operation, path):
         return "unmanaged"
-    if any(item.is_relative_to(path) for item in protected):
+    if any(item.is_relative_to(path) and not _is_gone(item) for item in protected):
         return "protected"
     return "removable" if path.is_dir() else "unavailable"
 
@@ -192,8 +204,11 @@ def cleanup_sources(county, *, actor, reason, origin="command"):
                 if not _eligible(candidate, now)
                 for source in candidate.sources
             }
-            # Unknown lifecycle and independent history/tax inputs remain retained.
-            for other in ImportOperation.objects.filter(candidate__isnull=True):
+            # Unknown lifecycle and independent history/tax inputs remain retained. A dry run loads
+            # nothing, so the files it recorded are the source of no published row.
+            for other in ImportOperation.objects.filter(candidate__isnull=True).exclude(
+                intent=PREVIEW_INTENT
+            ):
                 protected.update(
                     Path(source["path"]).resolve() for source in other.evidence.get("sources", [])
                 )
