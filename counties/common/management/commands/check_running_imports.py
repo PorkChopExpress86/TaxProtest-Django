@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from django.core.management.base import BaseCommand, CommandError
 
-from counties.common.county_registry import registered_slugs, registration_for
+from counties.common.candidate_ports import out_of_date
+from counties.common.county_registry import registered_slugs
 from counties.common.import_states import CandidateState
 from counties.common.import_writers import writer_status
 from counties.common.models import CountyWriter, ImportCandidate
@@ -21,16 +22,6 @@ PUBLISHABLE_STATES = (
     CandidateState.AWAITING_REVIEW,
     CandidateState.PREPARED,
 )
-
-
-def out_of_date(candidate: ImportCandidate) -> bool:
-    """Whether other data was published since ``candidate`` was compared with the live dataset.
-
-    It compares only the county's cheap facts. Publication also compares the live rows, so it can
-    still refuse a candidate that is not out of date here, after a command changed them in place.
-    """
-    live = registration_for(candidate.county).port.published()
-    return any(candidate.baseline.get(fact) != value for fact, value in live.items())
 
 
 class Command(BaseCommand):

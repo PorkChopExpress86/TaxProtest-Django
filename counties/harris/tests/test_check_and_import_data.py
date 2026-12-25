@@ -11,6 +11,7 @@ from django.db import connection
 from django.test import TestCase
 from django.urls import reverse
 
+from counties.common.candidate_ports import published_identity
 from counties.common.county_registry import registration_for
 from counties.common.models import CountyWriter, ImportCandidate, ImportOperation
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
@@ -86,6 +87,75 @@ class CheckAndImportDataTests(TestCase):
                     reverse("admin:data_importcandidate_change", args=[candidate.pk]), output
                 )
                 candidate.delete()
+
+    def candidate(self, state):
+        """A candidate compared with the dataset that is published now."""
+        return ImportCandidate.objects.create(
+            county="harris",
+            operation=ImportOperation.objects.create(
+                county="harris", intent="full", status="succeeded"
+            ),
+            state=state,
+            storage_schema=f"harris_candidate_{uuid4().hex}",
+            baseline=published_identity("harris"),
+        )
+
+    def test_an_out_of_date_candidate_holds_the_import_and_names_the_command(self):
+        for state in ("awaiting_review", "approved", "prepared"):
+            with self.subTest(state=state):
+                older = self.candidate(state)
+                newest = self.candidate(state)
+                published = self.candidate("published")
+
+                mocked_import, output = self.run_check()
+
+                mocked_import.assert_not_called()
+                self.assertIn(f"Harris Candidate {newest.pk} is {state}", output)
+                self.assertIn(
+                    "This Candidate is out of date and cannot be published. "
+                    "Run import_all_data to load the missing data.",
+                    output,
+                )
+                for old_advice in ("Review it", "Apply it", "apply it", "Django admin"):
+                    self.assertNotIn(old_advice, output)
+                for candidate in (older, newest, published):
+                    candidate.delete()
+
+    def test_a_candidate_that_recorded_no_baseline_is_out_of_date_once_data_is_published(self):
+        candidate = self.candidate("awaiting_review")
+        ImportCandidate.objects.filter(pk=candidate.pk).update(baseline={})
+        self.candidate("published")
+
+        mocked_import, output = self.run_check()
+
+        mocked_import.assert_not_called()
+        self.assertIn(f"Harris Candidate {candidate.pk} is awaiting_review", output)
+        self.assertIn("Run import_all_data", output)
+
+    def test_the_newest_candidate_is_named_when_it_can_still_be_published(self):
+        next_steps = {
+            "awaiting_review": "Review it, then apply it",
+            "approved": "Apply it",
+            "prepared": "Apply it",
+        }
+        for state, next_step in next_steps.items():
+            with self.subTest(state=state):
+                out_of_date = self.candidate(state)
+                published = self.candidate("published")
+                older = self.candidate(state)
+                newest = self.candidate(state)
+
+                mocked_import, output = self.run_check()
+
+                mocked_import.assert_not_called()
+                link = reverse("admin:data_importcandidate_change", args=[newest.pk])
+                self.assertIn(
+                    f"Harris Candidate {newest.pk} is {state}; published data unchanged. "
+                    f"Not starting another import. {next_step} in Django admin {link}.",
+                    output,
+                )
+                for candidate in (out_of_date, published, older, newest):
+                    candidate.delete()
 
     def test_settled_or_other_county_candidates_do_not_hold_the_import(self):
         for county, state in (
