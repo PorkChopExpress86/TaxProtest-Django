@@ -690,3 +690,41 @@ class FailedImportTests(AdminDecisions, DefaultImportYearTestCase):
         clean_up("harris")
         self.assertFalse(any(folder.exists() for folder in self.folders(full)))
         self.assertTrue(all(Path(source["path"]).is_file() for source in published.sources))
+
+    def test_folders_of_a_stopped_dry_run_and_a_stopped_import_go_90_days_after_they_may(self):
+        self.publish(2026)
+        stopped = []
+        for flags in (("--dry-run",), ()):
+            with (
+                patch(
+                    "counties.harris.etl_pipeline.download.DownloadManager.download_file",
+                    side_effect=KeyboardInterrupt,
+                ),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                self.call("etl_pipeline", "run", *flags)
+            operation = self.last_operation()
+            folders = [Path(folder) for folder in operation.evidence["working_sources"]]
+            self.assertTrue(folders and all(folder.is_dir() for folder in folders))
+            self.assertFalse(operation.evidence.get("sources"))
+            stopped.append((operation, folders))
+        (dry_run, previewed), (imported, loaded) = stopped
+        candidate = ImportCandidate.objects.get(operation=imported)
+
+        def left_after_cleanup(days: int) -> list[bool]:
+            """Clean up as if both ended so many days ago; say whose folders are still there."""
+            ImportOperation.objects.filter(pk__in=(dry_run.pk, imported.pk)).update(
+                finished_at=days_ago(days)
+            )
+            clean_up("harris")
+            return [all(folder.is_dir() for folder in kept) for kept in (previewed, loaded)]
+
+        self.assertEqual(left_after_cleanup(89), [True, True])
+        self.assertEqual(left_after_cleanup(90), [False, True])
+
+        self.client.force_login(self.operator)
+        self.assertEqual(self.review(candidate, "rejected"), "rejected")
+        for days, left in ((89, True), (90, False)):
+            ImportCandidate.objects.filter(pk=candidate.pk).update(rejected_at=days_ago(days))
+            self.assertEqual(left_after_cleanup(200), [False, left])
+        self.assertFalse(any(folder.exists() for folder in (*previewed, *loaded)))

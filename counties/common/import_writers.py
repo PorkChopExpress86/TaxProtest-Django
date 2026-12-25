@@ -342,17 +342,20 @@ def county_writer(operation: ImportOperation) -> Iterator[None]:
             }
         except OSError as exc:
             operation.warnings.append(f"Retained source verification unavailable: {exc}")
-        if token is not None:
-            _CURRENT_WRITER.reset(token)
-        # A lost database session leaves durable uncertainty, even if execution reconnects.
-        ended_safely = connection.vendor != "postgresql" or _lock_held(county, pid)
-        if locked and ended_safely:
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT pg_advisory_unlock(%s)", [key])
-        if reserved and ended_safely:
-            CountyWriter.objects.filter(county=county, operation=operation).update(
-                operation=None, backend_pid=None
-            )
+        finally:
+            # Also when Ctrl-C stops the reading, which can take seconds: a county left
+            # reserved refuses every import until an operator recovers its writer.
+            if token is not None:
+                _CURRENT_WRITER.reset(token)
+            # A lost database session leaves durable uncertainty, even if execution reconnects.
+            ended_safely = connection.vendor != "postgresql" or _lock_held(county, pid)
+            if locked and ended_safely:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT pg_advisory_unlock(%s)", [key])
+            if reserved and ended_safely:
+                CountyWriter.objects.filter(county=county, operation=operation).update(
+                    operation=None, backend_pid=None
+                )
 
 
 @contextmanager

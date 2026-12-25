@@ -1,11 +1,14 @@
 """County fixtures for Candidate lifecycle contract tests: each binds one real county port."""
 
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.db import connection
+from django.db import connection, connections
 
 from counties.brazos.cad_refresh import CadRefreshStage
 from counties.brazos.models import BrazosPropertySnapshot, PropertyAccount, SnapshotOutcome
@@ -26,6 +29,36 @@ from counties.harris.etl_pipeline.orchestrator import harris_candidate_load
 from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_settings
 from counties.harris.etl_pipeline.tests.test_import_publication import harris_request
 from counties.harris.models import BuildingDetail, PropertyRecord
+
+
+@contextmanager
+def interrupted_publication(*, committed: bool) -> Iterator[None]:
+    """Interrupt the next publication just before its commit, or as the commit returns.
+
+    A Ctrl-C that comes while the database works is raised once its answer is there.
+    """
+    database = connections["default"]
+    commit = database.commit
+    last_write: list[str] = []
+
+    def before_commit(execute, sql, params, many, context):
+        if sql.startswith('INSERT INTO "data_importauditentry"') and "publication" in params:
+            last_write.append(sql)
+            if not committed:
+                raise KeyboardInterrupt
+        return execute(sql, params, many, context)
+
+    def commit_then_interrupt():
+        commit()
+        if last_write:
+            last_write.clear()
+            raise KeyboardInterrupt
+
+    with (
+        connection.execute_wrapper(before_commit),
+        patch.object(database, "commit", commit_then_interrupt),
+    ):
+        yield
 
 
 class CandidateContract:
@@ -52,7 +85,7 @@ class CandidateContract:
         raise NotImplementedError
 
     def fixture_load(
-        self, operation, *, ready=True, failure: Exception | None = None
+        self, operation, *, ready=True, failure: BaseException | None = None
     ) -> CandidateLoad:
         """The county's real load with only its load step replaced by a fixture writer."""
         source = self.root / "fixture-source.txt"

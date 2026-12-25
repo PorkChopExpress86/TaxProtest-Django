@@ -262,6 +262,39 @@ class ImportWriterTests(TransactionTestCase):
             self.assertNotEqual(retried.operation_id, owner)
 
 
+class InterruptedDigestTests(TransactionTestCase):
+    """An import reads its files one last time as it ends, also after a first Ctrl-C (#392)."""
+
+    def test_the_next_import_runs_after_an_interruption_of_the_last_reading(self):
+        def interrupt(root):
+            raise KeyboardInterrupt
+
+        for county in ("harris", "brazos"):
+            for interruption in (None, KeyboardInterrupt("first")):
+                with (
+                    self.subTest(county, interrupted_before=interruption is not None),
+                    tempfile.TemporaryDirectory() as root,
+                ):
+                    with (
+                        self.assertRaises(KeyboardInterrupt),
+                        patch("counties.common.import_writers.tree_digests", interrupt),
+                        audited_operation(county, "fixture") as operation,
+                    ):
+                        working = Path(root) / ".imports" / str(operation.pk)
+                        operation.evidence["working_sources"] = [str(working)]
+                        if interruption is not None:
+                            raise interruption
+                    operation.refresh_from_db()
+                    self.assertEqual(
+                        (operation.status, operation.errors),
+                        ("failed", ["Interrupted (KeyboardInterrupt)"]),
+                    )
+
+                    with audited_operation(county, "fixture") as following:
+                        pass
+                    self.assertEqual(following.status, "completed")
+
+
 class WorkingSourceRootTests(TransactionTestCase):
     BASE = {"a.zip": "a", "b.zip": "b", "c.zip": "c"}
 

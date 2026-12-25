@@ -19,8 +19,10 @@ from counties.common.models import ImportAuditEntry, ImportCandidate, ImportOper
 from counties.common.tests.candidate_contract import (
     BrazosCandidateContract,
     HarrisCandidateContract,
+    interrupted_publication,
 )
 
+INTERRUPTED = "Interrupted (KeyboardInterrupt)"
 HISTORY_WARNING = "The history does not match."
 AUDIT_EVIDENCE = {"before", "after", "review_id", "operation_id", "source_years", "county"}
 
@@ -105,6 +107,48 @@ class PublicationContract:
         self.assertIsNone(failed.publication_after)
         self.candidate.refresh_from_db()
         self.assertEqual(self.candidate.state, "approved")
+
+    def test_an_interrupted_application_fails_and_the_candidate_can_be_applied_again(self):
+        self.approve()
+        before = published_identity(self.county)
+
+        with interrupted_publication(committed=False), self.assertRaises(KeyboardInterrupt):
+            self.publish()
+
+        interrupted = ImportOperation.objects.get(intent="apply")
+        self.assertEqual(
+            (interrupted.status, interrupted.errors, interrupted.warnings),
+            ("failed", [INTERRUPTED], []),
+        )
+        self.assertIsNone(interrupted.publication_before)
+        self.assertIsNone(interrupted.publication_after)
+        self.assertNotIn("qualified_publication", interrupted.evidence)
+        self.assertEqual(published_identity(self.county), before)
+        self.candidate.refresh_from_db()
+        self.assertEqual(self.candidate.state, "approved")
+
+        self.assertEqual(self.publish().status, "published")
+
+    def test_an_application_interrupted_after_its_commit_stays_published(self):
+        self.approve()
+
+        def interrupt(candidate):
+            raise KeyboardInterrupt
+
+        with self.history_check(interrupt), self.assertRaises(KeyboardInterrupt):
+            self.publish()
+
+        applied = ImportOperation.objects.get(intent="apply")
+        self.assertEqual(
+            (applied.status, applied.errors, applied.warnings), ("published", [], [INTERRUPTED])
+        )
+        self.assertEqual(
+            applied.publication_after,
+            published_identity(self.county) | {"candidate_id": str(self.candidate.pk)},
+        )
+        self.assertEqual(applied.evidence["qualified_publication"], "Observed atomic publication")
+        self.candidate.refresh_from_db()
+        self.assertEqual(self.candidate.state, "published")
 
     def test_publication_holds_the_writer_and_keeps_previous_rows_readable(self):
         self.approve()
