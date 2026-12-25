@@ -21,6 +21,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import CommandError, call_command
+from django.db import connection
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -170,6 +171,9 @@ class BcadArchiveTestCase(TestCase):
 
     def _approve_and_apply(self, candidate: ImportCandidate) -> None:
         self._review(candidate, "approved")
+        self._apply(candidate)
+
+    def _apply(self, candidate: ImportCandidate) -> None:
         response = self.client.post(
             reverse("admin:data_importcandidate_apply", args=[candidate.pk]),
             {"reason": "Publish fixture"},
@@ -910,6 +914,67 @@ class ForcedDownloadTests(EnrichmentTestCase):
         forced = self.force("--keep-extracted")
         shutil.rmtree(self.downloads / ".imports" / str(forced.pk))
         self.assertIn("did not come from", self.assert_refused("--skip-extract", *APPLY))
+
+
+class FailedPublicationTests(BcadArchiveTestCase):
+    """Later imports use the zip of an import of which only the publication failed (#409).
+
+    An older zip lies in the download folder. The import that downloads a newer one cannot publish,
+    and its candidate is applied in admin afterwards.
+    """
+
+    def fail_then_apply(self) -> None:
+        self.stage_cad(NESTED_SEPTEMBER, assessed=NEWER_VALUE)
+        self.newer = (self.downloads / certified_archive_name(YEAR)).read_bytes()
+        self.stage_cad(JULY, assessed=OLDER_VALUE)
+        self.publish("load_brazos_cad")
+
+        def fail(execute, sql, params, many, context):
+            if sql.startswith("ALTER TABLE") and "SET SCHEMA public" in sql:
+                raise OSError("Publication connection interrupted")
+            return execute(sql, params, many, context)
+
+        with (
+            self.portal(CAD_LINK, self.newer),
+            connection.execute_wrapper(fail),
+            self.assertRaisesMessage(OSError, "Publication connection interrupted"),
+        ):
+            self.run_command("load_brazos_cad", "--year", str(YEAR), "--force", download=True)
+        self.failed = ImportOperation.objects.latest("started_at")
+        self.assert_failed_with("prepared")
+        self.assertEqual(self.published_value(), OLDER_VALUE)
+
+        self._apply(self.failed.candidate)
+        self.assert_failed_with("published")
+        self.assertEqual(self.published_value(), NEWER_VALUE)
+
+    def assert_failed_with(self, candidate_state: str) -> None:
+        failed = ImportOperation.objects.get(pk=self.failed.pk)
+        self.assertEqual((failed.status, failed.candidate.state), ("failed", candidate_state))
+        self.assertEqual(failed.errors, ["Publication connection interrupted"])
+
+    def published_value(self) -> int:
+        account = PropertyAccount.objects.get(prop_id=PROP_ID, tax_year=YEAR)
+        assert account.assessed_value is not None
+        return int(account.assessed_value)
+
+    def assert_the_next_import_publishes_the_newer_values(self, *, download: bool) -> None:
+        self.fail_then_apply()
+        PropertyAccount.objects.update(assessed_value=1)
+
+        with self.portal(CAD_LINK, self.newer) as bcad:
+            following = self.publish("load_brazos_cad", download=download).operation
+
+        self.assertEqual(bcad.downloaded, [])
+        self.assertEqual(self.published_value(), NEWER_VALUE)
+        self.assertEqual((following.status, following.warnings), ("published", []))
+        self.assert_failed_with("superseded")
+
+    def test_an_import_with_skip_download_after_its_candidate_is_applied(self):
+        self.assert_the_next_import_publishes_the_newer_values(download=False)
+
+    def test_an_import_that_may_download_after_its_candidate_is_applied(self):
+        self.assert_the_next_import_publishes_the_newer_values(download=True)
 
 
 class RejectedCandidateArchiveTests(BcadArchiveTestCase):

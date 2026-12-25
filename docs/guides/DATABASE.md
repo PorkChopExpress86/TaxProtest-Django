@@ -365,12 +365,22 @@ again, without a warning, when BCAD still offers that file and the import downlo
 `--force`, and also without it when it finds no zip for the year. When it finds the restored dataset's
 zip, it uses that one, and the warning above can be expected.
 
-An import that failed, or whose candidate was rejected or superseded, supplies nothing. The one exception is
-`enrich_brazos_coordinates --apply` rejected only by its match-rate threshold: the next import uses
-its download. When a zip in use is older than one that such an import, or a copy since removed, had
-downloaded, the import records a warning with the path and SHA-256 of both. It does the same for a
-later download that a recovery import applied since then does not use. Neither warning is given for a
-zip that a recovery restored, when the other version was downloaded before the recovery was applied.
+An import that failed, or whose candidate was rejected or superseded, supplies nothing. There are two
+exceptions:
+
+- **`enrich_brazos_coordinates --apply` rejected only by its match-rate threshold:** the next import
+  uses its download.
+- **An import of which only the publication failed,** for example because a long report kept the tables
+  busy. Its candidate can still be applied, unless the published data or its files changed since. The
+  next import uses its files, before that and after it, unless the candidate is rejected. Once a
+  recovery import is applied, the next import starts from the recovery's files instead, which can still
+  include them.
+
+When an import that supplies nothing, or one whose copy was since removed, had downloaded a newer zip,
+the import that uses the older one records a warning with the path and SHA-256 of both. It does the
+same for a later download that a recovery import applied since then does not use. Neither warning is
+given for a zip that a recovery restored, when the other version was downloaded before the recovery was
+applied.
 
 A recovery import supplies its files once it is applied, and counts from then. Before that it supplies
 nothing. It leaves out the files of the datasets published after the one it restores, and of those that
