@@ -584,29 +584,40 @@ If an import then names another folder, start again at step 1. Before you delete
 - After a recovery import, the county can still offer the file that was replaced, and the full import
   then loads it.
 - The full import also replaces buildings or parcels that were loaded from another year, or with
-  `load_gis_data`. Run that import again after it.
+  `load_gis_data`. Run that import again after it, without `--skip-download`. If it had loaded a zip
+  that you put in the download folder, move that zip away before the full import. Put it back after it,
+  and run that import with `--skip-download`. If you do not move the zip, the full import's file is
+  loaded again, without a warning.
 - **The Harris history import** has folders of its own, under `assessment_history/.imports/`, with a
   folder for each year in them. Delete the one that the error names. In place of the full import, run
   `import_assessment_history` again for the years that were in it, without `--skip-download`.
 
 **For Brazos** the steps are the same, with `refresh_brazos_annual --year <published year> --force` as
-the full import. Until it has published, an import without `--force` can load older files too. Before
-you delete the folder, copy its `bcad_gis_<year>.zip` to the download folder, if it has one and the
-error does not name it, because BCAD may no longer offer it:
+the full import. Until it has published, an import without `--force` can load older files too.
+
+The refresh fails when BCAD's newest GIS files are of another year. So before you delete the folder,
+copy its GIS zip to the download folder. Do not copy it if the error names it, or if the download
+folder or the folder of a later import has a newer one:
 
 ```bash
 docker compose exec web cp <folder>/bcad_gis_<year>.zip <folder>/../../
 ```
 
-Two cases need more:
+If the refresh has failed for that reason:
 
-- **BCAD's newest GIS files are of another year.** The refresh then fails.
-  `load_brazos_cad --year <published year> --force` still works, but it publishes at once without
-  coordinates, comparables and reports. `load_brazos_gis --skip-download --year <published year>` then
-  brings them back from the zip that you copied. Without that copy it can load an older one.
-- **The folder also has certified zips of other years**, which a history import downloaded. The refresh
-  does not download those. Run `import_brazos_assessment_history` with `--force` for these years after
-  it.
+1. Run `load_brazos_cad --year <published year> --force`. It publishes at once, without coordinates,
+   comparables and reports.
+2. Load the GIS zip again, with the first command if it is of the published year, and with the second
+   if it is of an earlier year:
+
+   ```bash
+   docker compose exec web python manage.py load_brazos_gis --skip-download --year <published year>
+   docker compose exec web python manage.py enrich_brazos_coordinates --year <published year> \
+     --source-year <year of the zip> --skip-download --apply --minimum-match-rate <0 to 1>
+   ```
+
+If the folder also has certified zips of other years, which a history import downloaded, run
+`import_brazos_assessment_history` with `--force` for these years at the end.
 
 The cleanup also leaves the folders of a Harris assessment history import, which are under
 `assessment_history/.imports/`.
