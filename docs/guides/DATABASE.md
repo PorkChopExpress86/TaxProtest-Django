@@ -372,8 +372,8 @@ exceptions:
   uses its download.
 - **An import of which only the publication failed,** for example because a long report kept the tables
   busy. Its candidate can still be applied, unless the published data or its files changed since. The
-  next import uses its files, before that and after it, unless the candidate is rejected. If its files
-  are damaged, reject it. If only the published data changed, import again without rejecting it.
+  next import uses its files, before that and after it, unless the candidate is rejected or a recovery
+  import was applied since. If its files were changed or lost, see [Old import files](#old-import-files).
 
 When an import that supplies nothing, or one whose copy was since removed, had downloaded a newer zip,
 the import that uses the older one records a warning with the path and SHA-256 of both. It does the
