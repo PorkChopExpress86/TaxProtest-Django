@@ -2,8 +2,6 @@
 
 from pathlib import Path
 
-from django.test import TransactionTestCase
-
 from counties.common.candidate_lifecycle import apply, recover
 from counties.common.candidate_ports import published_identity
 from counties.common.import_recovery import ReplayRejected, replay_binding
@@ -11,6 +9,11 @@ from counties.common.models import ImportOperation
 from counties.common.tests.candidate_contract import (
     BrazosCandidateContract,
     HarrisCandidateContract,
+)
+from counties.common.tests.lost_session import (
+    LOCK_CHECK,
+    LostSessionAssertions,
+    session_ends_before,
 )
 
 
@@ -65,6 +68,19 @@ class RecoveryContract:
         self.assertEqual(recovered.state, "published")
         self.assertEqual(self.candidate.state, "superseded")
 
+    def test_a_request_is_recorded_when_the_database_session_ends_after_its_import(self):
+        with session_ends_before(LOCK_CHECK):
+            operation = self.recover()
+
+        self.assert_ended(operation, "prepared")
+        for target, kind in (
+            (operation, "dataset_recovery"),
+            (self.candidate.operation, "recovery_request"),
+        ):
+            recorded = target.audit_entries.filter(kind=kind)
+            self.assertEqual([entry.result for entry in recorded], ["prepared"])
+        self.assert_recovery_required(operation)
+
     def assert_rejected(self, message):
         with self.assertRaisesMessage(ReplayRejected, message):
             self.recover()
@@ -89,9 +105,9 @@ class RecoveryContract:
         self.assert_rejected("Retained source unavailable")
 
 
-class HarrisRecoveryContractTests(RecoveryContract, HarrisCandidateContract, TransactionTestCase):
+class HarrisRecoveryContractTests(RecoveryContract, HarrisCandidateContract, LostSessionAssertions):
     pass
 
 
-class BrazosRecoveryContractTests(RecoveryContract, BrazosCandidateContract, TransactionTestCase):
+class BrazosRecoveryContractTests(RecoveryContract, BrazosCandidateContract, LostSessionAssertions):
     pass

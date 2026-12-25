@@ -1,15 +1,17 @@
 """County-scoped database ownership; this module does not execute ETL."""
 
+import logging
 import shutil
 import tempfile
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
+from time import sleep
 from typing import NamedTuple
 from uuid import UUID
 
-from django.db import DatabaseError, connection, transaction
+from django.db import DatabaseError, Error, OperationalError, connection, transaction
 from django.utils import timezone
 
 from counties.common.county_registry import registration_for
@@ -24,6 +26,8 @@ from counties.common.import_source_selection import (
 from counties.common.import_states import OperationStatus
 from counties.common.models import CountyWriter, ImportAuditEntry, ImportCandidate, ImportOperation
 
+logger = logging.getLogger(__name__)
+
 _CURRENT_WRITER: ContextVar[ImportOperation | None] = ContextVar("county_writer", default=None)
 
 
@@ -36,6 +40,15 @@ DEAD_OPERATION_ERROR = (
 RECOVERED_OPERATION_ERROR = (
     "Import operation never finished: its worker stopped, and its county writer was recovered"
 )
+
+
+LOST_SESSION_WARNING = (
+    "The import lost its database session, so the county writer stays reserved until an operator "
+    "recovers it"
+)
+
+# A database that restarts refuses sessions at first. The tries are a second apart.
+_RECONNECT_TRIES = 60
 
 # Two-key advisory locks live apart from the one-key county writer locks; the first
 # key names this lock family, the second is drawn from the operation's id.
@@ -287,8 +300,30 @@ def ensure_writer_free(county: str) -> None:
         )
 
 
+def _reconnect() -> None:
+    """Drop the connection, whose session may have ended, and wait for a new one.
+
+    Outside a transaction, Django keeps such a connection, and every later query on it fails.
+    """
+    for tries_left in reversed(range(_RECONNECT_TRIES)):
+        connection.close()
+        try:
+            connection.ensure_connection()
+            return
+        except OperationalError:
+            if not tries_left:
+                raise
+            sleep(1)
+
+
 @contextmanager
 def county_writer(operation: ImportOperation) -> Iterator[None]:
+    """Reserve the operation's county for it, and release the county as the block ends.
+
+    When the database session ended before the release, the county stays reserved until an
+    operator recovers its writer. That is a warning and not a failure: the work can be committed.
+    The connection is then a new one, so the caller can save how the operation ended.
+    """
     county = operation.county
     key = registration_for(county).writer_lock_key
     locked = False
@@ -347,15 +382,24 @@ def county_writer(operation: ImportOperation) -> Iterator[None]:
             # reserved refuses every import until an operator recovers its writer.
             if token is not None:
                 _CURRENT_WRITER.reset(token)
-            # A lost database session leaves durable uncertainty, even if execution reconnects.
-            ended_safely = connection.vendor != "postgresql" or _lock_held(county, pid)
-            if locked and ended_safely:
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT pg_advisory_unlock(%s)", [key])
-            if reserved and ended_safely:
-                CountyWriter.objects.filter(county=county, operation=operation).update(
-                    operation=None, backend_pid=None
-                )
+            released = False
+            try:
+                # Always the lock of the first session. A new one, which Django may have opened
+                # since, does not prove that no other import held the lock in between.
+                if connection.vendor != "postgresql" or _lock_held(county, pid):
+                    if locked:
+                        with connection.cursor() as cursor:
+                            cursor.execute("SELECT pg_advisory_unlock(%s)", [key])
+                    if reserved:
+                        CountyWriter.objects.filter(county=county, operation=operation).update(
+                            operation=None, backend_pid=None
+                        )
+                    released = True
+            except Error:
+                _reconnect()
+            if reserved and not released:
+                operation.warnings.append(LOST_SESSION_WARNING)
+                logger.warning(LOST_SESSION_WARNING)
 
 
 @contextmanager

@@ -258,7 +258,11 @@ class InterruptedOperationTests(TransactionTestCase):
             connection.connection.close()
             raise KeyboardInterrupt
         operation.refresh_from_db()
-        self.assertEqual((operation.status, operation.finished_at), ("running", None))
+        self.assertEqual(
+            (operation.status, operation.errors),
+            ("failed", ["Interrupted (KeyboardInterrupt)"]),
+        )
+        self.assertIsNotNone(operation.finished_at)
 
     def test_a_database_session_lost_in_a_publication_leaves_no_claim_of_it(self):
         with (
