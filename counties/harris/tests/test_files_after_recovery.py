@@ -342,7 +342,10 @@ class RestoredFilesTests(RecoveredFilesTestCase):
 
 
 class ImportBetweenTests(RecoveredFilesTestCase):
-    """An import without a candidate of its own kept a copy of the replaced release's files."""
+    """An import without a candidate of its own ran after the replaced release was published.
+
+    All but the tax import kept a copy of that release's files.
+    """
 
     def setUp(self):
         super().setUp()
@@ -375,7 +378,7 @@ class ImportBetweenTests(RecoveredFilesTestCase):
         )
         self.assertEqual(operation.status, "completed")
 
-    def test_the_restored_files_are_loaded_after_an_import_that_kept_the_replaced_ones(self):
+    def test_the_restored_files_are_loaded_after_an_import_without_a_candidate(self):
         (self.root / "downloads").mkdir(exist_ok=True)
         for between in (
             self.dry_run,

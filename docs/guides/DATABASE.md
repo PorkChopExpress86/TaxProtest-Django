@@ -549,6 +549,10 @@ the copy. Put the files back as they were: remove what was added, and restore th
 others. An extracted file is in its zip, usually the one in the same import's copy of the download
 folder.
 
+This does not stop a recovery import, unless a changed or deleted file belongs to the dataset it
+restores. Otherwise it starts without that copy, and records a warning that begins with
+`Retained sources of <operation id> are unavailable`.
+
 The cleanup also leaves the folders of a Harris assessment history import, which are under
 `assessment_history/.imports/`.
 
