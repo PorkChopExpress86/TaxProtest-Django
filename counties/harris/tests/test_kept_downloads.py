@@ -15,6 +15,7 @@ from counties.common.candidate_lifecycle import apply
 from counties.common.import_review import captured_binding, review_candidate
 from counties.common.import_source_digests import is_source_file
 from counties.common.models import ImportCandidate, ImportOperation
+from counties.common.tax_models import AssessmentHistory
 from counties.harris.etl_pipeline import (
     HarrisAcquisitionMode,
     HarrisImportRequest,
@@ -39,10 +40,12 @@ from counties.harris.tests.test_assessment_history_years import (
     real_accounts,
 )
 from counties.harris.tests.test_default_import_year import (
+    ACCOUNT,
     AREAS,
     BUILDINGS,
     DefaultImportYearTestCase,
     buildings_zip,
+    zipped,
 )
 
 
@@ -450,6 +453,26 @@ class RejectedCandidateFileTests(DefaultImportYearTestCase):
 
         self.assert_published_area(operation, area_of=2027)
         self.assert_no_candidate_named(operation)
+
+    def test_the_history_import_loads_another_version_from_a_folder_of_its_own(self):
+        header = "acct\tyr\tstate_class\ttot_appr_val\tassessed_val\n"
+        posted, other = (
+            zipped({REAL_MEMBER: f"{header}{ACCOUNT}\t2026\tA1\t{value}\t{value}\n"})
+            for value in (270000, 280000)
+        )
+        self.site[self.url(2026, REAL_ACCOUNT)] = posted
+        candidate = self.reject(self.run_pipeline("--prepare-only", "--year", "2026", scope="full"))
+        history = ("import_assessment_history", "--start-year", "2026", "--end-year", "2026")
+        self.call(*history)
+        self.call(*history, "--skip-download")
+        self.assertIn(self.held_by(candidate), str(self.last_operation().warnings))
+        self.assertEqual(AssessmentHistory.objects.get().assessed_value, 270000)
+        (self.root / "downloads" / "assessment_history" / "2026").mkdir()
+        self.place("assessment_history/2026/Real_acct_owner.zip", other)
+
+        self.call(*history, "--skip-download")
+
+        self.assertEqual(AssessmentHistory.objects.get().assessed_value, 280000)
 
     def test_a_download_of_another_version_is_loaded_without_a_warning(self):
         self.post_buildings(area_of=2025)
