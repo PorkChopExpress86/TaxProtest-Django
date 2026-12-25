@@ -12,12 +12,16 @@ from django.conf import settings
 from counties.common.candidate_lifecycle import CandidateLoad
 from counties.common.candidate_ports import CandidateTables
 from counties.common.import_coverage import OutcomePopulation
-from counties.common.import_recovery import ReplayRejected, copy_exact_source
+from counties.common.import_recovery import ReplayRejected, clear_replayed, copy_exact_source
 from counties.common.import_states import CandidateState
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 from counties.harris.readiness import outcome_populations, published_year
-from counties.harris.source_catalog import HarrisImportStage, HcadSourceId
+from counties.harris.source_catalog import (
+    DEFAULT_HCAD_SOURCE_CATALOG,
+    HarrisImportStage,
+    HcadSourceId,
+)
 
 from .config import DataSource, ETLConfig
 from .extract import ExtractManager
@@ -72,9 +76,14 @@ class HarrisCandidatePort:
 
     def replay(self, source: ImportCandidate, operation: ImportOperation) -> CandidateLoad:
         # A full replay cannot substitute the current dataset's dependent facts.
+        plan = HarrisImportPlan.from_legacy_scope("full")
+        # Checked first: the load below fills the working roots with a full copy.
+        loaded = replayable_records(
+            source, plan.select_sources(DEFAULT_HCAD_SOURCE_CATALOG.required_sources())
+        )
         return harris_candidate_load(
             HarrisImportRequest(
-                plan=HarrisImportPlan.from_legacy_scope("full"),
+                plan=plan,
                 data_year=source.request["data_year"],
                 acquisition=HarrisAcquisitionMode.REUSE_DOWNLOADED,
                 extraction=HarrisExtractionMode.REUSE_EXTRACTED,
@@ -85,7 +94,7 @@ class HarrisCandidatePort:
             operation,
             replay=HarrisReplay(
                 property_source_year=source.property_source_year,
-                seed=partial(seed_sources, source),
+                seed=partial(seed_sources, loaded),
             ),
         )
 
@@ -127,16 +136,13 @@ def loaded_records(
     return loaded
 
 
-def seed_sources(
-    replayed: ImportCandidate,
-    config: ETLConfig,
-    sources: list[DataSource],
-    operation: ImportOperation,
-) -> None:
-    """Copy the last loaded files of each source, as the replayed candidate retained them.
+def replayable_records(
+    replayed: ImportCandidate, sources: list[DataSource]
+) -> dict[str, list[dict[str, Any]]]:
+    """Return the records of the last loaded files of each source, by its name, or refuse them.
 
-    Records that do not say which files those are, or the one year they were imported as, are
-    refused before the first copy.
+    Refused are records that do not say which files those are, or the one year they were imported
+    as, a source without files, and an append or limited publication.
     """
     retained = replayed.sources
     own_import = str(replayed.operation_id)
@@ -153,17 +159,29 @@ def seed_sources(
                 "Automatic recovery is unavailable for append or limited publications; "
                 "a reviewed county import of complete source inputs is required"
             )
+    for name, records in loaded.items():
+        if not records:
+            raise ReplayRejected(f"Retained full Harris inputs are unavailable for {name}")
+    return loaded
+
+
+def seed_sources(
+    loaded: dict[str, list[dict[str, Any]]],
+    config: ETLConfig,
+    sources: list[DataSource],
+    operation: ImportOperation,
+) -> None:
+    """Fill each source's zip and extracted folder with the files that ``loaded`` records."""
     manager = ExtractManager(config)
     for source in sources:
-        selected = loaded[source.name]
-        if not selected:
-            raise ReplayRejected(f"Retained full Harris inputs are unavailable for {source.name}")
         copied = set()
         root = manager.get_extract_path(source)
-        for item in selected:
+        archive = manager.get_archive_path(source)
+        clear_replayed(root, archive)
+        for item in loaded[source.name]:
             original = Path(item["path"])
             if original.suffix.lower() == ".zip":
-                destination = manager.get_archive_path(source)
+                destination = archive
             else:
                 parent = next(
                     (parent for parent in original.parents if parent.name == root.name), None

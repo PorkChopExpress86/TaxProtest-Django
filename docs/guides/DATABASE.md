@@ -361,18 +361,31 @@ give one. To load BCAD's file, import again with `--force` and without `--skip-d
 - **After `load_brazos_gis` has published**, it refuses to run again. Use `refresh_brazos_annual --force`.
 
 Once a recovery import is applied, a later Brazos import can load the file of the replaced dataset
-again, without a warning, when:
-
-- **BCAD still offers that file** and the import downloads it. It does so with `--force`, and also
-  without it when it finds no zip for the year.
-- **The zip it finds is that file**, in the download folder or in the copy that another import kept.
-
-When it finds the restored dataset's zip, it uses that one, and the warning above can be expected.
+again, without a warning, when BCAD still offers that file and the import downloads it. It does so with
+`--force`, and also without it when it finds no zip for the year. When it finds the restored dataset's
+zip, it uses that one, and the warning above can be expected.
 
 An import that failed, or whose candidate was rejected or superseded, supplies nothing. The one exception is
 `enrich_brazos_coordinates --apply` rejected only by its match-rate threshold: the next import uses
 its download. When a zip in use is older than one that such an import, or a copy since removed, had
-downloaded, the import records a warning with the path and SHA-256 of both.
+downloaded, the import records a warning with the path and SHA-256 of both. It does the same for a
+later download that a recovery import applied since then does not use. Neither warning is given for a
+zip that a recovery restored, when the other version was downloaded before the recovery was applied.
+
+A recovery import supplies its files once it is applied, and counts from then. Before that it supplies
+nothing. It leaves out the files of the datasets published after the one it restores, and of those that
+an earlier recovery replaced, also where they are in the download folder. To load another version of a
+zip after a recovery, put it in the download folder after the recovery was made.
+
+To get a replaced dataset back, restore it with a recovery import while its files are kept
+([Old import files](#old-import-files)). Putting its zip in the download folder again is no change when
+the folder still holds it. This second recovery also leaves out what the first one had restored. For
+Brazos that can be the zip of an earlier year, also where it lies in the download folder, until an
+import, such as the history import, downloads that year again.
+
+The county can still offer a replaced file, and an import that downloads it brings it back. For Brazos,
+an import without `--year` then takes the newest year on disk, so after you restore an earlier year,
+name that year: `load_brazos_cad --skip-download --year 2025`.
 
 `load_gis_data` loads the layer in its `Parcels.zip`, downloaded or on disk, and never an extracted
 one while it has a zip. To load a parcel layer of your own, put it in a zip named `Parcels.zip` in the
@@ -535,6 +548,10 @@ stops with `Retained source files changed or are unavailable: <operation id>`, a
 the copy. Put the files back as they were: remove what was added, and restore the same version of the
 others. An extracted file is in its zip, usually the one in the same import's copy of the download
 folder.
+
+This does not stop a recovery import, unless a changed or deleted file belongs to the dataset it
+restores. Otherwise it starts without that copy, and records a warning that begins with
+`Retained sources of <operation id> are unavailable`.
 
 The cleanup also leaves the folders of a Harris assessment history import, which are under
 `assessment_history/.imports/`.

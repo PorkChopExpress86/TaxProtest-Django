@@ -492,8 +492,7 @@ class UnusableRecordTests(MixedYearTestCase):
         recovery = self.assert_refused(operation, error)
         self.assertFalse(ImportCandidate.objects.filter(operation=recovery).exists())
         folders = [root / ".imports" / str(recovery.pk) for root in source_roots()]
-        self.assertEqual([folder.is_dir() for folder in folders], [True, True])
-        self.assertEqual([path for folder in folders for path in folder.iterdir()], [])
+        self.assertEqual([folder.exists() for folder in folders], [False, False])
 
     def test_a_year_that_is_no_whole_number(self):
         missing = object()

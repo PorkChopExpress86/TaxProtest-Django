@@ -9,13 +9,17 @@ operator fills can hold an older version of a file than an earlier operation's r
 
 import os
 import shutil
-from collections.abc import Callable
+import zlib
+from collections import defaultdict
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
+from typing import Any
 from uuid import UUID
+from zipfile import BadZipFile, ZipFile
 
-from django.db.models import Q, QuerySet
+from django.db.models import Case, Q, QuerySet, When
 from django.db.models.functions import Coalesce
 
 from counties.common.import_source_digests import PART_SUFFIX, carry_digests, tree_digests
@@ -24,6 +28,9 @@ from counties.common.models import ImportCandidate, ImportOperation
 
 SOURCES_REUSABLE = "sources_reusable"
 """Evidence key a county sets on an operation it rejects without any doubt about its files."""
+
+_RECOVERY = "recovery"
+"""The intent of an operation that prepares a recovery candidate."""
 
 _Copy = Callable[[str | os.PathLike[str], str | os.PathLike[str]], object]
 
@@ -37,9 +44,46 @@ def link_file(source: str | os.PathLike[str], target: str | os.PathLike[str]) ->
     os.symlink(os.path.abspath(source), target)
 
 
+def size_and_checksum(path: Path) -> tuple[int, int]:
+    """The size and CRC-32 of a file, as a zip's directory records them for its members."""
+    size = checksum = 0
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            size += len(chunk)
+            checksum = zlib.crc32(chunk, checksum)
+    return size, checksum
+
+
+def zip_members(archive: Path) -> set[tuple[int, int]]:
+    """The size and CRC-32 of each file in a zip, from its directory alone.
+
+    A zip that cannot be read holds nothing.
+    """
+    try:
+        with ZipFile(archive) as zipped:
+            return {(info.file_size, info.CRC) for info in zipped.infolist() if not info.is_dir()}
+    except (BadZipFile, NotImplementedError, OSError, ValueError):
+        # ValueError covers a member name that cannot be decoded.
+        return set()
+
+
+def _last_effective_first(operations: QuerySet[ImportOperation]) -> QuerySet[ImportOperation]:
+    """Order operations by when they took effect, newest first.
+
+    A recovery takes effect when its candidate is published, and is left out until then. Any
+    other operation counts from its start.
+    """
+    effective = Case(When(intent=_RECOVERY, then="candidate__published_at"), default="started_at")
+    return (
+        operations.alias(effective_at=effective)
+        .filter(effective_at__isnull=False)
+        .order_by("-effective_at")
+    )
+
+
 def _reusable_operations(county: str) -> QuerySet[ImportOperation]:
-    """The operations whose files a later one may start from, newest first."""
-    return ImportOperation.objects.filter(
+    """The operations whose files a later one may start from, the last to take effect first."""
+    reusable = ImportOperation.objects.filter(
         Q(
             status__in=(
                 OperationStatus.COMPLETED,
@@ -54,6 +98,7 @@ def _reusable_operations(county: str) -> QuerySet[ImportOperation]:
         | Q(**{"status": OperationStatus.FAILED, f"evidence__{SOURCES_REUSABLE}": True}),
         county=county,
     ).exclude(candidate__state__in=(CandidateState.REJECTED, CandidateState.SUPERSEDED))
+    return _last_effective_first(reusable)
 
 
 @dataclass(frozen=True)
@@ -66,22 +111,57 @@ class _RetainedCopy:
     #: ``None`` when the operation could not read its copy as it ended.
     digests: dict[str, str] | None
     reused_id: str | None
+    #: The digests of the files that a recovery replayed. ``None`` for any other operation.
+    replayed: frozenset[str] | None
 
     @classmethod
     def of(cls, operation: ImportOperation, root: Path) -> "_RetainedCopy | None":
         """Return ``None`` when the operation started no working copy from ``root``."""
         path = working_root(root, operation.pk)
         base_digests = operation.evidence.get("base_sources", {}).get(str(root))
-        # A replay records a working copy but no base root: it holds one dataset's own files.
+        # A recovery prepared before #357 recorded a working copy without its base root.
         if str(path) not in operation.evidence.get("working_sources", []) or base_digests is None:
             return None
+        recovery = operation.evidence.get("recovery")
         return cls(
             operation,
             path,
             base_digests,
             operation.evidence.get("retained_source_digests", {}).get(str(path)),
             operation.evidence.get("reused_from", {}).get(str(root)),
+            frozenset(item["sha256"] for item in recovery["sources"]) if recovery else None,
         )
+
+
+def _replaced_files(county: str, recovery: Mapping[str, Any]) -> dict[str, Path]:
+    """The recorded files of the datasets that a recovery replaced, by digest.
+
+    ``recovery``, and each one applied before it, replaces the datasets published after the one
+    it restores. A file that the restored dataset has too, or that was published again since, is
+    not among them.
+    """
+    restored_by_a_recovery = Case(
+        When(operation__intent=_RECOVERY, then="operation__evidence__recovery__source_candidate_id")
+    )
+    datasets = ImportCandidate.objects.filter(
+        county=county, state__in=(CandidateState.PUBLISHED, CandidateState.SUPERSEDED)
+    ).order_by(
+        # Datasets published before ``published_at`` was added have none, and are the oldest.
+        Coalesce("published_at", "created_at")
+    )
+    history: list[tuple[Any, list[dict[str, Any]], str | None]] = [
+        *datasets.values_list("pk", "sources", restored_by_a_recovery),
+        (None, recovery["sources"], recovery["source_candidate_id"]),
+    ]
+    places = {str(pk): place for place, (pk, _, _) in enumerate(history)}
+    replaced: dict[str, Path] = {}
+    for place, (_, sources, restored) in enumerate(history):
+        if restored is not None:
+            for _, later, _ in history[places[restored] + 1 : place]:
+                replaced |= {item["sha256"]: Path(item["path"]) for item in later}
+        for item in sources:
+            replaced.pop(item["sha256"], None)
+    return replaced
 
 
 class SourceSelection:
@@ -91,16 +171,29 @@ class SourceSelection:
     is the prior copy's. ``extracted`` says that each folder directly under the root holds what
     came out of archives, so its files are compared and taken together: files of two
     extractions are never mixed.
+
+    A ``recovery``, the entry of that name in its operation's evidence, starts from the same
+    files less the units that ``_units_left_out`` names, on either side.
     """
 
-    def __init__(self, county: str, root: Path, *, extracted: bool):
+    def __init__(
+        self,
+        county: str,
+        root: Path,
+        *,
+        extracted: bool,
+        recovery: Mapping[str, Any] | None = None,
+    ):
         self._county = county
+        self._recovery = recovery
         self.root = root
         self._extracted = extracted
         self.base_digests = tree_digests(root, self._is_whole)
         self.prior: _RetainedCopy | None = None
         self.unavailable: ImportOperation | None = None
         self._from_base: set[str] = set()
+        self._left_out = _replaced_files(county, recovery) if recovery else {}
+        self._base_left_out = self._units_left_out(root, self.base_digests)
 
     def _is_whole(self, path: str) -> bool:
         """Say whether ``path`` can be a source: a download in progress is not one.
@@ -113,34 +206,118 @@ class SourceSelection:
         """Name what ``path`` is compared as part of: its top folder, or the file alone."""
         return path.split(os.sep, 1)[0] if self._extracted else path
 
+    @cached_property
+    def _folders_left_out(self) -> list[dict[Path, int]]:
+        """The size of each extracted file left out, by the folder that it was loaded from.
+
+        A file whose size cannot be read counts as gone.
+        """
+        folders: defaultdict[Path, dict[Path, int]] = defaultdict(dict)
+        for path in self._left_out.values():
+            if path.suffix.lower() == ".zip":
+                continue
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            folders[path.parent][path] = size
+        return list(folders.values())
+
+    def _zips_a_folder_left_out(self, path: Path) -> bool:
+        """Say whether ``path`` is a zip of the extracted files that a dataset was loaded from.
+
+        An import that loaded extracted files without their zip recorded no digest of it. The
+        comparison needs those files still to be on disk and unchanged. One that is there but
+        cannot be read counts as held by a zip with a member of its size: leaving out a zip too
+        many is safe, and keeping one too many can load the replaced dataset.
+        """
+        if path.suffix.lower() != ".zip" or not self._folders_left_out:
+            return False
+        members = zip_members(path)
+        sizes = {size for size, _ in members}
+
+        def holds(file: Path) -> bool:
+            try:
+                return size_and_checksum(file) in members
+            except OSError:
+                return True
+
+        return any(
+            all(size in sizes and holds(file) for file, size in files.items())
+            for files in self._folders_left_out
+        )
+
+    def _units_left_out(self, folder: Path, digests: dict[str, str]) -> set[str]:
+        """Name the units of ``folder`` that hold a file of a dataset the recovery leaves out."""
+        return {
+            self._unit(path)
+            for path, digest in digests.items()
+            if digest in self._left_out or self._zips_a_folder_left_out(folder / path)
+        }
+
     def _changed_units(self, prior: _RetainedCopy) -> set[str]:
         now, then = self.base_digests, prior.base_digests
         return {self._unit(path) for path in now.keys() | then if now.get(path) != then.get(path)}
 
+    def _follows_a_recovery(self, copy: _RetainedCopy | None) -> bool:
+        """Say whether ``copy`` goes back to a recovery's, which can leave out base files."""
+        copies = {str(each.operation.pk): each for each in self._retained_copies}
+        while copy is not None and copy.replayed is None:
+            copy = copies.get(copy.reused_id or "")
+        return copy is not None
+
+    def _is_intact(self, prior: _RetainedCopy) -> bool:
+        """Say whether ``prior``'s copy still holds what its operation left in it.
+
+        For a recovery, a copy with a file that cannot be read does not.
+        """
+        try:
+            return tree_digests(prior.path) == prior.digests
+        except OSError:
+            if self._recovery is None:
+                raise
+            return False
+
     def start_from(self, prior: _RetainedCopy) -> None:
         """Take what ``prior`` kept wherever the base root is as that operation found it."""
         changed = self._changed_units(prior)
-        kept = prior.digests is None or any(
-            self._unit(path) not in changed for path in prior.digests
-        )
-        if changed and not kept:
-            return  # the base root replaces everything that copy held
-        if prior.digests is None or not prior.path.exists():
-            # A copy that was already empty when its operation ended has lost nothing.
-            self.unavailable = prior.operation if kept else None
-            return
-        if tree_digests(prior.path) != prior.digests:
-            raise RuntimeError(
-                f"Retained source files changed or are unavailable: {prior.operation.pk}"
+        held = prior.digests
+        if (
+            changed
+            and held is not None
+            and changed.issuperset(map(self._unit, held))
+            and (
+                changed.issuperset(map(self._unit, self.base_digests))
+                or not self._follows_a_recovery(prior)
             )
+        ):
+            return  # the base root replaces everything that copy held or left out
+        lost = held is None or not prior.path.exists()
+        if not lost and not self._is_intact(prior):
+            if self._recovery is None:
+                raise RuntimeError(
+                    f"Retained source files changed or are unavailable: {prior.operation.pk}"
+                )
+            lost = True  # a recovery replays files of its own, so it needs no intact copy
+        if lost:
+            # A copy that was already empty when its operation ended has lost nothing.
+            self.unavailable = prior.operation if held != {} else None
+            return
         self.prior = prior
-        self._from_base = changed
+        # The base root's version stands in for one that is left out of the copy.
+        self._from_base = changed | self._units_left_out(prior.path, held or {})
+
+    def _is_from_copy(self, path: str) -> bool:
+        return self.prior is not None and self._unit(path) not in self._from_base
+
+    def _is_from_base(self, path: str) -> bool:
+        return not self._is_from_copy(path) and self._unit(path) not in self._base_left_out
 
     @property
     def folder(self) -> Path | None:
         """The one folder that holds the selected files and no other source, if there is one."""
         if self.prior is None:
-            return self.root
+            return None if self._base_left_out else self.root
         return None if self._from_base else self.prior.path
 
     def digest(self, path: str) -> str | None:
@@ -150,13 +327,10 @@ class SourceSelection:
         return (self.prior.digests or {}).get(path)
 
     def copy_to(self, target: Path, copy: _Copy) -> None:
-        if self.prior is None:
-            self._copy(self.root, target, copy, lambda path: True)
-            return
-        changed = self._from_base
-        self._copy(self.prior.path, target, copy, lambda path: self._unit(path) not in changed)
-        if changed:
-            self._copy(self.root, target, copy, lambda path: self._unit(path) in changed)
+        if self.prior is not None:
+            self._copy(self.prior.path, target, copy, self._is_from_copy)
+        if self.prior is None or self._from_base:
+            self._copy(self.root, target, copy, self._is_from_base)
 
     def _copy(
         self, source_root: Path, target: Path, copy: _Copy, wanted: Callable[[str], bool]
@@ -194,8 +368,10 @@ class SourceSelection:
 
     @cached_property
     def _retained_copies(self) -> list[_RetainedCopy]:
-        """Every earlier operation's copy of the root, newest first."""
-        operations = ImportOperation.objects.filter(county=self._county, finished_at__isnull=False)
+        """Every earlier operation's copy of the root, the last to take effect first."""
+        operations = _last_effective_first(
+            ImportOperation.objects.filter(county=self._county, finished_at__isnull=False)
+        )
         copies = (_RetainedCopy.of(operation, self.root) for operation in operations)
         return [copy for copy in copies if copy is not None]
 
@@ -215,21 +391,41 @@ class SourceSelection:
 
         ``None`` when the base file changed since that download: an operator chose it.
         """
+        # The recoveries applied after the operation that the loop has reached. One is the reason
+        # only if it was prepared before that operation, or is known to have left the download out.
+        recoveries: list[_RetainedCopy] = []
         for copy in self._retained_copies:
             if copy.base_digests.get(path) != self.base_digests.get(path):
                 return None
             held = (copy.digests or {}).get(path)
-            if held is None or held == self._started_with(copy, path):
+            # A recovery chose the files it replayed, even one that it had started with.
+            carried_over = (
+                held == self._started_with(copy, path)
+                if copy.replayed is None
+                else held not in copy.replayed
+            )
+            if held is None or carried_over:
+                if copy.replayed is not None:
+                    recoveries.append(copy)
                 continue
             if held == self.digest(path):
                 return None
             operation = copy.operation
-            if _reusable_operations(self._county).filter(pk=operation.pk).exists():
-                reason = "a retained copy that held it was unavailable"
-            else:
+            if not _reusable_operations(self._county).filter(pk=operation.pk).exists():
                 candidate = ImportCandidate.objects.filter(operation=operation).first()
                 ended = candidate.state if candidate else operation.status
                 reason = f"the files of an import that ended {ended} are not reused"
+            elif any(
+                (later.digests or {}).get(path) != held
+                and (
+                    later.operation.started_at < operation.started_at
+                    or (later.digests is not None and self._started_with(later, path) == held)
+                )
+                for later in recoveries
+            ):
+                reason = "a recovery import applied since then does not use it"
+            else:
+                reason = "a retained copy that held it was unavailable"
             return (
                 f"{copy.path / path} (SHA-256 {held}), which import {operation.pk} downloaded "
                 f"later: {reason}"
@@ -245,8 +441,10 @@ def select_sources(
     ``fallback`` ends the warning given when the prior copy is unavailable, saying what the
     caller does instead.
     """
-    selection = SourceSelection(operation.county, root, extracted=extracted)
-    evidence: dict[str, dict[str, object]] = operation.evidence
+    evidence: dict[str, dict[str, Any]] = operation.evidence
+    selection = SourceSelection(
+        operation.county, root, extracted=extracted, recovery=evidence.get("recovery")
+    )
     for prior in _reusable_operations(operation.county).exclude(pk=operation.pk):
         copy = _RetainedCopy.of(prior, root)
         if copy is not None:

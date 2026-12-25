@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -101,6 +102,19 @@ def verify_replay(request, operation, before):
         except OSError as exc:
             raise ReplayRejected(f"Retained source unavailable: {source['path']}") from exc
     return candidate
+
+
+def clear_replayed(*paths):
+    """Remove the files and folders that a replay is about to fill.
+
+    A recovery's working copies start as an import's do, so they can hold other versions of the
+    sources it replays.
+    """
+    for path in paths:
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
 
 
 def copy_exact_source(source, destination):

@@ -3,11 +3,13 @@
 import hashlib
 import shutil
 import tempfile
+import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from threading import Event, Thread
+from typing import Any
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
@@ -343,6 +345,11 @@ class WorkingSourceRootTests(TransactionTestCase):
                 reused_source(operation, path)
 
 
+#: Why an import uses an older file than one that a successful import downloaded.
+UNAVAILABLE = "a retained copy that held it was unavailable"
+NOT_USED_BY_A_RECOVERY = "a recovery import applied since then does not use it"
+
+
 class SourceVersionTestCase(TransactionTestCase):
     """Runs imports of a fake county, one after another, over base roots an operator changes."""
 
@@ -392,6 +399,43 @@ class SourceVersionTestCase(TransactionTestCase):
         except RuntimeError:
             pass
         return operation
+
+    def _use_archive(self, name: str = "a.zip") -> ImportOperation:
+        with audited_operation(FAKE_COUNTY, "fixture") as operation:
+            warn_of_newer_version(working_source_root(self.root) / name)
+        return operation
+
+    def assert_next_imports_say(
+        self, reason: str, downloader: ImportOperation, *, lost: ImportOperation | None = None
+    ) -> None:
+        """The next two imports use the base root's "c old", and say why not the "c new".
+
+        ``downloader`` downloaded "c new". The first of the two also names the ``lost`` copy.
+        """
+        others = (
+            [f"Retained sources of {lost.pk} are unavailable; copied the base root"] if lost else []
+        )
+        for first in (others, []):
+            operation = self._use_archive("c.zip")
+
+            old, new = (
+                f"{self.copy_of(each) / 'c.zip'} "
+                f"(SHA-256 {hashlib.sha256(content.encode()).hexdigest()})"
+                for each, content in ((operation, "c old"), (downloader, "c new"))
+            )
+            self.assertEqual(
+                operation.warnings,
+                [
+                    *first,
+                    f"Using {old}, not {new}, which import {downloader.pk} downloaded later: "
+                    f"{reason}",
+                ],
+            )
+
+    def make_unreadable(self, path: Path) -> None:
+        """Take every permission from ``path`` until the test ends."""
+        self.addCleanup(path.chmod, path.stat().st_mode)
+        path.chmod(0)
 
     def copy_of(self, operation: ImportOperation) -> Path:
         return self.root / ".imports" / str(operation.pk)
@@ -510,13 +554,24 @@ class ChangedBaseFileTests(SourceVersionTestCase):
     def test_a_recovery_s_own_files_do_not_hide_an_earlier_download(self):
         self.use_new_root(**self.BASE)
         prior = self.run_import(self.DOWNLOADS)
-        with audited_operation(FAKE_COUNTY, "recovery"):
-            self.write(working_source_root(self.root, reuse=False), {"a.zip": "restored"})
+        with audited_operation(FAKE_COUNTY, "recovery") as recovery:
+            self.write(working_source_root(self.root), {"a.zip": "restored"})
+        candidate = ImportCandidate.objects.create(
+            operation=recovery, county=FAKE_COUNTY, state="prepared", storage_schema="fixture"
+        )
 
         operation = self.run_import()
 
         self.assertEqual(self.contents(self.copy_of(operation)), self.KEPT)
         self.assertEqual(operation.evidence["reused_from"], {str(self.root): str(prior.pk)})
+
+        candidate.state, candidate.published_at = "published", timezone.now()
+        candidate.save()
+
+        operation = self.run_import()
+
+        self.assertEqual(self.contents(self.copy_of(operation)), {**self.KEPT, "a.zip": "restored"})
+        self.assertEqual(operation.evidence["reused_from"], {str(self.root): str(recovery.pk)})
 
     def test_a_working_root_says_which_files_the_prior_import_supplied(self):
         self.use_new_root(**self.BASE)
@@ -602,11 +657,6 @@ class PriorImportStatusTests(SourceVersionTestCase):
             )
 
         return end
-
-    def _use_archive(self) -> ImportOperation:
-        with audited_operation(FAKE_COUNTY, "fixture") as operation:
-            warn_of_newer_version(working_source_root(self.root) / "a.zip")
-        return operation
 
     def test_only_a_successful_import_s_download_is_used_again(self):
         for case, (reused, end) in self.cases.items():
@@ -703,6 +753,34 @@ class PriorImportStatusTests(SourceVersionTestCase):
             [f"Retained sources of {prior.pk} are unavailable; copied the base root"],
         )
 
+    def test_an_older_file_used_since_a_copy_was_lost_is_reported_with_that_reason(self):
+        self.use_new_root(**{"c.zip": "c old"})
+        downloader = self.run_import({"c.zip": "c new"})
+        follower = self.run_import()
+        self.assertEqual(self.contents(self.copy_of(follower)), {"c.zip": "c new"})
+        shutil.rmtree(self.copy_of(follower))
+
+        self.assert_next_imports_say(UNAVAILABLE, downloader, lost=follower)
+
+    def test_an_import_that_removed_a_download_is_not_named_as_a_recovery(self):
+        self.use_new_root(**{"a.zip": "a", "c.zip": "c old"})
+        self.run_import({"c.zip": "c new"})
+        follower = self.run_import({"c.zip": None})
+        shutil.rmtree(self.copy_of(follower))
+
+        warnings = self._use_archive("c.zip").warnings
+
+        self.assertEqual(len(warnings), 2)
+        self.assertNotIn(NOT_USED_BY_A_RECOVERY, warnings[1])
+
+    def test_a_copy_that_cannot_be_read_stops_an_import(self):
+        self.use_new_root(**{"a.zip": "old"})
+        prior = self.run_import({"a.zip": "new"})
+        self.make_unreadable(self.copy_of(prior) / "a.zip")
+
+        with self.assertRaises(PermissionError):
+            self.run_import()
+
     def test_a_copy_its_own_import_removed_is_no_loss(self):
         self.use_new_root(**{"2025/x.txt": "placed by hand"})
         with audited_operation(FAKE_COUNTY, "fixture"):
@@ -712,6 +790,394 @@ class PriorImportStatusTests(SourceVersionTestCase):
 
         self.assertEqual((operation.status, operation.warnings), ("completed", []))
         self.assertEqual(self.contents(self.copy_of(operation)), {"2025/x.txt": "placed by hand"})
+
+    def test_a_folder_that_an_import_removed_comes_back_when_another_is_added(self):
+        self.use_new_root(**{"2025/x.txt": "placed by hand"})
+        with audited_operation(FAKE_COUNTY, "fixture"):
+            shutil.rmtree(working_source_root(self.root, extracted=True) / "2025")
+        self.assertEqual(self.contents(self.copy_of(self.run_import(extracted=True))), {})
+        self.write(self.root, {"2024/x.txt": "another"})
+
+        operation = self.run_import(extracted=True)
+
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
+        self.assertEqual(
+            self.contents(self.copy_of(operation)),
+            {"2025/x.txt": "placed by hand", "2024/x.txt": "another"},
+        )
+
+
+class RecoveryStartTests(SourceVersionTestCase):
+    """A recovery starts from an import's files, less those of the datasets it replaces (#357)."""
+
+    BASE = {"a.zip": "older", "placed.zip": "second, by hand", "other.zip": "other"}
+    FIRST = {"a.zip": "first", "shared.zip": "in both"}
+    SECOND = {
+        "a.zip": "second",
+        "another name.zip": "second b",
+        "shared.zip": "in both",
+        "placed.zip": "second, by hand",
+    }
+
+    def publish(self, files: dict[str, str], **options: Any) -> ImportCandidate:
+        """Run an import that downloads ``files``, and publish them as its dataset."""
+        return self.make_candidate(self.run_import(files, **options), files, "published")
+
+    def make_candidate(
+        self, operation: ImportOperation, files: dict[str, str], state: str
+    ) -> ImportCandidate:
+        if state == "published":
+            ImportCandidate.objects.filter(state="published").update(state="superseded")
+        return ImportCandidate.objects.create(
+            operation=operation,
+            county=FAKE_COUNTY,
+            state=state,
+            storage_schema=f"fixture_{operation.pk.hex}",
+            published_at=timezone.now() if state == "published" else None,
+            sources=[
+                {
+                    "path": str(self.copy_of(operation) / name),
+                    "sha256": hashlib.sha256(text.encode()).hexdigest(),
+                }
+                for name, text in files.items()
+            ],
+        )
+
+    def recover(
+        self, restored: ImportCandidate, files: dict[str, str | None] | None = None, **options: Any
+    ) -> ImportOperation:
+        """Prepare a recovery of ``restored`` that copies ``files`` over those it starts from."""
+        evidence = {"source_candidate_id": str(restored.pk), "sources": restored.sources}
+        with audited_operation(
+            FAKE_COUNTY, "recovery", evidence={"recovery": evidence}
+        ) as operation:
+            self.write(working_source_root(self.root, **options), files or {})
+        return operation
+
+    def test_the_files_of_later_datasets_are_left_out_under_every_name(self):
+        self.use_new_root(**self.BASE)
+        self.publish({"earlier.zip": "of a dataset before the first"})
+        first = self.publish(self.FIRST)
+        self.run_import({"history.zip": "only the history import used it"})
+        second = self.publish(self.SECOND)
+
+        operation = self.recover(first)
+
+        self.assertEqual(
+            self.contents(self.copy_of(operation)),
+            {
+                "a.zip": "older",
+                "other.zip": "other",
+                "earlier.zip": "of a dataset before the first",
+                "history.zip": "only the history import used it",
+                "shared.zip": "in both",
+            },
+        )
+        self.assertEqual(
+            operation.evidence["reused_from"], {str(self.root): str(second.operation_id)}
+        )
+        self.assertEqual(
+            operation.evidence["base_sources"][str(self.root)].keys(), self.BASE.keys()
+        )
+
+    def test_the_base_root_s_files_of_later_datasets_are_left_out_too(self):
+        self.use_new_root(**self.BASE)
+        first = self.publish(self.FIRST)
+        second = self.publish(self.SECOND)
+        shutil.rmtree(self.copy_of(second.operation))
+
+        operation = self.recover(first)
+
+        left = {"a.zip": "older", "other.zip": "other"}
+        self.assertEqual(self.contents(self.copy_of(operation)), left)
+        self.assertEqual(
+            operation.warnings,
+            [f"Retained sources of {second.operation_id} are unavailable; copied the base root"],
+        )
+        evidence = {"source_candidate_id": str(first.pk), "sources": first.sources}
+        with (
+            audited_operation(FAKE_COUNTY, "recovery", evidence={"recovery": evidence}),
+            read_only_source_root(self.root) as folder,
+        ):
+            self.assertEqual(self.contents(folder), left)
+
+    def test_a_folder_is_left_out_whole_and_one_that_shares_a_small_file_stays(self):
+        first_files = {"2025/a.shp": "first", "2025/a.prj": "the same projection"}
+        second_files = {"2026/a.shp": "second", "2026/a.prj": "the same projection"}
+        self.use_new_root()
+        first = self.publish(first_files, extracted=True)
+        operation = self.run_import(
+            {**second_files, "2026/unrecorded.txt": "beside them"}, extracted=True
+        )
+        self.make_candidate(operation, second_files, "published")
+
+        operation = self.recover(first, extracted=True)
+
+        self.assertEqual(self.contents(self.copy_of(operation)), first_files)
+
+    def test_a_folder_that_a_recovery_left_out_stays_out_when_another_is_added(self):
+        self.use_new_root(**{"2026/x.txt": "second"})
+        first = self.publish({"2025/x.txt": "first"}, extracted=True)
+        self.publish({"2026/x.txt": "second"}, extracted=True)
+        recovery = self.recover(first, extracted=True)
+        self.make_candidate(recovery, {"2025/x.txt": "first"}, "published")
+        with audited_operation(FAKE_COUNTY, "fixture"):
+            shutil.rmtree(working_source_root(self.root, extracted=True) / "2025")
+        self.write(self.root, {"2024/x.txt": "another"})
+
+        operation = self.run_import(extracted=True)
+
+        self.assertEqual(self.contents(self.copy_of(operation)), {"2024/x.txt": "another"})
+
+    def test_a_zip_of_a_later_dataset_s_extracted_files_is_left_out(self):
+        self.use_new_root()
+        projection = "the same projection"
+        for name, layer in (("same", "second"), ("another", "SECOND")):
+            with zipfile.ZipFile(self.root / f"{name}.zip", "w") as archive:
+                archive.writestr("20260811/renamed.shp", layer)
+                archive.writestr("20260811/renamed.prj", projection)
+        (self.root / "damaged.zip").write_bytes(b"no zip")
+        first = self.publish({"first.txt": "first"})
+        self.publish({"2026/a.shp": "second", "2026/a.prj": projection})
+
+        copy = self.copy_of(self.recover(first))
+
+        self.assertEqual(
+            {str(path.relative_to(copy)) for path in copy.rglob("*") if path.is_file()},
+            {"another.zip", "damaged.zip", "first.txt"},
+        )
+
+    def test_a_zip_of_extracted_files_that_cannot_be_read_is_left_out_by_their_sizes(self):
+        layers = {"same": "second", "of the same sizes": "SECOND", "of other sizes": "another"}
+        for case, unreadable, kept in (
+            ("a file", "2026/a.shp", {"of other sizes"}),
+            ("the folder, as if it was deleted", "2026", set(layers)),
+        ):
+            with self.subTest(case):
+                self.use_new_root()
+                for name, layer in layers.items():
+                    with zipfile.ZipFile(self.root / f"{name}.zip", "w") as archive:
+                        archive.writestr("a.shp", layer)
+                        archive.writestr("a.prj", "the same projection")
+                first = self.publish({"first.txt": "first"})
+                second = self.publish(
+                    {"2026/a.shp": "second", "2026/a.prj": "the same projection"}
+                ).operation
+                self.make_unreadable(self.copy_of(second) / unreadable)
+
+                operation = self.recover(first)
+
+                self.assertEqual(
+                    {path.stem for path in self.copy_of(operation).rglob("*") if path.is_file()},
+                    kept,
+                )
+                self.assertEqual(
+                    operation.warnings,
+                    [f"Retained sources of {second.pk} are unavailable; copied the base root"],
+                )
+
+    def test_a_dataset_that_an_earlier_recovery_replaced_is_left_out_too(self):
+        placed = {"2026.zip": "second, by hand"}
+        for case, again in (("replaced", False), ("published again since", True)):
+            with self.subTest(case):
+                self.use_new_root(**placed)
+                first = self.publish({"2025.zip": "first"})
+                self.publish(placed)
+                recovery = self.recover(first, {"2025.zip": "first"})
+                self.make_candidate(recovery, {"2025.zip": "first"}, "published")
+                if again:
+                    self.publish(placed)
+                third = self.publish({"2025.zip": "third"})
+                self.publish({"2026.zip": "fourth"})
+
+                operation = self.recover(third)
+
+                self.assertEqual(
+                    self.contents(self.copy_of(operation)),
+                    {"2025.zip": "third", **(placed if again else {})},
+                )
+
+    def test_datasets_published_before_their_time_was_recorded_count_from_their_creation(self):
+        for case, undated in (("both", 2), ("the first", 1)):
+            with self.subTest(case):
+                self.use_new_root()
+                first = self.publish({"a.zip": "first"})
+                self.publish({"a.zip": "second", "b.zip": "second b"})
+                for candidate in ImportCandidate.objects.order_by("created_at")[:undated]:
+                    candidate.published_at = None
+                    candidate.save()
+
+                operation = self.recover(first)
+
+                self.assertEqual(self.contents(self.copy_of(operation)), {})
+
+    def test_a_dataset_counts_from_its_publication_not_from_its_creation(self):
+        self.use_new_root()
+        first = self.publish({"a.zip": "first"})
+        self.publish({"b.zip": "second"})
+        ImportCandidate.objects.filter(pk=first.pk).update(created_at=timezone.now())
+
+        operation = self.recover(first)
+
+        self.assertEqual(self.contents(self.copy_of(operation)), {"a.zip": "first"})
+
+    def test_the_files_of_a_candidate_that_was_never_published_stay(self):
+        self.use_new_root()
+        first = self.publish({"a.zip": "first"})
+        prepared = {"b.zip": "prepared"}
+        self.make_candidate(self.run_import(prepared), prepared, "prepared")
+
+        operation = self.recover(first)
+
+        self.assertEqual(
+            self.contents(self.copy_of(operation)), {"a.zip": "first", "b.zip": "prepared"}
+        )
+
+    def test_finding_the_later_datasets_reads_no_evidence_and_does_not_grow(self):
+        counts = []
+        for later in (1, 4):
+            self.use_new_root()
+            first = self.publish({"a.zip": "first"})
+            for number in range(later):
+                self.publish({"a.zip": f"later {number}"})
+
+            with CaptureQueriesContext(connection) as queries:
+                self.recover(first)
+
+            counts.append(len(queries))
+            for query in queries:
+                selected = query["sql"].split(" FROM ")[0]
+                self.assertNotIn('"data_importcandidate"."evidence"', selected)
+                if '"data_importoperation"."id"' in selected:
+                    self.assertNotIn("data_importcandidate", selected)
+        self.assertEqual(counts[0], counts[1])
+
+    def test_a_recovery_supplies_nothing_unless_its_candidate_is_published(self):
+        for state in ("prepared", "awaiting_review", "approved", "blocked", "rejected"):
+            with self.subTest(state):
+                self.use_new_root(**{"a.zip": "older"})
+                first = self.publish({"a.zip": "first"})
+                second = self.publish({"a.zip": "second"})
+                self.make_candidate(self.recover(first, {"a.zip": "first"}), {}, state)
+
+                with audited_operation(FAKE_COUNTY, "fixture") as operation:
+                    warn_of_newer_version(working_source_root(self.root) / "a.zip")
+
+                self.assertEqual(self.contents(self.copy_of(operation)), {"a.zip": "second"})
+                self.assertEqual(operation.warnings, [])
+                self.assertEqual(
+                    operation.evidence["reused_from"], {str(self.root): str(second.operation_id)}
+                )
+
+    def test_a_recovery_hides_no_newer_download_of_a_file_it_did_not_replay(self):
+        self.use_new_root(**{"a.zip": "older", "c.zip": "c old"})
+        first = self.publish({"a.zip": "first"})
+        failed = self.run_import({"c.zip": "c new"}, fails=True)
+        self.publish({"a.zip": "second"})
+        recovery = self.recover(first, {"a.zip": "first"})
+        self.make_candidate(recovery, {"a.zip": "first"}, "published")
+
+        for _ in range(2):
+            with audited_operation(FAKE_COUNTY, "fixture") as operation:
+                working = working_source_root(self.root)
+                self.assertIsNone(warn_of_newer_version(working / "a.zip"))
+                warning = warn_of_newer_version(working / "c.zip")
+
+            self.assertIn(str(self.copy_of(failed) / "c.zip"), warning or "")
+            self.assertEqual(
+                self.contents(self.copy_of(operation)), {"a.zip": "first", "c.zip": "c old"}
+            )
+
+    def test_a_recovery_that_recorded_no_base_root_supplies_nothing(self):
+        """One prepared before #357 and applied after it."""
+        self.use_new_root(**{"a.zip": "older"})
+        first = self.publish({"a.zip": "first"})
+        self.publish({"a.zip": "second"})
+        latest = self.run_import()
+        recovery = self.recover(first, {"a.zip": "first"})
+        for key in ("base_sources", "reused_from"):
+            del recovery.evidence[key]
+        recovery.save()
+        self.make_candidate(recovery, {"a.zip": "first"}, "published")
+
+        operation = self._use_archive()
+
+        self.assertEqual(self.contents(self.copy_of(operation)), {"a.zip": "second"})
+        self.assertEqual(operation.evidence["reused_from"], {str(self.root): str(latest.pk)})
+        self.assertEqual(operation.warnings, [])
+
+    def test_a_download_that_an_applied_recovery_does_not_use_is_reported_with_that_reason(self):
+        restored = {"a.zip": "first"}
+        for case in (
+            "between preparing and applying",
+            "the same, and the recovery's own copy never read back",
+            "loaded by the replaced dataset",
+            "loaded by it, and the dataset restored once more",
+        ):
+            with self.subTest(case):
+                self.use_new_root(**{"c.zip": "c old"})
+                first = self.publish(restored)
+                lost = None
+                if case in (
+                    "loaded by the replaced dataset",
+                    "loaded by it, and the dataset restored once more",
+                ):
+                    downloader = self.run_import({"c.zip": "c new"})
+                    self.make_candidate(self.run_import(), {"c.zip": "c new"}, "published")
+                    recovery = self.recover(first, restored)
+                else:
+                    self.publish({"a.zip": "second"})
+                    recovery = self.recover(first, restored)
+                    downloader = self.run_import({"c.zip": "c new"})
+                if case == "the same, and the recovery's own copy never read back":
+                    del recovery.evidence["retained_source_digests"]
+                    recovery.save()
+                    lost = recovery
+                self.make_candidate(recovery, restored, "published")
+                if case == "loaded by it, and the dataset restored once more":
+                    self.publish({"a.zip": "third"})
+                    self.make_candidate(self.recover(first, restored), restored, "published")
+
+                self.assert_next_imports_say(NOT_USED_BY_A_RECOVERY, downloader, lost=lost)
+
+    def test_a_download_that_an_applied_recovery_held_is_reported_as_lost_after_it(self):
+        restored = {"a.zip": "first"}
+        for case in ("the copy of the import after it", "its own copy, never read back"):
+            with self.subTest(case):
+                self.use_new_root(**{"c.zip": "c old"})
+                first = self.publish(restored)
+                self.publish({"a.zip": "second"})
+                downloader = self.run_import({"c.zip": "c new"})
+                recovery = lost = self.recover(first, restored)
+                self.assertEqual(
+                    self.contents(self.copy_of(recovery)), {"a.zip": "first", "c.zip": "c new"}
+                )
+                if case == "its own copy, never read back":
+                    del recovery.evidence["retained_source_digests"]
+                    recovery.save()
+                self.make_candidate(recovery, restored, "published")
+                if case == "the copy of the import after it":
+                    lost = self.run_import()
+                    shutil.rmtree(self.copy_of(lost))
+
+                self.assert_next_imports_say(UNAVAILABLE, downloader, lost=lost)
+
+    def test_a_download_lost_before_a_recovery_was_prepared_is_still_reported_as_lost(self):
+        restored = {"a.zip": "first"}
+        for case in ("the copy of the import after it", "its own copy"):
+            with self.subTest(case):
+                self.use_new_root(**{"c.zip": "c old"})
+                first = self.publish(restored)
+                downloader = self.run_import({"c.zip": "c new"})
+                if case == "the copy of the import after it":
+                    shutil.rmtree(self.copy_of(self.run_import()))
+                    self.assertIn(UNAVAILABLE, self._use_archive("c.zip").warnings[-1])
+                else:
+                    shutil.rmtree(self.copy_of(downloader))
+                recovery = self.recover(first, restored)
+                self.make_candidate(recovery, restored, "published")
+
+                self.assert_next_imports_say(UNAVAILABLE, downloader)
 
 
 @dataclass(frozen=True)

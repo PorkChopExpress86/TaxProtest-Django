@@ -7,15 +7,15 @@ retained archive it came from (``retain_sources``), and the cheaper check behind
 """
 
 import hashlib
-import zlib
 from pathlib import Path
-from zipfile import BadZipFile, ZipFile
+from zipfile import ZipFile
 
 from django.core.management.base import CommandError
 
 from counties.brazos.portal import open_archive, verify_with_7z
 from counties.brazos.stage_contract import StagePreparation
 from counties.common.import_audit import record_sources
+from counties.common.import_source_selection import size_and_checksum, zip_members
 from counties.common.models import ImportOperation
 
 
@@ -88,17 +88,8 @@ def _member_is_file(zipped: ZipFile, member: str, path: Path, sha256: str) -> bo
                 digest.update(chunk)
     except NotImplementedError:
         info = zipped.getinfo(member)
-        return (info.file_size, info.CRC) == _size_and_checksum(path)
+        return (info.file_size, info.CRC) == size_and_checksum(path)
     return digest.hexdigest() == sha256
-
-
-def _size_and_checksum(path: Path) -> tuple[int, int]:
-    size = checksum = 0
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            size += len(chunk)
-            checksum = zlib.crc32(chunk, checksum)
-    return size, checksum
 
 
 def came_from_archive(path: Path, archive: Path) -> bool:
@@ -108,12 +99,5 @@ def came_from_archive(path: Path, archive: Path) -> bool:
     Names are not compared, because a file placed by hand may have lost its timestamp prefix.
     An archive that cannot be read holds nothing.
     """
-    try:
-        with ZipFile(archive) as zipped:
-            members = {
-                (info.file_size, info.CRC) for info in zipped.infolist() if not info.is_dir()
-            }
-    except (BadZipFile, NotImplementedError, OSError, ValueError):
-        # ValueError covers a member name that cannot be decoded.
-        return False
-    return _size_and_checksum(path) in members
+    members = zip_members(archive)
+    return bool(members) and size_and_checksum(path) in members
