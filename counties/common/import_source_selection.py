@@ -495,8 +495,9 @@ def rejected_candidate_with(county: str, archive: str, digest: str) -> UUID | No
     version of it, the newest decides, by when it was published or, if it never was, made. There
     is no result when that one is superseded, or when the published candidate has this version,
     even from before the rejection. A rejected candidate counts only for a zip that it loaded
-    itself, any other also for one that it inherited. A rejected recovery does not count: it
-    declined to go back to a prior dataset, and says nothing against that dataset's files.
+    itself, any other also for one that it inherited. A rejected recovery does not count:
+    rejecting it only declines to go back to a prior dataset, and says nothing against that
+    dataset's files.
     """
     earlier = (
         ImportCandidate.objects.filter(

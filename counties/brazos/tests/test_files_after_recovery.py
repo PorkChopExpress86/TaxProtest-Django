@@ -1,11 +1,11 @@
-"""Which files a Brazos import loads once a recovery is applied (#357).
+"""Which files a Brazos import loads after a recovery is applied (#357) or rejected (#410).
 
-Cases run the real commands against a fake BCAD site, then recover and apply through the Candidate
-lifecycle. BCAD's zips carry their year in the name, and an import without ``--year`` takes the
-newest year on disk, so a zip of the replaced dataset can be loaded under a name that the restored
-one does not have. Each export has values of its own and shares no file with another export, and
-an import's own record names the zips that it loaded, because the published rows look right after
-an import that failed.
+Cases run the real commands against a fake BCAD site, then recover, and apply or reject, through
+the Candidate lifecycle. BCAD's zips carry their year in the name, and an import without ``--year``
+takes the newest year on disk, so a zip of the replaced dataset can be loaded under a name that the
+restored one does not have. Each export has values of its own and shares no file with another
+export, and an import's own record names the zips that it loaded, because the published rows look
+right after an import that failed.
 """
 
 from __future__ import annotations
