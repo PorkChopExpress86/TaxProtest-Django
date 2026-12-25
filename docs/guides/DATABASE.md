@@ -358,6 +358,22 @@ one while it has a zip. To load a parcel layer of your own, put it in a zip name
 download folder and run the command with `--skip-download`. If that zip was already there at the last
 successful import, see [GIS.md](GIS.md#standalone-harris-gis-load).
 
+**A rejection does not ban the files.** The rejected import supplies nothing itself, but another
+import may have kept a copy of them, a zip may lie in the download folder, and the county may still
+serve it. An import that uses a zip from disk which a rejected candidate had loaded records a warning
+that names the candidate, unless that version of the zip is also in the published dataset, or was in
+one published since. There is no such warning from a recovery import, which restores a prior dataset,
+nor for a zip that a Harris import downloads, or finds unchanged at HCAD and so takes from disk. If
+you rejected the candidate because of the file, load another version of it:
+
+- **Put the other version in the download folder**, then import again. For Harris use
+  `etl_pipeline run` with `--skip-download`, because without it the import downloads the zip instead.
+  Putting the zip there that already lies there changes nothing. The Harris history import has a
+  folder of its own: put its zip in `assessment_history/<year>/` inside the download folder, and run
+  `import_assessment_history --skip-download` with `--start-year` and `--end-year` set to that year.
+- **Or download it, once the county has posted a corrected one**, with an import that downloads. For
+  Brazos add `--force`, because its imports do not download a zip that is already on disk.
+
 ---
 
 ### Brazos County Production Path
@@ -371,10 +387,10 @@ docker compose exec web python manage.py import_brazos_tax_rates
 
 # 3. Ingest multi-year certified assessment history (2021-2025)
 docker compose exec web python manage.py import_brazos_assessment_history --start-year 2021 --end-year 2025
-
-# 4. Validate ingested database against source files
-docker compose exec web python manage.py validate_brazos_against_source
 ```
+
+`validate_brazos_against_source` compares 50 properties with BCAD's 2025 values, and checks nothing
+when only another year is loaded.
 
 `load_brazos_cad` and `load_brazos_gis` remain available for targeted source
 recovery. They do not publish a complete annual property snapshot on their own.

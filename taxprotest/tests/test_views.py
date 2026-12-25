@@ -35,6 +35,14 @@ class AboutPageTests(TestCase):
         self.assertEqual(link["href"], "https://download.hcad.org/data/")
         self.assertEqual(link.text.strip(), "https://download.hcad.org/data/")
 
+    def test_about_score_table_scrolls_sideways_in_its_box(self):
+        response = self.client.get(reverse("about"))
+
+        page = BeautifulSoup(response.content, "html.parser")
+        (table,) = page.select("main table")
+        self.assertIn("overflow-x-auto", table.parent["class"])
+        self.assertNotIn("overflow-hidden", table.parent["class"])
+
 
 class HealthEndpointsTests(TestCase):
     def test_healthz_ok(self):
