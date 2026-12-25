@@ -879,7 +879,8 @@ def run_harris_import(
         operation.warnings.extend(result.warnings)
         operation.errors = list(result.errors)
         handle.result = result
-    # The operation got its last warnings as it ended: the history check's and the logged ones.
+    # The result has only the execution's own warnings. Others go straight to the operation, the
+    # logged ones as it ends.
     return replace(handle.result, warnings=tuple(operation.warnings))
 
 

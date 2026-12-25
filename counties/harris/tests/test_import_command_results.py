@@ -561,7 +561,7 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
     def assert_shows_stored_warnings(self, result, operation, *expected):
         """The task's result and last state have the operation's final warnings.
 
-        The copy of the result in the evidence was stored before the operation got them.
+        The copy of the result in the evidence has only the execution's own warnings, here none.
         """
         self.assertEqual(operation.warnings, list(expected))
         self.assertEqual(result["warnings"], operation.warnings)
