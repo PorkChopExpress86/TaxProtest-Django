@@ -879,11 +879,16 @@ def run_harris_import(
         operation.warnings.extend(result.warnings)
         operation.errors = list(result.errors)
         handle.result = result
-    return handle.result
+    # The result has only the execution's own warnings. Others go straight to the operation, the
+    # logged ones as it ends.
+    return replace(handle.result, warnings=tuple(operation.warnings))
 
 
 def _published_after_failure(ending: Ending, operation: ImportOperation) -> HarrisImportResult:
-    """The result when a committed publication's later failure was suppressed."""
+    """The result when a committed publication's later failure was suppressed.
+
+    ``run_harris_import`` gives it the operation's warnings, and that failure is one of them.
+    """
     return HarrisImportResult(
         status=HarrisImportStatus.COMPLETED,
         started_at=datetime.now(),
@@ -891,7 +896,6 @@ def _published_after_failure(ending: Ending, operation: ImportOperation) -> Harr
         wrote_data=True,
         operation_id=operation.pk,
         candidate_id=ending.candidate_id,
-        warnings=ending.warnings,
     )
 
 
