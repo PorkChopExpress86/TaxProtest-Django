@@ -554,9 +554,12 @@ This does not stop a recovery import, unless a changed or deleted file belongs t
 restores. Otherwise it starts without that copy, and records a warning that begins with
 `Retained sources of <operation id> are unavailable`.
 
-**If nobody has that version of a file any more**, do this for Harris. Do it too when an import, or
-applying a candidate, stops with `Retained source unavailable: <file>; prepare fresh evidence` or
-`Retained source changed: <file>; prepare fresh evidence`. The import's id is in that path.
+An import, or approving or applying a candidate, can also stop with
+`Retained source unavailable: <file>; prepare fresh evidence` or
+`Retained source changed: <file>; prepare fresh evidence`. Here too, put the same version of the file
+back, and make sure that it can be read. The import's id is in the path.
+
+**If nobody has that version of a file any more**, after any of these errors, do this for Harris:
 
 1. **Find the candidate of the import that the error names.** Under Import candidates in Django admin,
    it was made soon after that import started, and its page names the import under Operation. If it is
@@ -572,7 +575,7 @@ applying a candidate, stops with `Retained source unavailable: <file>; prepare f
    docker compose exec web python manage.py etl_pipeline run --year <published year>
    ```
 
-   It warns that the retained sources are unavailable, which is expected. Until it has published, do
+   It can warn that the retained sources are unavailable, which is expected. Until it has published, do
    not run an import with `--skip-download`: it can load older files.
 
 If an import then names another folder, start again at step 1. Before you delete a folder:
@@ -580,17 +583,27 @@ If an import then names another folder, start again at step 1. Before you delete
 - The dataset that the lost file belonged to can no longer be restored with a recovery import.
 - After a recovery import, the county can still offer the file that was replaced, and the full import
   then loads it.
+- The full import also replaces buildings or parcels that were loaded from another year, or with
+  `load_gis_data`. Run that import again after it.
 - **The Harris history import** has folders of its own, under `assessment_history/.imports/`, with a
   folder for each year in them. Delete the one that the error names. In place of the full import, run
   `import_assessment_history` again for the years that were in it, without `--skip-download`.
 
 **For Brazos** the steps are the same, with `refresh_brazos_annual --year <published year> --force` as
-the full import. Until it has published, an import without `--force` can load older files too. Two
-cases need more:
+the full import. Until it has published, an import without `--force` can load older files too. Before
+you delete the folder, copy its `bcad_gis_<year>.zip` to the download folder, if it has one and the
+error does not name it, because BCAD may no longer offer it:
+
+```bash
+docker compose exec web cp <folder>/bcad_gis_<year>.zip <folder>/../../
+```
+
+Two cases need more:
 
 - **BCAD's newest GIS files are of another year.** The refresh then fails.
   `load_brazos_cad --year <published year> --force` still works, but it publishes at once without
-  coordinates, comparables and reports.
+  coordinates, comparables and reports. `load_brazos_gis --skip-download --year <published year>` then
+  brings them back from the zip that you copied. Without that copy it can load an older one.
 - **The folder also has certified zips of other years**, which a history import downloaded. The refresh
   does not download those. Run `import_brazos_assessment_history` with `--force` for these years after
   it.
