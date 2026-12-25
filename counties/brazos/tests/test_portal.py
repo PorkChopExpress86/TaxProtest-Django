@@ -526,7 +526,7 @@ class ExtractZipTests(SimpleTestCase):
             self.assertFalse((root / "evil.txt").exists())
 
     def test_a_file_without_a_usable_name_is_refused_before_anything_is_extracted(self):
-        for name, dry_run in product(("", "."), (False, True)):
+        for name, dry_run in product(("", ".", "./.", "x/.."), (False, True)):
             with self.subTest(name=name, dry_run=dry_run), tempfile.TemporaryDirectory() as tmp:
                 archive = Path(tmp) / "unnamed.zip"
                 with zipfile.ZipFile(archive, "w") as zf:

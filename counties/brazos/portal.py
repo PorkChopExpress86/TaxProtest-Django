@@ -329,7 +329,8 @@ def extract_zip(
                 if target != extract_root and extract_root not in target.parents:
                     raise CommandError(f"Unsafe zip member path in {archive}: {info.filename}")
                 if target == extract_root and not info.is_dir():
-                    # ``zipfile`` raises ValueError for such a name, but only on extracting it.
+                    # The name leads to the folder itself. For "" or ".", ``zipfile`` raises
+                    # ValueError, but only on extracting it.
                     raise CommandError(
                         f"Archive holds a file without a usable name: {archive} ({info.filename!r})"
                     )
