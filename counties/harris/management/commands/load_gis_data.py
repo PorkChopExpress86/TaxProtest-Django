@@ -19,6 +19,7 @@ from counties.common.import_writers import (
 from counties.harris.etl_pipeline import DownloadManager, ETLConfig, ExtractManager
 from counties.harris.etl_pipeline.extract import ExtractResult
 from counties.harris.etl_pipeline.gis_loader import (
+    gis_layer_files,
     load_gis_parcels,
     select_preferred_gis_shapefile,
 )
@@ -164,7 +165,7 @@ class Command(BaseCommand):
         shapefile_path = str(shapefile)
         record_sources(
             operation,
-            sorted(shapefile.parent.glob("*")),
+            gis_layer_files(shapefile),
             source_year=source_year,
             target_year=None,
             source_url=source_url,

@@ -1,9 +1,11 @@
 import errno
+import hashlib
 import io
 import shutil
 import tempfile
 import warnings
 import zipfile
+from collections import Counter
 from datetime import datetime
 from itertools import product
 from pathlib import Path
@@ -16,11 +18,12 @@ from counties.common.import_source_digests import is_source_file
 from counties.common.models import ImportOperation
 from counties.harris.etl_pipeline import ExtractManager
 from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_settings, extracted
+from counties.harris.etl_pipeline.tests.test_source_reuse import _counting_hashes
 from counties.harris.models import PropertyRecord
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
 from counties.harris.tests.damaged_archives import break_checksum, corrupt_member, encrypt_member
 from counties.harris.tests.test_assessment_history_years import HcadSite
-from counties.harris.tests.test_default_import_year import zipped
+from counties.harris.tests.test_default_import_year import DefaultImportYearTestCase, zipped
 
 
 class CentroidCrsTests(TestCase):
@@ -191,7 +194,7 @@ def file_contents(root: Path) -> dict[Path, bytes]:
 
 
 class SkipDownloadTests(HcadSite, TransactionTestCase):
-    """The command stores the coordinates of its ``Parcels.zip`` (#323, #365).
+    """The command loads the layer in its ``Parcels.zip`` and records its files (#323, #365, #366).
 
     Most cases use the zip on disk, with ``--skip-download``.
     """
@@ -466,6 +469,59 @@ class SkipDownloadTests(HcadSite, TransactionTestCase):
                 self.assertEqual(extracting.call_count, expected)
                 self.assert_stored(NEWER)
 
+    def test_every_file_of_the_loaded_layer_is_recorded_and_no_other(self):
+        year = datetime.now().year
+        url = self.url(year, HcadSourceId.GIS_PARCELS)
+        identities = {
+            (): {"source_year": year, "target_year": None, "source_url": url},
+            ("--skip-download",): {"source_year": None, "target_year": None, "source_url": None},
+        }
+        # Each layer, and the zip's other files.
+        layers = (
+            (parcel_layer(NEWER, "Parcels.gdb"), {}),
+            (parcel_layer(NEWER, "Parcels/Parcels.gdb"), {"Parcels/notes.txt": b"notes"}),
+            (
+                {**parcel_layer(NEWER, "ParcelsCity.shp"), "ParcelsCity.shp.txt": b"metadata"},
+                parcel_layer(OLDER, "ParcelsCityOld.shp"),
+            ),
+            (parcel_layer(NEWER, "Parcels.shp"), {}),
+            (parcel_layer(NEWER, "Parcels[1].shp"), {}),
+        )
+        for flags, (layer, others) in product(identities, layers):
+            with self.subTest(flags=flags, layer=min(layer)):
+                self.post_and_place(zipped({**others, **layer}))
+
+                operation = self.load(*flags)
+
+                self.assert_stored(NEWER)
+                folder = self.own_copy(operation) / self.extracted.name
+                self.assertEqual(
+                    operation.evidence["sources"],
+                    [
+                        {
+                            "path": str(folder / name),
+                            "sha256": hashlib.sha256(content).hexdigest(),
+                            **identities[flags],
+                        }
+                        for name, content in sorted(layer.items())
+                        if not name.endswith(".cpg")  # never extracted
+                    ],
+                )
+
+    def test_each_recorded_file_is_digested_once(self):
+        for name in ("Parcels.shp", "Parcels.gdb"):
+            with self.subTest(layer=name):
+                ImportOperation.objects.all().delete()
+                self.site[PARCELS.fallback_url] = zipped(parcel_layer(NEWER, name))
+                hashed, counting = _counting_hashes()
+
+                with counting:
+                    operation = self.load()
+
+                downloaded = self.archive.parent / ".imports" / str(operation.pk) / PARCELS.filename
+                recorded = [Path(source["path"]) for source in operation.evidence["sources"]]
+                self.assertEqual(hashed, Counter([downloaded, *recorded]))
+
     def test_a_full_disk_is_named_and_the_same_zip_loads_afterwards(self):
         self.archive.write_bytes(zipped(parcel_layer(NEWER)))
         full = OSError(errno.ENOSPC, "No space left on device")
@@ -499,3 +555,26 @@ class SkipDownloadTests(HcadSite, TransactionTestCase):
 
         warnings_stored = ImportOperation.objects.first().warnings
         self.assertTrue(any(str(downloaded) in text for text in warnings_stored), warnings_stored)
+
+
+class GisImportTests(DefaultImportYearTestCase):
+    def test_an_added_layer_with_a_bracket_in_its_name_is_refused(self):
+        self.publish(2026)
+        published = PropertyRecord.objects.get().longitude
+        parcels = zipped(parcel_layer(NEWER, "Parcels.gdb"))
+        self.site[self.url(2026, HcadSourceId.GIS_PARCELS)] = parcels
+        self.place(PARCELS.filename, parcels)
+        self.call("etl_pipeline", "extract")
+        for name, content in parcel_layer(CHANGED, "mine[1].shp").items():
+            (extracted(self.root, HcadSourceId.GIS_PARCELS) / name).write_bytes(content)
+
+        with self.assertRaises(CommandError):
+            self.call("etl_pipeline", "run", "--scope", "gis-only", "--year", "2026")
+
+        operation = self.last_operation()
+        self.assertEqual(operation.status, "failed")
+        self.assertIn(
+            "mine[1].shp: extracted content does not match the retained archive",
+            str(operation.errors),
+        )
+        self.assertEqual(PropertyRecord.objects.get().longitude, published)

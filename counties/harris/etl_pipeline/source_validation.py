@@ -8,7 +8,6 @@ from typing import Any
 import hcad_fast
 
 from counties.common.import_audit import record_sources
-from counties.common.import_source_digests import is_source_file
 from counties.common.import_writers import ReusedSource, reused_source
 from counties.common.models import ImportOperation
 from counties.harris.models import PropertyRecord
@@ -17,7 +16,7 @@ from counties.harris.source_catalog import DataSource, DataSourceType, HcadSourc
 from .candidate import loaded_records
 from .config import ETLConfig
 from .extract import ZIP_READ_ERRORS, ExtractManager
-from .gis_loader import inspect_gis_parcels, select_preferred_gis_shapefile
+from .gis_loader import gis_layer_files, inspect_gis_parcels, select_preferred_gis_shapefile
 from .source_reading import HcadDataset, HcadSourceReading
 
 _MAX_ERRORS = 50
@@ -211,13 +210,7 @@ def validate_harris_sources(
                 result.errors.append(f"{source.name}: no requested GIS layer")
             else:
                 gis_layers.append((layer, expected_year))
-                paths = sorted(
-                    path
-                    for path in (
-                        layer.rglob("*") if layer.is_dir() else layer.parent.glob(f"{layer.stem}.*")
-                    )
-                    if is_source_file(path)
-                )
+                paths = gis_layer_files(layer)
                 record_sources(
                     operation,
                     paths,
