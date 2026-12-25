@@ -595,9 +595,9 @@ If an import then names another folder, start again at step 1. Before you delete
 the full import. Until it has published, an import without `--force` can load older files too.
 
 The refresh fails when BCAD's newest GIS files are of another year. So before you delete the folder,
-copy its GIS zip to the download folder. Do not copy it if the error names it, or if a newer version of
-the same zip is in the download folder, or in the folder of a later import that neither failed nor was
-rejected:
+copy its GIS zip to the download folder, as shown below. Do not copy it if the error names it, or if a
+newer version of the same zip is in the download folder or in the folder of a later import. A later
+import does not count if it was rejected, or if it failed and its candidate was never published.
 
 ```bash
 docker compose exec web cp <folder>/bcad_gis_<year>.zip <folder>/../../
