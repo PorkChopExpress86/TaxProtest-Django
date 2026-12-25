@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import zipfile
 from io import StringIO
 from pathlib import Path
@@ -10,8 +11,10 @@ from unittest.mock import patch
 from django.core.management import CommandError, call_command
 from django.test import override_settings
 
+from counties.common.candidate_lifecycle import apply
+from counties.common.import_review import captured_binding, review_candidate
 from counties.common.import_source_digests import is_source_file
-from counties.common.models import ImportOperation
+from counties.common.models import ImportCandidate, ImportOperation
 from counties.harris.etl_pipeline import (
     HarrisAcquisitionMode,
     HarrisImportRequest,
@@ -20,6 +23,7 @@ from counties.harris.etl_pipeline import (
     run_harris_import,
 )
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
+from counties.harris.models import BuildingDetail
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
 from counties.harris.tests.test_assessment_history_sources import (
     HEARING,
@@ -33,6 +37,12 @@ from counties.harris.tests.test_assessment_history_years import (
     heard,
     hearings,
     real_accounts,
+)
+from counties.harris.tests.test_default_import_year import (
+    AREAS,
+    BUILDINGS,
+    DefaultImportYearTestCase,
+    buildings_zip,
 )
 
 
@@ -245,3 +255,224 @@ class KeptParcelDownloadTests(HcadSiteTestCase):
             text for text in ImportOperation.objects.first().warnings if "Parcels.zip" in text
         ]
         self.assertIn(str(self.download_root / ".imports" / str(failed.pk)), warning)
+
+
+class RejectedCandidateFileTests(DefaultImportYearTestCase):
+    """A zip that a rejected candidate held can still be used, with a warning that says so (#361).
+
+    2026 is published first, with the living area ``AREAS[2026]``. The building zips that HCAD
+    posts for it afterwards have the living area of another year, so the published area names the
+    zip it came from.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.publish(2026)
+        self.enter_january()
+
+    def post_buildings(self, area_of: int) -> bytes:
+        """Post 2026's building zip again, now with the living area of ``area_of``."""
+        self.site[self.url(2026, BUILDINGS)] = posted = buildings_zip(area_of)
+        return posted
+
+    def run_pipeline(self, *flags: str, scope: str = "building-only") -> ImportOperation:
+        self.call("etl_pipeline", "run", "--scope", scope, *flags)
+        return self.last_operation()
+
+    def reject(self, prepared: ImportOperation) -> ImportCandidate:
+        candidate = ImportCandidate.objects.get(operation=prepared)
+        review_candidate(
+            candidate,
+            user=self.operator,
+            reason="Not wanted",
+            decision="rejected",
+            expected_binding=captured_binding(candidate),
+        )
+        return candidate
+
+    def reject_with_a_copy_kept(self) -> ImportCandidate:
+        """Prepare what HCAD has posted, keep a dry run's copy of it, then reject it."""
+        prepared = self.run_pipeline("--prepare-only")
+        self.assertEqual(prepared.status, "prepared")
+        self.run_pipeline("--dry-run", "--skip-download")
+        return self.reject(prepared)
+
+    @staticmethod
+    def building_zip(operation: ImportOperation, content: bytes) -> str:
+        """Name the import's copy of the building zip as a warning does."""
+        (root,) = [
+            Path(path) for path in operation.evidence["working_sources"] if "downloads" in path
+        ]
+        return f"{root / 'Real_building_land.zip'} (SHA-256 {hashlib.sha256(content).hexdigest()})"
+
+    @staticmethod
+    def held_by(candidate: ImportCandidate) -> str:
+        return (
+            f". Rejected candidate {candidate.pk} held this file, and no published candidate "
+            "has since"
+        )
+
+    def assert_published_area(self, operation: ImportOperation, area_of: int) -> None:
+        self.assertEqual(operation.status, "published")
+        self.assertEqual(BuildingDetail.objects.get().heat_area, AREAS[area_of])
+
+    def assert_no_candidate_named(self, operation: ImportOperation) -> None:
+        self.assertEqual([text for text in operation.warnings if "candidate" in text], [])
+
+    def test_imports_from_a_kept_copy_warn_until_one_has_published_the_file(self):
+        posted = self.post_buildings(area_of=2025)
+        candidate = self.reject_with_a_copy_kept()
+
+        for flags in (("--dry-run",), ()):
+            with self.subTest(flags):
+                operation = self.run_pipeline("--skip-download", *flags)
+
+                warning = f"Using {self.building_zip(operation, posted)}{self.held_by(candidate)}"
+                self.assertEqual(operation.warnings, [warning])
+                self.assertEqual(self.lines.count(f"  - {warning}"), 1)
+        self.assert_published_area(operation, area_of=2025)
+
+        operation = self.run_pipeline("--skip-download")
+
+        self.assert_published_area(operation, area_of=2025)
+        self.assertEqual(operation.warnings, [])
+
+    def test_without_another_copy_the_published_file_is_used(self):
+        published = self.site[self.url(2026, BUILDINGS)]
+        posted = self.post_buildings(area_of=2025)
+        prepared = self.run_pipeline("--prepare-only")
+        self.reject(prepared)
+
+        operation = self.run_pipeline("--skip-download")
+
+        self.assert_published_area(operation, area_of=2026)
+        self.assertEqual(
+            operation.warnings,
+            [
+                f"Using {self.building_zip(operation, published)}, not "
+                f"{self.building_zip(prepared, posted)}, which import {prepared.pk} downloaded "
+                "later: the files of an import that ended rejected are not reused"
+            ],
+        )
+
+    def test_a_later_failed_download_is_named_in_the_same_warning(self):
+        posted = self.post_buildings(area_of=2025)
+        candidate = self.reject_with_a_copy_kept()
+        self.site[self.url(2026, BUILDINGS)] = damaged = b"not a zip"
+        with self.assertRaises(CommandError):
+            self.run_pipeline()
+        failed = self.last_operation()
+
+        operation = self.run_pipeline("--skip-download")
+
+        self.assert_published_area(operation, area_of=2025)
+        self.assertEqual(
+            operation.warnings,
+            [
+                f"Using {self.building_zip(operation, posted)}, not "
+                f"{self.building_zip(failed, damaged)}, which import {failed.pk} downloaded "
+                "later: the files of an import that ended blocked are not reused"
+                + self.held_by(candidate)
+            ],
+        )
+
+    def test_an_import_that_downloads_the_same_file_has_no_warning(self):
+        self.post_buildings(area_of=2025)
+        self.reject_with_a_copy_kept()
+
+        operation = self.run_pipeline()
+
+        self.assert_published_area(operation, area_of=2025)
+        self.assertEqual(operation.warnings, [])
+
+    def test_a_file_that_the_published_dataset_replaced_is_named_when_rejected_again(self):
+        first = self.site[self.url(2026, BUILDINGS)]
+        self.post_buildings(area_of=2027)
+        self.assert_published_area(self.run_pipeline(), area_of=2027)
+        self.site[self.url(2026, BUILDINGS)] = first
+        candidate = self.reject_with_a_copy_kept()
+
+        operation = self.run_pipeline("--skip-download")
+
+        self.assert_published_area(operation, area_of=2026)
+        self.assertEqual(
+            operation.warnings,
+            [f"Using {self.building_zip(operation, first)}{self.held_by(candidate)}"],
+        )
+
+    def test_a_rejected_parcel_import_is_not_named_for_the_building_file_it_kept(self):
+        first = self.site[self.url(2026, BUILDINGS)]
+        rejected = self.reject(self.run_pipeline("--prepare-only", scope="gis-only"))
+        digests = {source["sha256"] for source in rejected.sources}
+        self.assertIn(hashlib.sha256(first).hexdigest(), digests)
+        self.post_buildings(area_of=2027)
+        self.assert_published_area(self.run_pipeline(), area_of=2027)
+        self.place("Real_building_land.zip", first)
+
+        operation = self.run_pipeline("--skip-download")
+
+        self.assert_published_area(operation, area_of=2026)
+        self.assert_no_candidate_named(operation)
+
+    def test_a_file_published_after_the_rejection_has_no_warning(self):
+        posted = self.post_buildings(area_of=2025)
+        first = self.run_pipeline("--prepare-only")
+        self.reject(self.run_pipeline("--prepare-only"))
+        apply(first.candidate, user=self.operator, reason="Publish")
+        self.assertEqual(BuildingDetail.objects.get().heat_area, AREAS[2025])
+        self.post_buildings(area_of=2027)
+        self.assert_published_area(self.run_pipeline(), area_of=2027)
+        self.place("Real_building_land.zip", posted)
+
+        operation = self.run_pipeline("--skip-download")
+
+        self.assert_published_area(operation, area_of=2025)
+        self.assert_no_candidate_named(operation)
+
+    def test_a_property_file_that_the_published_dataset_kept_has_no_warning(self):
+        self.post_buildings(area_of=2027)
+        self.assert_published_area(self.run_pipeline(), area_of=2027)
+        full = ("--year", "2026")
+        rejected = self.reject(self.run_pipeline("--prepare-only", *full, scope="full"))
+        self.assertIn("Real_acct_owner.zip", str(rejected.sources))
+
+        operation = self.run_pipeline("--skip-download", *full, scope="full")
+
+        self.assertEqual(operation.status, "published")
+        self.assert_no_candidate_named(operation)
+
+    def test_another_version_put_in_the_download_folder_is_loaded_without_this_warning(self):
+        self.post_buildings(area_of=2025)
+        self.reject_with_a_copy_kept()
+        self.place("Real_building_land.zip", buildings_zip(2027))
+
+        operation = self.run_pipeline("--skip-download")
+
+        self.assert_published_area(operation, area_of=2027)
+        self.assert_no_candidate_named(operation)
+
+    def test_a_download_of_another_version_is_loaded_without_a_warning(self):
+        self.post_buildings(area_of=2025)
+        self.reject_with_a_copy_kept()
+        self.post_buildings(area_of=2027)
+
+        operation = self.run_pipeline()
+
+        self.assert_published_area(operation, area_of=2027)
+        self.assertEqual(operation.warnings, [])
+
+    def test_placing_the_zip_that_is_already_there_changes_nothing(self):
+        already_there = buildings_zip(2027)
+        self.place("Real_building_land.zip", already_there)
+        self.assert_published_area(self.run_pipeline("--skip-download"), area_of=2027)
+        posted = self.post_buildings(area_of=2025)
+        candidate = self.reject_with_a_copy_kept()
+
+        self.place("Real_building_land.zip", already_there)
+        operation = self.run_pipeline("--skip-download")
+
+        self.assert_published_area(operation, area_of=2025)
+        self.assertEqual(
+            operation.warnings,
+            [f"Using {self.building_zip(operation, posted)}{self.held_by(candidate)}"],
+        )
