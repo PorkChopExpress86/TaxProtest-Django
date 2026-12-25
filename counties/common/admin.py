@@ -15,7 +15,7 @@ from django.utils.html import format_html_join
 
 from counties.common import tasks
 from counties.common.evidence_summary import evidence_summary
-from counties.common.import_recovery import replay_binding
+from counties.common.import_recovery import has_observed_publication, replay_binding
 from counties.common.import_retention import cleanup_sources, source_availability
 from counties.common.import_review import (
     ImportReviewRejected,
@@ -266,6 +266,8 @@ class ImportOperationAdmin(admin.ModelAdmin):
         candidate = ImportCandidate.objects.filter(
             pk=operation.evidence.get("candidate_id"), county=operation.county
         ).first()
+        if candidate and not has_observed_publication(candidate):
+            candidate = None
         form = DatasetRecoveryForm(
             request.POST if request.method == "POST" else None,
             initial={"binding": replay_binding(candidate)} if candidate else {},

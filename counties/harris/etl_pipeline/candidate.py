@@ -153,6 +153,7 @@ def replayable_records(
         if item.get("source_id") == HcadSourceId.REAL_ACCOUNT_OWNER.value
     }
     for owner in ImportCandidate.objects.filter(county="harris", operation_id__in=owners):
+        # No import stores this key since #397, but candidates from before can have it.
         options = owner.request.get("property_file", {})
         if options.get("append") or options.get("limit") is not None:
             raise ReplayRejected(

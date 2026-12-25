@@ -8,13 +8,11 @@ import threading
 import time
 from dataclasses import replace
 from datetime import UTC, datetime
-from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID
 
 from django.contrib.auth import get_user_model
-from django.core.management import call_command
 from django.db import close_old_connections, connection
 from django.test import Client, TransactionTestCase
 from django.urls import reverse
@@ -33,7 +31,6 @@ from counties.harris.etl_pipeline import (
     HarrisImportStatus,
     HarrisPrepare,
     HarrisPreview,
-    HarrisPropertyFile,
     InvalidHarrisImportRequest,
     run_harris_import,
 )
@@ -481,20 +478,12 @@ class HarrisPublicationTests(TransactionTestCase):
                 self.assertContains(response, expected)
                 self.assertFalse(PropertyRecord.objects.exists())
 
-    def test_targeted_command_and_celery_report_staging_and_preserve_published_data(self):
+    def test_a_property_only_task_reports_staging_and_preserves_published_data(self):
         from counties.harris.tasks_new import run_etl_pipeline
 
         self.baseline()
         with tempfile.TemporaryDirectory() as root, self.settings(**_runtime_settings(root)):
             harris_request(root)
-            output = StringIO()
-            call_command(
-                "load_hcad_real_acct",
-                str(extracted(root, HcadSourceId.REAL_ACCOUNT_OWNER) / "real_acct.txt"),
-                stdout=output,
-            )
-            self.assertIn("Harris import blocked; published data unchanged", output.getvalue())
-            self.assertEqual(PropertyRecord.objects.get().address, "Old address")
             with patch.object(run_etl_pipeline, "update_state") as status:
                 result = run_etl_pipeline.run(
                     skip_download=True,
@@ -506,7 +495,57 @@ class HarrisPublicationTests(TransactionTestCase):
                 self.assertIn("published data unchanged", status.call_args.kwargs["meta"]["step"])
             self.assertEqual(result["status"], "blocked")
             self.assertFalse(result["wrote_data"])
-            self.assertTrue(result["candidate_id"])
+            candidate = ImportCandidate.objects.get(pk=result["candidate_id"])
+            self.assertEqual(candidate.state, "blocked")
+            self.assertNotIn("property_file", candidate.request)
+            self.assertEqual(PropertyRecord.objects.get().address, "Old address")
+
+    def test_a_second_building_file_adds_the_homes_that_the_first_one_lacks(self):
+        publish_baseline(("P100", "P200"))
+        with tempfile.TemporaryDirectory() as root, self.settings(**_runtime_settings(root)):
+            request = replace(
+                harris_request(root), plan=HarrisImportPlan.from_legacy_scope("building-only")
+            )
+            buildings = extracted(root, HcadSourceId.REAL_BUILDING_LAND)
+            with (buildings / "fixtures.txt").open("a") as rooms:
+                rooms.write("P200\t1\tRMB\t3\nP200\t1\tRMF\t2\n")
+            (buildings / "sub").mkdir()
+            (buildings / "sub" / "building_res.txt").write_text(
+                "acct\tbld_num\theat_ar\nP100\t1\t1800\nP200\t1\t1950\n"
+            )
+
+            result = run_harris_import(request)
+
+            self.assertEqual((result.status, result.errors), (HarrisImportStatus.COMPLETED, ()))
+            candidate = ImportCandidate.objects.get(pk=result.candidate_id)
+            self.assertEqual(candidate.state, "published")
+            self.assertEqual(
+                list(
+                    BuildingDetail.objects.order_by("account_number").values_list(
+                        "account_number", "heat_area"
+                    )
+                ),
+                [("P100", 1800), ("P200", 1950)],
+            )
+
+    def test_a_second_property_file_leaves_the_property_only_candidate_blocked(self):
+        self.baseline()
+        with tempfile.TemporaryDirectory() as root, self.settings(**_runtime_settings(root)):
+            request = replace(
+                harris_request(root), plan=HarrisImportPlan.from_legacy_scope("property-only")
+            )
+            owners = extracted(root, HcadSourceId.REAL_ACCOUNT_OWNER)
+            (owners / "sub").mkdir()
+            (owners / "sub" / "real_acct.txt").write_text(
+                "acct\tstate_class\ttot_appr_val\nP100\tA1\t250000\nP200\tA1\t260000\n"
+            )
+
+            result = run_harris_import(request)
+
+            self.assertEqual((result.status, result.errors), (HarrisImportStatus.BLOCKED, ()))
+            candidate = ImportCandidate.objects.get(pk=result.candidate_id)
+            self.assertEqual(candidate.state, "blocked")
+            self.assertEqual(candidate.evidence["population"]["properties"], 2)
             self.assertEqual(PropertyRecord.objects.get().address, "Old address")
 
     def test_shared_request_keeps_old_property_and_building_during_publication(self):
@@ -577,19 +616,12 @@ class FullLoadStagingTests(TransactionTestCase):
         with audited_operation("harris", "full", actor="operator") as operation:
             return operation, harris_candidate_load(request, operation)
 
-    def test_only_a_full_load_of_complete_sources_replaces_published_rows(self):
+    def test_only_a_full_load_replaces_published_rows(self):
         with tempfile.TemporaryDirectory() as root, self.settings(**_runtime_settings(root)):
             request = harris_request(root, prepare=True)
             partial = replace(request, plan=HarrisImportPlan.from_legacy_scope("property-only"))
-            named = replace(
-                request,
-                property_file=HarrisPropertyFile(
-                    extracted(root, HcadSourceId.REAL_ACCOUNT_OWNER) / "real_acct.txt"
-                ),
-            )
             self.assertTrue(self.load(request)[1].replaces_published)
             self.assertFalse(self.load(partial)[1].replaces_published)
-            self.assertFalse(self.load(named)[1].replaces_published)
 
     def test_a_full_load_prepares_the_same_content_as_a_seeded_one(self):
         publish_baseline()

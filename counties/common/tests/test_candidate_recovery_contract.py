@@ -80,6 +80,10 @@ class RecoveryContract:
         Path(self.candidate.sources[0]["path"]).write_text("changed")
         self.assert_rejected("Retained source changed")
 
+    def test_a_candidate_that_was_never_published_is_rejected(self):
+        self.candidate.operation.audit_entries.filter(kind="publication").delete()
+        self.assert_rejected("The selected candidate has no observed publication to restore")
+
     def test_missing_retained_source_is_rejected(self):
         Path(self.candidate.sources[0]["path"]).unlink()
         self.assert_rejected("Retained source unavailable")

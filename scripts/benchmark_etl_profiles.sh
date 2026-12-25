@@ -75,9 +75,6 @@ run_stage() {
   fi
 }
 
-run_stage "legacy_property" "bench_legacy_property" \
-  python manage.py load_hcad_real_acct --no-refresh-readiness
-
 run_stage "legacy_building" "bench_legacy_building" \
   python manage.py import_building_data --skip-download --no-refresh-readiness \
     --skip-contract-validation
@@ -100,7 +97,6 @@ from pathlib import Path
 
 outdir = Path(sys.argv[1])
 labels = [
-    "legacy_property",
     "legacy_building",
     "legacy_gis",
     "modern_property_stage",
@@ -190,7 +186,7 @@ def fmt(x, digits=2):
 md = []
 md.append("# ETL Benchmark Report")
 md.append("")
-md.append("This report compares legacy and modern ETL stage runs with sampled container CPU and memory usage.")
+md.append("This report lists legacy and modern ETL stage runs with sampled container CPU and memory usage.")
 md.append("")
 md.append("| Stage | Elapsed (s) | CPU Avg % | CPU Peak % | RAM Avg (MiB) | RAM Peak (MiB) | Samples | Exit |")
 md.append("|---|---:|---:|---:|---:|---:|---:|---:|")
@@ -198,17 +194,6 @@ for r in rows:
     md.append(
         f"| {r['stage']} | {fmt(r['elapsed_seconds'])} | {fmt(r['cpu_avg_percent'])} | {fmt(r['cpu_peak_percent'])} | {fmt(r['mem_avg_mib'])} | {fmt(r['mem_peak_mib'])} | {fmt(r['samples'])} | {fmt(r['exit_code'])} |"
     )
-
-legacy_total = sum(r["elapsed_seconds"] for r in rows if r["stage"].startswith("legacy_"))
-modern_total = sum(r["elapsed_seconds"] for r in rows if r["stage"].startswith("modern_"))
-md.append("")
-md.append(f"- Legacy staged total: **{legacy_total}s**")
-md.append(f"- Modern staged total: **{modern_total}s**")
-if modern_total > 0:
-    delta = legacy_total - modern_total
-    pct = (delta / legacy_total * 100.0) if legacy_total else 0.0
-    faster = "modern" if delta > 0 else "legacy"
-    md.append(f"- Faster by staged total: **{faster}** ({abs(delta)}s, {abs(pct):.2f}%)")
 
 report_path = outdir / "report.md"
 report_path.write_text("\n".join(md) + "\n")

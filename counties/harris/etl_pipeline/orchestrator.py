@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import os
-import shutil
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import Enum, StrEnum
-from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Protocol
 from uuid import UUID
@@ -36,7 +34,6 @@ from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 from counties.harris.readiness import published_year
 from counties.harris.source_catalog import (
     DEFAULT_HCAD_SOURCE_CATALOG,
-    REAL_ACCT_MEMBER_PATH,
     HarrisImportStage,
     HcadSourceId,
 )
@@ -226,13 +223,6 @@ HarrisLoadIntent = HarrisPreview | HarrisApply | HarrisPrepare
 
 
 @dataclass(frozen=True)
-class HarrisPropertyFile:
-    path: Path
-    limit: int | None = None
-    batch_size: int = 5000
-
-
-@dataclass(frozen=True)
 class HarrisReplay:
     """A replayed candidate's retained inputs, copied into the working roots before any phase.
 
@@ -257,7 +247,6 @@ class HarrisImportRequest:
     actor: str = ""
     origin: str = "operator"
     candidate_id: UUID | None = None
-    property_file: HarrisPropertyFile | None = None
     application_reason: str = ""
 
     def __post_init__(self) -> None:
@@ -338,10 +327,6 @@ class _HarrisImportExecution:
         if replay is not None:
             assert operation is not None
             replay.seed(self.config, sources, operation)
-        if request.property_file is not None:
-            destination = self.config.extract_dir / REAL_ACCT_MEMBER_PATH
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(request.property_file.path, destination)
         self.logger = logger or ETLLogger(
             name="etl_orchestrator",
             log_dir=self.config.log_dir,
@@ -705,7 +690,6 @@ class _HarrisImportExecution:
 
             pipeline = HarrisSourcePipeline(
                 reading=reading,
-                property_file=self.request.property_file,
                 logger=self.logger,
             )
             pipeline.preload_fixtures()
@@ -920,9 +904,8 @@ def harris_candidate_load(
 ) -> CandidateLoad:
     """Set up the request's Harris sources, returning the load that stages their rows.
 
-    Setup (working source roots, a property file, or a replay's retained sources)
-    runs now, inside ``operation`` and before any candidate exists, so rejected
-    sources never stage a candidate.
+    Setup (working source roots or a replay's retained sources) runs now, inside
+    ``operation`` and before any candidate exists, so rejected sources never stage a candidate.
     """
     assert isinstance(request.load, HarrisApply)
     data_year = resolve_data_year(request.plan, request.data_year)
@@ -945,20 +928,12 @@ def harris_candidate_load(
     elif HarrisImportStage.PROPERTY not in request.plan.stages:
         source_year = published_year()
     else:
-        source_year = data_year if request.property_file is None else None
+        source_year = data_year
     identity: dict[str, Any] = {
         "plan": request.plan.legacy_scope,
         "data_year": data_year,
         "validate_completeness": request.load.validate_completeness,
     }
-    if request.property_file is not None:
-        identity["property_file"] = {
-            "path": str(request.property_file.path),
-            # Kept for the stored shape (ADR-0024). Older records can hold true.
-            "append": False,
-            "limit": request.property_file.limit,
-            "batch_size": request.property_file.batch_size,
-        }
 
     def run(candidate: ImportCandidate, operation: ImportOperation) -> Loaded:
         from .candidate import MODELS
@@ -986,8 +961,8 @@ def harris_candidate_load(
             result=result,
         )
 
-    # A partial plan or a property file starts from the published rows, so inherits their sources.
-    carries_published = not request.plan.is_full or request.property_file is not None
+    # A partial plan starts from the published rows, so inherits their sources.
+    carries_published = not request.plan.is_full
     return CandidateLoad(
         identity=identity,
         carries_published=carries_published,

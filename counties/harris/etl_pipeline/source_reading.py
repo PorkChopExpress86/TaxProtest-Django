@@ -104,14 +104,11 @@ class TranslatedFile:
         account_map: hcad_fast.AccountMap | dict[str, int] | None = None,
         *,
         metadata: Sequence[str] = (),
-        limit: int | None = None,
     ) -> hcad_fast.DatasetCopyReader:
         """Return a Rust ``DatasetCopyReader`` emitting COPY FORMAT text UTF-8 bytes."""
         meta_list = list(metadata)
         if self.dataset is HcadDataset.PROPERTY:
-            return hcad_fast.open_property_copy_stream(
-                [str(self.path)], metadata=meta_list, limit=limit
-            )
+            return hcad_fast.open_property_copy_stream([str(self.path)], metadata=meta_list)
         if account_map is None:
             raise ValueError(f"{self.dataset.value} rows need the residential account map")
         if self.dataset is HcadDataset.BUILDING:

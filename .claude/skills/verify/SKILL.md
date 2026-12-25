@@ -12,7 +12,7 @@ Brazos at `/brazos/`), rendered from `templates/counties/`. Operators have two m
 
 - [`import_brazos_assessment_history`](commands/brazos-history-import.md)
 - [`import_assessment_history`](commands/harris-history-import.md) (Harris)
-- [`etl_pipeline run`, `import_all_data`, `import_building_data`, `load_hcad_real_acct`](commands/harris-property-import.md)
+- [`etl_pipeline run`, `import_all_data`, `import_building_data`](commands/harris-property-import.md)
   (Harris property, building and parcel files)
 
 Everything runs through one helper, from the checkout root, in Bash (Git Bash on Windows):
