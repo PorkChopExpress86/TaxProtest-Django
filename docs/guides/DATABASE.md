@@ -357,6 +357,18 @@ downloaded, the import records a warning with the path and SHA-256 of both.
 while it has a zip. To load a parcel layer of your own, put it in a zip named `Parcels.zip` in the
 download folder.
 
+**A rejection does not ban the files.** The rejected import supplies nothing itself, but another
+import may have kept a copy of them, a zip may lie in the download folder, and the county may still
+serve it. An import that uses a zip from disk which a rejected candidate had loaded records a warning
+that names the candidate, unless that version of the zip is also in the published dataset, or was in
+one published since. If you rejected the candidate because of the file, load another version of it:
+
+- **Put the other version in the download folder**, then import again. For Harris use
+  `etl_pipeline run` with `--skip-download`, because without it the import downloads the zip instead.
+  Putting the zip there that already lies there changes nothing.
+- **Or download it, once the county has posted a corrected one**, with an import that downloads. For
+  Brazos add `--force`, because its imports do not download a zip that is already on disk.
+
 ---
 
 ### Brazos County Production Path
