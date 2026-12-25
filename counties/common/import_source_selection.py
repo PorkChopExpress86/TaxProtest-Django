@@ -71,8 +71,11 @@ def zip_members(archive: Path) -> set[tuple[int, int]]:
 
 
 def _named(paths: Collection[str]) -> str:
-    """Name the first few of ``paths``, and count the others."""
-    first = ", ".join(sorted(paths)[:_NAMED_PATHS])
+    """Name the first few of ``paths``, and count the others.
+
+    A name that is not valid UTF-8 is escaped, because PostgreSQL cannot store it in an error.
+    """
+    first = ", ".join(sorted(paths)[:_NAMED_PATHS]).encode("utf-8", "backslashreplace").decode()
     others = len(paths) - _NAMED_PATHS
     return f"{first} and {others} more" if others > 0 else first
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import zipfile
 from datetime import timedelta
@@ -233,19 +234,32 @@ class LostFileTests(NewestCopyCase):
             *BUILDINGS_ONLY,
         )
 
-    def test_the_error_names_five_files_of_a_kind_and_counts_the_others(self):
-        self.publish(2026)
-        published = self.last_operation()
-        folder = self.download_copy(published)
-        for number in range(1, 8):
-            (folder / f"added{number}.zip").write_bytes(b"added")
-
+    def assert_added_files_are_named(self, folder: Path, names: str) -> None:
         self.assert_fails_with(
-            f"Retained source files changed or are unavailable: {published.pk}. In {folder}, "
-            "added: added1.zip, added2.zip, added3.zip, added4.zip, added5.zip and 2 more. "
-            'See "Old import files" in docs/guides/DATABASE.md',
+            f"Retained source files changed or are unavailable: {folder.name}. In {folder}, "
+            f'added: {names}. See "Old import files" in docs/guides/DATABASE.md',
             *BUILDINGS_ONLY,
         )
+
+    def test_the_error_names_five_files_of_a_kind_and_counts_the_others(self):
+        self.publish(2026)
+        folder = self.download_copy(self.last_operation())
+        first_five = "added1.zip, added2.zip, added3.zip, added4.zip, added5.zip"
+
+        for number in range(1, 6):
+            (folder / f"added{number}.zip").write_bytes(b"added")
+        self.assert_added_files_are_named(folder, first_five)
+
+        for number in (6, 7):
+            (folder / f"added{number}.zip").write_bytes(b"added")
+        self.assert_added_files_are_named(folder, f"{first_five} and 2 more")
+
+    def test_an_added_file_whose_name_is_not_utf_8_is_named_escaped(self):
+        self.publish(2026)
+        folder = self.download_copy(self.last_operation())
+        (folder / os.fsdecode(b"caf\xe9.zip")).write_bytes(b"added")
+
+        self.assert_added_files_are_named(folder, r"caf\udce9.zip")
 
     def test_an_import_that_needs_a_file_of_a_deleted_folder_names_it(self):
         self.publish(2026)
