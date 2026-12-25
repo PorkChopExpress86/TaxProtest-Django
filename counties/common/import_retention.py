@@ -11,6 +11,7 @@ from django.utils import timezone
 from counties.common.candidate_staging import drop_candidate_schema
 from counties.common.county_registry import registration_for
 from counties.common.import_audit import audited_operation
+from counties.common.import_source_selection import newest_copies
 from counties.common.import_states import (
     RETIRED_CANDIDATE_STATES,
     CandidateState,
@@ -196,6 +197,8 @@ def cleanup_sources(county, *, actor, reason, origin="command"):
                 protected.update(
                     Path(source["path"]).resolve() for source in other.evidence.get("sources", [])
                 )
+            # Without these, the next import could load an older file from the base root.
+            protected |= newest_copies(county)
             owned = {candidate.operation_id: candidate for candidate in candidates}
             stale = [
                 finished

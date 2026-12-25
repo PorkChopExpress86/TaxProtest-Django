@@ -38,9 +38,9 @@ class HarrisWorkingRootTests(TransactionTestCase):
             operation = ImportOperation.objects.get(county="harris")
             working = [Path(path) for path in operation.evidence["working_sources"]]
             self.assertTrue(working and all(path.is_dir() for path in working))
-            ImportOperation.objects.filter(pk=operation.pk).update(
-                finished_at=timezone.now() - timedelta(days=91)
-            )
+            # The cleanup keeps the newest import's copies (#382).
+            call_command("load_gis_data", "--skip-download", stdout=io.StringIO())
+            ImportOperation.objects.update(finished_at=timezone.now() - timedelta(days=91))
 
             call_command(
                 "cleanup_import_sources", county="harris", reason="Expired", stdout=io.StringIO()

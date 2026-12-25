@@ -1,0 +1,145 @@
+"""After a source cleanup, a Harris import still starts from the newest files (#382).
+
+An older zip lies in the download folder and an import has downloaded a newer one. Then 91 days
+pass, ``cleanup_import_sources`` runs, and the next import is told not to download.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import timedelta
+from pathlib import Path
+
+from django.utils import timezone
+
+from counties.common.models import ImportCandidate, ImportOperation
+from counties.common.tests.test_scheduled_source_cleanup import AdminDecisions
+from counties.harris.models import BuildingDetail, PropertyRecord
+from counties.harris.tests.test_default_import_year import (
+    ACCOUNT,
+    AREAS,
+    PARCELS,
+    UNDATED_PARCELS,
+    DefaultImportYearTestCase,
+    buildings_zip,
+    zipped,
+)
+from counties.harris.tests.test_load_gis_data import NEWER, OLDER, parcel_layer
+
+
+class NewestCopyTests(AdminDecisions, DefaultImportYearTestCase):
+    county = "harris"
+
+    def clean_up(self) -> None:
+        """Run the cleanup when every import so far ended 91 days ago."""
+        ImportOperation.objects.update(finished_at=timezone.now() - timedelta(days=91))
+        self.call("cleanup_import_sources", "--county", "harris", "--reason", "Expired")
+        self.assertEqual(self.last_operation().status, "completed")
+
+    def download_copy(self, operation: ImportOperation) -> Path:
+        return self.root / "downloads" / ".imports" / str(operation.pk)
+
+    def load_newer_parcels(self, layer: str = "Parcels.shp") -> bytes:
+        """Load the zip that HCAD serves, which is newer than the one in the download folder."""
+        self.place("Parcels.zip", zipped(parcel_layer(OLDER, layer)))
+        # Only the undated file is served, so the year in which the test runs does not matter.
+        self.site.pop(self.url(2026, PARCELS), None)
+        self.site[UNDATED_PARCELS] = newer = zipped(parcel_layer(NEWER, layer))
+        self.call("load_gis_data")
+        self.assert_stored(NEWER)
+        return newer
+
+    def load_kept_parcels(self) -> ImportOperation:
+        PropertyRecord.objects.update(longitude=None)
+        self.call("load_gis_data", "--skip-download")
+        return self.last_operation()
+
+    def assert_stored(self, longitude: float) -> None:
+        self.assertAlmostEqual(float(PropertyRecord.objects.get().longitude), longitude, places=4)
+
+    def assert_the_newer_parcels_are_loaded_again(self, layer: str) -> None:
+        PropertyRecord.objects.create(account_number=ACCOUNT, is_residential=True)
+        self.load_newer_parcels(layer)
+        self.clean_up()
+
+        operation = self.load_kept_parcels()
+
+        self.assert_stored(NEWER)
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
+
+    def test_load_gis_data_stores_the_coordinates_of_the_newer_shapefile(self):
+        self.assert_the_newer_parcels_are_loaded_again("Parcels.shp")
+
+    def test_load_gis_data_stores_the_coordinates_of_the_newer_geodatabase(self):
+        self.assert_the_newer_parcels_are_loaded_again("Parcels.gdb")
+
+    def assert_the_newer_buildings_are_published_again(self, *command: str) -> None:
+        # Placed before 2026 is published: a zip placed later is the operator's choice.
+        self.place("Real_building_land.zip", buildings_zip(2025))
+        self.publish(2026)
+        self.call("load_gis_data")
+        self.clean_up()
+        BuildingDetail.objects.update(heat_area=1)
+
+        self.call(*command, "--skip-download")
+
+        operation = self.last_operation()
+        self.assert_published(operation, year=2026, area=AREAS[2026])
+        self.assertEqual(operation.warnings, [])
+
+    def test_import_building_data_publishes_the_newer_buildings(self):
+        self.assert_the_newer_buildings_are_published_again("import_building_data")
+
+    def test_a_building_only_pipeline_run_publishes_the_newer_buildings(self):
+        self.assert_the_newer_buildings_are_published_again(
+            "etl_pipeline", "run", "--scope", "building-only"
+        )
+
+    def test_the_copy_of_a_dry_run_replaces_the_one_before_it(self):
+        self.publish(2026)
+        self.call("load_gis_data")
+        loaded = self.last_operation()
+        self.call("etl_pipeline", "run", "--scope", "building-only", "--dry-run")
+        dry_run = self.last_operation()
+
+        self.clean_up()
+
+        self.assertFalse(self.download_copy(loaded).exists())
+        self.assertTrue(self.download_copy(dry_run).is_dir())
+
+    def load_after_a_rejection(self, scope: str) -> tuple[ImportCandidate, ImportOperation, bytes]:
+        """Load the newer parcels, clean up while a candidate waits, reject it and load again."""
+        self.publish(2026)
+        newer = self.load_newer_parcels()
+        loaded = self.last_operation()
+        self.call("etl_pipeline", "run", "--scope", scope, "--year", "2026", "--prepare-only")
+        candidate = ImportCandidate.objects.get(operation=self.last_operation())
+        self.assertEqual(candidate.state, "prepared")
+        self.clean_up()
+        self.client.force_login(self.operator)
+        self.assertEqual(self.review(candidate, "rejected"), "rejected")
+
+        operation = self.load_kept_parcels()
+
+        self.assert_stored(NEWER)
+        self.assertEqual(
+            operation.evidence["reused_from"][str(self.root / "downloads")], str(loaded.pk)
+        )
+        return candidate, operation, newer
+
+    def test_load_gis_data_after_a_waiting_candidate_was_rejected(self):
+        _, operation, _ = self.load_after_a_rejection("building-only")
+
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
+
+    def test_load_gis_data_after_a_waiting_candidate_with_the_same_parcels_was_rejected(self):
+        candidate, operation, newer = self.load_after_a_rejection("full")
+
+        self.assertEqual(
+            operation.warnings,
+            [
+                f"Using {self.download_copy(operation) / 'Parcels.zip'} "
+                f"(SHA-256 {hashlib.sha256(newer).hexdigest()}). Rejected candidate "
+                f"{candidate.pk} held this file, and no published candidate has since"
+            ],
+        )
