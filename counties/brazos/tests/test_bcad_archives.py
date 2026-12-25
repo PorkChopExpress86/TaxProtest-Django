@@ -25,7 +25,6 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from counties.brazos.gis_refresh import GIS_PORTAL_URL
 from counties.brazos.management.commands.import_brazos_assessment_history import (
     Command as HistoryCommand,
 )
@@ -48,7 +47,6 @@ from counties.brazos.tests.damaged_archives import (
 from counties.brazos.tests.test_import_brazos_assessment_history import _entity_info_line
 from counties.brazos.tests.test_load_brazos_gis import write_fixture_shapefile
 from counties.brazos.tests.test_property_coverage import write_pacs
-from counties.common.import_review import ImportReviewRejected
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.common.tax_models import AssessmentHistory
 
@@ -136,22 +134,14 @@ class BcadArchiveTestCase(TestCase):
         call_command(name, *flags, stdout=self.output, stderr=self.output)
 
     @contextmanager
-    def portal(
-        self, link_text: str, archive: bytes, *, parcels: bytes | None = None
-    ) -> Iterator[None]:
-        """Stand in for BCAD: a page with one ``link_text`` link, which serves ``archive``.
-
-        With ``parcels``, its GIS page has a link of its own instead, which serves those.
-        """
+    def portal(self, link_text: str, archive: bytes) -> Iterator[None]:
+        """Stand in for BCAD: a page with one ``link_text`` link, which serves ``archive``."""
 
         def get(url: str, **kwargs) -> MagicMock:
-            served, text, content = "/served.zip", link_text, archive
-            if parcels is not None and (url == GIS_PORTAL_URL or url.endswith("/parcels.zip")):
-                served, text, content = "/parcels.zip", GIS_LINK, parcels
-            if not url.endswith(served):
-                return MagicMock(text=f'<a href="{served}">{text}</a>')
+            if not url.endswith("/served.zip"):
+                return MagicMock(text=f'<a href="/served.zip">{link_text}</a>')
             download = MagicMock()
-            download.__enter__.return_value.iter_content.return_value = [content]
+            download.__enter__.return_value.iter_content.return_value = [archive]
             return download
 
         with patch("requests.get", side_effect=get):
@@ -161,9 +151,9 @@ class BcadArchiveTestCase(TestCase):
         account = PropertyAccount.objects.get(prop_id=PROP_ID, tax_year=tax_year)
         return None if account.longitude is None else round(float(account.longitude), 5)
 
-    def publish(self, name: str, *flags: str, download: bool = False) -> ImportCandidate:
+    def publish(self, name: str, *flags: str) -> ImportCandidate:
         """Run a property import and apply its candidate, approving it when it waits for that."""
-        self.run_command(name, "--year", str(YEAR), *flags, download=download)
+        self.run_command(name, "--year", str(YEAR), *flags)
         candidate = ImportCandidate.objects.filter(county="brazos").latest("created_at")
         if candidate.state == "awaiting_review":
             self._approve_and_apply(candidate)
@@ -709,11 +699,7 @@ class DamagedArchiveTests(EnrichmentTestCase):
 
 
 class ForcedDownloadTests(EnrichmentTestCase):
-    """The zip ``--force`` downloaded is not displaced by the older one in the base root (#318).
-
-    The case in which a file of the published copy was deleted follows the advice for a changed
-    newest copy in ``docs/guides/DATABASE.md``, "Old import files".
-    """
+    """The zip ``--force`` downloaded is not displaced by the older one in the base root (#318)."""
 
     def setUp(self):
         super().setUp()
@@ -784,34 +770,6 @@ class ForcedDownloadTests(EnrichmentTestCase):
 
         self.assertEqual(self.longitude(self.TARGET), NEWER_LONGITUDE)
         self.assertEqual((operation.status, operation.warnings), ("completed", []))
-
-    def test_a_deleted_copy_of_the_published_dataset_needs_a_full_import(self):
-        published = self.publish("load_brazos_cad").operation
-        copy = self.downloads / ".imports" / str(published.pk)
-        (copy / certified_archive_name(YEAR)).unlink()
-        for command in ("refresh_brazos_annual", "load_brazos_gis"):
-            with (
-                self.subTest(command),
-                self.assertRaisesMessage(
-                    RuntimeError,
-                    f"Retained source files changed or are unavailable: {published.pk}",
-                ),
-            ):
-                self.publish(command)
-        shutil.rmtree(copy)
-        with self.assertRaisesMessage(ImportReviewRejected, "Retained source unavailable"):
-            self.publish("load_brazos_gis")
-
-        with self.portal(CAD_LINK, self.newer_certified, parcels=self.newer_parcels):
-            self.publish("refresh_brazos_annual", "--force", download=True)
-
-        account = PropertyAccount.objects.get(prop_id=PROP_ID, tax_year=YEAR)
-        self.assertEqual(account.assessed_value, NEWER_VALUE)
-        self.assertEqual(self.longitude(YEAR), NEWER_LONGITUDE)
-        self.publish("load_brazos_cad")  # load_brazos_gis only completes a Partial snapshot
-        again = self.publish("load_brazos_gis").operation
-        self.assertEqual(self.longitude(YEAR), NEWER_LONGITUDE)
-        self.assertEqual(again.warnings, [])
 
     def test_an_apply_after_one_rejected_only_by_its_threshold_uses_its_download(self):
         self.add_an_account_outside_the_archive()

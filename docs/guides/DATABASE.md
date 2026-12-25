@@ -512,13 +512,8 @@ goes in the first cleanup at least 90 days after it ended, except:
 If source files in that newest copy were added, changed or deleted, an import that would start from it
 stops with `Retained source files changed or are unavailable: <operation id>`, and the cleanup keeps
 the copy. Put the files back as they were: remove what was added, and restore the same version of the
-others. An extracted file is in its zip. If you no longer have that version, delete each
-`.imports/<operation id>/` folder whose files changed, then import the published year or a newer one in
-full: `etl_pipeline run --year 2026` for Harris, and `refresh_brazos_annual --year 2026 --force` for
-Brazos, which works only for the year of BCAD's newest GIS files. Until that is published, another
-import can stop with `Retained source unavailable; prepare fresh evidence`, or use an older zip from
-the download folder with a warning. The candidate of an import whose folder you deleted can no longer
-be applied or restored.
+others. An extracted file is in its zip, usually the one in the same import's copy of the download
+folder.
 
 The cleanup also leaves the folders of a Harris assessment history import, which are under
 `assessment_history/.imports/`.

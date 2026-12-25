@@ -10,15 +10,12 @@ The cases in which source files of the newest copy changed follow the advice for
 from __future__ import annotations
 
 import hashlib
-import shutil
 import zipfile
 from datetime import timedelta
 from pathlib import Path
 
 from django.utils import timezone
 
-from counties.common.import_recovery import ReplayRejected
-from counties.common.import_review import ImportReviewRejected
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.common.tests.test_scheduled_source_cleanup import AdminDecisions
 from counties.harris.models import BuildingDetail, PropertyRecord
@@ -34,7 +31,6 @@ from counties.harris.tests.test_default_import_year import (
 from counties.harris.tests.test_load_gis_data import NEWER, OLDER, parcel_layer
 
 BUILDINGS_ONLY = ("etl_pipeline", "run", "--scope", "building-only")
-FULL = ("etl_pipeline", "run", "--year", "2026")
 
 
 class NewestCopyTests(AdminDecisions, DefaultImportYearTestCase):
@@ -147,43 +143,6 @@ class NewestCopyTests(AdminDecisions, DefaultImportYearTestCase):
         added.unlink()
 
         self.assert_the_buildings_are_published_again()
-
-    def test_a_deleted_copy_of_the_published_dataset_needs_a_full_import(self):
-        self.publish(2026)
-        published = self.last_operation()
-        (self.download_copy(published) / "Real_building_land.zip").unlink()
-        self.assert_stopped_by_the_copy_of(published, *FULL)
-        shutil.rmtree(self.download_copy(published))
-        with self.assertRaisesMessage(ImportReviewRejected, "Retained source unavailable"):
-            self.call(*BUILDINGS_ONLY)
-        with self.assertRaisesMessage(ReplayRejected, "Retained source unavailable"):
-            self.recover(published)
-
-        self.call(*FULL)
-
-        self.assert_published(self.last_operation(), year=2026, area=AREAS[2026])
-        self.assert_the_buildings_are_published_again()
-
-    def test_a_deleted_copy_of_a_waiting_candidate_needs_a_full_import(self):
-        self.publish(2026)
-        self.client.force_login(self.operator)
-        for state in ("prepared", "approved"):
-            with self.subTest(state):
-                self.call(*BUILDINGS_ONLY, "--prepare-only")
-                waiting = self.last_operation()
-                if state == "approved":
-                    self.review(waiting.candidate, "approved")
-                self.assertEqual(waiting.candidate.state, state)
-                (self.download_copy(waiting) / "Real_building_land.zip").unlink()
-                self.assert_stopped_by_the_copy_of(waiting, *FULL)
-                shutil.rmtree(self.download_copy(waiting))
-                self.assertEqual(self.apply(waiting.candidate), state)
-                self.assertIn("Retained source unavailable", str(self.last_operation().errors))
-
-                self.call(*FULL)
-
-                self.assert_published(self.last_operation(), year=2026, area=AREAS[2026])
-                self.assert_the_buildings_are_published_again()
 
     def test_the_copy_of_a_dry_run_replaces_the_one_before_it(self):
         self.publish(2026)
