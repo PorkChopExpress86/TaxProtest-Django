@@ -159,6 +159,10 @@ docker compose exec web python manage.py reconcile_property_data --apply
 `import_all_data` publishes at once when its candidate qualifies. Any other candidate is held for
 review, and the published data stays as it is.
 
+The command refuses `--skip-gis` when it would load both property values and buildings, because
+loading property values replaces the rows that hold the coordinates. With `--skip-property` too, it
+loads only buildings and keeps the published values and coordinates.
+
 #### Review before publishing (Harris)
 
 To look at an import before it is published, stop at the prepared candidate:

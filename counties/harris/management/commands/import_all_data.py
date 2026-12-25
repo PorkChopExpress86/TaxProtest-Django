@@ -3,6 +3,8 @@
 Usage:
     python manage.py import_all_data [--skip-download] [--skip-property]
                                      [--skip-building] [--skip-gis]
+
+``--skip-gis`` is refused when property values and buildings are both loaded.
 """
 
 from __future__ import annotations
@@ -54,7 +56,10 @@ class Command(BaseCommand):
         parser.add_argument(
             "--skip-gis",
             action="store_true",
-            help="Skip GIS data import",
+            help=(
+                "Skip GIS data import. Refused when property values and buildings are both loaded, "
+                "because every home would lose its coordinates"
+            ),
         )
         parser.add_argument(
             "--skip-contract-validation",
@@ -86,6 +91,15 @@ class Command(BaseCommand):
 
         if not any([include_property, include_building, include_gis]):
             raise CommandError("Nothing to import: all import stages were skipped.")
+        # Without buildings the import ends blocked anyway, so the advice below would not help.
+        if include_property and include_building and not include_gis:
+            raise CommandError(
+                "Nothing was imported: --skip-gis would leave every home without coordinates, "
+                "comparables and protest reports, because loading property values replaces every "
+                "property row. Run the import without --skip-gis. If the parcels on disk are "
+                "missing or of another year, leave out --skip-download and --skip-extract too. "
+                "To load only buildings beside the published property values, add --skip-property."
+            )
 
         plan = HarrisImportPlan.from_stage_flags(
             include_property=include_property,

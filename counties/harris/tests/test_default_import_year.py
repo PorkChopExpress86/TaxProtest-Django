@@ -48,6 +48,8 @@ from counties.harris.tasks_new import (
 from counties.harris.tests.test_assessment_history_years import HcadSite
 
 ACCOUNT = "P100"
+#: The fewest homes with which a report is available for any of them.
+FOUR_HOMES = (ACCOUNT, "P101", "P102", "P103")
 OWNERS = HcadSourceId.REAL_ACCOUNT_OWNER
 BUILDINGS = HcadSourceId.REAL_BUILDING_LAND
 PARCELS = HcadSourceId.GIS_PARCELS
@@ -76,31 +78,38 @@ def owners_row(year: int, account: str = ACCOUNT) -> str:
     return f"{account}\t{year}\tA1\t{VALUES[year]}\n"
 
 
-def owners_text(year: int, account: str = ACCOUNT) -> str:
-    return f"acct\tyr\tstate_class\ttot_appr_val\n{owners_row(year, account)}"
+def owners_text(year: int, account: str = ACCOUNT, *others: str) -> str:
+    rows = "".join(owners_row(year, key) for key in (account, *others))
+    return f"acct\tyr\tstate_class\ttot_appr_val\n{rows}"
 
 
-def owners_zip(year: int) -> bytes:
-    return zipped({"real_acct.txt": owners_text(year)})
+def owners_zip(year: int, *accounts: str) -> bytes:
+    return zipped({"real_acct.txt": owners_text(year, *accounts)})
 
 
-def building_files(year: int) -> dict[str, str]:
+def building_files(year: int, account: str = ACCOUNT, *others: str) -> dict[str, str]:
+    accounts = (account, *others)
     return {
-        "building_res.txt": f"acct\tbld_num\theat_ar\n{ACCOUNT}\t1\t{AREAS[year]}\n",
+        "building_res.txt": "acct\tbld_num\theat_ar\n"
+        + "".join(f"{key}\t1\t{AREAS[year]}\n" for key in accounts),
         "fixtures.txt": "acct\tbld_num\ttype\tunits\n"
-        f"{ACCOUNT}\t1\tRMB\t3\n{ACCOUNT}\t1\tRMF\t2\n",
-        "extra_features.txt": f"acct\tbld_num\tcd\n{ACCOUNT}\t1\tGAR\n",
+        + "".join(f"{key}\t1\tRMB\t3\n{key}\t1\tRMF\t2\n" for key in accounts),
+        "extra_features.txt": "acct\tbld_num\tcd\n"
+        + "".join(f"{key}\t1\tGAR\n" for key in accounts),
     }
 
 
-def buildings_zip(year: int) -> bytes:
-    return zipped(building_files(year))
+def buildings_zip(year: int, *accounts: str) -> bytes:
+    return zipped(building_files(year, *accounts))
 
 
-def parcels_zip() -> bytes:
+def parcels_zip(account: str = ACCOUNT, *others: str) -> bytes:
+    accounts = (account, *others)
     with tempfile.TemporaryDirectory() as folder:
         gpd.GeoDataFrame(
-            {"ACCT": [ACCOUNT]}, geometry=[Point(3100000, 13800000)], crs="EPSG:2278"
+            {"ACCT": accounts},
+            geometry=[Point(3100000 + place, 13800000) for place in range(len(accounts))],
+            crs="EPSG:2278",
         ).to_file(Path(folder) / "ParcelsCity.shp")
         return zipped({path.name: path.read_bytes() for path in sorted(Path(folder).iterdir())})
 
@@ -114,6 +123,9 @@ def other_parcels_zip() -> bytes:
 
 
 class DefaultImportYearTestCase(HcadSite, TransactionTestCase):
+    #: The homes that are published first and that HCAD's files list.
+    accounts: tuple[str, ...] = (ACCOUNT,)
+
     def setUp(self):
         super().setUp()
         root = tempfile.TemporaryDirectory()
@@ -138,10 +150,10 @@ class DefaultImportYearTestCase(HcadSite, TransactionTestCase):
 
     def post_year(self, year: int) -> None:
         """Serve every file HCAD posts for ``year``, and the undated parcels."""
-        self.site[self.url(year, OWNERS)] = owners_zip(year)
-        self.site[self.url(year, BUILDINGS)] = buildings_zip(year)
-        self.site[self.url(year, PARCELS)] = parcels_zip()
-        self.site[UNDATED_PARCELS] = parcels_zip()
+        self.site[self.url(year, OWNERS)] = owners_zip(year, *self.accounts)
+        self.site[self.url(year, BUILDINGS)] = buildings_zip(year, *self.accounts)
+        self.site[self.url(year, PARCELS)] = parcels_zip(*self.accounts)
+        self.site[UNDATED_PARCELS] = parcels_zip(*self.accounts)
 
     def place(self, name: str, content: bytes) -> None:
         """Put a zip in the download folder by hand."""
@@ -157,7 +169,7 @@ class DefaultImportYearTestCase(HcadSite, TransactionTestCase):
 
     def publish(self, year: int) -> None:
         """Publish ``year`` through a full import that names it."""
-        publish_baseline()
+        publish_baseline(self.accounts, value=VALUES[year])
         self.post_year(year)
         self.assertTrue(self.run_import("full", year).wrote_data)
         self.requested.clear()
@@ -325,6 +337,127 @@ class PublishedYearByDefaultTests(DefaultImportYearTestCase):
 
         self.assertEqual((recovery.status, recovery.errors), ("prepared", []))
         self.assertEqual(recovery.candidate.state, "prepared")
+
+
+class SkippedParcelsTests(DefaultImportYearTestCase):
+    """``import_all_data --skip-gis`` would leave every home without coordinates (#360).
+
+    It is refused before anything runs, and says how to import instead.
+    """
+
+    accounts = FOUR_HOMES
+    REFUSAL = (
+        "Nothing was imported: --skip-gis would leave every home without coordinates, comparables "
+        "and protest reports, because loading property values replaces every property row. Run the "
+        "import without --skip-gis. If the parcels on disk are missing or of another year, leave "
+        "out --skip-download and --skip-extract too. To load only buildings beside the published "
+        "property values, add --skip-property."
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.publish(2026)
+        self.enter_january()
+
+    def homes(self) -> list[dict]:
+        return list(PropertyRecord.objects.order_by("account_number").values())
+
+    def records(self) -> tuple[int, int]:
+        return ImportOperation.objects.count(), ImportCandidate.objects.count()
+
+    def assert_refused(self, *options: str) -> None:
+        homes, records = self.homes(), self.records()
+        self.requested.clear()
+
+        with self.assertRaises(CommandError) as raised:
+            self.call("import_all_data", "--skip-gis", *options)
+
+        self.assertEqual(str(raised.exception), self.REFUSAL)
+        self.assertEqual(self.records(), records)
+        self.assertEqual(self.requested, [])
+        self.assertEqual(self.homes(), homes)
+        self.assertNotIn(None, [home["longitude"] for home in homes])
+
+    def assert_loaded(self, year: int) -> None:
+        """All files of ``year`` are published, so every home has coordinates."""
+        operation = self.last_operation()
+        self.assertEqual((operation.status, operation.requested_year), ("published", year))
+        homes = self.homes()
+        self.assertEqual(
+            {home["account_number"]: home["value"] for home in homes},
+            dict.fromkeys(self.accounts, VALUES[year]),
+        )
+        self.assertNotIn(None, [home["longitude"] for home in homes])
+        self.assertEqual(self.areas(), {AREAS[year]})
+
+    def areas(self) -> set[int]:
+        return set(BuildingDetail.objects.values_list("heat_area", flat=True))
+
+    def test_loading_property_values_without_the_parcels_is_refused(self):
+        self.post_year(2027)
+        for environment in ({"ETL_DATA_YEAR": "2026"}, {}):
+            for options in (
+                (),
+                ("--skip-download",),
+                ("--skip-extract",),
+                ("--skip-download", "--skip-extract"),
+                ("--skip-contract-validation",),
+            ):
+                with (
+                    self.subTest(environment, options=options),
+                    patch.dict(os.environ, environment),
+                ):
+                    self.assert_refused(*options)
+
+    def test_leaving_the_option_out_as_advised_publishes_the_coordinates(self):
+        for options in (
+            (),
+            ("--skip-download",),
+            ("--skip-extract",),
+            ("--skip-download", "--skip-extract"),
+        ):
+            with self.subTest(options), patch.dict(os.environ, {"ETL_DATA_YEAR": "2026"}):
+                self.call("import_all_data", *options)
+
+                self.assert_loaded(2026)
+
+        self.post_year(2027)
+        self.call("import_all_data")
+
+        self.assert_loaded(2027)
+
+    def test_files_of_the_next_year_placed_beside_the_kept_parcels(self):
+        self.place("Real_acct_owner.zip", owners_zip(2027, *self.accounts))
+        self.place("Real_building_land.zip", buildings_zip(2027, *self.accounts))
+        self.assert_refused("--skip-download")
+        homes = self.homes()
+
+        with self.assertRaises(CommandError):
+            self.call("import_all_data", "--skip-download")
+
+        self.assertIn(
+            "GIS Parcels: acquired source year 2026 differs from requested 2027",
+            str(self.last_operation().errors),
+        )
+        self.assertEqual(self.homes(), homes)
+
+        self.post_year(2027)
+        self.call("import_all_data")
+
+        self.assert_loaded(2027)
+
+    def test_loading_only_buildings_as_advised_keeps_the_values_and_the_coordinates(self):
+        self.site[self.url(2026, BUILDINGS)] = buildings_zip(2025, *self.accounts)
+        homes = self.homes()
+
+        self.call("import_all_data", "--skip-property", "--skip-gis")
+
+        operation = self.last_operation()
+        self.assertEqual((operation.status, operation.requested_year), ("published", 2026))
+        self.assertEqual(self.areas(), {AREAS[2025]})
+        self.assertEqual(self.homes(), homes)
+        self.assertNotIn(None, [home["longitude"] for home in homes])
+        self.assertEqual(set(self.requested), {self.url(2026, BUILDINGS)})
 
 
 class NoPublishedYearTests(DefaultImportYearTestCase):

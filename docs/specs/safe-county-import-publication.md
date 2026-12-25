@@ -133,13 +133,15 @@ for 90 days. Audit records have no automatic expiry.
   verified removals, lost eligibility, exclusion reasons, and deliberately absent
   stages. New identities do not offset old identities losing readiness. Absence
   alone is not proof of a verified source removal.
-- For each supported outcome, calculate unexplained lost-ready identities as a
-  proportion of the previously eligible identity population. More than 1% blocks
-  automatic publication; exactly 1% does not trigger this block. Preserve full
-  count precision for the decision rather than applying display rounding.
-  Explicit missing Partial capabilities are reported separately and cannot hide
-  unexplained losses in outcomes the candidate supports. An absent eligible
-  baseline yields unavailable comparison evidence, not a fabricated zero loss.
+- For each outcome, calculate unexplained lost-ready identities as a proportion
+  of the previously eligible identity population. More than 1% blocks automatic
+  publication, also when the candidate no longer supports the outcome, except
+  for the two losses that ADR-0010 names; exactly 1% does not trigger this block.
+  Preserve full count precision for the decision rather than applying display
+  rounding. Explicit missing Partial capabilities are reported separately and
+  cannot hide unexplained losses in outcomes the candidate supports. An absent
+  eligible baseline yields unavailable comparison evidence, not a fabricated zero
+  loss.
 - First imports require explicit review. An authorized coverage reviewer uses
   the same exact-candidate evidence and justification workflow for this
   no-baseline decision. Review does not bypass source or readiness qualification.
