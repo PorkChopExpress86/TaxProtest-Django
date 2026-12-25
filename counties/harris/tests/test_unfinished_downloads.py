@@ -14,22 +14,14 @@ from counties.common.import_source_digests import file_digest
 from counties.common.models import ImportOperation
 from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_settings
 from counties.harris.etl_pipeline.tests.test_source_reuse import _write_archive
+from counties.harris.tests.test_download_hcad import FOLDER, OTHER_FOLDERS
 
 ARCHIVE = "Real_acct_owner.zip"
 PART = "Parcels.zip.part"
 
-#: The nine archives of the HCAD source catalog, and the folders that they are extracted to.
-NAMES = (
-    "Real_acct_owner",
-    "Real_acct_ownership_history",
-    "Real_building_land",
-    "Real_jur_exempt",
-    "Code_description_real",
-    "PP_files",
-    "Code_description_pp",
-    "Hearing_files",
-    "Parcels",
-)
+#: The nine archives of the HCAD source catalog, without ``.zip``. Each is extracted to a folder of
+#: the same name.
+NAMES = (FOLDER, *OTHER_FOLDERS)
 
 
 class DownloadInProgressTests(TestCase):
