@@ -75,3 +75,13 @@ def published_identity(county: str, content: Mapping | None = None) -> dict:
     if content is None:
         content = dataset_identity(county)
     return {**content, **registration_for(county).port.published()}
+
+
+def out_of_date(candidate: ImportCandidate) -> bool:
+    """Whether other data was published since ``candidate`` was compared with the live dataset.
+
+    It compares only the county's cheap facts. Publication also compares the live rows, so it can
+    still refuse a candidate that is not out of date here, after a command changed them in place.
+    """
+    live = registration_for(candidate.county).port.published()
+    return any(candidate.baseline.get(fact) != value for fact, value in live.items())
