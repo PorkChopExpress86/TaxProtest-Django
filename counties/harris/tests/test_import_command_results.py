@@ -603,7 +603,8 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
         self.assertIsNone(result["candidate_id"])
         self.assertIs(result["wrote_data"], False)
         self.assertEqual(
-            self.last_state, {"state": "SUCCESS", "meta": {"step": "Pipeline completed"}}
+            self.last_state,
+            {"state": "SUCCESS", "meta": {"step": "Pipeline completed", **result}},
         )
 
     def test_publication_succeeds_as_pipeline_completed(self):
@@ -615,7 +616,8 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
         operation, candidate = self.finished("published", "published")
         self.assert_serialized(result, operation, candidate, status="completed", wrote_data=True)
         self.assertEqual(
-            self.last_state, {"state": "SUCCESS", "meta": {"step": "Pipeline completed"}}
+            self.last_state,
+            {"state": "SUCCESS", "meta": {"step": "Pipeline completed", **result}},
         )
 
     def test_prepare_only_holds_a_qualified_candidate_and_the_task_succeeds(self):

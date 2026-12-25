@@ -35,7 +35,9 @@ Preconditions:
 - **Status.** Open the pipeline page again. Within a few seconds "Last Task" shows State `SUCCESS`, a
   Step that starts "Harris import prepared; published data unchanged", and a Result with
   `"status": "prepared"` and `"wrote_data": false`. `/similar/HT0000000001/` still shows 2,200 sqft.
-  An import that fails shows State `FAILURE`, no Step, and the reason under Error.
+  An import that publishes shows the Step "Pipeline completed" and a Result with
+  `"status": "completed"` and its `operation_id`. One that fails shows State `FAILURE`, no Step, and
+  the reason under Error.
 - **Conflict.** Tick "Prepare only" and "Skip load" and queue. The page shows "Prepare only cannot be
   combined with Skip load, which prepares no candidate." and "Last Task" does not change.
 - **Apply.** Open the newest candidate and click "Apply qualified candidate". Fill "Application

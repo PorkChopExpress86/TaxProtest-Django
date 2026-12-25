@@ -361,7 +361,10 @@ def _run_authoritative_import(
         raise RuntimeError(f"Authoritative ETL pipeline failed: {errors}")
 
     if task_instance is not None:
-        task_instance.update_state(state="SUCCESS", meta={"step": "Pipeline completed"})
+        # Celery keeps this state as the task's result, not the value returned after it.
+        task_instance.update_state(
+            state="SUCCESS", meta={"step": "Pipeline completed", **result_dict}
+        )
 
     return result_dict, disposition
 
@@ -475,9 +478,7 @@ def _download_hcad_data(
     success_count = sum(1 for r in results if r.success)
     total_bytes = sum(r.bytes_downloaded for r in results)
 
-    task.update_state(state="SUCCESS", meta={"step": "Download completed"})
-
-    return {
+    downloaded = {
         "sources_total": len(sources),
         "sources_success": success_count,
         "bytes_downloaded": total_bytes,
@@ -491,6 +492,8 @@ def _download_hcad_data(
             for r in results
         ],
     }
+    task.update_state(state="SUCCESS", meta={"step": "Download completed", **downloaded})
+    return downloaded
 
 
 @shared_task(bind=True)
@@ -532,9 +535,7 @@ def _extract_hcad_data(task: Task) -> dict[str, Any]:
     success_count = sum(1 for r in results if r.success)
     total_files = sum(len(r.files_extracted or []) for r in results)
 
-    task.update_state(state="SUCCESS", meta={"step": "Extraction completed"})
-
-    return {
+    extracted = {
         "archives_total": len(sources),
         "archives_success": success_count,
         "files_extracted": total_files,
@@ -548,3 +549,5 @@ def _extract_hcad_data(task: Task) -> dict[str, Any]:
             for r in results
         ],
     }
+    task.update_state(state="SUCCESS", meta={"step": "Extraction completed", **extracted})
+    return extracted
