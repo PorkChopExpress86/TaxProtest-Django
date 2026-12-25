@@ -16,9 +16,9 @@ them later. The retained file is the whole file whether or not the load that
 follows is limited. A validation that stopped after N rows would be stored
 evidence vouching for only part of a file that is retained in full.
 
-The row limit is a write option. It exists on one operator command, described
-there as being for testing, and it tells the staged load to stop early. It
-says nothing about which bytes were acquired, retained or trusted.
+The row limit was a write option. It existed on one operator command, described
+there as being for testing, until #397 removed both. It told the staged load to
+stop early. It said nothing about which bytes were acquired, retained or trusted.
 
 The resulting difference is real: for a limited load, validation's per-dataset
 counts and its residential account map describe the whole file, while the

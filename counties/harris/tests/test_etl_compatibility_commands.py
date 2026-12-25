@@ -15,7 +15,6 @@ from counties.common.import_disposition import import_disposition
 from counties.common.models import ImportOperation
 from counties.harris.etl_pipeline import (
     HarrisAcquisitionMode,
-    HarrisApply,
     HarrisExtractionMode,
     HarrisFailurePolicy,
     HarrisPreview,
@@ -243,39 +242,3 @@ class StrictIncompleteRunTests(TestCase):
             self.assert_fails_without_a_held_notice(
                 "Pipeline execution failed", "etl_pipeline", "run", "--skip-download"
             )
-
-
-class LoadHcadRealAcctCommandTests(TestCase):
-    @patch("counties.harris.management.commands.load_hcad_real_acct.run_harris_import")
-    def test_command_delegates_property_file_to_authoritative_import(self, mocked_import):
-        mocked_import.return_value = SimpleNamespace(
-            status=SimpleNamespace(value="completed"),
-            wrote_data=True,
-            operation_id=ImportOperation.objects.create(
-                county="harris", intent="property-only", status="published"
-            ).pk,
-            candidate_id="candidate-123",
-        )
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            filepath = Path(tmpdir) / "real_acct.txt"
-            filepath.write_text("acct\tstate_class\n", encoding="utf-8")
-            call_command(
-                "load_hcad_real_acct",
-                str(filepath),
-                chunk=125,
-                limit=2,
-            )
-
-        mocked_import.assert_called_once()
-        request = mocked_import.call_args.args[0]
-        self.assertEqual(request.plan, HarrisImportPlan.from_legacy_scope("property-only"))
-        self.assertIs(request.acquisition, HarrisAcquisitionMode.REUSE_DOWNLOADED)
-        self.assertIs(request.extraction, HarrisExtractionMode.REUSE_EXTRACTED)
-        self.assertIsInstance(request.load, HarrisApply)
-        self.assertTrue(request.load.refresh_readiness)
-        self.assertFalse(request.load.validate_completeness)
-        self.assertEqual(request.property_file.path, filepath)
-        self.assertEqual(request.property_file.batch_size, 125)
-        self.assertEqual(request.property_file.limit, 2)
-        self.assertEqual(request.origin, "command")

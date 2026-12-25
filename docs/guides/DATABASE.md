@@ -185,8 +185,8 @@ refused with "Published baseline changed" and must be prepared again.
 
 An import that is given no year chooses one itself. It uses the first of these that is there:
 
-- **An import that loads property values** (`import_all_data`, `etl_pipeline run`,
-  `load_hcad_real_acct`): `ETL_DATA_YEAR`, then the current calendar year.
+- **An import that loads property values** (`import_all_data`, `etl_pipeline run`): `ETL_DATA_YEAR`,
+  then the current calendar year.
 - **A building or GIS import** (`import_building_data`, `import_all_data --skip-property`,
   `etl_pipeline run --scope building-only` or `gis-only`, the scheduled imports): the published
   source year, then `ETL_DATA_YEAR`, then the current calendar year. So buildings and coordinates
@@ -202,7 +202,7 @@ year again in that time, name it:
 docker compose exec web python manage.py etl_pipeline run --year 2026
 ```
 
-`import_all_data` and `load_hcad_real_acct` have no `--year`, so set the year for that one command:
+`import_all_data` has no `--year`, so set the year for that one command:
 
 ```bash
 docker compose exec -e ETL_DATA_YEAR=2026 web python manage.py import_all_data
@@ -238,8 +238,8 @@ GIS import with `--skip-download`, give it `--year` with the published source ye
 
 #### Individual Stage Commands (Harris)
 
-Property values are loaded by a full import, not by a stage of their own. `load_hcad_real_acct` only
-checks a property file and publishes nothing. When updating specific slices:
+Property values are loaded by a full import, not by a stage of their own. When updating specific
+slices:
 
 ```bash
 # Load GIS coordinates only

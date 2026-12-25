@@ -74,8 +74,7 @@ the candidate in Django admin. To review a later one before it is published, see
 [Review before publishing](docs/guides/DATABASE.md#review-before-publishing-harris).
 
 Manual stages are available when you need to rerun one part of the import. Property values are loaded
-by a full import, not by a stage of their own: `load_hcad_real_acct` only checks a property file and
-publishes nothing.
+by a full import, not by a stage of their own.
 
 ```bash
 # GIS coordinates: changes the published rows at once, with no candidate to review

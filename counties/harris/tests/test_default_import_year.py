@@ -761,17 +761,6 @@ class FilesOfTwoYearsTests(DefaultImportYearTestCase):
         )
         self.follow_the_advice()
 
-    def test_a_property_file_loaded_beside_a_kept_zip(self):
-        source = self.root / "real_acct.txt"
-        source.write_text(owners_text(2026))
-        load = ("load_hcad_real_acct", str(source))
-        self.assert_refused(*load, files="Real Account Owner", ending="")
-
-        self.dry_run_the_next_years_property_file()
-
-        self.assert_refused(*load, files="Real Account Owner")
-        self.follow_the_advice()
-
 
 class FilesOfTwoYearsNextYearTests(FilesOfTwoYearsTests):
     """The same cases, with the advice followed for 2027 once HCAD has posted it."""
@@ -811,15 +800,6 @@ class NothingPublishedAdviceTests(DefaultImportYearTestCase):
         with patch.dict(os.environ, {"ETL_DATA_YEAR": "2026"}):
             self.call("import_all_data", "--skip-download")
         self.assertEqual(self.last_operation().status, "awaiting_review")
-
-    def test_a_property_file_loaded_by_itself(self):
-        source = self.root / "real_acct.txt"
-        source.write_text(owners_text(2026))
-
-        with self.assertRaisesMessage(
-            CommandError, f"Property source import failed: {self.OWNERS_ONLY}; real_acct.txt:2:"
-        ):
-            self.call("load_hcad_real_acct", str(source))
 
     def test_files_of_two_earlier_years_get_no_advice(self):
         self.post_year(2026)

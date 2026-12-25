@@ -29,6 +29,6 @@ promise, that every staged table, index, constraint and sequence carries product
 name and definition, now holds when the load ends rather than throughout it. Publication's
 definition check still refuses a candidate whose recreated indexes differ from production's.
 
-A load that starts from the published rows (a partial plan or a property file) keeps every
-index. It may write only a fraction of a seeded table, so rebuilding every index after it
-could cost more than maintaining them during the load. Brazos staging is unchanged.
+A load that starts from the published rows (a partial plan) keeps every index. It may write
+only a fraction of a seeded table, so rebuilding every index after it could cost more than
+maintaining them during the load. Brazos staging is unchanged.

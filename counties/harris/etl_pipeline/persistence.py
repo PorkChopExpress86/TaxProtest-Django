@@ -680,13 +680,13 @@ class HarrisPersistence:
         return result
 
 
-def persistence_for_connection(*, orm_batch_size: int = 5_000) -> HarrisPersistence:
+def persistence_for_connection() -> HarrisPersistence:
     """Return the production persistence module for the active database backend."""
     adapter: HarrisPersistenceAdapter
     if connection.vendor == "postgresql":
         adapter = CopyPersistenceAdapter()
     else:
-        adapter = OrmPersistenceAdapter(batch_size=orm_batch_size)
+        adapter = OrmPersistenceAdapter()
     return HarrisPersistence(adapter)
 
 

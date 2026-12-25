@@ -6,9 +6,9 @@
 #                                       # is the subject's market value and AREA its living area. SOURCE
 #                                       # limits it to some of: property, building, gis
 #   harris-property-import.sh import COMMAND [flags]
-#                                       # run etl_pipeline run, import_all_data, import_building_data or
-#                                       # load_hcad_real_acct, then print the state it left. Its
-#                                       # [INFO] lines go only to the log file it names
+#                                       # run etl_pipeline run, import_all_data or import_building_data,
+#                                       # then print the state it left. Its [INFO] lines go only to
+#                                       # the log file it names
 #   harris-property-import.sh apply [CANDIDATE]
 #                                       # apply a held candidate as the admin operator, then print the
 #                                       # state. CANDIDATE is an id or its start; default the newest
@@ -54,7 +54,6 @@ case "${1:-}" in
     shift
     case "${1:-} ${2:-}" in
       "etl_pipeline run" | "import_all_data "* | "import_building_data "*) set -- "$@" --skip-download ;;
-      "load_hcad_real_acct "*) ;;
       *) usage ;;
     esac
     echo "--- $*"

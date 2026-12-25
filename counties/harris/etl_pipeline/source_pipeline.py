@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
-from itertools import islice
 from typing import Any
 
 import hcad_fast
@@ -61,11 +60,9 @@ class HarrisSourcePipeline:
         self,
         *,
         reading: HcadSourceReading,
-        property_file: Any = None,
         logger: ETLLogger | Any = None,
     ) -> None:
         self.reading = reading
-        self.property_file = property_file
         self.logger = logger
         self._account_to_property: dict[str, int] | None = None
         self._rust_account_map: hcad_fast.AccountMap | None = None
@@ -162,31 +159,13 @@ class HarrisSourcePipeline:
         if self.logger:
             self.logger.info(f"Processing {file_path.name} with schema {dataset.value}")
 
-        property_file = self.property_file if dataset is HcadDataset.PROPERTY else None
-        limit: int | None = None
-        if property_file:
-            if property_file.limit is not None:
-                if property_file.limit < 1:
-                    raise ValueError("limit must be at least one")
-                limit = property_file.limit
-
         if dataset in {HcadDataset.PROPERTY, HcadDataset.BUILDING}:
             payload = self._build_payload(
-                lambda rust_map, meta: translated.copy_stream(
-                    account_map=rust_map,
-                    metadata=meta,
-                    limit=limit,
-                ),
-                lambda py_map: (
-                    islice(translated.rows(py_map), limit)
-                    if limit is not None
-                    else translated.rows(py_map)
-                ),
+                lambda rust_map, meta: translated.copy_stream(account_map=rust_map, metadata=meta),
+                translated.rows,
                 needs_account_map=dataset is not HcadDataset.PROPERTY,
             )
-            persisted = persistence_for_connection(
-                orm_batch_size=property_file.batch_size if property_file else 5000
-            ).persist(
+            persisted = persistence_for_connection().persist(
                 PersistenceRequest(
                     dataset=(
                         PersistenceDataset.PROPERTY

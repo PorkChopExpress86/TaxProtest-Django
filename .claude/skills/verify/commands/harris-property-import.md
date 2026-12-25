@@ -1,9 +1,9 @@
 # Harris property imports
 
-`etl_pipeline run`, `import_all_data`, `import_building_data` and `load_hcad_real_acct` load HCAD's
-property, building and parcel files, and publish them as one dataset when they qualify. Their bugs
-show in what a **second** import does to the published dataset. Prove a change with the sequence it
-affects, and compare it with "Harris County Production Path" in `docs/guides/DATABASE.md`.
+`etl_pipeline run`, `import_all_data` and `import_building_data` load HCAD's property, building and
+parcel files, and publish them as one dataset when they qualify. Their bugs show in what a **second**
+import does to the published dataset. Prove a change with the sequence it affects, and compare it
+with "Harris County Production Path" in `docs/guides/DATABASE.md`.
 
 `scripts/harris-property-import.sh` stages synthetic zips for the seeded homes, runs the real
 command and prints the state it left. The files pass the real completeness check, and nothing
@@ -58,11 +58,6 @@ To see the result as a user does, open `/similar/HT0000000001/`: it shows the li
 - **Some of the files:** name them after the area: `property`, `building`, `gis`.
 - **Another year:** give `stage` another year, and the import `ETL_DATA_YEAR` or `--year`.
 - **Flags** pass straight through, such as `--dry-run` or `--skip-contract-validation`.
-- **A property file by itself:** `ETL_DATA_YEAR=<staged year> $H import load_hcad_real_acct <path>`,
-  after a full import of the staged zips. Find that import's copy of the file with
-  `verify.sh exec sh -c 'ls -t /tmp/verify-harris-property/extracted/.imports/*/*/real_acct.txt | head -1'`.
-  The command exits 0 with its candidate `blocked` and the published data unchanged, because the file has no
-  buildings.
 - **A running import:** `python manage.py check_running_imports` through `verify.sh exec`, while
   another shell runs an import.
 - **Fresh sources:** `reset` deletes the staged zips and the files kept for the published candidate.
