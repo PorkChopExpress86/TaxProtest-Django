@@ -411,6 +411,9 @@ class DownloadManager:
     ) -> list[DownloadResult]:
         """Download multiple files, optionally in parallel.
 
+        An exception, Ctrl-C included, ends the batch: no further download starts. Parallel ones
+        in progress still finish.
+
         Args:
             sources: List of data sources to download
             max_parallel: Maximum concurrent downloads (default from config)
@@ -433,19 +436,24 @@ class DownloadManager:
                 results.append(result)
         else:
             with ThreadPoolExecutor(max_workers=max_parallel) as executor:
-                future_to_index = {
-                    executor.submit(self.download_file, source): idx
-                    for idx, source in enumerate(sources)
-                }
-                ordered_results: list[DownloadResult | None] = [None] * len(sources)
+                try:
+                    future_to_index = {
+                        executor.submit(self.download_file, source): idx
+                        for idx, source in enumerate(sources)
+                    }
+                    ordered_results: list[DownloadResult | None] = [None] * len(sources)
 
-                for completed_count, future in enumerate(as_completed(future_to_index), 1):
-                    idx = future_to_index[future]
-                    source = sources[idx]
-                    if progress_callback:
-                        progress_callback(source.name, completed_count, len(sources))
+                    for completed_count, future in enumerate(as_completed(future_to_index), 1):
+                        idx = future_to_index[future]
+                        source = sources[idx]
+                        if progress_callback:
+                            progress_callback(source.name, completed_count, len(sources))
 
-                    ordered_results[idx] = future.result()
+                        ordered_results[idx] = future.result()
+                except BaseException:
+                    # Leaving the pool then waits only for the downloads in progress.
+                    executor.shutdown(wait=False, cancel_futures=True)
+                    raise
 
                 results = [r for r in ordered_results if r is not None]
 
