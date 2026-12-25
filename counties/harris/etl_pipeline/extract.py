@@ -54,6 +54,8 @@ def replace_extract(archive: Path | BinaryIO, folder: Path) -> None:
 
     The earlier folder goes before extraction starts, so a process killed part way leaves
     neither older files nor an incomplete set under the folder's name.
+
+    A file whose name has nothing left without ``.`` and ``..`` is damage, a ``BadZipFile``.
     """
     partial = _partial_folder(folder)
     for stale in (folder, partial):
@@ -62,6 +64,12 @@ def replace_extract(archive: Path | BinaryIO, folder: Path) -> None:
     partial.mkdir(parents=True)
     try:
         with zipfile.ZipFile(archive) as contents:
+            for member in contents.infolist():
+                # ``zipfile`` leaves these parts out, and raises ValueError if that is all there is.
+                if not member.is_dir() and set(member.filename.split("/")) <= {"", ".", ".."}:
+                    raise zipfile.BadZipFile(
+                        f"it holds a file without a usable name ({member.filename!r})"
+                    )
             contents.extractall(partial)
         partial.rename(folder)
     except BaseException:

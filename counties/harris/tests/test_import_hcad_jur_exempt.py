@@ -22,7 +22,6 @@ from django.test import TestCase, override_settings
 
 from counties.common.tax_impact import calculate_tax_impact
 from counties.common.tax_models import AssessmentHistory, PropertyJurisdictionExemption, TaxUnitRate
-from counties.harris.etl_pipeline.row_reader import SourceLayoutError
 from counties.harris.management.commands.import_hcad_jur_exempt import Command
 from counties.harris.models import PropertyRecord
 from counties.harris.replacement_guard import ReplacementShrinkError
@@ -400,7 +399,7 @@ class ImportHcadJurExemptTests(TestCase):
             call_command(
                 "import_hcad_jur_exempt", "--tax-year", "2025", "--path", "/nonexistent/dir"
             )
-        self.assertIn("Extract directory not found", str(ctx.exception))
+        self.assertEqual(str(ctx.exception), "Extract directory not found: /nonexistent/dir")
 
     def test_control_characters_in_source_fields_are_neutralised(self):
         """Four taxing-district names in the real 2025 export are a bare NUL byte,
@@ -460,10 +459,15 @@ class ImportHcadJurExemptTests(TestCase):
             ["0000000000001\t001\tI\t1.0000\t698360\t698360"],
         )
 
-        with self.assertRaises(SourceLayoutError) as ctx:
+        with self.assertRaises(CommandError) as ctx:
             self._run()
 
-        self.assertIn("acct", str(ctx.exception))
+        self.assertEqual(
+            str(ctx.exception),
+            f"Could not read the files in {self.dir}: jur_value.txt: missing required column(s) "
+            "acct; header is account, tax_district, tp_cd, pct_district, appraised_val, "
+            "taxable_val",
+        )
         self.assertEqual(self._stored(), stored)
         self.assertEqual(self._stored_rates(), rates)
 
@@ -821,7 +825,9 @@ class ExemptionSplitTests(TestCase):
                 ("jur_exempt.txt", EXEMPT_HEADER + "\n"),
             ):
                 (Path(tmp) / name).write_text(text, encoding="latin-1")
-            with self.assertRaisesRegex(SourceLayoutError, "pct_district"):
+            with self.assertRaisesRegex(
+                CommandError, r"jur_value\.txt: missing required column\(s\) pct_district;"
+            ):
                 call_command(
                     "import_hcad_jur_exempt", "--tax-year", "2025", "--path", tmp, "--all-accounts"
                 )
@@ -835,7 +841,11 @@ class ExemptionSplitTests(TestCase):
                 ("jur_exempt.txt", EXEMPT_HEADER + "\n"),
             ):
                 (Path(tmp) / name).write_text(text, encoding="latin-1")
-            with self.assertRaisesRegex(SourceLayoutError, "exempt_cd, exempt_rate"):
+            with self.assertRaisesRegex(
+                CommandError,
+                r"jur_tax_dist_exempt_value_rate\.txt: missing required column\(s\) "
+                "exempt_cd, exempt_rate;",
+            ):
                 call_command("import_hcad_jur_exempt", "--tax-year", "2025", "--path", tmp)
 
 

@@ -110,7 +110,7 @@ from counties.common.import_audit import audited_operation, record_sources
 from counties.common.import_writers import fenced_write, scratch_root
 from counties.common.tax_models import TaxUnitRate
 from counties.harris.etl_pipeline.extract import ZIP_READ_ERRORS, replace_extract
-from counties.harris.etl_pipeline.row_reader import iter_dict_rows
+from counties.harris.etl_pipeline.row_reader import SourceLayoutError, iter_dict_rows
 from counties.harris.models import PropertyRecord
 from counties.harris.replacement_guard import check_replacement
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
@@ -122,7 +122,8 @@ SOURCE = "hcad_real_jur_exempt"
 
 SOURCE_ID = HcadSourceId.REAL_JUR_EXEMPT
 EXTRACT_DIRNAME = DEFAULT_HCAD_SOURCE_CATALOG.extract_dirname(SOURCE_ID)
-ARCHIVE_FILENAME = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(SOURCE_ID).filename
+ARCHIVE = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(SOURCE_ID)
+ARCHIVE_FILENAME = ARCHIVE.filename
 _MEMBERS = {member.label: member for member in DEFAULT_HCAD_SOURCE_CATALOG.members(SOURCE_ID)}
 
 # Indexing _MEMBERS fails at import if the catalog stops declaring one of these files.
@@ -251,10 +252,10 @@ class Command(BaseCommand):
 
     # ------------------------------------------------------------------ setup
 
-    def _working_extract(self) -> tuple[Path, Path]:
+    def _working_extract(self, tax_year: int) -> tuple[Path, Path]:
         """Fill this operation's scratch folder from the current archive, or else folder.
 
-        Returns the filled folder, which is absent when there is no source, and its source.
+        Returns the filled folder and its source.
         """
         archive = Path(settings.HCAD_DOWNLOAD_DIR) / ARCHIVE_FILENAME
         folder = Path(settings.HCAD_EXTRACT_DIR) / EXTRACT_DIRNAME
@@ -262,8 +263,13 @@ class Command(BaseCommand):
         if archive.exists():
             self._extract(archive, directory)
             return directory, archive
-        if folder.is_dir():
-            shutil.copytree(folder, directory)
+        if not folder.is_dir():
+            raise CommandError(
+                f"Neither {archive} nor the folder {folder} exists. Download the zip first "
+                f'(python manage.py etl_pipeline download --source "{ARCHIVE.name}" '
+                f"--year {tax_year}, and check that the URL it prints is of {tax_year})."
+            )
+        shutil.copytree(folder, directory)
         return directory, folder
 
     def _extract(self, archive: Path, directory: Path) -> None:
@@ -281,17 +287,15 @@ class Command(BaseCommand):
             ) from exc
         self._operation.evidence["source_archive"] = {"path": str(archive), "sha256": sha256}
 
-    def _resolve_dir(self, option: str | None) -> Path:
+    def _resolve_dir(self, option: str | None, tax_year: int) -> Path:
         if option:
             directory = source = Path(option)
+            if not directory.is_dir():
+                raise CommandError(f"Extract directory not found: {directory}")
         else:
-            directory, source = self._working_extract()
-        if not directory.is_dir():
-            raise CommandError(
-                f"Extract directory not found: {directory}. "
-                f"Download and extract {ARCHIVE_FILENAME} first "
-                "(python manage.py download_hcad, or the ETL pipeline's 'Real Jur Exempt' source)."
-            )
+            directory, source = self._working_extract(tax_year)
+        # Errors name this one: without --path, directory is a copy that is not kept by default.
+        self._source = source
         # The loader opens each member at the top of the directory, as HCAD's flat
         # archive extracts it, so a required member must be present there.
         missing = [
@@ -300,7 +304,6 @@ class Command(BaseCommand):
             if member.required and not (directory / member.label).is_file()
         ]
         if missing:
-            # Without --path, directory is a copy that is not kept by default: name its source.
             raise CommandError(f"Missing required file(s) in {source}: {', '.join(missing)}")
         return directory
 
@@ -589,6 +592,8 @@ class Command(BaseCommand):
             self._scratch = scratch_root(Path(settings.HCAD_EXTRACT_DIR))
             try:
                 self._handle(operation, *args, **options)
+            except SourceLayoutError as exc:
+                raise CommandError(f"Could not read the files in {self._source}: {exc}") from exc
             finally:
                 self._remove_scratch(keep_extracted=options["keep_extracted"])
 
@@ -616,7 +621,7 @@ class Command(BaseCommand):
             )
 
         with fenced_write():
-            directory = self._resolve_dir(options.get("path"))
+            directory = self._resolve_dir(options.get("path"), tax_year)
         record_sources(
             operation, sorted(directory.glob("*.txt")), target_year=tax_year, source_year=None
         )
