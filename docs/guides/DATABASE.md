@@ -533,11 +533,12 @@ then no longer be restored with a recovery import.
 A candidate that is waiting or blocked keeps its files. Rejecting it under Import candidates in Django
 admin starts the 90 days. An `approved` candidate can no longer be rejected.
 
-An import without a candidate, such as `load_gis_data`, has no dataset to retire. Each of its folders
-goes in the first cleanup at least 90 days after it ended, except:
+An import without a candidate, such as `load_gis_data` or a dry run, has no dataset to retire. Each of
+its folders goes in the first cleanup at least 90 days after it ended, except:
 
-- **A folder with a source file that this import or another one recorded**, for example the one with
-  the extracted files that `load_gis_data` loaded.
+- **A folder with a source file that this import or another one recorded**, for as long as such a file
+  is there. An example is the folder with the extracted files that `load_gis_data` loaded. What a dry
+  run of a property, building or GIS import recorded does not count, because it loads nothing.
 - **The newest copy of the download folder, and that of the extracted files**, which the next import
   [starts from](#which-source-files-an-import-uses). It can go once a newer import has a copy of its
   own. An import that supplies nothing to the next one does not count as newer, and neither does one

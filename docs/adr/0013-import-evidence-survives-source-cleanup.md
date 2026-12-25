@@ -15,9 +15,12 @@ Exact current published sources and unresolved blocked candidates are retained.
 So is the copy of the source files that the county's next import starts from
 (added for #382): without it, that import could load an older file again.
 Superseded or rejected sources are retained for 90 days after supersession or
-rejection, then may be removed while their audit records remain. A monthly task
-for each county removes those sources. Extracted working files need not be
-retained if the exact retained sources support replay.
+rejection, then may be removed while their audit records remain. The files of a
+dry run are the source of no published data. They may be removed 90 days after it
+ended, unless the county's next import would start from them, while its audit
+record remains (decided on 2026-12-24 for #386). A monthly task for each county
+removes those sources. Extracted working files need not be retained if the exact
+retained sources support replay.
 
 Audit records have no automatic expiry. Operators review both counties' import,
 publication, exception, and writer-recovery evidence in the shared Django admin

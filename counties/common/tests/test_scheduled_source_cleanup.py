@@ -6,6 +6,8 @@ entries and the files left on disk. The warning is written out here as a literal
 
 from __future__ import annotations
 
+import errno
+import os
 import re
 import shutil
 import tempfile
@@ -457,6 +459,126 @@ class KeptFileTests(CleanupTestCase):
         operation.save(update_fields=["evidence"])
 
         self.assert_only_removes(*own)
+
+
+class DryRunTests(CleanupTestCase):
+    """The files that a dry run recorded are the source of no published row (#386)."""
+
+    def dry_run(
+        self, *, status: str = "completed", finished: int = 90, county: str = FAKE_COUNTY
+    ) -> ImportOperation:
+        """A dry run that recorded the file in each of its two folders."""
+        operation = self.operation(finished=finished, county=county)
+        operation.intent, operation.status = "preview", status
+        operation.evidence["sources"] = recorded(*self.own_files(operation))
+        operation.save(update_fields=["intent", "status", "evidence"])
+        return operation
+
+    def test_both_folders_go_90_days_after_it_ended_however_it_ended(self):
+        for status in ("completed", "completed_with_warnings", "partial", "failed"):
+            with self.subTest(status):
+                dry_run = self.dry_run(status=status)
+                evidence = dry_run.evidence
+
+                clean_up(FAKE_COUNTY)
+
+                self.assertEqual(self.files(), set())
+                self.assertEqual(self.results(dry_run, "working_source_cleanup"), [["removed"] * 2])
+                dry_run.refresh_from_db()
+                self.assertEqual(dry_run.evidence, evidence)
+
+    def test_both_folders_stay_until_then_and_so_do_those_of_another_county(self):
+        recent = self.dry_run(finished=89)
+        other = self.dry_run(finished=200, county=OTHER_COUNTY)
+
+        clean_up(FAKE_COUNTY)
+
+        self.assertEqual(self.files(), {*self.own_files(recent), *self.own_files(other)})
+
+    def test_a_folder_stays_while_another_import_lists_a_file_in_it(self):
+        def waiting_candidate(path: Path) -> None:
+            self.candidate("awaiting_review", lists=[path])
+
+        def import_without_a_candidate(path: Path) -> None:
+            history = self.operation(finished=10)
+            history.evidence["sources"] = recorded(path)
+            history.save(update_fields=["evidence"])
+
+        for listed_by in (waiting_candidate, import_without_a_candidate):
+            with self.subTest(listed_by.__name__):
+                dry_run = self.dry_run()
+                listed, other = self.own_files(dry_run)
+                beside = self.write(listed.with_name("beside.txt"))
+                listed_by(listed)
+                before = self.files()
+
+                clean_up(FAKE_COUNTY)
+
+                self.assertEqual(before - self.files(), {other})
+                self.assertTrue(beside.is_file())
+                self.assertEqual(
+                    self.results(dry_run, "working_source_cleanup"), [["protected", "removed"]]
+                )
+
+
+class GoneFileTests(CleanupTestCase):
+    """A recorded file keeps the folder that it is in only while it is there (#386)."""
+
+    def recording(self, *names: str) -> tuple[ImportOperation, list[Path], Path]:
+        """An import that recorded files of these names in its folder of extracted files.
+
+        Returns it with the paths of the recorded files, and of one more file beside them.
+        """
+        operation = self.operation()
+        downloaded, beside = self.own_files(operation)
+        shutil.rmtree(downloaded.parent)
+        files = [self.write(beside.parent / name) for name in names]
+        operation.evidence["sources"] = recorded(*files)
+        operation.save(update_fields=["evidence"])
+        return operation, files, beside
+
+    def test_a_folder_goes_once_every_recorded_file_in_it_is_gone(self):
+        operation, files, beside = self.recording("layer/a.shp", "layer/a.dbf")
+        for gone in files:
+            clean_up(FAKE_COUNTY)
+            self.assertTrue(beside.is_file())
+            self.assertFalse(operation.audit_entries.exists())
+            gone.unlink()
+
+        clean_up(FAKE_COUNTY)
+
+        self.assertFalse(beside.parent.exists())
+        self.assertEqual(
+            self.results(operation, "working_source_cleanup"), [["unavailable", "removed"]]
+        )
+
+    def test_a_recorded_file_that_cannot_be_read_is_not_gone(self):
+        def shut(path: Path) -> None:
+            self.addCleanup(path.parent.chmod, path.parent.stat().st_mode)
+            path.parent.chmod(0)
+
+        def damage(path: Path) -> None:
+            lstat = os.lstat
+
+            def fail_for_it(asked, **options):
+                if Path(asked) == path:
+                    raise OSError(errno.EIO, "Input/output error")
+                return lstat(asked, **options)
+
+            self.enterContext(patch("os.lstat", fail_for_it))
+
+        for make_unreadable in (shut, damage):
+            with self.subTest(make_unreadable.__name__):
+                operation, (recorded_file,), beside = self.recording("layer/a.shp")
+                make_unreadable(recorded_file)
+
+                cleanup = clean_up(FAKE_COUNTY)
+
+                self.assertTrue(beside.is_file())
+                self.assertEqual((cleanup.status, cleanup.warnings), ("completed", []))
+                self.assertFalse(operation.audit_entries.exists())
+                recorded_file.parent.chmod(0o755)
+                self.assertTrue(recorded_file.is_file())
 
 
 class WaitingCandidateTests(CleanupTestCase):

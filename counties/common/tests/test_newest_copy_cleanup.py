@@ -1,7 +1,8 @@
 """The source cleanup keeps the copy of each base root that the next import starts from (#382).
 
 Cases run imports of a fake county one after another, let 91 days pass and run the scheduled
-cleanup. The imports record no source files, because a folder with one is always kept.
+cleanup. The imports record no source files, because one that is still there
+would keep its folder.
 """
 
 from __future__ import annotations
