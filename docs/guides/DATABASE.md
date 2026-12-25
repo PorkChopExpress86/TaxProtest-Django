@@ -339,6 +339,9 @@ them stops at once with an error while one of them is already running.
 
 ### Which source files an import uses
 
+`import_hcad_jur_exempt` and `import_brazos_tax_rates` supply nothing: the next import starts as if
+they had not run. This section is about the other imports.
+
 This holds for both counties. An import keeps its downloads in its own copy,
 `.imports/<operation id>/`, and never changes the download folder itself. The next import starts
 from the newest successful import's copy, file by file:
@@ -518,6 +521,11 @@ until one downloads the zip again. To download it, leave out `--skip-download`, 
 
 The cleanup also leaves the folders of a Harris assessment history import, which are under
 `assessment_history/.imports/`.
+
+`import_hcad_jur_exempt` leaves nothing for the cleanup. It deletes its extracted files when it ends,
+also after a dry run or a failure, and warns when it cannot. With `--keep-extracted` they stay until
+someone deletes their `.imports/<operation id>/` folder. `import_brazos_tax_rates` keeps only the web
+page with the rates, for good.
 
 Each cleanup is an Import operation with the intent `source_cleanup`, in Imports in Django admin. Its
 Warnings column names each candidate of the county that has been waiting, or blocked with files left,
