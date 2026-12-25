@@ -705,7 +705,7 @@ class PriorImportStatusTests(SourceVersionTestCase):
 
     @classmethod
     def _fail_with_candidate(cls, state: str) -> Callable[[ImportOperation], None]:
-        """End as an import does when its publication, or anything else after its load, failed."""
+        """End ``failed``, with a candidate in ``state``."""
 
         def end(operation: ImportOperation) -> None:
             cls._end_as("failed")(operation)
@@ -713,7 +713,7 @@ class PriorImportStatusTests(SourceVersionTestCase):
 
         return end
 
-    def test_an_import_s_download_is_used_again_when_all_its_files_were_good(self):
+    def test_how_an_import_ended_decides_whether_its_download_is_used_again(self):
         for case, (reused, end) in self.cases.items():
             with self.subTest(case):
                 self.use_new_root(**{"a.zip": "old"})
