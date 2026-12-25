@@ -349,12 +349,13 @@ from the newest successful import's copy, file by file:
 - **Extracted files** are taken a whole folder at a time, from one side or the other.
 
 A Brazos import that finds a zip for the year this way uses it, also after BCAD has replaced its own
-file, unless you give `--force`. Without `--skip-download` it asks BCAD for the size of the file it
-offers now, and stores a warning when that is another size or BCAD does not give one. To load BCAD's
-file, import again with `--force` and without `--skip-extract`. Two cases need more:
+file, unless you give `--force` without `--skip-download`. Without `--skip-download` it asks BCAD for
+the size of the file it offers now, and stores a warning when that is another size or BCAD does not
+give one. To load BCAD's file, import again with `--force` and without `--skip-download` or
+`--skip-extract`. Two cases need more:
 
-- **A dry run that downloads nothing** gives the same warning with `--force`, so leave out `--dry-run`
-  too. That is one of `import_brazos_assessment_history`, or of `load_brazos_cad --skip-ingest`.
+- **A dry run of `import_brazos_assessment_history`, or of `load_brazos_cad --skip-ingest`,**
+  downloads nothing and gives the same warning with `--force`, so leave out `--dry-run` too.
 - **After `load_brazos_gis` has published**, it refuses to run again. Use `refresh_brazos_annual --force`.
 
 Once a recovery import is applied, a later Brazos import can load the file of the replaced dataset
