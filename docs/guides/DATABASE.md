@@ -365,12 +365,22 @@ again, without a warning, when BCAD still offers that file and the import downlo
 `--force`, and also without it when it finds no zip for the year. When it finds the restored dataset's
 zip, it uses that one, and the warning above can be expected.
 
-An import that failed, or whose candidate was rejected or superseded, supplies nothing. The one exception is
-`enrich_brazos_coordinates --apply` rejected only by its match-rate threshold: the next import uses
-its download. When a zip in use is older than one that such an import, or a copy since removed, had
-downloaded, the import records a warning with the path and SHA-256 of both. It does the same for a
-later download that a recovery import applied since then does not use. Neither warning is given for a
-zip that a recovery restored, when the other version was downloaded before the recovery was applied.
+An import that failed, or whose candidate was rejected or superseded, supplies nothing. There are two
+exceptions:
+
+- **`enrich_brazos_coordinates --apply` rejected only by its match-rate threshold:** the next import
+  uses its download.
+- **An import of which only the publication failed,** for example because a long report kept the tables
+  busy. Its candidate can still be applied, unless the published data or its files changed since. The
+  next import uses its files, before that and after it, unless the candidate is rejected. Once a
+  recovery import is applied, the next import starts from the recovery's files instead, which can still
+  include them.
+
+When an import that supplies nothing, or one whose copy was since removed, had downloaded a newer zip,
+the import that uses the older one records a warning with the path and SHA-256 of both. It does the
+same for a later download that a recovery import applied since then does not use. Neither warning is
+given for a zip that a recovery restored, when the other version was downloaded before the recovery was
+applied.
 
 A recovery import supplies its files once it is applied, and counts from then. Before that it supplies
 nothing. It leaves out the files of the datasets published after the one it restores, and of those that
@@ -396,9 +406,10 @@ successful import, see [GIS.md](GIS.md#standalone-harris-gis-load).
 import may have kept a copy of them, a zip may lie in the download folder, and the county may still
 serve it. An import that uses a zip from disk which a rejected candidate had loaded records a warning
 that names the candidate, unless that version of the zip is also in the published dataset, or was in
-one published since. There is no such warning from a recovery import, which restores a prior dataset,
-nor for a zip that a Harris import downloads, or finds unchanged at HCAD and so takes from disk. If
-you rejected the candidate because of the file, load another version of it:
+one published since. Rejecting a recovery import is no reason for the warning, because that only
+declines to go back to a prior dataset. There is no such warning from a recovery import either, which
+restores a prior dataset, nor for a zip that a Harris import downloads, or finds unchanged at HCAD and
+so takes from disk. If you rejected the candidate because of the file, load another version of it:
 
 - **Put the other version in the download folder**, then import again. For Harris use
   `etl_pipeline run` with `--skip-download`, because without it the import downloads the zip instead.

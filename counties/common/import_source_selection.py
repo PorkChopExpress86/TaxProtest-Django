@@ -95,7 +95,11 @@ def _last_effective_first(operations: QuerySet[ImportOperation]) -> QuerySet[Imp
 
 
 def _reusable_operations(county: str) -> QuerySet[ImportOperation]:
-    """The operations whose files a later one may start from, the last to take effect first."""
+    """The operations whose files a later one may start from, the last to take effect first.
+
+    A candidate gets one of the states listed for a failed operation only when all its files were
+    loaded, so what failed came after: usually its publication.
+    """
     reusable = ImportOperation.objects.filter(
         Q(
             status__in=(
@@ -108,7 +112,16 @@ def _reusable_operations(county: str) -> QuerySet[ImportOperation]:
                 OperationStatus.AWAITING_REVIEW,
             )
         )
-        | Q(**{"status": OperationStatus.FAILED, f"evidence__{SOURCES_REUSABLE}": True}),
+        | Q(**{"status": OperationStatus.FAILED, f"evidence__{SOURCES_REUSABLE}": True})
+        | Q(
+            status=OperationStatus.FAILED,
+            candidate__state__in=(
+                CandidateState.PREPARED,
+                CandidateState.AWAITING_REVIEW,
+                CandidateState.APPROVED,
+                CandidateState.PUBLISHED,
+            ),
+        ),
         county=county,
     ).exclude(candidate__state__in=(CandidateState.REJECTED, CandidateState.SUPERSEDED))
     return _last_effective_first(reusable)
@@ -517,7 +530,9 @@ def rejected_candidate_with(county: str, archive: str, digest: str) -> UUID | No
     version of it, the newest decides, by when it was published or, if it never was, made. There
     is no result when that one is superseded, or when the published candidate has this version,
     even from before the rejection. A rejected candidate counts only for a zip that it loaded
-    itself, any other also for one that it inherited.
+    itself, any other also for one that it inherited. A rejected recovery does not count:
+    rejecting it only declines to go back to a prior dataset, and says nothing against that
+    dataset's files.
     """
     earlier = (
         ImportCandidate.objects.filter(
@@ -528,7 +543,9 @@ def rejected_candidate_with(county: str, archive: str, digest: str) -> UUID | No
                 CandidateState.SUPERSEDED,
                 CandidateState.PUBLISHED,
             ),
-        ).order_by(Coalesce("published_at", "created_at").desc())
+        )
+        .exclude(state=CandidateState.REJECTED, operation__intent=_RECOVERY)
+        .order_by(Coalesce("published_at", "created_at").desc())
         # Not ``evidence``: it can be tens of megabytes a candidate.
         .values_list("pk", "state", "sources")
     )

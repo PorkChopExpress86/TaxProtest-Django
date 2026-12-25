@@ -3,13 +3,17 @@
 from pathlib import Path
 
 from django.db import connection
-from django.test import TransactionTestCase
 
 from counties.common.import_review import ImportReviewRejected, checked_binding
-from counties.common.models import ImportAuditEntry
+from counties.common.models import ImportAuditEntry, ImportOperation
 from counties.common.tests.candidate_contract import (
     BrazosCandidateContract,
     HarrisCandidateContract,
+)
+from counties.common.tests.lost_session import (
+    LOCK_CHECK,
+    LostSessionAssertions,
+    session_ends_before,
 )
 
 
@@ -32,6 +36,18 @@ class ReviewContract:
         self.assertEqual(self.candidate.state, "approved")
         review = ImportAuditEntry.objects.get(kind="coverage_review", result="approved")
         self.assertEqual(review.evidence["qualification_binding"], checked_binding(self.candidate))
+
+    def test_a_decision_stays_when_the_database_session_ends_after_it(self):
+        with session_ends_before(LOCK_CHECK):
+            self.approve()
+
+        self.candidate.refresh_from_db()
+        self.assertEqual(self.candidate.state, "approved")
+        reviews = self.candidate.operation.audit_entries.filter(kind="coverage_review")
+        self.assertEqual([review.result for review in reviews], ["approved"])
+        review = ImportOperation.objects.get(intent="coverage_review")
+        self.assert_ended(review, "completed_with_warnings")
+        self.assert_recovery_required(review)
 
     def test_changed_published_baseline_is_rejected(self):
         self.add_published_record("CHANGED")
@@ -76,9 +92,9 @@ class ReviewContract:
         self.assert_rejected("zero eligible records")
 
 
-class HarrisReviewContractTests(ReviewContract, HarrisCandidateContract, TransactionTestCase):
+class HarrisReviewContractTests(ReviewContract, HarrisCandidateContract, LostSessionAssertions):
     pass
 
 
-class BrazosReviewContractTests(ReviewContract, BrazosCandidateContract, TransactionTestCase):
+class BrazosReviewContractTests(ReviewContract, BrazosCandidateContract, LostSessionAssertions):
     pass
