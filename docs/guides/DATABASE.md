@@ -421,6 +421,28 @@ so takes from disk. If you rejected the candidate because of the file, load anot
 - **Or download it, once the county has posted a corrected one**, with an import that downloads. For
   Brazos add `--force`, because its imports do not download a zip that is already on disk.
 
+**To move a source folder**, which is a county's download folder or its folder of extracted files, wait
+until no import runs, and move all of it, including every `.imports/` in it. Then:
+
+- **If its setting, such as `HCAD_DOWNLOAD_DIR`, names a link,** point the link at the new place, by its
+  path inside the containers. If an import ran before the setting named this link, leave a link to the
+  new place at the old place too.
+- **If the setting names the folder itself,** leave such a link at the old place. The setting can then
+  name either path.
+
+**Do not point a link at a folder that lacks those `.imports/` copies.** Imports can then fail with
+`Retained source unavailable: <file>; prepare fresh evidence`, or load older files from that folder,
+sometimes without a warning. If it happened, point the link at the folder where it is to stay, and run
+a full import that downloads: for Harris `etl_pipeline run --year <published year>`, for Brazos
+`refresh_brazos_annual --year <published year> --force`. Until it has published, do not use
+`--skip-download`. What [Old import files](#old-import-files) says about the full import holds here too.
+The GIS zip that Brazos can need for it is in the `.imports/` of the download folder that was in use
+before the link was changed. Copy it to the download folder that is in use now, before step 1 there: in
+the command shown there, `<folder>/../../` is the earlier one.
+
+The full import does not load the assessment history. Load its years again as well, without
+`--skip-download`, and for Brazos with `--force`.
+
 ---
 
 ### Brazos County Production Path
