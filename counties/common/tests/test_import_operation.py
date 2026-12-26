@@ -88,6 +88,53 @@ class ImportOperationTests(TransactionTestCase):
             operation.evidence["post_publication_failure"], "Extracted files could not be removed"
         )
 
+    #: A text that PostgreSQL refuses, and how the operation stores it. A lone surrogate is how
+    #: Python reads a byte of a file name that is not valid UTF-8.
+    UNSTORABLE = "header is ÿþa\x00c\x00, in caf\udce9.txt"
+    STORED = r"header is ÿþa\x00c\x00, in caf\udce9.txt"
+
+    def test_a_failure_whose_text_the_database_refuses_is_stored_escaped(self):
+        with (
+            self.assertRaisesMessage(ValueError, self.UNSTORABLE),
+            audited_operation("harris", "full") as operation,
+        ):
+            raise ValueError(self.UNSTORABLE)
+        operation.refresh_from_db()
+        self.assertEqual((operation.status, operation.errors), ("failed", [self.STORED]))
+        self.assertIsNotNone(operation.finished_at)
+
+    def test_a_warning_that_the_database_refuses_is_stored_escaped_and_once(self):
+        with audited_operation("harris", "full") as operation:
+            operation.warnings.append(self.UNSTORABLE)
+            # No lone surrogate in a log line: a pytest worker cannot send it to the main process.
+            for text in ("cut at \x00", r"cut at \x00"):
+                logging.getLogger("etl_orchestrator").warning(text)
+        operation.refresh_from_db()
+        self.assertEqual(
+            (operation.status, operation.warnings),
+            ("completed_with_warnings", [self.STORED, r"cut at \x00"]),
+        )
+        self.assertIsNotNone(operation.finished_at)
+
+    def test_a_failure_after_publication_that_the_database_refuses_is_stored_escaped(self):
+        with audited_operation("brazos", "annual") as operation:
+            with fenced_write():
+                operation.status = OperationStatus.PUBLISHED
+                operation.save()
+            raise OSError(self.UNSTORABLE)
+        operation.refresh_from_db()
+        self.assertEqual((operation.status, operation.warnings), ("published", [self.STORED]))
+        self.assertEqual(operation.evidence["post_publication_failure"], self.STORED)
+        self.assertIsNotNone(operation.finished_at)
+
+    def test_a_text_that_the_database_can_store_does_not_change(self):
+        text = "Año 😀\n\ttab \x01 and a backslash: \\x00 \\udce9"
+        with self.assertRaises(ValueError), audited_operation("harris", "full") as operation:
+            operation.warnings.append(text)
+            raise ValueError(text)
+        operation.refresh_from_db()
+        self.assertEqual((operation.errors, operation.warnings), ([text], [text]))
+
 
 class InterruptedOperationTests(TransactionTestCase):
     """An operation that Ctrl-C or a stopped worker ends says so and stays truthful (#392)."""
@@ -223,6 +270,36 @@ class InterruptedOperationTests(TransactionTestCase):
             ("failed", ["Interrupted (KeyboardInterrupt)"]),
         )
         self.assertIsNone(operation.publication_after)
+
+    def test_an_interruption_while_a_failure_is_saved_keeps_its_error_once(self):
+        interrupted = "Interrupted (KeyboardInterrupt)"
+        waiting: list[bool] = []
+        for saved, errors, warnings in (
+            (False, ["Final audit failed", interrupted], []),
+            (True, ["Final audit failed"], [interrupted]),
+        ):
+
+            def interrupt(execute, sql, params, many, context, saved=saved):
+                if not waiting or not sql.startswith('UPDATE "data_importoperation"'):
+                    return execute(sql, params, many, context)
+                waiting.clear()
+                if saved:
+                    execute(sql, params, many, context)
+                raise KeyboardInterrupt
+
+            with self.subTest(saved=saved):
+                with (
+                    self.assertRaises(KeyboardInterrupt),
+                    connection.execute_wrapper(interrupt),
+                    audited_operation("harris", "full") as operation,
+                ):
+                    waiting.append(True)
+                    raise OSError("Final audit failed")
+                operation.refresh_from_db()
+                self.assertEqual(
+                    (operation.status, operation.errors, operation.warnings),
+                    ("failed", errors, warnings),
+                )
 
     def test_a_second_interruption_while_the_first_is_recorded_claims_no_publication(self):
         """The entry then looks like a killed worker's, which the next import ends."""

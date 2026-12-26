@@ -12,6 +12,7 @@ from counties.common.candidate_transitions import block_unfinished
 from counties.common.county_registry import registration_for
 from counties.common.import_logging import import_warnings
 from counties.common.import_source_digests import digest_once, file_digest, is_source_file
+from counties.common.import_source_selection import storable
 from counties.common.import_states import CandidateState, OperationStatus
 from counties.common.import_writers import (
     DEAD_OPERATION_ERROR,
@@ -83,7 +84,13 @@ def _raising_interruptions() -> Iterator[None]:
 
 
 def _save_ending(operation: ImportOperation, logged: list[str]) -> None:
-    operation.warnings = list(dict.fromkeys([*operation.warnings, *logged]))
+    """Save how ``operation`` ended, with what PostgreSQL cannot store in its texts escaped."""
+    warnings = [storable(text) for text in [*operation.warnings, *logged]]
+    operation.warnings = list(dict.fromkeys(warnings))
+    operation.errors = [storable(text) for text in operation.errors]
+    failure = operation.evidence.get("post_publication_failure")
+    if failure is not None:
+        operation.evidence["post_publication_failure"] = storable(failure)
     operation.finished_at = timezone.now()
     operation.save()
 
@@ -94,13 +101,15 @@ def _end_interrupted(operation: ImportOperation, text: str, logged: list[str]) -
     The status in memory can come from a transaction that was rolled back. When the stored one
     cannot be read, nothing is saved, and the entry stays like that of a killed worker.
     """
-    evidence = operation.evidence
+    evidence, errors = operation.evidence, operation.errors
     operation.refresh_from_db(
-        fields=["status", "publication_before", "publication_after", "evidence"]
+        fields=["status", "publication_before", "publication_after", "evidence", "errors"]
     )
     # The interruption can arrive as a publication commits. ``publish`` then took back evidence
     # in memory that is stored.
     operation.evidence = {**operation.evidence, **evidence}
+    # A recovery of the county writer can have stored an error meanwhile.
+    operation.errors += [error for error in errors if error not in operation.errors]
     if operation.status == OperationStatus.RUNNING:
         operation.status = OperationStatus.FAILED
         operation.errors.append(text)

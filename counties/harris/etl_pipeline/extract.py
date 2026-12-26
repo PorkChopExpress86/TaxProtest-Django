@@ -49,13 +49,33 @@ def _partial_folder(folder: Path) -> Path:
     return folder.with_name(f"{folder.name}.partial")
 
 
+def _check_member_names(contents: zipfile.ZipFile) -> None:
+    """Raise ``BadZipFile`` for a file without a usable name, or with the name of a folder.
+
+    Names are compared as ``zipfile`` extracts them: without empty parts, ``.`` and ``..``.
+    """
+    files, folders = set(), set()
+    for member in contents.infolist():
+        parts = tuple(part for part in member.filename.split("/") if part not in ("", ".", ".."))
+        if member.is_dir():
+            folders.add(parts)
+        elif parts:
+            files.add(parts)
+        else:
+            raise zipfile.BadZipFile(f"it holds a file without a usable name ({member.filename!r})")
+        folders.update(parts[:length] for length in range(1, len(parts)))
+    if both := files & folders:
+        name = "/".join(min(both))
+        raise zipfile.BadZipFile(f"it holds a file and a folder of the same name ({name!r})")
+
+
 def replace_extract(archive: Path | BinaryIO, folder: Path) -> None:
     """Make ``folder`` hold exactly the zip's files; if that fails, remove it and raise.
 
     The earlier folder goes before extraction starts, so a process killed part way leaves
     neither older files nor an incomplete set under the folder's name.
 
-    A file whose name has nothing left without ``.`` and ``..`` is damage, a ``BadZipFile``.
+    A name that ``_check_member_names`` refuses is damage, a ``BadZipFile``.
     """
     partial = _partial_folder(folder)
     for stale in (folder, partial):
@@ -64,12 +84,7 @@ def replace_extract(archive: Path | BinaryIO, folder: Path) -> None:
     partial.mkdir(parents=True)
     try:
         with zipfile.ZipFile(archive) as contents:
-            for member in contents.infolist():
-                # ``zipfile`` leaves these parts out, and raises ValueError if that is all there is.
-                if not member.is_dir() and set(member.filename.split("/")) <= {"", ".", ".."}:
-                    raise zipfile.BadZipFile(
-                        f"it holds a file without a usable name ({member.filename!r})"
-                    )
+            _check_member_names(contents)
             contents.extractall(partial)
         partial.rename(folder)
     except BaseException:

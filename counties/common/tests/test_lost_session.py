@@ -9,11 +9,12 @@ from pathlib import Path
 from threading import Event, Thread
 from unittest.mock import patch
 
-from django.db import OperationalError, connection
+from django.db import Error, OperationalError, connection
 
 from counties.common.import_audit import audited_operation
 from counties.common.import_states import OperationStatus
 from counties.common.import_writers import (
+    RECOVERED_OPERATION_ERROR,
     fenced_write,
     recover_writer,
     working_source_root,
@@ -183,6 +184,37 @@ class LostSessionTests(LostSessionAssertions):
         )
         self.assert_evidence(operation)
         self.assert_recovery_required(operation)
+
+    def test_a_session_that_ends_before_the_reservation_fails_the_import(self):
+        with (
+            self.assertRaises(Error) as raised,
+            session_ends_before("SELECT pg_backend_pid"),
+            audited_operation(FAKE_COUNTY, "annual"),
+        ):
+            self.fail("The import has no county writer")
+
+        operation = ImportOperation.objects.get()
+        self.assert_ended(operation, "failed", warnings=(), errors=(str(raised.exception),))
+        self.assertEqual(writer_status(FAKE_COUNTY), "Available")
+        with self.importing() as following:
+            pass
+        self.assert_ended(following, "completed", warnings=())
+
+    def test_an_interruption_keeps_the_error_of_a_recovery(self):
+        with self.assertRaises(KeyboardInterrupt), self.importing() as operation:
+            end_session()
+            with self.recovered_elsewhere(operation, then_import=False):
+                pass
+            raise KeyboardInterrupt
+
+        self.assert_ended(
+            operation,
+            "failed",
+            warnings=(RECOVERED_WARNING, "Interrupted (KeyboardInterrupt)"),
+            errors=(RECOVERED_OPERATION_ERROR,),
+        )
+        self.assert_evidence(operation)
+        self.assertEqual(writer_status(FAKE_COUNTY), "Available")
 
     @contextmanager
     def recovered_elsewhere(self, operation: ImportOperation, *, then_import: bool) -> Iterator:
