@@ -7,7 +7,9 @@ runs, and then an enrichment without a download, which loads the files it starts
 from __future__ import annotations
 
 import re
+import shutil
 from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -29,6 +31,16 @@ from counties.brazos.tests.test_bcad_archives import (
     YEAR,
     EnrichmentTestCase,
     certified_archive_name,
+)
+from counties.brazos.tests.test_files_after_recovery import (
+    CAD,
+    EARLIER,
+    FIRST,
+    KEPT,
+    PARCELS,
+    REFRESH,
+    Export,
+    RecoveredFilesTestCase,
 )
 from counties.common.models import ImportOperation
 
@@ -135,3 +147,84 @@ class ShowBrazosImportSourcesTests(EnrichmentTestCase):
         self.client.force_login(user)
         self._apply(operation.candidate)
         operation.candidate.refresh_from_db()
+
+
+class LostFilesWithOtherYearsOfferedTests(RecoveredFilesTestCase):
+    """The steps of ``docs/guides/DATABASE.md`` when BCAD's newest GIS files are of another year."""
+
+    PUBLISHED = FIRST
+    NEXT_YEAR = Export(5, year=2027)
+
+    def lose_the_certified_zip(self, newest: ImportOperation) -> Path:
+        """Delete it from the newest import's folder, check the step, and return the folder."""
+        folder = self.downloads / ".imports" / str(newest.pk)
+        (folder / self.PUBLISHED.names[0]).unlink()
+        with self.assertRaisesMessage(RuntimeError, "missing: bcad_certified_2026.zip"):
+            self.run_import(CAD, KEPT)
+        output = self.show()
+        self.assertIn(
+            f"    {folder}\n    missing: bcad_certified_2026.zip\n  Put the files back", output
+        )
+        self.assertIn("more: delete this folder and run a full import that downloads. ", output)
+        return folder
+
+    def show(self) -> str:
+        output = StringIO()
+        call_command("show_import_sources", county="brazos", stdout=output)
+        return output.getvalue()
+
+    def assert_the_refresh_fails(self) -> None:
+        self.offered = (self.PUBLISHED, self.NEXT_YEAR)
+        self.assert_fails(
+            REFRESH, "--year", "2026", "--force", error="BCAD GIS portal selected source year 2027"
+        )
+
+    def test_the_gis_zip_is_of_the_published_year(self):
+        published = self.publish_export(self.PUBLISHED)
+        east = self.longitude(2026)
+        folder = self.lose_the_certified_zip(published)
+        shutil.copy(folder / self.PUBLISHED.names[1], folder.parent.parent)
+        shutil.rmtree(folder)
+        self.assert_the_refresh_fails()
+
+        self.run_import(CAD, "--year", "2026", "--force")
+        self.assertIsNone(self.longitude(2026))
+        self.run_import(PARCELS, KEPT, "--year", "2026")
+
+        self.assertEqual(self.longitude(2026), east)
+        self.assertNotIn("The next import stops", self.show())
+
+    def test_the_gis_zip_is_of_an_earlier_year(self):
+        self.publish_export(self.PUBLISHED, CAD)
+        self.offered = (EARLIER,)
+        enrich = ("--year", "2026", "--source-year", "2025", "--apply")
+        rate = ("--minimum-match-rate", "0.5")
+        enriched = self.run_import("enrich_brazos_coordinates", *enrich, *rate, "--force")
+        east = self.longitude(2026)
+        self.assertIsNotNone(east)
+        folder = self.lose_the_certified_zip(enriched)
+        shutil.copy(folder / EARLIER.names[1], folder.parent.parent)
+        shutil.rmtree(folder)
+        self.assert_the_refresh_fails()
+
+        self.run_import(CAD, "--year", "2026", "--force")
+        self.assertIsNone(self.longitude(2026))
+        self.run_import("enrich_brazos_coordinates", *enrich, KEPT, *rate)
+
+        self.assertEqual(self.longitude(2026), east)
+        self.assertNotIn("The next import stops", self.show())
+
+    def test_the_gis_zip_went_with_the_folder(self):
+        """Stopping at the refresh keeps the coordinates, and the next step would lose them."""
+        published = self.publish_export(self.PUBLISHED)
+        folder = self.downloads / ".imports" / str(published.pk)
+        shutil.rmtree(folder)
+        self.assertIn("put that folder back: run a full import that downloads.", self.show())
+
+        self.assert_the_refresh_fails()  # it compares the published rows
+
+        self.assertIsNotNone(self.longitude(2026))
+        self.run_import(CAD, "--year", "2026", "--force")
+        self.assertIsNone(self.longitude(2026))
+        with self.assertRaisesMessage(CommandError, "archive not found"):
+            self.run_import(PARCELS, KEPT, "--year", "2026")

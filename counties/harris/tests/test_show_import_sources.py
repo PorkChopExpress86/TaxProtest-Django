@@ -14,10 +14,11 @@ from unittest.mock import patch
 from django.test import override_settings
 
 from counties.common.models import ImportCandidate, ImportOperation
+from counties.common.tax_models import AssessmentHistory
 from counties.harris.etl_pipeline.completeness import CompletenessFailure, CompletenessReport
 from counties.harris.models import BuildingDetail
 from counties.harris.tests.test_assessment_history_sources import REAL_ZIP, real_account_text
-from counties.harris.tests.test_default_import_year import AREAS, buildings_zip, zipped
+from counties.harris.tests.test_default_import_year import AREAS, OWNERS, buildings_zip, zipped
 from counties.harris.tests.test_newest_copy_cleanup import BUILDINGS_ONLY, FULL, NewestCopyCase
 
 START = re.compile(r"  The next import starts from the (folder of import (\S+):|.* itself)")
@@ -150,6 +151,76 @@ class ShowHarrisImportSourcesTests(NewestCopyCase):
         self.call(*command)
         reused = self.last_operation().evidence["reused_from"]
         self.assertEqual(reused, dict.fromkeys(map(str, history), first))
+
+    def test_the_step_for_a_lost_file_of_the_history_import(self):
+        command = ("import_assessment_history", "--start-year=2025", "--end-year=2026")
+        for year in (2025, 2026):
+            (self.root / f"downloads/assessment_history/{year}").mkdir(parents=True)
+            self.site[self.url(year, OWNERS)] = zipped(
+                {"real_acct.txt": real_account_text(year, "newer")}
+            )
+        self.call(*command)
+        root = self.root / "downloads/assessment_history"
+        for gone in (False, True):
+            with self.subTest(gone=gone):
+                folder = root / ".imports" / str(self.last_operation().pk)
+                if gone:
+                    shutil.rmtree(folder)
+                else:
+                    (folder / "2026" / REAL_ZIP).unlink()
+                    self.assert_stopped_by_the_copy_of(self.last_operation(), *command)
+                step = (
+                    "run the assessment_history import again, with a download, for all that the "
+                    "folder held (2025, 2026). Then run this command again."
+                )
+                output = self.show()
+                if gone:
+                    self.assertIn(f"can put that folder back: {step}", output)
+                else:
+                    self.assertIn(f"any more: delete this folder and {step}", output)
+                    shutil.rmtree(folder)
+
+                self.call(*command)
+
+                starts = self.starts(self.show())
+                self.assertEqual(starts[str(root)], str(self.last_operation().pk))
+                kept = root / ".imports" / str(self.last_operation().pk)
+                self.assertEqual(len(list(kept.rglob("*.zip"))), 2)
+                AssessmentHistory.objects.all().delete()
+                self.call(*command, "--skip-download")
+                self.assertEqual(
+                    AssessmentHistory.objects.get(
+                        account_number="ACCT1", tax_year=2026
+                    ).assessed_value,
+                    110000,
+                )
+
+    def test_the_step_of_the_guide_for_a_folder_outside_the_registered_ones(self):
+        self.site[self.url(2026, OWNERS)] = zipped(
+            {"real_acct.txt": real_account_text(2026, "newer")}
+        )
+        outside = [self.root / "elsewhere" / name for name in ("d", "x")]
+        for folder in outside:
+            folder.mkdir(parents=True)
+        command = (
+            "import_assessment_history",
+            "--start-year=2026",
+            "--end-year=2026",
+            f"--download-root={outside[0]}",
+            f"--extract-root={outside[1]}",
+        )
+        self.call(*command)
+        folder = outside[0] / ".imports" / str(self.last_operation().pk)
+        (folder / "2026" / REAL_ZIP).unlink()
+        self.assert_stopped_by_the_copy_of(self.last_operation(), *command)
+        for path in outside:
+            self.assertIn(f"Not checked: {path}, which an import of harris also", self.show())
+
+        shutil.rmtree(folder)
+        self.call(*command)
+
+        self.call(*command, "--skip-download")
+        self.assertEqual(self.last_operation().warnings, [])
 
     def lose_the_buildings(self) -> tuple[ImportOperation, Path, str]:
         """Delete the newest building zip that was kept. Return the step that is named."""

@@ -568,9 +568,15 @@ its folders goes in the first cleanup at least 90 days after it ended, except:
 
 **When an import stops** with `Retained source files changed or are unavailable: <operation id>`, run
 `show_import_sources` for its county and do the step that it names. A missing extracted file is in its
-zip, usually the one in the same import's copy of the download folder. The error does not stop a
-recovery import, unless a changed or deleted file belongs to the dataset it restores. Otherwise it
-starts without that copy, and records a warning that begins with
+zip, usually the one in the same import's copy of the download folder.
+
+The command does not check a folder outside the county's own, given with `--download-root` or
+`--extract-root`, and says so. For such a folder, put the files back that the error names. If nobody
+has them, delete the folder that the error names, and run `import_assessment_history` again with the
+same options for the years that were in it, without `--skip-download`.
+
+The error does not stop a recovery import, unless a changed or deleted file belongs to the dataset it
+restores. Otherwise it starts without that copy, and records a warning that begins with
 `Retained sources of <operation id> are unavailable`.
 
 An import, or approving or applying a candidate, can also stop with
@@ -600,9 +606,10 @@ folder:
   `load_gis_data`. Afterwards, run the import that loaded them again, without `--skip-download`. If
   they came from a zip that you put in the download folder, move that zip away before the full import,
   put it back afterwards, and run their import with `--skip-download` instead.
-- **The Harris history import** has folders of its own, under `assessment_history/.imports/`, with a
-  folder for each year in them. In place of the full import, run `import_assessment_history` again for
-  the years that were in the deleted folder, without `--skip-download`.
+- **The Harris history import** has folders of its own, under `assessment_history/.imports/`. For them
+  the command names the years to load again in place of the full import. Run
+  `import_assessment_history` for these years, without `--skip-download`. If it knows no step, take the
+  years that the import loaded.
 
 **For Brazos** the full import is `refresh_brazos_annual --year <published year> --force`. Until it has
 published, an import without `--force` can load older files too.
@@ -616,7 +623,9 @@ a later import. `show_import_sources` lists the zips of each folder.
 docker compose exec web cp <folder>/bcad_gis_<year>.zip <folder>/../../
 ```
 
-If the refresh has failed for that reason:
+If the refresh has failed for that reason, the published data is as it was. Do not run step 1 without a
+GIS zip of the published year or an earlier one in the download folder, or in the newer folder above:
+step 2 then fails, and the county stays without coordinates.
 
 1. Run `load_brazos_cad --year <published year> --force`. It publishes at once, without coordinates,
    comparables and reports.
