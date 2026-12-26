@@ -29,7 +29,19 @@ case "$*" in
     *) exit 1 ;;
 esac
 FAKE
-chmod +x "$TEST_ROOT/bin/docker"
+# The first fetch fails while FAKE_COLLISION is set, as when two fetches lock one ref.
+export REAL_GIT COLLIDED="$TEST_ROOT/collided"
+REAL_GIT="$(command -v git)"
+cat >"$TEST_ROOT/bin/git" <<'FAKE'
+#!/usr/bin/env bash
+if [ "$1" = fetch ] && [ -n "${FAKE_COLLISION:-}" ] && [ ! -e "$COLLIDED" ]; then
+    touch "$COLLIDED"
+    exit 1
+fi
+exec "$REAL_GIT" "$@"
+FAKE
+printf '#!/usr/bin/env bash\n' >"$TEST_ROOT/bin/sleep"
+chmod +x "$TEST_ROOT"/bin/*
 export PATH="$TEST_ROOT/bin:$PATH"
 
 MAIN="$TEST_ROOT/main"
@@ -82,6 +94,11 @@ expect_removed() {
     if has_local "$name"; then fail "$name: the local branch is still there"; fi
     if has_pushed "$name"; then fail "$name: origin still has the branch"; fi
 }
+
+make_worktree collided
+merge collided
+FAKE_COLLISION=1 expect_removed collided
+[ -e "$COLLIDED" ] || fail "no fetch was made to fail"
 
 # A pushed branch that is not merged, which `git branch -d` would delete.
 make_worktree unmerged

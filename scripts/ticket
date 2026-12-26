@@ -74,7 +74,7 @@ merge() {
   [ "$code" -ne 3 ] || stop "an import is running; wait for it to end"
   [ "$code" -eq 0 ] || stop "check_running_imports failed with exit code $code"
   # Last, because main can move while the import check runs.
-  fetch
+  fetch || stop "could not fetch origin"
   git merge-base --is-ancestor origin/main "$commit" || stop "$commit does not contain origin/main"
   gh pr merge "$pr" --merge --match-head-commit "$commit"
   gh pr view "$pr" --json state,mergeCommit --jq '"\(.state) \(.mergeCommit.oid)"'
@@ -83,7 +83,8 @@ merge() {
 confirm() {
   local site="${TICKET_SITE:-http://127.0.0.1:8020}" failed="" page status
   cd "$main"
-  # GitHub made the merge commit, so it is known here only after a fetch. The pages are checked anyway.
+  # ci-wait fetches only once. Fetch here with the retry, so that the merge commit is known if that
+  # fetch fails. The pages are checked anyway.
   fetch || true
   "$root/scripts/ci-wait" "$1" --deploy || failed=1
   for page in /healthz/ / /brazos/; do

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Behavior checks for scripts/ticket. Runs with Bash, real git repositories in a temporary directory,
-# and fake gh, docker, curl and ci-wait; it never contacts GitHub, a Docker daemon or a site.
+# a git wrapper that can fail a fetch, and fake gh, docker, curl, sleep and ci-wait; it never
+# contacts GitHub, a Docker daemon or a site.
 set -euo pipefail
 
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/ticket"
@@ -32,11 +33,13 @@ cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 if [ -n "${FAKE_RACE:-}" ]; then "$TEST_ROOT/push-to-main" race; fi
 exit "${FAKE_IMPORTS:-0}"
 FAKE
-# The first fetch of a run fails while FAKE_COLLISION is set, as when two fetches lock one ref.
+# The first fetch of a run fails while FAKE_COLLISION is set, as when two fetches lock one ref. Every
+# fetch fails while FAKE_OFFLINE is set.
 export TEST_ROOT REAL_GIT COLLIDED="$TEST_ROOT/collided"
 REAL_GIT="$(command -v git)"
 cat >"$TEST_ROOT/bin/git" <<'FAKE'
 #!/usr/bin/env bash
+if [ "$1" = fetch ] && [ -n "${FAKE_OFFLINE:-}" ]; then exit 1; fi
 if [ "$1" = fetch ] && [ -n "${FAKE_COLLISION:-}" ] && [ ! -e "$COLLIDED" ]; then
     touch "$COLLIDED"
     echo "error: cannot lock ref" >&2
@@ -91,6 +94,8 @@ for state in "CLOSED 0 true" "OPEN 1 true" "OPEN 0 false"; do
     FAKE_ISSUE="$state" expect_stop "it is: $state" claim 7 topic
     if grep -qE "gh issue (edit|comment)" "$LOG"; then fail "a refused claim wrote to GitHub"; fi
 done
+expect_stop "scripts/ticket claim" claim x7 topic
+[ ! -s "$LOG" ] || fail "claim used a bad issue number: $(cat "$LOG")"
 push_to_main new
 run claim 7 topic || fail "claim was refused: $(cat "$TEST_ROOT/output")"
 W="$MAIN/.claude/worktrees/issue-7-topic"
@@ -147,6 +152,12 @@ push_to_main merged
 merged="$(git -C "$TEST_ROOT/other" rev-parse HEAD)"
 FAKE_COLLISION=1 run confirm "$merged" || fail "confirm failed after a fetch collision"
 git -C "$MAIN" cat-file -e "$merged" || fail "confirm did not fetch the merge commit"
+FAKE_OFFLINE=1 run confirm "$tip" || fail "confirm stopped at a failed fetch: $(cat "$TEST_ROOT/output")"
+for page in /healthz/ / /brazos/; do
+    grep -qxF "$page 200" "$TEST_ROOT/output" || fail "confirm did not check $page after a failed fetch"
+done
+FAKE_OFFLINE=1 expect_stop "could not fetch origin" merge 9 "$tip"
+expect_not_merged "no fetch"
 FAKE_BROKEN_PAGE=/brazos/ expect_stop "not confirmed live" confirm "$tip"
 FAKE_CI=1 expect_stop "not confirmed live" confirm "$tip"
 
