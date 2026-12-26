@@ -13,6 +13,7 @@ import shutil
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import copy_context
 from io import StringIO
 from itertools import product
 from pathlib import Path
@@ -897,16 +898,20 @@ class RunningImportTests(ShowImportSourcesTestCase):
                 self.assert_the_next_import_starts_from(ending)
 
     def test_an_import_that_ends_just_after_it_was_found(self):
+        # In a context of its own, like another process. The import and the command each keep
+        # digests in a context variable, and overlapping in one context would leave it set for later
+        # tests.
+        other_process = copy_context()
         running = audited_operation(FAKE_COUNTY, "fixture")
-        ending = running.__enter__()
-        working_source_root(self.root)
+        ending = other_process.run(running.__enter__)
+        other_process.run(working_source_root, self.root)
         ending.status = "prepared"
         ending.save()
 
         def end_after_choosing(*args, **kwargs):
             selection = choose_sources(*args, **kwargs)
             if ImportOperation.objects.get(pk=ending.pk).finished_at is None:
-                running.__exit__(None, None, None)
+                other_process.run(running.__exit__, None, None, None)
             return selection
 
         with patch(f"{self.COMMAND}.choose_sources", end_after_choosing):

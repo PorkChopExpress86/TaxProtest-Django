@@ -106,6 +106,9 @@ class LoadGisDataProvenanceTests(TestCase):
             extracts.get_extract_path.return_value = layer.parent
             module = "counties.harris.management.commands.load_gis_data"
             with (
+                override_settings(
+                    HCAD_DOWNLOAD_DIR=f"{tmp}/downloads", HCAD_EXTRACT_DIR=f"{tmp}/extracted"
+                ),
                 patch(f"{module}.DownloadManager", return_value=downloads),
                 patch(f"{module}.ExtractManager", return_value=extracts),
                 patch(f"{module}.load_gis_parcels", return_value=0),
