@@ -9,14 +9,20 @@
 #                                       # run etl_pipeline run, import_all_data or import_building_data,
 #                                       # then print the state it left. Its [INFO] lines go only to
 #                                       # the log file it names
+#   harris-property-import.sh interrupt HOW COMMAND [flags]
+#                                       # the same, but stop the import while it holds the county
+#                                       # writer. HOW is ctrl-c, lost (its database session ends first)
+#                                       # or recovered (an operator then also recovers its writer).
+#                                       # Shows the end of the output; the log file has the rest
+#   harris-property-import.sh recover   # recover the writer that "interrupt lost" leaves reserved
 #   harris-property-import.sh apply [CANDIDATE]
 #                                       # apply a held candidate as the admin operator, then print the
 #                                       # state. CANDIDATE is an id or its start; default the newest
 #   harris-property-import.sh state     # the subject, the published candidate, the last operation
 #   harris-property-import.sh reset     # delete the synthetic sources and working copies
 #
-# "import" adds --skip-download, so nothing contacts HCAD. compose.verify.yml points the instance's
-# HCAD directories at /tmp/verify-harris-property in the container, never at the checkout's
+# "import" and "interrupt" add --skip-download, so nothing contacts HCAD. compose.verify.yml points the
+# instance's HCAD directories at /tmp/verify-harris-property in the container, never at the checkout's
 # counties/harris/var/, which is a bind mount and can hold real downloads.
 set -euo pipefail
 
@@ -24,7 +30,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 sources=/tmp/verify-harris-property
 
 usage() {
-  sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit 2
 }
 
@@ -50,17 +56,27 @@ case "${1:-}" in
   state)
     helper state
     ;;
-  import)
+  recover)
+    helper recover
+    helper state
+    ;;
+  import | interrupt)
+    run=(manage) shown=+1
+    if [ "$1" = interrupt ]; then
+      [[ "${2:-}" =~ ^(ctrl-c|lost|recovered)$ ]] || usage
+      run=(helper interrupt "$2") shown=2
+      shift
+    fi
     shift
     case "${1:-} ${2:-}" in
       "etl_pipeline run" | "import_all_data "* | "import_building_data "*) set -- "$@" --skip-download ;;
       *) usage ;;
     esac
-    echo "--- $*"
+    echo "--- ${run[*]:1} $*"
     status=0
     log="$(mktemp "${TMPDIR:-/tmp}/harris-property-import-XXXXXX.log")"
-    manage "$@" >"$log" 2>&1 || status=$?
-    grep -v '^\[INFO\]' "$log" || true
+    "${run[@]}" "$@" >"$log" 2>&1 || status=$?
+    grep -av '^\[INFO\]' "$log" | tail -n "$shown" || true
     echo "log       $log"
     echo "exit      $status"
     helper state

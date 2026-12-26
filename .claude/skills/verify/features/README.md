@@ -6,7 +6,7 @@ instance. Read this index, then follow the matching feature file as the recipe.
 ## Baseline preconditions
 
 - An instance launched by this run with `.claude/skills/verify/scripts/verify.sh up`, serving
-  `http://127.0.0.1:18020` (or your `VERIFY_PORT`), from a fresh database with the seed in
+  `http://127.0.0.1:18020` (or the address that `verify.sh url` prints), from a fresh database with the seed in
   `../SKILL.md`.
 - `verify.sh doctor` exits 0.
 - Never drive `:8020`, the user's main stack with real data.

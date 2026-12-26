@@ -6,18 +6,23 @@ checkout's ``counties/harris/var/``.
 """
 
 import os
+import signal
+import subprocess
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
 import geopandas as gpd
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.db import connection
 from shapely.geometry import Point
 
 from counties.common import candidate_lifecycle
 from counties.common.import_review import ImportReviewRejected
-from counties.common.models import ImportCandidate, ImportOperation
+from counties.common.import_writers import recover_writer, writer_status
+from counties.common.models import CountyWriter, ImportCandidate, ImportOperation
 from counties.harris.models import BuildingDetail, PropertyRecord
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
 
@@ -108,6 +113,40 @@ def apply(start: str = "") -> None:
         raise SystemExit(f"refused   {exc}") from None
 
 
+def interrupt(how: str, *command: str) -> None:
+    """Send Ctrl-C to a real import while it holds the county writer.
+
+    The import stands still meanwhile, so what happens to its database session and its county writer
+    is over before it can notice.
+    """
+    if (status := writer_status("harris")) != "Available":
+        raise SystemExit(f"the county writer is not free ({status}); run: recover")
+    worker = subprocess.Popen(["python", "manage.py", *command])
+    held = CountyWriter.objects.filter(county="harris", operation__writer_held_at__isnull=False)
+    while (writer := held.first()) is None:
+        if worker.poll() is not None:
+            raise SystemExit("the import ended before it could be interrupted")
+        time.sleep(0.01)
+    worker.send_signal(signal.SIGSTOP)
+    if how != "ctrl-c":
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_terminate_backend(%s, 10000)", [writer.backend_pid])
+    if how == "recovered":
+        recover()
+    worker.send_signal(signal.SIGINT)
+    worker.send_signal(signal.SIGCONT)
+    code = worker.wait()
+    raise SystemExit(128 - code if code < 0 else code)  # as a shell reports the end by a signal
+
+
+def recover() -> None:
+    """Recover the county writer of a stopped import, as the admin page does."""
+    writer = CountyWriter.objects.get(county="harris")
+    if writer.operation is None:
+        raise SystemExit("the county writer is free")
+    recover_writer(writer.operation, actor="verify-admin", reason="Verification")
+
+
 def state() -> None:
     subject = PropertyRecord.objects.filter(account_number=SUBJECT)
     area = BuildingDetail.objects.filter(account_number=SUBJECT, is_active=True)
@@ -126,6 +165,8 @@ def state() -> None:
     print(f", requested {operation.requested_year}, candidate {candidate and candidate.state}")
     print("warnings ", operation.warnings)
     print("errors   ", operation.errors)
+    print("ended    ", operation.finished_at is not None)
+    print("writer   ", writer_status("harris"))
 
 
 if action == "stage":
@@ -133,6 +174,10 @@ if action == "stage":
     stage(year, value, area, *(chosen or ("property", "building", "gis")))
 elif action == "apply":
     apply(*arguments)
+elif action == "interrupt":
+    interrupt(*arguments)
+elif action == "recover":
+    recover()
 elif action == "state":
     state()
 else:

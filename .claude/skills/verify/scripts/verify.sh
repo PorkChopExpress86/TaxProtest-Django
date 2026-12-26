@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Throwaway verification instance of this checkout: own Compose project, own
-# postgres volume, seeded data, Django runserver on 127.0.0.1:$VERIFY_PORT and a Celery worker.
+# postgres volume, seeded data, Django runserver on a port of its own and a Celery worker.
+#
+# `up` takes the first free port from 18020, or VERIFY_PORT, and prints it. The other commands find it.
 #
 #   .claude/skills/verify/scripts/verify.sh up         # migrate, seed, serve; waits until usable
 #   .claude/skills/verify/scripts/verify.sh doctor     # read-only: is this instance worth driving?
@@ -9,6 +11,7 @@
 #                                                      # add tax rows to the Harris subject
 #   .claude/skills/verify/scripts/verify.sh seed-admin # add an admin user and print its login
 #   .claude/skills/verify/scripts/verify.sh evidence <name>   # make and print an evidence directory
+#   .claude/skills/verify/scripts/verify.sh url        # print the address of this checkout's instance
 #   .claude/skills/verify/scripts/verify.sh logs       # seed, runserver and worker output
 #   .claude/skills/verify/scripts/verify.sh exec <command...>    # run a command in the instance's app container
 #   .claude/skills/verify/scripts/verify.sh down       # remove this instance and its database; keeps evidence
@@ -19,19 +22,58 @@ root="$(cd "$skill_dir/../../.." && pwd)"
 # scripts/worktree-done finds a running instance by this project name: change both together.
 slug="$(basename "$root" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-')"
 project="tpverify-${slug}"
-port="${VERIFY_PORT:-18020}"
-base_url="http://127.0.0.1:${port}"
+first_port=18020
 
 # Fixed throwaway credentials: shell values win over any .env, so the main
 # checkout's real settings never reach this instance.
 export POSTGRES_USER=taxprotest POSTGRES_PASSWORD=verify POSTGRES_DB=taxprotest
 export DJANGO_SECRET_KEY=verify-only-not-a-secret
-export VERIFY_PORT="$port" SKIP_DATA_DOWNLOAD=1
+export SKIP_DATA_DOWNLOAD=1
 
 compose() {
   docker compose -p "$project" --project-directory "$root" \
     -f "$root/docker-compose.yml" -f "$skill_dir/compose.verify.yml" \
     --profile devtools "$@"
+}
+
+use_port() {
+  port="$1"
+  base_url="http://127.0.0.1:${port}"
+  export VERIFY_PORT="$port"
+}
+
+# The port this checkout's running instance has, or nothing.
+published_port() {
+  compose port taxprotest-dev 8000 2>/dev/null | sed -n 's/^127\.0\.0\.1:\([1-9][0-9]*\)$/\1/p' || true
+}
+
+# Start the containers. Returns 1 when another process has the port, and exits for any other failure.
+start() {
+  local output
+  output="$(mktemp)"
+  if compose up -d postgres redis taxprotest-dev 2>&1 | tee "$output"; then
+    rm -f "$output"
+    return 0
+  fi
+  if grep -qiE 'port is already allocated|address already in use|ports are not available' "$output"; then
+    rm -f "$output"
+    return 1
+  fi
+  rm -f "$output"
+  exit 1
+}
+
+# Start them on the first free port. Another checkout can take a port that was free a moment ago, and
+# has it for a while before its server answers.
+start_on_free_port() {
+  local candidate
+  for ((candidate = first_port; candidate < first_port + 100; candidate++)); do
+    use_port "$candidate"
+    [ "$(http_status "$base_url/healthz/")" = 000 ] || continue
+    if start; then return; fi
+  done
+  echo "No free port from $first_port to $((candidate - 1)). Set VERIFY_PORT to one." >&2
+  exit 1
 }
 
 http_status() {
@@ -81,16 +123,28 @@ doctor() {
   return "$ok"
 }
 
+# Read before a port is exported, because `up` alone chooses one.
+asked_port="${VERIFY_PORT:-}"
+case "${1:-}" in
+  up | doctor | url) running_port="$(published_port)" ;;
+  *) running_port="" ;;
+esac
+use_port "${asked_port:-${running_port:-$first_port}}"
+
 case "${1:-}" in
   up)
-    if [ "$(http_status "$base_url/healthz/")" != 000 ] && [ -z "$(compose ps -q taxprotest-dev 2>/dev/null)" ]; then
+    if [ -n "$asked_port" ] && [ "$(http_status "$base_url/healthz/")" != 000 ] && [ -z "$(compose ps -q taxprotest-dev 2>/dev/null)" ]; then
       echo "Port ${port} already answers and is not this instance. Set VERIFY_PORT to a free port." >&2
       exit 1
     fi
     # The image for this checkout's Dockerfile, locks and crates/, built here when it is missing.
     TAXPROTEST_DEV_IMAGE="$("$root/scripts/dc" image)"
     export TAXPROTEST_DEV_IMAGE
-    compose up -d postgres redis taxprotest-dev
+    if [ -n "$asked_port$running_port" ]; then
+      start || exit 1
+    else
+      start_on_free_port
+    fi
     echo "Waiting for migrate + seed + runserver on $base_url (minutes on a Windows bind mount) ..."
     deadline=$((SECONDS + 900))
     while [ "$SECONDS" -lt "$deadline" ]; do
@@ -152,7 +206,7 @@ case "${1:-}" in
     echo "$base_url"
     ;;
   *)
-    sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac
