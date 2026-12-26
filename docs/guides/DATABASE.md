@@ -365,8 +365,8 @@ again, without a warning, when BCAD still offers that file and the import downlo
 `--force`, and also without it when it finds no zip for the year. When it finds the restored dataset's
 zip, it uses that one, and the warning above can be expected.
 
-An import that failed, or whose candidate was rejected or superseded, supplies nothing. There are two
-exceptions:
+An import that ended `partial` does supply its files. An import that failed or ended `blocked`, or whose
+candidate was rejected or superseded, supplies nothing. There are two exceptions:
 
 - **`enrich_brazos_coordinates --apply` rejected only by its match-rate threshold:** the next import
   uses its download.
