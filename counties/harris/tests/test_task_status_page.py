@@ -13,7 +13,7 @@ from django.urls import reverse
 from counties.common.models import ImportOperation
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
 from counties.harris.tasks_new import download_hcad_data, extract_hcad_data, run_etl_pipeline
-from counties.harris.tests.test_assessment_history_years import HcadSite
+from counties.harris.tests.hcad_imports import HcadSite
 from counties.harris.tests.test_import_command_results import (
     RESULT_KEYS,
     VALIDATION_GAP,

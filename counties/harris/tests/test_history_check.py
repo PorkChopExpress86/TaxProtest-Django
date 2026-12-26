@@ -39,10 +39,8 @@ from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_setti
 from counties.harris.etl_pipeline.tests.test_import_publication import harris_request
 from counties.harris.models import BuildingDetail, PropertyRecord
 from counties.harris.source_catalog import HcadSourceId
-from counties.harris.tests.test_assessment_history_years import HcadSite
-from counties.harris.tests.test_default_import_year import zipped
+from counties.harris.tests.hcad_imports import UNRECORDED_2026, HcadSite, zipped
 from counties.harris.tests.test_readiness import publish_year
-from counties.harris.tests.test_unrecorded_source_year import UNRECORDED_2026
 
 #: The published values of every home the source files hold, unless a test says otherwise.
 MARKET, CAPPED = "300000", "250000"

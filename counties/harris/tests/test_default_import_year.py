@@ -8,221 +8,38 @@ came from.
 
 from __future__ import annotations
 
-import io
 import os
-import tempfile
-import zipfile
-from datetime import datetime
-from io import StringIO
-from pathlib import Path
 from unittest.mock import patch
 
-import geopandas as gpd
-from django.contrib.auth import get_user_model
-from django.core.management import CommandError, call_command
-from django.db import connection
-from django.test import TransactionTestCase, override_settings
-from django.utils.functional import cached_property
-from shapely.geometry import Point
+from django.core.management import CommandError
 
-from counties.common.candidate_lifecycle import recover
-from counties.common.import_recovery import ReplayRejected, replay_binding
+from counties.common.import_recovery import ReplayRejected
 from counties.common.models import ImportCandidate, ImportOperation
-from counties.harris.etl_pipeline import (
-    HarrisImportPlan,
-    HarrisImportRequest,
-    HarrisImportResult,
-    run_harris_import,
-)
-from counties.harris.etl_pipeline.completeness import CompletenessReport
-from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_settings
 from counties.harris.etl_pipeline.tests.test_import_publication import publish_baseline
 from counties.harris.models import BuildingDetail, PropertyRecord
 from counties.harris.readiness import published_year
-from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
 from counties.harris.tasks_new import (
     download_and_import_building_data,
     download_and_import_gis_data,
     run_etl_pipeline,
 )
-from counties.harris.tests.test_assessment_history_years import HcadSite
-
-ACCOUNT = "P100"
-#: The fewest homes with which a report is available for any of them.
-FOUR_HOMES = (ACCOUNT, "P101", "P102", "P103")
-OWNERS = HcadSourceId.REAL_ACCOUNT_OWNER
-BUILDINGS = HcadSourceId.REAL_BUILDING_LAND
-PARCELS = HcadSourceId.GIS_PARCELS
-UNDATED_PARCELS = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(PARCELS).fallback_url
-
-#: The account's market value and living area in each year's files.
-VALUES = {2025: 240000, 2026: 250000, 2027: 260000}
-AREAS = {2025: 1700, 2026: 1800, 2027: 1900}
-
-
-class January2027(datetime):
-    @classmethod
-    def now(cls, tz=None):
-        return cls(2027, 1, 12, 2, tzinfo=tz)
-
-
-def zipped(members: dict[str, str | bytes]) -> bytes:
-    archive = io.BytesIO()
-    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as contents:
-        for name, content in members.items():
-            contents.writestr(name, content)
-    return archive.getvalue()
-
-
-def owners_row(year: int, account: str = ACCOUNT) -> str:
-    return f"{account}\t{year}\tA1\t{VALUES[year]}\n"
-
-
-def owners_text(year: int, account: str = ACCOUNT, *others: str) -> str:
-    rows = "".join(owners_row(year, key) for key in (account, *others))
-    return f"acct\tyr\tstate_class\ttot_appr_val\n{rows}"
-
-
-def owners_zip(year: int, *accounts: str) -> bytes:
-    return zipped({"real_acct.txt": owners_text(year, *accounts)})
-
-
-def building_files(year: int, account: str = ACCOUNT, *others: str) -> dict[str, str]:
-    accounts = (account, *others)
-    return {
-        "building_res.txt": "acct\tbld_num\theat_ar\n"
-        + "".join(f"{key}\t1\t{AREAS[year]}\n" for key in accounts),
-        "fixtures.txt": "acct\tbld_num\ttype\tunits\n"
-        + "".join(f"{key}\t1\tRMB\t3\n{key}\t1\tRMF\t2\n" for key in accounts),
-        "extra_features.txt": "acct\tbld_num\tcd\n"
-        + "".join(f"{key}\t1\tGAR\n" for key in accounts),
-    }
-
-
-def buildings_zip(year: int, *accounts: str) -> bytes:
-    return zipped(building_files(year, *accounts))
-
-
-def parcels_zip(account: str = ACCOUNT, *others: str) -> bytes:
-    accounts = (account, *others)
-    with tempfile.TemporaryDirectory() as folder:
-        gpd.GeoDataFrame(
-            {"ACCT": accounts},
-            geometry=[Point(3100000 + place, 13800000) for place in range(len(accounts))],
-            crs="EPSG:2278",
-        ).to_file(Path(folder) / "ParcelsCity.shp")
-        return zipped({path.name: path.read_bytes() for path in sorted(Path(folder).iterdir())})
-
-
-def other_parcels_zip() -> bytes:
-    """The same layer in a zip of its own: a byte-identical zip would be the downloaded file."""
-    archive = io.BytesIO(parcels_zip())
-    with zipfile.ZipFile(archive, "a") as contents:
-        contents.comment = b"another release"
-    return archive.getvalue()
-
-
-class DefaultImportYearTestCase(HcadSite, TransactionTestCase):
-    #: The homes that are published first and that HCAD's files list.
-    accounts: tuple[str, ...] = (ACCOUNT,)
-
-    def setUp(self):
-        super().setUp()
-        root = tempfile.TemporaryDirectory()
-        self.addCleanup(root.cleanup)
-        self.root = Path(root.name)
-        self.enterContext(override_settings(**_runtime_settings(root.name)))
-        self.enterContext(patch.dict(os.environ))
-        os.environ.pop("ETL_DATA_YEAR", None)
-        # The small source files hold none of the optional facts that completeness counts.
-        self.enterContext(
-            patch(
-                "counties.harris.etl_pipeline.orchestrator.check_harris_completeness",
-                return_value=CompletenessReport(lines=(), failures=()),
-            )
-        )
-        self.addCleanup(self.drop_candidate_schemas)
-
-    def drop_candidate_schemas(self) -> None:
-        with connection.cursor() as cursor:
-            for candidate in ImportCandidate.objects.filter(county="harris"):
-                cursor.execute(f'DROP SCHEMA IF EXISTS "{candidate.storage_schema}" CASCADE')
-
-    def post_year(self, year: int) -> None:
-        """Serve every file HCAD posts for ``year``, and the undated parcels."""
-        self.site[self.url(year, OWNERS)] = owners_zip(year, *self.accounts)
-        self.site[self.url(year, BUILDINGS)] = buildings_zip(year, *self.accounts)
-        self.site[self.url(year, PARCELS)] = parcels_zip(*self.accounts)
-        self.site[UNDATED_PARCELS] = parcels_zip(*self.accounts)
-
-    def place(self, name: str, content: bytes) -> None:
-        """Put a zip in the download folder by hand."""
-        folder = self.root / "downloads"
-        folder.mkdir(exist_ok=True)
-        (folder / name).write_bytes(content)
-
-    def run_import(self, scope: str, year: int | None = None) -> HarrisImportResult:
-        with self.serving():
-            return run_harris_import(
-                HarrisImportRequest(plan=HarrisImportPlan.from_legacy_scope(scope), data_year=year)
-            )
-
-    def publish(self, year: int) -> None:
-        """Publish ``year`` through a full import that names it."""
-        publish_baseline(self.accounts, value=VALUES[year])
-        self.post_year(year)
-        self.assertTrue(self.run_import("full", year).wrote_data)
-        self.requested.clear()
-
-    def enter_january(self) -> None:
-        for module in (
-            "counties.harris.etl_pipeline.orchestrator",
-            "counties.harris.management.commands.etl_pipeline",
-        ):
-            self.enterContext(patch(f"{module}.datetime", January2027))
-
-    def run_task(self, task=run_etl_pipeline, **kwargs) -> ImportOperation:
-        with self.serving(), patch.object(task, "update_state"):
-            task.run(**kwargs)
-        return self.last_operation()
-
-    def call(self, *arguments: str) -> list[str]:
-        """Run a management command, keep its output lines and return them."""
-        output = StringIO()
-        try:
-            with self.serving():
-                call_command(*arguments, stdout=output)
-        finally:
-            self.lines = output.getvalue().splitlines()
-        return self.lines
-
-    @cached_property
-    def operator(self):
-        return get_user_model().objects.create_superuser("operator", password="test")
-
-    def recover(self, operation: ImportOperation) -> ImportOperation:
-        candidate = ImportCandidate.objects.get(operation=operation)
-        return recover(
-            candidate, user=self.operator, reason="Restore", binding=replay_binding(candidate)
-        )
-
-    def last_operation(self) -> ImportOperation:
-        operation = ImportOperation.objects.first()
-        assert operation is not None
-        return operation
-
-    def assert_published(self, operation: ImportOperation, *, year: int, area: int) -> None:
-        self.assertEqual((operation.status, operation.requested_year), ("published", year))
-        self.assertEqual(operation.candidate.request["data_year"], year)
-        self.assertEqual(BuildingDetail.objects.get().heat_area, area)
-        self.assertEqual(PropertyRecord.objects.get().value, VALUES[2026])
-
-    def assert_fails_without_advice(self, *errors: str) -> None:
-        operation = self.last_operation()
-        self.assertEqual(operation.status, "failed")
-        for error in errors:
-            self.assertIn(error, str(operation.errors))
-        self.assertNotIn("This import is for", str(operation.errors))
+from counties.harris.tests.hcad_imports import (
+    AREAS,
+    BUILDINGS,
+    FOUR_HOMES,
+    OWNERS,
+    PARCELS,
+    UNDATED_PARCELS,
+    VALUES,
+    DefaultImportYearTestCase,
+    buildings_zip,
+    other_parcels_zip,
+    owners_row,
+    owners_text,
+    owners_zip,
+    parcels_zip,
+    zipped,
+)
 
 
 class PublishedYearByDefaultTests(DefaultImportYearTestCase):

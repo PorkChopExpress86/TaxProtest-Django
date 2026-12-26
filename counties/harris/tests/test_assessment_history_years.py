@@ -10,15 +10,12 @@ from __future__ import annotations
 import io
 import shutil
 import zipfile
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-import requests
 from django.core.management import CommandError, call_command
 from django.test import override_settings
 
@@ -27,8 +24,8 @@ from counties.common.tax_models import AssessmentHistory
 from counties.harris.assessment_history import SourceYearError
 from counties.harris.etl_pipeline import HarrisImportRequest, HarrisPreview, run_harris_import
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
-from counties.harris.etl_pipeline.tests.test_download_extract_boundaries import _FakeAdapter
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
+from counties.harris.tests.hcad_imports import HcadSite
 from counties.harris.tests.test_assessment_history_sources import (
     HEARING,
     HEARING_MEMBER,
@@ -74,40 +71,6 @@ def hearings(*years: int) -> str:
         for account in ("ACCT1", "HEARONLY")
     ]
     return "".join(["acct\tTax_Year\tFinal_Appraised_Value\tFinal_Market_Value\n", *rows])
-
-
-class HcadSite:
-    """A fake HCAD site for a test case: it serves ``site`` and answers 404 for the rest."""
-
-    def setUp(self):
-        super().setUp()
-        #: What the site answers for a URL: archive bytes, or an HTTP status.
-        self.site: dict[str, bytes | int] = {}
-        self.requested: list[str] = []
-
-    def url(self, year: int, source_id: HcadSourceId) -> str:
-        return DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(source_id).get_url(year)
-
-    @contextmanager
-    def serving(self) -> Iterator[None]:
-        """Answer every download from ``site`` and record the URLs requested, in order."""
-
-        def answer(request, *, verify):
-            self.requested.append(request.url)
-            posted = self.site.get(request.url, 404)
-            return (posted, {}, b"") if isinstance(posted, int) else (200, {}, posted)
-
-        def session(_manager):
-            offline = requests.Session()
-            offline.mount("https://", _FakeAdapter(answer))
-            return offline
-
-        module = "counties.harris.etl_pipeline.download"
-        with (
-            patch(f"{module}.DownloadManager._create_session", session),
-            patch(f"{module}.time.sleep"),
-        ):
-            yield
 
 
 class HcadSiteTestCase(HcadSite, HistorySourcesTestCase):

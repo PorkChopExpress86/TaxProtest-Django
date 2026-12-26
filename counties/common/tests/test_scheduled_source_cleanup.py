@@ -48,11 +48,7 @@ from counties.common.tests.fake_county import (
     registered_fake_county,
 )
 from counties.common.tests.test_blocked_candidate_atomicity import WorkerSession
-from counties.harris.tests.test_default_import_year import (
-    BUILDINGS,
-    OWNERS,
-    DefaultImportYearTestCase,
-)
+from counties.harris.tests.hcad_imports import BUILDINGS, OWNERS, DefaultImportYearTestCase
 
 REASON = "Scheduled monthly source cleanup"
 OTHER_COUNTY = "dallas"

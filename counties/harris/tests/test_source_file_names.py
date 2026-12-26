@@ -11,11 +11,7 @@ from pathlib import Path
 
 from counties.harris.etl_pipeline.tests.test_harris_import import extracted
 from counties.harris.models import BuildingDetail
-from counties.harris.tests.test_default_import_year import (
-    AREAS,
-    BUILDINGS,
-    DefaultImportYearTestCase,
-)
+from counties.harris.tests.hcad_imports import AREAS, BUILDINGS, DefaultImportYearTestCase
 
 BUILDING_RUN = ("etl_pipeline", "run", "--scope", "building-only")
 PARCELS_RUN = ("load_gis_data",)

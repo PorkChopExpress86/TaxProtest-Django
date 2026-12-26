@@ -22,8 +22,15 @@ from counties.harris.etl_pipeline.tests.test_source_reuse import _counting_hashe
 from counties.harris.models import PropertyRecord
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
 from counties.harris.tests.damaged_archives import break_checksum, corrupt_member, encrypt_member
-from counties.harris.tests.test_assessment_history_years import HcadSite
-from counties.harris.tests.test_default_import_year import DefaultImportYearTestCase, zipped
+from counties.harris.tests.hcad_imports import (
+    CHANGED,
+    NEWER,
+    OLDER,
+    DefaultImportYearTestCase,
+    HcadSite,
+    parcel_layer,
+    zipped,
+)
 
 
 class CentroidCrsTests(TestCase):
@@ -170,25 +177,6 @@ class LoadGisDataDamagedArchiveTests(TestCase):
 
 
 PARCELS = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(HcadSourceId.GIS_PARCELS)
-
-#: The longitude of the test's parcel in an older layer, in a newer one, and in a layer that an
-#: operator changed by hand.
-OLDER, NEWER, CHANGED = -95.437, -95.122, -95.9
-
-
-def parcel_layer(longitude: float, name: str = "Parcels.shp") -> dict[str, bytes]:
-    """Return the files of a layer that holds the test's parcel at ``longitude``."""
-    import geopandas as gpd
-    from shapely.geometry import Point
-
-    parcels = gpd.GeoDataFrame({"ACCT": ["P100"]}, geometry=[Point(longitude, 29.76)], crs=4326)
-    driver = "OpenFileGDB" if name.endswith(".gdb") else "ESRI Shapefile"
-    with tempfile.TemporaryDirectory() as folder:
-        layer = Path(folder) / name
-        layer.parent.mkdir(exist_ok=True)
-        parcels.to_crs("EPSG:2278").to_file(layer, driver=driver)
-        files = [path for path in Path(folder).rglob("*") if path.is_file()]
-        return {str(path.relative_to(folder)): path.read_bytes() for path in files}
 
 
 def file_contents(root: Path) -> dict[Path, bytes]:

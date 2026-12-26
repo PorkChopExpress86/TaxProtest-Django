@@ -31,13 +31,17 @@ main="$(git -C "$root" worktree list --porcelain | sed -n '1s/^worktree //p')"
 fetch() { git fetch --quiet origin || { sleep 5; git fetch --quiet origin; }; }
 
 claim() {
-  local issue="$1" branch="issue-$1-$2" state found
+  local issue="$1" branch="issue-$1-$2" state blockers found
   [[ "$issue" =~ ^[0-9]+$ ]] || usage
   cd "$main"
   state="$(gh issue view "$issue" --json state,assignees,labels \
     --jq '"\(.state) \(.assignees | length) \([.labels[].name] | index("ready-for-agent") != null)"')"
   [ "$state" = "OPEN 0 true" ] ||
     stop "issue $issue must be open, unassigned and ready-for-agent; it is: $state"
+  blockers="$(gh api "repos/{owner}/{repo}/issues/$issue/dependencies/blocked_by" \
+    --jq '[.[] | select(.state == "open") | .number] | join(" ")')" ||
+    stop "could not read what blocks issue $issue"
+  [ -z "$blockers" ] || stop "issue $issue is blocked by open issues: $blockers"
   fetch
   found="$(git branch --all --list "*issue-$issue-*")"
   [ -z "$found" ] || stop "issue $issue already has a branch: $found"
