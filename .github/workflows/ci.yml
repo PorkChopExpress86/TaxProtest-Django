@@ -188,8 +188,9 @@ jobs:
 
       # One worker per runner CPU, each with its own database. loadfile keeps a file's tests on
       # one worker, which was faster here than spreading them.
+      # The log ends with the slowest tests, because the suite grows with almost every change.
       - name: Run test suite
-        run: docker compose run --rm taxprotest-dev pytest -q --show-capture=all -n 4 --dist loadfile
+        run: docker compose run --rm taxprotest-dev pytest -q --show-capture=all -n 4 --dist loadfile --durations=15
 
       - name: Clean up compose stack
         if: always()

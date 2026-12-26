@@ -11,7 +11,7 @@ from counties.common.tax_models import PropertyJurisdictionExemption, TaxUnitRat
 
 TAX_YEAR = 2025
 #: Enough rows for a damaged ``jur_value.txt`` to be written part way before it fails.
-ROWS = 20_000
+ROWS = 5_000
 RATES = 300
 
 VALUE_MEMBER = "jur_value.txt"

@@ -100,9 +100,9 @@ def undamaged(archive: Path) -> None:
 
 @contextmanager
 def full_disk() -> Iterator[None]:
-    """Fail any write past 512 KiB, which only the extracted ``jur_value.txt`` reaches."""
+    """Fail any write past 128 KiB, which only the extracted ``jur_value.txt`` reaches."""
     soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
-    resource.setrlimit(resource.RLIMIT_FSIZE, (512 * 1024, hard))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (128 * 1024, hard))
     try:
         yield
     finally:
