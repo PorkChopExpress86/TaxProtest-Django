@@ -11,7 +11,7 @@ import os
 import shutil
 import zlib
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -31,6 +31,9 @@ SOURCES_REUSABLE = "sources_reusable"
 
 _RECOVERY = "recovery"
 """The intent of an operation that prepares a recovery candidate."""
+
+_NAMED_PATHS = 5
+"""How many changed files of one kind an error names."""
 
 _Copy = Callable[[str | os.PathLike[str], str | os.PathLike[str]], object]
 
@@ -65,6 +68,16 @@ def zip_members(archive: Path) -> set[tuple[int, int]]:
     except (BadZipFile, NotImplementedError, OSError, ValueError):
         # ValueError covers a member name that cannot be decoded.
         return set()
+
+
+def _named(paths: Collection[str]) -> str:
+    """Name the first few of ``paths``, and count the others.
+
+    A name that is not valid UTF-8 is escaped, because PostgreSQL cannot store it in an error.
+    """
+    first = ", ".join(sorted(paths)[:_NAMED_PATHS]).encode("utf-8", "backslashreplace").decode()
+    others = len(paths) - _NAMED_PATHS
+    return f"{first} and {others} more" if others > 0 else first
 
 
 def _last_effective_first(operations: QuerySet[ImportOperation]) -> QuerySet[ImportOperation]:
@@ -279,17 +292,24 @@ class SourceSelection:
             copy = copies.get(copy.reused_id or "")
         return copy is not None
 
-    def _is_intact(self, prior: _RetainedCopy) -> bool:
-        """Say whether ``prior``'s copy still holds what its operation left in it.
+    def _damage(self, prior: _RetainedCopy, held: dict[str, str]) -> str:
+        """Name the files in which ``prior``'s copy differs from the ``held`` ones it was left with.
 
-        For a recovery, a copy with a file that cannot be read does not.
+        Empty when it holds them still. A recovery, which goes on without a damaged copy, also
+        counts one with a file that cannot be read.
         """
         try:
-            return tree_digests(prior.path) == prior.digests
+            now = tree_digests(prior.path)
         except OSError:
             if self._recovery is None:
                 raise
-            return False
+            return "a file cannot be read"
+        kinds = {
+            "missing": held.keys() - now,
+            "changed": {path for path in held.keys() & now if held[path] != now[path]},
+            "added": now.keys() - held,
+        }
+        return "; ".join(f"{kind}: {_named(paths)}" for kind, paths in kinds.items() if paths)
 
     def start_from(self, prior: _RetainedCopy) -> None:
         """Take what ``prior`` kept wherever the base root is as that operation found it."""
@@ -306,10 +326,12 @@ class SourceSelection:
         ):
             return  # the base root replaces everything that copy held or left out
         lost = held is None or not prior.path.exists()
-        if not lost and not self._is_intact(prior):
+        if held is not None and not lost and (damage := self._damage(prior, held)):
             if self._recovery is None:
                 raise RuntimeError(
-                    f"Retained source files changed or are unavailable: {prior.operation.pk}"
+                    f"Retained source files changed or are unavailable: {prior.operation.pk}. "
+                    f"In {prior.path}, {damage}. "
+                    'See "Old import files" in docs/guides/DATABASE.md'
                 )
             lost = True  # a recovery replays files of its own, so it needs no intact copy
         if lost:
