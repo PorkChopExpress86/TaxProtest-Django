@@ -93,6 +93,24 @@ def _named(paths: Collection[str]) -> str:
     return f"{first} and {others} more" if others > 0 else first
 
 
+def _refuse_undecodable_names(root: Path, paths: Collection[str]) -> None:
+    """Raise for a path below ``root`` that is not valid UTF-8, naming the file or folder to blame.
+
+    PostgreSQL cannot store such a name in the evidence, nor in an error unless it is escaped.
+    """
+    for path in sorted(paths):
+        for place in (Path(path), *Path(path).parents):
+            try:
+                place.name.encode()
+            except UnicodeEncodeError:
+                named = os.fsencode(root / place).decode("utf-8", "backslashreplace")
+                kind = "file" if place == Path(path) else "folder"
+                raise RuntimeError(
+                    f"The name of {named} is not valid UTF-8. "
+                    f"Rename or remove the {kind}, then import again."
+                ) from None
+
+
 def _last_effective_first(operations: QuerySet[ImportOperation]) -> QuerySet[ImportOperation]:
     """Order operations by when they took effect, newest first.
 
@@ -243,6 +261,7 @@ class SourceSelection:
         self.root = root
         self._extracted = extracted
         self.base_digests = tree_digests(root, self._is_whole)
+        _refuse_undecodable_names(root, self.base_digests)
         self.prior: _RetainedCopy | None = None
         self.unavailable: ImportOperation | None = None
         self._from_base: set[str] = set()
