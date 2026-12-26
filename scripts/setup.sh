@@ -30,8 +30,8 @@ python3 scripts/env_setup.py || exit 1
 echo -e "\n${YELLOW}Building and starting Docker containers...${NC}"
 docker compose up -d --build || die "the containers did not start; see the messages above."
 
-# scripts/entrypoint.sh runs the migrations in the web, worker and beat containers. On an empty
-# database they collide, and the containers restart until it works. So only wait for them here.
+# scripts/entrypoint.sh runs the migrations in the web, worker and beat containers, one container
+# after another. So only wait for them here.
 echo -e "\n${YELLOW}Waiting for the containers to run the database migrations...${NC}"
 checks=0
 # Without a terminal or stdin of its own, or the check would take the answer to the question below.

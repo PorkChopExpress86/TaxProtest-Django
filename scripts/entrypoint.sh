@@ -3,9 +3,9 @@ set -e
 
 echo "Starting TaxProtest-Django..."
 
-# Run migrations (idempotent — safe for all services)
+# Run migrations (safe for all services: containers that start together take turns)
 echo "Running migrations..."
-python manage.py migrate --noinput
+python manage.py migrate_in_turn
 
 # Worker, beat, or any other custom command — skip data loading and run it directly.
 if [ $# -gt 0 ]; then
