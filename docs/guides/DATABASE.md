@@ -586,8 +586,10 @@ its folders goes in the first cleanup at least 90 days after it ended, except:
   is there. An example is the folder with the extracted files that `load_gis_data` loaded. What a dry
   run of a property, building or GIS import recorded does not count, because it loads nothing. Nor does
   what a Harris history import recorded in its own folder under `assessment_history/.imports/`, unless
-  that folder has a good zip for a year and the newest folder has none. The cleanup opens the zips to
-  find out. Such a folder stays until a newer import has a good zip for that year.
+  that folder has a usable zip for a year and the newest folder has none from which an import has stored
+  rows. HCAD can serve a damaged zip, so the old one may be the last good one. Such a folder stays until
+  a newer import loads that year. Extracted text for which there is no such zip also keeps its folder,
+  until the newest folder has a zip or text for that year from which an import has stored rows.
 - **The newest copy of the download folder, and that of the extracted files**, which the next import
   [starts from](#which-source-files-an-import-uses). It can go once a newer import has a copy of its
   own. An import that supplies nothing to the next one does not count as newer, and neither does one

@@ -6,6 +6,7 @@ ended 91 days ago.
 
 from __future__ import annotations
 
+import csv
 import shutil
 import tempfile
 import zipfile
@@ -14,19 +15,17 @@ from pathlib import Path
 from unittest.mock import patch
 
 from django.core.management import CommandError
-from django.test import SimpleTestCase
+from django.db import IntegrityError
+from django.test import TestCase
 
+from counties.common.import_source_digests import file_digest
 from counties.common.models import ImportAuditEntry, ImportOperation
 from counties.common.tax_models import AssessmentHistory
 from counties.harris.etl_pipeline.row_reader import SourceLayoutError
 from counties.harris.history_folders import last_good_files
+from counties.harris.replacement_guard import ReplacementShrinkError
 from counties.harris.source_catalog import REAL_ACCT_MEMBER_PATH
-from counties.harris.tests.damaged_archives import (
-    add_nameless_file,
-    break_checksum,
-    corrupt_member,
-    encrypt_member,
-)
+from counties.harris.tests.damaged_archives import corrupt_member
 from counties.harris.tests.test_assessment_history_sources import (
     CERTIFIED,
     HEARING,
@@ -112,7 +111,7 @@ class HistoryFolderCleanupTests(NewestCopyCase):
             self.call(
                 "import_assessment_history", f"--start-year={first}", f"--end-year={last}", *flags
             )
-        except (CommandError, SourceLayoutError):
+        except (CommandError, IntegrityError, ReplacementShrinkError, SourceLayoutError, csv.Error):
             pass
         return self.last_operation()
 
@@ -169,7 +168,7 @@ class HistoryFolderCleanupTests(NewestCopyCase):
 
     def test_a_folder_that_inherited_the_last_good_hearing_zip_stays(self):
         self.root.joinpath("downloads").mkdir(exist_ok=True)
-        real = self.root / "real_history"
+        real = self.root / "downloads" / "real_history"
         real.mkdir()
         (self.root / "downloads" / "assessment_history").symlink_to(real)
         self.serve(2024, "older")
@@ -180,6 +179,9 @@ class HistoryFolderCleanupTests(NewestCopyCase):
         self.assert_stays(first, False)
         self.serve_hearings(2024, ERROR_PAGE)
         self.try_to_load(2024, 2024)
+        shown = "\n".join(self.call("show_import_sources", "--county", "harris"))
+        self.assertIn(str(self.folders(heir)[0]), shown)
+        self.assertNotIn("No cleanup removes this folder", shown)
 
         self.clean_up()
 
@@ -215,6 +217,31 @@ class HistoryFolderCleanupTests(NewestCopyCase):
 
         self.assertTrue((self.folders(good)[0] / "2024" / REAL_ZIP).is_file())
         self.assertFalse(self.folders(failed)[0].exists())
+
+    def test_a_zip_that_the_import_refused_replaces_nothing(self):
+        """The refused zip gets into the newest folder, because its year is then skipped."""
+        row = real_account_text(2024, "newer").splitlines()
+        full = "\n".join([row[0], *(f"ACCT{n}\t2024\t1" for n in range(6))])
+        for name, text in {
+            "far fewer rows": "\n".join([row[0], "ACCT0\t2024\t1"]),
+            "an account twice": "\n".join([row[0], *["ACCT0\t2024\t1"] * 6]),
+            "an endless line": f"{full}\n{'x' * 200_000}",
+        }.items():
+            with self.subTest(name):
+                self.start_again()
+                self.site[self.url(2024, OWNERS)] = zipped({"real_acct.txt": full})
+                self.site.pop(self.url(2024, HEARING), None)
+                good = self.load(2024, 2024)
+                self.site[self.url(2024, OWNERS)] = zipped({"real_acct.txt": text})
+                refused = self.try_to_load(2024, 2024)
+                self.assertEqual(refused.status, "failed")
+                self.serve_hearings(2024, ERROR_PAGE)
+                newest = self.try_to_load(2024, 2024)
+                self.assertEqual(newest.status, "completed_with_warnings")
+
+                self.clean_up()
+
+                self.assertTrue((self.folders(good)[0] / "2024" / REAL_ZIP).is_file())
 
     def test_the_hearing_zip_of_an_import_that_failed_stays_when_it_is_the_only_one(self):
         self.serve_hearings(2024, "older")
@@ -312,7 +339,7 @@ class HistoryFolderCleanupTests(NewestCopyCase):
             self.assertTrue((folder / ".imports" / str(old.pk)).is_dir(), folder)
 
 
-class LastGoodFilesTests(SimpleTestCase):
+class LastGoodFilesTests(TestCase):
     """Which files are named for one year, by what each of the four folders holds."""
 
     def setUp(self):
@@ -320,11 +347,10 @@ class LastGoodFilesTests(SimpleTestCase):
         self.old = (root / "old-zips", root / "old-texts")
         self.newest = (root / "new-zips", root / "new-texts")
 
-    def zip_in(self, folders: tuple[Path, Path], version: str = "older") -> Path:
+    def zip_in(self, folders: tuple[Path, Path], version: str = "older", **members: str) -> Path:
         path = folders[0] / "2024" / REAL_ZIP
         path.parent.mkdir(parents=True, exist_ok=True)
-        members = {"real_acct.txt": real_account_text(2024, version), "deeds.txt": "acct\n1\n"}
-        path.write_bytes(zipped(members))
+        path.write_bytes(zipped(members or {"real_acct.txt": real_account_text(2024, version)}))
         return path
 
     def text_in(self, folders: tuple[Path, Path], version: str = "older") -> Path:
@@ -333,49 +359,110 @@ class LastGoodFilesTests(SimpleTestCase):
         path.write_text(real_account_text(2024, version))
         return path
 
+    def record(self, path: Path, *, text: bool = True, year: int = 2024, **changes) -> None:
+        """Store an import that loaded the file, or one that differs from that by ``changes``."""
+        files = [path, *([Path("/x/real_acct.txt")] if text else [])]
+        evidence = {
+            "committed": True,
+            "sources": [
+                {
+                    "path": str(file),
+                    "sha256": file_digest(file) if file.exists() else "0",
+                    "selected_year": year,
+                }
+                for file in files
+            ],
+        }
+        fields = {"county": "harris", "intent": "assessment_history", "evidence": evidence}
+        evidence.update(changes.pop("evidence", {}))
+        ImportOperation.objects.create(**fields | changes)
+
     def assert_named(self, *files: Path) -> None:
         self.assertEqual(last_good_files(self.old, self.newest), list(files))
 
-    def test_a_zip_is_named_unless_the_newest_is_good(self):
-        old = self.zip_in(self.old)
-        self.assert_named(old)
+    def test_a_zip_is_named_until_an_import_has_loaded_the_newest(self):
+        old, new = self.zip_in(self.old), self.zip_in(self.newest, "newer")
         self.assertEqual(last_good_files(self.old, (None, None)), [old])
-        self.zip_in(self.newest, "newer")
+        self.assert_named(old)
+        stored_long_ago = {"sources": [{"path": str(new), "sha256": file_digest(new)}]}
+        for name, record in {
+            "it recorded no year": {"evidence": stored_long_ago},
+            "it recorded no files": {"evidence": {"sources": None}},
+            "it stored no rows": {"evidence": {"committed": False}},
+            "it had no text from the zip": {"text": False},
+            "it loaded it for another year": {"year": 2023},
+            "another county": {"county": "brazos"},
+            "another kind of import": {"intent": "annual"},
+        }.items():
+            with self.subTest(name):
+                self.record(new, **record)
+                self.assert_named(old)
+        self.record(new)
         self.assert_named()
 
-    def test_every_way_in_which_the_newest_zip_cannot_be_extracted(self):
-        old = self.zip_in(self.old)
-        for name, damage in (
-            ("its file is damaged", lambda path: corrupt_member(path, "real_acct.txt")),
-            ("another file is damaged", lambda path: break_checksum(path, "deeds.txt")),
-            ("encrypted", lambda path: encrypt_member(path, "real_acct.txt")),
-            ("a file without a name", add_nameless_file),
-            ("cut short", lambda path: path.write_bytes(path.read_bytes()[:-30])),
-        ):
-            with self.subTest(name):
-                damage(self.zip_in(self.newest, "newer"))
-                self.assert_named(old)
+    def test_a_loaded_zip_that_changed_or_cannot_be_read_replaces_nothing(self):
+        old, new = self.zip_in(self.old), self.zip_in(self.newest, "newer")
+        self.record(new)
+        with patch("counties.harris.history_folders.file_digest", side_effect=OSError("disk")):
+            self.assert_named(old)
+        self.zip_in(self.newest, "older", **{"real_acct.txt": real_account_text(2024, "newer") * 2})
+        self.assert_named(old)
 
-    def test_a_damaged_zip_is_not_named(self):
+    def test_which_old_zip_is_not_worth_keeping(self):
+        header = "acct\tyr\tassessed_val\n"
+        for name, members in {
+            "an endless line": {"real_acct.txt": "x" * 200_000},
+            "an endless line after the header": {"real_acct.txt": header + "x" * 200_000},
+            "no rows": {"real_acct.txt": header},
+            "rows without an account": {"real_acct.txt": f"{header} \t2024\t1\n"},
+            "rows of another year": {"real_acct.txt": real_account_text(2023, "older")},
+            "no such file": {"owners.txt": "acct\n1\n"},
+        }.items():
+            with self.subTest(name):
+                self.zip_in(self.old, **members)
+                self.assert_named()
         corrupt_member(self.zip_in(self.old), "real_acct.txt")
         self.assert_named()
 
-    def test_an_identical_zip_is_not_unpacked(self):
-        shutil.copytree(self.zip_in(self.old).parents[1], self.newest[0])
-        with patch("counties.harris.history_folders.zipfile.ZipFile", side_effect=AssertionError):
-            self.assert_named()
+    def test_an_old_zip_with_odd_names_is_kept(self):
+        """The import loads each of these."""
+        text = real_account_text(2024, "older")
+        for members in (
+            {"./real_acct.txt": text},
+            {"real_acct.txt": text, "..": "x"},
+            {"real_acct.txt": text, "docs": "x", "docs/readme.txt": "x"},
+        ):
+            with self.subTest(list(members)):
+                self.assert_named(self.zip_in(self.old, **members))
+
+    def test_an_identical_file_is_not_named(self):
+        self.zip_in(self.old)
+        self.zip_in(self.newest)
+        self.assert_named()
+        shutil.rmtree(self.old[0])
+        shutil.rmtree(self.newest[0])
+        self.text_in(self.old)
+        self.text_in(self.newest)
+        self.assert_named()
 
     def test_text_is_named_only_when_nothing_else_has_it(self):
         text = self.text_in(self.old)
         self.assert_named(text)
-        for name, holder in (
-            ("the zip that it came from", lambda: self.zip_in(self.old)),
-            ("the newest zip", lambda: self.zip_in(self.newest, "newer")),
-            ("the newest text", lambda: self.text_in(self.newest, "newer")),
-        ):
-            with self.subTest(name):
-                path = holder()
-                self.assertNotIn(text, last_good_files(self.old, self.newest))
-                path.unlink()
+        with patch.object(Path, "open", side_effect=OSError("disk")):
+            self.assert_named(text)
+        self.assert_named(text)
+        old = self.zip_in(self.old)
+        self.assert_named(old)
+        old.unlink()
+        new = self.zip_in(self.newest, "newer")
+        self.assert_named(text)
+        self.record(new)
+        self.assert_named()
+        new.unlink()
+        new = self.text_in(self.newest, "newer")
+        self.assert_named(text)
+        self.record(new)
+        self.assert_named()
+        new.unlink()
         text.write_text("acct\n1\n")
         self.assert_named()

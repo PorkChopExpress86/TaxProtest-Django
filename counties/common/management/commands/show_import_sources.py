@@ -182,8 +182,8 @@ def _is_never_removed(root: BaseRoot, kept: KeptFolder) -> bool:
 
     It takes only what an import on record noted as a working source, directly in one of the
     ``cleaned_roots``. An import that runs can still note it, also when it lost its database
-    session and so only holds the county writer. A folder that stays only for a recorded source
-    file in it does not count: a cleanup can take it once the file is gone.
+    session and so only holds the county writer. A folder that stays only because of a file
+    in it does not count: a cleanup can take it once the file is gone or replaced.
     """
     operation = kept.operation
     if operation is None or root.path.resolve() not in cleaned_roots(operation.county):

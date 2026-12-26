@@ -49,7 +49,7 @@ def _partial_folder(folder: Path) -> Path:
     return folder.with_name(f"{folder.name}.partial")
 
 
-def check_member_names(contents: zipfile.ZipFile) -> None:
+def _check_member_names(contents: zipfile.ZipFile) -> None:
     """Raise ``BadZipFile`` for a file without a usable name, or with the name of a folder.
 
     Names are compared as ``zipfile`` extracts them: without empty parts, ``.`` and ``..``.
@@ -75,7 +75,7 @@ def replace_extract(archive: Path | BinaryIO, folder: Path) -> None:
     The earlier folder goes before extraction starts, so a process killed part way leaves
     neither older files nor an incomplete set under the folder's name.
 
-    A name that ``check_member_names`` refuses is damage, a ``BadZipFile``.
+    A name that ``_check_member_names`` refuses is damage, a ``BadZipFile``.
     """
     partial = _partial_folder(folder)
     for stale in (folder, partial):
@@ -84,7 +84,7 @@ def replace_extract(archive: Path | BinaryIO, folder: Path) -> None:
     partial.mkdir(parents=True)
     try:
         with zipfile.ZipFile(archive) as contents:
-            check_member_names(contents)
+            _check_member_names(contents)
             contents.extractall(partial)
         partial.rename(folder)
     except BaseException:

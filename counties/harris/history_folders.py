@@ -1,20 +1,23 @@
 """Which files of an old history import are the last good ones.
 
 The source cleanup removes the folders of an old history import and keeps the newest. A newer
-download can be damaged, and the newest copy can lack a year, so the files themselves decide what
-an old folder still has to be kept for. What the imports recorded does not show it: they also
-record a zip that they could not use.
+download can be damaged, and the newest copy can lack a year. So a file is given up only when the
+newest folder has one in its place that an import has loaded. That is known from what the imports
+recorded, not from a check of the file, because an import can refuse a file for many reasons. An
+old file needs no such proof to stay: it is enough that it looks usable.
 """
 
 from __future__ import annotations
 
+import csv
 import filecmp
 import zipfile
-from collections.abc import Callable
 from io import TextIOWrapper
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import NamedTuple, TextIO
 
+from counties.common.import_source_digests import file_digest
+from counties.common.models import ImportOperation
 from counties.harris.assessment_history import (
     HEARING_MEMBER,
     HEARING_REQUIRED,
@@ -22,7 +25,7 @@ from counties.harris.assessment_history import (
     has_rows_for,
 )
 from counties.harris.etl_pipeline.candidate import source_roots
-from counties.harris.etl_pipeline.extract import ZIP_READ_ERRORS, check_member_names
+from counties.harris.etl_pipeline.extract import ZIP_READ_ERRORS
 from counties.harris.etl_pipeline.row_reader import SourceLayoutError, dict_rows
 from counties.harris.source_catalog import (
     DEFAULT_HCAD_SOURCE_CATALOG,
@@ -59,28 +62,28 @@ def last_good_files(old: tuple[Path, ...], newest: tuple[Path | None, ...]) -> l
     """The files in an ``old`` import's folders that nothing in the ``newest`` ones can replace.
 
     Both give the folder of downloads, then that of extracted files. ``None`` stands for no copy.
-    Extracted text counts only where neither import has a good zip of it.
+    Extracted text counts only when neither import has a good zip of it.
     """
     old_zips, old_texts = old
-    new_zips, new_texts = (folder or Path("/nonexistent") for folder in newest)
+    new_zips, new_texts = newest
+    loaded = _loaded_files()
     kept = []
     for source in _SOURCES:
-        for year in _years(old_zips, old_texts):
-            old_zip, new_zip = (root / str(year) / source.archive for root in (old_zips, new_zips))
-            if old_zip.is_file() and not _same(old_zip, new_zip):
-                if _is_good(_zip_has_rows, old_zip, source, year, unreadable=True) and not (
-                    _is_good(_zip_has_rows, new_zip, source, year, unreadable=False)
-                ):
-                    kept.append(old_zip)
-            old_text, new_text = (
-                root / str(year) / source.member for root in (old_texts, new_texts)
-            )
+        for year in _years(*old):
+            old_zip = old_zips / str(year) / source.archive
+            old_text = old_texts / str(year) / source.member
+            new_zip = new_zips and new_zips / str(year) / source.archive
+            new_text = new_texts and new_texts / str(year) / source.member
+            if _was_loaded(new_zip, source, year, loaded):
+                continue
+            zip_is_usable = _looks_usable(old_zip, source, year)
+            if zip_is_usable and not _same(old_zip, new_zip):
+                kept.append(old_zip)
             if (
-                old_text.is_file()
-                and not _is_good(_zip_has_rows, new_zip, source, year, unreadable=False)
-                and not _is_good(_zip_has_rows, old_zip, source, year, unreadable=False)
-                and not _is_good(_text_has_rows, new_text, source, year, unreadable=False)
-                and _is_good(_text_has_rows, old_text, source, year, unreadable=True)
+                not zip_is_usable
+                and not _was_loaded(new_text, source, year, loaded)
+                and _looks_usable(old_text, source, year)
+                and not _same(old_text, new_text)
             ):
                 kept.append(old_text)
     return kept
@@ -98,56 +101,84 @@ def _years(*folders: Path) -> list[int]:
     )
 
 
-def _same(old: Path, new: Path) -> bool:
-    try:
-        return filecmp.cmp(old, new, shallow=False)
-    except OSError:
-        return False
+def _loaded_files() -> set[tuple[int, str, str]]:
+    """The year, name and digest of each file from which a history import stored rows.
+
+    An import records every zip of a year that it loads, also one that it could not use. So a zip
+    counts only when the import recorded the text file from it too.
+    """
+    loaded = set()
+    imports = ImportOperation.objects.filter(
+        county="harris", intent="assessment_history", evidence__committed=True
+    )
+    for sources in imports.values_list("evidence__sources", flat=True):
+        files = {
+            (item.get("selected_year"), Path(item["path"]).name, item["sha256"])
+            for item in sources or []
+        }
+        names = {(year, name) for year, name, _ in files}
+        loaded |= {
+            (year, name, digest)
+            for year, name, digest in files
+            for source in _SOURCES
+            if name in (source.archive, source.member.name) and (year, source.member.name) in names
+        }
+    return loaded
 
 
-def _is_good(
-    has_rows: Callable[[Path, _Source, int], bool],
-    path: Path,
-    source: _Source,
-    year: int,
-    *,
-    unreadable: bool,
+def _was_loaded(
+    path: Path | None, source: _Source, year: int, loaded: set[tuple[int, str, str]]
 ) -> bool:
-    """Say whether an import of ``year`` could load the file.
+    """Say whether an import stored rows from this very file, which the disk still has unchanged.
 
-    ``unreadable`` is the answer for a file that the disk cannot give, about which nothing is known.
+    A hearing file without rows for its year is loaded without an error, but gives nothing.
     """
     try:
-        return path.is_file() and has_rows(path, source, year)
+        return (
+            path is not None
+            and path.is_file()
+            and (year, path.name, file_digest(path)) in loaded
+            and _has_rows(path, source, year)
+        )
     except OSError:
-        return unreadable
+        return False
 
 
-def _zip_has_rows(path: Path, source: _Source, year: int) -> bool:
+def _looks_usable(path: Path, source: _Source, year: int) -> bool:
+    """Say whether an import of ``year`` may be able to load the file. A doubt counts as yes."""
     try:
+        return path.is_file() and _has_rows(path, source, year)
+    except OSError:
+        return True  # the disk cannot give the file, so nothing is known about it
+
+
+def _same(old: Path, new: Path | None) -> bool:
+    try:
+        return new is not None and filecmp.cmp(old, new, shallow=False)
+    except OSError:
+        return False
+
+
+def _has_rows(path: Path, source: _Source, year: int) -> bool:
+    """Say whether the text, or the text in the zip, can be read and has a row for ``year``."""
+    try:
+        if path.name != source.archive:
+            with path.open(encoding="latin-1", newline="") as text:
+                return _rows_in(text, source, year)
         with zipfile.ZipFile(path) as contents:
-            check_member_names(contents)
-            if source.member.name not in contents.namelist() or contents.testzip() is not None:
-                return False
-            with contents.open(source.member.name) as stream:
-                return _has_rows(
-                    TextIOWrapper(stream, encoding="latin-1", newline=""), source, year
-                )
+            for name in contents.namelist():
+                if PurePosixPath(name).name == source.member.name:
+                    with contents.open(name) as stream:
+                        text = TextIOWrapper(stream, encoding="latin-1", newline="")
+                        return _rows_in(text, source, year)
+        return False
     except OSError:
         raise
-    except ZIP_READ_ERRORS:
+    except (*ZIP_READ_ERRORS, SourceLayoutError, csv.Error):
         return False
 
 
-def _text_has_rows(path: Path, source: _Source, year: int) -> bool:
-    with path.open(encoding="latin-1", newline="") as stream:
-        return _has_rows(stream, source, year)
-
-
-def _has_rows(stream: TextIO, source: _Source, year: int) -> bool:
-    try:
-        return has_rows_for(
-            dict_rows(stream, source.member.name, source.required), source.year_column, year
-        )
-    except SourceLayoutError:
-        return False
+def _rows_in(text: TextIO, source: _Source, year: int) -> bool:
+    return has_rows_for(
+        dict_rows(text, source.member.name, source.required), source.year_column, year
+    )
