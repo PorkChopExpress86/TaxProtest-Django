@@ -53,6 +53,8 @@ jobs:
             echo "::notice::These files passed in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id; skipping the other jobs"
           fi
 
+  # Branch protection of main requires the next two jobs by their names. Renaming one blocks every
+  # merge until the setting has the new name.
   rust-checks:
     name: Rust checks (hcad_fast)
     needs: passed-run

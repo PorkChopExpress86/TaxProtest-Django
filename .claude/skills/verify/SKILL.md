@@ -158,6 +158,10 @@ checkout, which git ignores. Name it after the feature and the change.
   have no database side effects to check. Admin tasks do: check `Imports` and the public page.
 - **Use negative cases from the seed.** A proof that rows appear is stronger when it also shows
   the excluded rows (table above) are absent.
+- **Before and after.** To show the old behaviour, run the same steps on an instance of the base commit:
+  `git worktree add --detach ../<name>-base origin/main` from your worktree, then
+  `../<name>-base/.claude/skills/verify/scripts/verify.sh up`. Your changes stay in place meanwhile.
+  Afterwards run its `verify.sh down`, then `git worktree remove ../<name>-base`.
 - **No mocks.** The instance is the real app against a real Postgres. Only the data is
   synthetic.
 - Playwright also writes snapshots and console logs to `.playwright-mcp/` in the checkout.

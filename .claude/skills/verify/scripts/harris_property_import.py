@@ -1,8 +1,9 @@
 """Synthetic sources and stored state for harris-property-import.sh, run in ``manage.py shell``.
 
-VERIFY_ARGS holds the action and its arguments, already checked by the script. The HCAD
-directories come from it too and lie inside the container, so nothing is written to the
-checkout's ``counties/harris/var/``.
+VERIFY_ARGS holds the action and its arguments, already checked by the script. VERIFY_QUERY holds
+the query of ``ends-before``, which can have spaces. The HCAD directories come from the environment
+too and lie inside the container, so nothing is written to the checkout's
+``counties/harris/var/``.
 """
 
 import os
@@ -16,6 +17,7 @@ from pathlib import Path
 import geopandas as gpd
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.management import execute_from_command_line
 from django.db import connection
 from shapely.geometry import Point
 
@@ -23,6 +25,7 @@ from counties.common import candidate_lifecycle
 from counties.common.import_review import ImportReviewRejected
 from counties.common.import_writers import recover_writer, writer_status
 from counties.common.models import CountyWriter, ImportCandidate, ImportOperation
+from counties.common.tests.lost_session import session_ends_before
 from counties.harris.models import BuildingDetail, PropertyRecord
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
 
@@ -141,6 +144,15 @@ def interrupt(how: str, *command: str) -> None:
     raise SystemExit(128 - code if code < 0 else code)  # as a shell reports the end by a signal
 
 
+def ends_before(*command: str) -> None:
+    """Run a real import whose database session ends just before the query in VERIFY_QUERY.
+
+    It runs in this process, because the query is found on this process's connection.
+    """
+    with session_ends_before(os.environ["VERIFY_QUERY"]):
+        execute_from_command_line(["manage.py", *command])
+
+
 def recover() -> None:
     """Recover the county writer of a stopped import, as the admin page does."""
     writer = CountyWriter.objects.get(county="harris")
@@ -178,6 +190,8 @@ elif action == "apply":
     apply(*arguments)
 elif action == "interrupt":
     interrupt(*arguments)
+elif action == "ends-before":
+    ends_before(*arguments)
 elif action == "recover":
     recover()
 elif action == "state":

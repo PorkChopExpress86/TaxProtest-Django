@@ -13,6 +13,9 @@ it. `scripts/ticket` does the mechanical steps; its header lists them.
 4. **Push:** first put what you leave unfixed
    [where it is found again](issue-tracker.md#faults-that-a-change-leaves), because the merge closes the
    issue. Then `scripts/ticket push <worktree>`. When it stops at a conflict, review the resolution too.
+   Once the branch is pushed, open the pull request with `gh pr create`. Its body has `Closes #<n>` for
+   each issue, then the sections "Summary", "Evidence" and "Merge Danger" (what a fault would reach, and
+   whether a revert undoes it).
 5. **Merge and confirm**, when the user has approved merging: `scripts/ticket land <pr> <worktree>`, in
    the background. It pushes, merges and confirms, and starts over when `main` moved meanwhile. When the
    branch changes stored import evidence, do not use `land`. Run the `check_running_imports` command from
