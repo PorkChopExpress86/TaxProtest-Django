@@ -570,16 +570,20 @@ its folders goes in the first cleanup at least 90 days after it ended, except:
 
 **A cleanup removes a folder only if** an import that recorded its end noted it as its working copy, and
 it lies directly in the `.imports/` of the county's download folder or folder of extracted files
-(`cleanup_sources` in `counties/common/import_retention.py`). Under any other folder, except that of a
-running import, `show_import_sources` says that no cleanup removes it. That alone is no reason to
-delete it. Examples:
+(`cleanup_sources` in `counties/common/import_retention.py`). Under a folder that no cleanup will ever
+remove, `show_import_sources` says so. It does not say it while the import holds the county writer, or
+for a killed one whose end the next import will record. That alone is no reason to delete the folder.
+The recorded source files of a rejected or superseded candidate still go after 90 days, also from a
+folder that itself stays. Examples:
 
 - **A folder whose id no import of the county has.** Its import was recorded in another database: until
   #436, a test run in the live checkout left such folders. No import or recovery reads it, so you can
   delete it, unless you still mean to restore the database that has its import.
-- **What an import left whose worker was killed.** Delete it only if the command says that no cleanup
-  removes it and names no candidate for it. A candidate can still need the files, for its review or for
-  a recovery import.
+- **What an import left whose worker was killed.** Make sure that its worker no longer runs, and recover
+  its county writer if it still holds it. Then delete the folder only if the command says that no
+  cleanup removes it, and names no candidate for it or one that is `blocked` or `rejected`. Any other
+  candidate can still need the files, for its review or for a recovery import. For a `preparing` one,
+  wait: the next import marks it `blocked`.
 - **The web page that `import_brazos_tax_rates` keeps**, under an import that the command calls
   `tax_rates`. It is the evidence of the rates, so leave it, also when that import was killed.
 - **A folder of the Harris history import**, under `assessment_history/.imports/`. The next history

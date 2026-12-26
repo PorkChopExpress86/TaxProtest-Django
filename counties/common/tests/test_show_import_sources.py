@@ -1111,6 +1111,11 @@ class OutputTests(ShowImportSourcesTestCase):
             scratch_root(self.root).mkdir(parents=True)
             about = self.part_about(self.copy_of(scratch), self.show())
             self.assertNotIn("No cleanup", about, "It can still note its folder.")
+            # As when its database session ended while its worker goes on.
+            with patch("counties.common.import_writers._lock_held", return_value=False):
+                output = self.show()
+            self.assertIn(f"Import {scratch.pk} still holds it.", output)
+            self.assertNotIn("No cleanup", self.part_about(self.copy_of(scratch), output))
         # Killed: what an import notes is stored only when it ends or prepares a candidate.
         killed = self.run_import()
         ImportOperation.objects.filter(pk=killed.pk).update(

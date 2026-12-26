@@ -180,13 +180,16 @@ def _is_never_removed(root: BaseRoot, kept: KeptFolder) -> bool:
     """Say whether no ``cleanup_sources`` will ever take the folder.
 
     It takes only what an import on record noted as a working source, directly in a registered
-    folder, once that import recorded its end. A running import can still do both. For one whose
-    worker stopped, the next import records the end, unless its candidate got past preparation.
+    folder, once that import recorded its end. One that runs can still do both, also when it lost
+    its database session and so only holds the county writer. For one whose worker stopped, the next
+    import records the end (``_dead_operations``), unless its candidate got past preparation.
     """
     operation, candidate = kept.operation, kept.candidate
     if operation is None or not root.registered:
         return True
-    if operation.finished_at is None and _is_ending(operation):
+    if operation.finished_at is None and (
+        _is_ending(operation) or county_writer_of(operation.county).stopped == str(operation.pk)
+    ):
         return False
     noted = operation.evidence.get("working_sources", [])
     if recorded_as(kept.path, noted) not in noted:
