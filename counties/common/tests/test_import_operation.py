@@ -106,8 +106,7 @@ class ImportOperationTests(TransactionTestCase):
     def test_a_warning_that_the_database_refuses_is_stored_escaped_and_once(self):
         with audited_operation("harris", "full") as operation:
             operation.warnings.append(self.UNSTORABLE)
-            # No lone surrogate in a log line: a pytest worker cannot send it to the main process.
-            for text in ("cut at \x00", r"cut at \x00"):
+            for text in (self.UNSTORABLE, "cut at \x00", r"cut at \x00"):
                 logging.getLogger("etl_orchestrator").warning(text)
         operation.refresh_from_db()
         self.assertEqual(

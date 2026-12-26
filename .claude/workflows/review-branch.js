@@ -3,7 +3,7 @@ export const meta = {
   description: 'Review a branch for standards, spec and correctness, then try to refute each finding',
   whenToUse: 'Before opening or merging a pull request, or when asked to review a branch',
   phases: [
-    { title: 'Review', detail: 'one reviewer for standards, one for spec, one or more for correctness; with textOnly, one for the text' },
+    { title: 'Review', detail: 'one reviewer for standards, one for spec, one or more for correctness; with textOnly, one for the text, and one for spec in a first review' },
     { title: 'Verify', detail: 'one skeptic per reviewer that found something' },
   ],
 }
@@ -16,16 +16,14 @@ export const meta = {
 //                (give issues, spec or both)
 //   correctness  one entry per correctness reviewer: the part of the diff it covers, the files to
 //                read and the hard cases to try; default one reviewer for the whole diff
-//   textOnly     true for a follow-up review of commits that change only comments, docstrings or documents:
-//                one reviewer in place of the three axes. Set base to the last reviewed commit
+//   textOnly     true when the commits change only comments, docstrings or documents. A follow-up review,
+//                with base set to the last reviewed commit, then has one reviewer in place of the three
+//                axes. A first review, with the default base, has that one and the spec reviewer
 //   notes        choices made on purpose, and checks that already passed
 const input = typeof args === 'string' ? JSON.parse(args) : args || {}
 const { worktree, base = 'origin/main', issues = [], spec = '', correctness = [], textOnly = false, notes = '' } = input
 if (!worktree) throw new Error('review-branch needs args.worktree, the full path of the worktree')
 if (!issues.length && !spec) throw new Error('review-branch needs args.issues or args.spec')
-if (textOnly && base === 'origin/main') {
-  throw new Error('a textOnly review needs args.base, the last commit that had a full review')
-}
 
 const SPEC = [
   issues.length &&
@@ -136,18 +134,22 @@ test that will start failing on some date.`
 
 const TEXT_BRIEF = `
 The commits under review should change only comments, docstrings and documents. First confirm that: for each
-changed Python file, compare ast.dump of the parsed code at ${base} and at HEAD, with docstrings removed. If any
-code, test or configuration changed, report that as one blocking finding, "needs a full review", and stop.
+changed Python file, compare ast.dump of the parsed code at the merge base (git -C ${worktree} merge-base ${base}
+HEAD) and at HEAD, with docstrings removed. If any code, test or configuration changed, report that as one blocking finding, "needs a full review", and stop.
 Then check each changed sentence, and each neighbouring one that it now affects, against the code: list the
 states that it covers, for imports every OperationStatus and CandidateState in counties/common/import_states.py
 and a recovery before and after it is applied, and report a state in which the sentence is untrue, or its
 advice fails when you follow it. Report all such states at once, so that one fix can cover them. A sentence
-that leaves a case out is a finding only when that makes it untrue or misleads the reader into harm.`
+that leaves a case out is a finding only when that makes it untrue or misleads the reader into harm.
+Check the changed text also against the rules in CODING_STANDARDS.md that apply to text, including the terms on
+the _Avoid_ lines of CONTEXT.md.`
 
 const focuses = correctness.length ? correctness : ['']
-const REVIEWERS = textOnly ? [{ key: 'text', brief: TEXT_BRIEF }] : [
+const firstReview = base === 'origin/main'
+const specReviewer = { key: 'spec', brief: SPEC_BRIEF }
+const REVIEWERS = textOnly ? [{ key: 'text', brief: TEXT_BRIEF }, ...(firstReview ? [specReviewer] : [])] : [
   { key: 'standards', brief: STANDARDS_BRIEF },
-  { key: 'spec', brief: SPEC_BRIEF },
+  specReviewer,
   ...focuses.map((focus, index) => ({
     key: focuses.length > 1 ? `correctness-${index + 1}` : 'correctness',
     brief: correctnessBrief(focus),
