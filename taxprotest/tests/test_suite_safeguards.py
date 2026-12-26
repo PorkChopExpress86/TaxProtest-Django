@@ -1,6 +1,7 @@
 """What the root conftest.py does for every test.
 
-No internet, no state left for later tests, own import folders, and --clock-ahead.
+No internet, no state left for later tests, own import folders, --clock-ahead, and reports that a
+parallel run can send.
 
 Each case runs pytest on a small test file of its own under a copy of that conftest.py, because
 the safeguards act on a whole run, from before its test modules are imported.
@@ -209,6 +210,42 @@ def test_sets_one_that_is_not_the_apps():
         ):
             self.assertIn(f"PASSED test_sample.py::{innocent}", output)
             self.assertNotIn(f"ERROR test_sample.py::{innocent}", output)
+
+
+class ParallelReportTests(TestCase):
+    def test_a_text_that_is_not_valid_utf_8_reaches_the_main_process(self):
+        """Without help it ends the run: "strings must be utf-8 encodable"."""
+        output = run_tests(
+            r"""
+import logging
+import unittest
+
+
+def test_logs_it():
+    logging.getLogger("sample").warning("logged caf\udce9.zip")
+
+
+class Fails(unittest.TestCase):
+    def test_fails_with_it(self):
+        self.fail("failed for caf\udce9.zip")
+
+    def test_fails_in_a_subtest(self):
+        with self.subTest(name="caf\udce9.zip"):
+            self.fail("subtest failed")
+
+
+def test_the_one_after():
+    pass
+""",
+            "-n",
+            "2",
+        )
+
+        self.assertNotIn("INTERNALERROR", output)
+        self.assertIn(r"logged caf\udce9.zip", output)
+        self.assertIn(r"failed for caf\udce9.zip", output)
+        self.assertIn("test_the_one_after", output)
+        self.assertRegex(output, r"[23] failed, [23] passed")
 
 
 class ImportFolderTests(TestCase):

@@ -148,6 +148,26 @@ def pytest_runtest_teardown():
     return result
 
 
+def _escape(value):
+    """Escape what is not valid UTF-8 in every text of ``value``."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "backslashreplace").decode()
+    if isinstance(value, dict):
+        return {_escape(key): _escape(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(map(_escape, value))
+    return value
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_report_to_serializable():
+    """Let a parallel run send a report with a file name that is not valid UTF-8.
+
+    Without this, a test that logs one or fails with one ends the whole run with an INTERNALERROR.
+    """
+    return _escape((yield))
+
+
 @pytest.fixture(autouse=True, scope="session")
 def run_queued_tasks_inline():
     """Admin views queue lifecycle work; tests run it inside the request to observe its outcome.
