@@ -5,8 +5,8 @@
 #   scripts/worktree-done <name> --discard-ignored    # also delete the ignored files it lists
 #
 # Changes nothing unless every commit of the branch, here and on origin, is in origin/main, the
-# worktree has no uncommitted or ignored files, and no verify instance runs from it. `git branch -d`
-# is no such check: it deletes an unmerged branch once that branch has been pushed.
+# worktree has no uncommitted or ignored files, and it has no verify instance or throwaway stack.
+# `git branch -d` is no such check: it deletes an unmerged branch once that branch has been pushed.
 #
 # It cannot tell whose worktree it is: remove only your own.
 set -euo pipefail
@@ -79,12 +79,15 @@ if [ -n "$ignored" ]; then
     refuse "$worktree has the ignored files above; save what you need, then add --discard-ignored"
 fi
 
-# Named as in .claude/skills/verify/scripts/verify.sh.
+# Named as in .claude/skills/verify/scripts/verify.sh and scripts/throwaway-stack.
 slug="$(basename "$worktree" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-')"
 instance="$(docker ps -aq --filter "label=com.docker.compose.project=tpverify-$slug")" ||
   refuse "could not ask Docker for a verify instance"
 [ -z "$instance" ] ||
   refuse "a verify instance runs from it; run its .claude/skills/verify/scripts/verify.sh down"
+stack="$(docker ps -aq --filter "label=com.docker.compose.project=tpstack-$slug")" ||
+  refuse "could not ask Docker for a throwaway stack"
+[ -z "$stack" ] || refuse "it has a throwaway stack; run its scripts/throwaway-stack remove"
 
 git worktree remove "$worktree"
 git branch --quiet -D "$branch"

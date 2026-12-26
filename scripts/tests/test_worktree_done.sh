@@ -18,7 +18,7 @@ git config --global user.name test
 git config --global user.email test@example.invalid
 git config --global init.defaultBranch main
 
-# The fake docker knows the verify instance of the project in FAKE_INSTANCE. FAKE_DOCKER is a command
+# The fake docker knows the containers of the project in FAKE_INSTANCE. FAKE_DOCKER is a command
 # it runs first, once the script has checked the branches.
 mkdir -p "$TEST_ROOT/bin"
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
@@ -143,6 +143,7 @@ expect_removed ignored --discard-ignored
 make_worktree Serving
 merge Serving
 FAKE_INSTANCE=tpverify-serving expect_refused Serving "verify instance"
+FAKE_INSTANCE=tpstack-serving expect_refused Serving "throwaway stack"
 FAKE_DOCKER="exit 1" expect_refused Serving "could not ask Docker"
 expect_removed Serving
 

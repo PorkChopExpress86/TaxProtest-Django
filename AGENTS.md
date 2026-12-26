@@ -18,10 +18,11 @@ report surface.
   `BcadArchiveTestCase` in `counties/brazos/tests/test_bcad_archives.py`.
 - Code review: use the saved workflow `review-branch` (Standards, Spec and Correctness reviewers, then
   a skeptic for each) on a worktree of the branch under review, per `docs/guides/WORKTREES.md`.
-  The repository owner has approved running it without asking first. `.claude/workflows/review-branch.js`
-  lists its arguments. Where you cannot run workflows, give the file's standards, spec and
-  correctness briefs to separate reviewers, or only its text brief to one when nothing but text changed
-  since the last review, and its text and spec briefs to two when the whole branch changes only text.
+  The repository owner has approved running it without asking first. The header
+  comment of `.claude/workflows/review-branch.js` lists its arguments. Where you cannot run workflows,
+  give the file's standards, spec and correctness briefs to separate reviewers, or only its text brief
+  to one when nothing but text changed since the last review, and its text and spec briefs to two when
+  the whole branch changes only text.
 - Writing code: read `CODING_STANDARDS.md` first; the review checks the branch against it.
 - Building an issue: `docs/agents/building-an-issue.md`, from the claim to the deploy. Reading,
   triaging or filing one: `docs/agents/issue-tracker.md`; labels: `docs/agents/triage-labels.md`.
@@ -73,7 +74,8 @@ test run its own database (see `docs/guides/WORKTREES.md`).
 On the deployment host, plain `docker compose` commands in the main checkout act on the live stack,
 and so do the `make` targets that call them: `make down` stops the site. With
 `-f docker-compose.yml` alone, `up` or `run` recreates the live database container. Use `scripts/dc`
-instead; if you do need the live stack, preview with `docker compose --dry-run`.
+instead, or `scripts/throwaway-stack` to try a guide's commands or what `scripts/entrypoint.sh` does; if
+you do need the live stack, preview with `docker compose --dry-run`.
 
 - Focused tests: `scripts/dc pytest path/to/test_module.py -q`. Add `--show-capture=all` to see a
   failure's logs.

@@ -145,6 +145,9 @@ jobs:
       - name: Validate worktree cleanup
         run: bash scripts/tests/test_worktree_done.sh
 
+      - name: Validate throwaway stack
+        run: bash scripts/tests/test_throwaway_stack.sh
+
       - name: Check the ticket script
         run: bash scripts/tests/test_ticket.sh
 

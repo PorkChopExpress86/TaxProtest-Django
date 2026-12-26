@@ -45,6 +45,9 @@ and its own redis, neither with a published port, and fixed throwaway credential
 `.env`. One container serves this checkout's source with Django `runserver` on a port of its own on
 `127.0.0.1` and runs a Celery worker for the tasks that admin pages queue.
 
+This instance does not run `scripts/entrypoint.sh`. For what the containers do as they start, or a guide's
+`docker compose` commands, use `scripts/throwaway-stack` instead; its header has the commands.
+
 - Several checkouts (worktrees) can each run one instance at the same time. `up` takes the first free
   port from 18020, and the other commands find it. The recipes write 18020: use the address that `up`
   or `url` prints. To choose the port yourself, set `VERIFY_PORT` for `up`.

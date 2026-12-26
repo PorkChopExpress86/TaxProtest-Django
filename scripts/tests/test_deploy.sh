@@ -290,7 +290,8 @@ test_lock_change_forces_full_rebuild() {
 test_developer_tooling_change_skips_rebuild() {
     local changed_path
     for changed_path in "scripts/dc" "scripts/ci-wait" "scripts/shuffled-tests" "scripts/lock-requirements" \
-        "scripts/mutants.py" "scripts/tests/test_dc.sh" "docker-compose.dc.yml" "Makefile" ".pre-commit-config.yaml" \
+        "scripts/mutants.py" "scripts/ticket" "scripts/worktree-done" "scripts/throwaway-stack" \
+        "scripts/tests/test_dc.sh" "docker-compose.dc.yml" "Makefile" ".pre-commit-config.yaml" \
         ".claude/skills/verify/scripts/verify.sh"; do
         prepare_case "tooling-${changed_path//\//-}" "$changed_path"
         mkdir -p "$CASE_PROJECT/.deploy-state"
@@ -316,6 +317,34 @@ test_runtime_script_or_compose_change_forces_full_rebuild() {
 
         assert_file_contains "$CASE_LOG" "compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build"
     done
+}
+
+# A new script is a tool or part of the stack, and only its author knows which. Without this, a
+# forgotten tool restarts the live site each time it changes.
+test_every_script_is_skipped_or_listed_as_rebuilding() {
+    # The stack or its image build runs the first line. No container runs the others: they can move to
+    # SKIP_PATTERNS when somebody decides so.
+    local rebuilding=" deploy.sh entrypoint.sh build_time_download.py
+        bw_backup.py env_setup.py install-docker-ce.sh migrate_runtime_artifacts.py
+        restart-openai-desktop.ps1 setup.sh "
+    local script skipped
+    rebuilding="$(tr -s ' \n' ' ' <<< "$rebuilding")"
+    for script in $rebuilding; do
+        [[ -f "$SCRIPT_DIRECTORY/../$script" ]] || fail "scripts/$script is listed but does not exist"
+    done
+    while IFS= read -r script; do
+        prepare_case "script-$script" "scripts/$script"
+        mkdir -p "$CASE_PROJECT/.deploy-state"
+        printf '%s\n' "$SOURCE_REVISION" > "$CASE_PROJECT/.deploy-state/last-complete-revision"
+        run_deploy
+        skipped=true
+        if grep -Fq " up -d --build" "$CASE_LOG"; then skipped=false; fi
+        case "$rebuilding:$skipped" in
+            *" $script "*:true) fail "scripts/$script is listed as rebuilding, but a change to it is skipped" ;;
+            *" $script "*:false | *:true) ;;
+            *) fail "a change to scripts/$script restarts production: add it to SKIP_PATTERNS in scripts/deploy.sh, or to this test's list" ;;
+        esac
+    done < <(find "$SCRIPT_DIRECTORY/.." -maxdepth 1 -type f -printf '%f\n' | sort)
 }
 
 prepare_import_case() {
@@ -402,6 +431,7 @@ test_crates_change_forces_full_rebuild
 test_lock_change_forces_full_rebuild
 test_developer_tooling_change_skips_rebuild
 test_runtime_script_or_compose_change_forces_full_rebuild
+test_every_script_is_skipped_or_listed_as_rebuilding
 test_deploy_waits_for_a_running_import_before_changing_the_checkout
 test_an_import_that_does_not_end_stops_the_deploy
 test_a_forced_full_rebuild_waits_too

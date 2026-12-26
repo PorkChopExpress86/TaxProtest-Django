@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+# The real stack of this checkout, started by scripts/entrypoint.sh, where nothing it does reaches the
+# live one. For trying what the containers do as they start, and the commands of a guide or a ticket.
+#
+#   scripts/throwaway-stack create                # copy this checkout, uncommitted edits included, and
+#                                                 # print the copy's path; starts nothing
+#   scripts/throwaway-stack run <command...>      # run a command in the copy; one quoted argument is
+#                                                 # run as shell text, e.g. a guide's whole code block
+#   scripts/throwaway-stack answer <command> <prompt>=<answer>...
+#                                                 # run it on a terminal and answer each prompt in turn
+#   scripts/throwaway-stack remove                # remove its containers, volumes, images and copy
+#
+# In `run` and `answer`, plain `docker compose` acts on the copy's own project. That is all they redirect:
+# leave out commands with `docker compose -p` or `-f`, or with a container's name, as in
+# `docker exec taxprotest-web`, which on the deployment host is the live site.
+#
+# The containers cannot reach the internet, so an HCAD import that downloads fails, and `web` restarts
+# after it. No port is published: ask the site from inside, with `docker compose exec web`. The first
+# start builds the images, from this checkout and never under the live stack's names.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# scripts/worktree-done finds a stack by this project name: change both together.
+slug="$(basename "$root" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-')"
+project="tpstack-$slug"
+# Not under TMPDIR, which can differ between shells that must find the same copy.
+directory="/tmp/$project-$(id -u)"
+tree="$directory/tree"
+
+usage() {
+  sed -n '5,12p' "${BASH_SOURCE[0]}" | sed 's/^#   //' >&2
+  exit 2
+}
+stop() {
+  echo "scripts/throwaway-stack: $1" >&2
+  exit 1
+}
+
+# Point plain `docker compose` at the copy. A value in the shell would win over the copy's .env.
+use_copy() {
+  cd "$tree"
+  unset COMPOSE_PROFILES COMPOSE_ENV_FILES SKIP_DATA_DOWNLOAD
+  unset POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB DJANGO_SECRET_KEY
+  export COMPOSE_PROJECT_NAME="$project" COMPOSE_PATH_SEPARATOR=:
+  export COMPOSE_FILE="$tree/docker-compose.yml:$directory/overlay.yml"
+}
+
+enter() {
+  [ -O "$directory" ] && [ -f "$directory/overlay.yml" ] || stop "no stack; run: scripts/throwaway-stack create"
+  use_copy
+  check_isolation
+}
+
+# Asked before each command, because the copy's files can be edited, and a service that
+# docker-compose.yml gains later is not in the overlay.
+check_isolation() {
+  local config
+  config="$(docker compose --profile '*' config --format json)" || stop "Compose cannot read the copy"
+  python3 -I -c '
+import json, os, sys
+
+project, tree = sys.argv[1], os.path.realpath(sys.argv[2])
+config = json.load(sys.stdin)
+faults = [] if config["name"] == project else ["the project is named " + config["name"]]
+for name, service in config["services"].items():
+    for key in ("container_name", "ports", "network_mode"):
+        if service.get(key):
+            faults.append(f"service {name} sets {key}")
+    for volume in service.get("volumes") or []:
+        source = os.path.realpath(volume.get("source") or tree)
+        if volume["type"] == "bind" and os.path.commonpath([source, tree]) != tree:
+            faults.append(f"service {name} mounts {source}")
+for kind in ("networks", "volumes"):
+    for name, item in (config.get(kind) or {}).items():
+        if item.get("external") or not item["name"].startswith(project + "_"):
+            faults.append(f"{kind} {name} is not its own")
+        if kind == "networks" and not item.get("internal"):
+            faults.append(f"network {name} reaches the internet")
+if faults:
+    sys.exit("not isolated: " + "; ".join(faults))
+' "$project" "$tree" <<<"$config" || stop "nothing was run"
+}
+
+create() {
+  [ ! -e "$directory" ] || stop "$directory exists; run: scripts/throwaway-stack remove"
+  [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ] ||
+    stop "containers of $project are left; run: scripts/throwaway-stack remove"
+  mkdir -m 700 "$directory"
+  mkdir "$tree"
+  # What git tracks or would add: never .env or the data under var/. A deleted file is still listed.
+  (cd "$root" && git ls-files -z --cached --others --exclude-standard |
+    while IFS= read -r -d '' file; do
+      if [ -e "$file" ] || [ -L "$file" ]; then printf '%s\0' "$file"; fi
+    done | tar -c --null -T -) | tar -x -C "$tree"
+  cat >"$directory/overlay.yml" <<'YML'
+services:
+  postgres: {container_name: !reset null, ports: !reset []}
+  redis: {container_name: !reset null, ports: !reset []}
+  web: {container_name: !reset null, ports: !reset []}
+  worker: {container_name: !reset null}
+  beat: {container_name: !reset null}
+networks:
+  default: {internal: true}
+YML
+  # It asks Compose for a running database, and can change its password.
+  (use_copy && python3 scripts/env_setup.py >/dev/null)
+  printf '\nUID=%s\nGID=%s\n' "$(id -u)" "$(id -g)" >>"$tree/.env"
+  (enter)
+  echo "$tree"
+}
+
+# Types an answer only once its prompt shows, because a password prompt drops what was typed before it.
+answer() {
+  python3 -I -c '
+import os, pty, select, sys, time
+
+command, *pairs = sys.argv[1:]
+answers = [pair.split("=", 1) for pair in pairs]
+pid, terminal = pty.fork()
+if pid == 0:
+    os.execvp("bash", ["bash", "-ec", command])
+unread, deadline = "", time.monotonic() + 120
+while time.monotonic() < deadline:
+    if not select.select([terminal], [], [], 1)[0]:
+        continue
+    try:
+        data = os.read(terminal, 4096)
+    except OSError:  # Linux reports the end of the terminal so
+        data = b""
+    if not data:
+        status = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+        if answers and status == 0:
+            sys.exit(f"\nended without asking {answers[0][0]!r}")
+        sys.exit(status)
+    sys.stdout.write(data.decode(errors="replace"))
+    sys.stdout.flush()
+    unread += data.decode(errors="replace")
+    if answers and answers[0][0] in unread:
+        prompt, text = answers.pop(0)
+        unread = unread.split(prompt, 1)[1]
+        os.write(terminal, text.encode() + b"\n")
+        deadline = time.monotonic() + 120
+os.kill(pid, 9)
+waiting = f"no prompt {answers[0][0]!r}" if answers else "not finished"
+sys.exit(f"\nstopped after 120 seconds: {waiting}")
+' "$@"
+}
+
+remove() {
+  # From the checkout's own file, so that it works without the copy, which a reboot can delete.
+  POSTGRES_PASSWORD=unused DJANGO_SECRET_KEY=unused docker compose -p "$project" \
+    --project-directory "$root" -f "$root/docker-compose.yml" --profile '*' --progress quiet \
+    down --volumes --remove-orphans --rmi local
+  if [ -O "$directory" ]; then rm -rf "$directory"; fi
+}
+
+action="${1:-}"
+[ "$#" -eq 0 ] || shift
+case "$action" in
+  create | remove)
+    [ "$#" -eq 0 ] || usage
+    "$action"
+    ;;
+  run)
+    [ "$#" -gt 0 ] || usage
+    enter
+    if [ "$#" -eq 1 ]; then set -- bash -ec "$1"; fi
+    "$@"
+    ;;
+  answer)
+    [ "$#" -gt 1 ] || usage
+    for pair in "${@:2}"; do [[ "$pair" = ?*=* ]] || usage; done
+    enter
+    answer "$@"
+    ;;
+  *) usage ;;
+esac
