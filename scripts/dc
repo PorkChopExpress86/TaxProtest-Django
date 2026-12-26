@@ -11,8 +11,8 @@
 #
 # ``fmt`` runs ruff --fix and black in one container; ``check`` runs ruff, black --check,
 # mypy, and makemigrations --check --dry-run in one container; ``guards`` runs the
-# source-text guard tests a deletion, move, or rename can break far from the edited
-# module; ``rust-check`` runs rustfmt, clippy, and cargo test on the host when Cargo is
+# source-text guard tests, which a deletion, move, or rename can break far from the edited
+# module, and a change to a candidate-lifecycle file until its hash is recorded again; ``rust-check`` runs rustfmt, clippy, and cargo test on the host when Cargo is
 # installed; ``image`` prints the dev image's name, building it first when it is missing.
 #
 # The dev image is tagged by a hash of what the build bakes outside the ``.:/app`` bind

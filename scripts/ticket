@@ -8,7 +8,8 @@
 #
 # `merge` deploys to production, so run it only when the user has approved merging. Each command stops
 # at the first condition that does not hold and says which. `merge` cannot judge two of them: that the
-# review is finished, and the ADR-0024 release rule, for which it lists the open candidates.
+# review is finished, and the ADR-0024 release rule: list the open candidates before you run it, because
+# it merges straight after it prints them.
 # Building and reviewing are described in docs/agents/building-an-issue.md.
 #
 # TICKET_SITE (default http://127.0.0.1:8020) is the site that `confirm` checks.
@@ -69,17 +70,21 @@ merge() {
   [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || stop "give the full commit id, not '$commit'"
   cd "$main"
   CI_WAIT_RUN_SECONDS=60 "$root/scripts/ci-wait" "$commit" || stop "CI has not passed on $commit"
-  fetch
-  git merge-base --is-ancestor origin/main "$commit" || stop "$commit does not contain origin/main"
   docker exec taxprotest-web timeout 60 python manage.py check_running_imports || code=$?
   [ "$code" -ne 3 ] || stop "an import is running; wait for it to end"
   [ "$code" -eq 0 ] || stop "check_running_imports failed with exit code $code"
+  # Last, because main can move while the import check runs.
+  fetch
+  git merge-base --is-ancestor origin/main "$commit" || stop "$commit does not contain origin/main"
   gh pr merge "$pr" --merge --match-head-commit "$commit"
   gh pr view "$pr" --json state,mergeCommit --jq '"\(.state) \(.mergeCommit.oid)"'
 }
 
 confirm() {
   local site="${TICKET_SITE:-http://127.0.0.1:8020}" failed="" page status
+  cd "$main"
+  # GitHub made the merge commit, so it is known here only after a fetch. The pages are checked anyway.
+  fetch || true
   "$root/scripts/ci-wait" "$1" --deploy || failed=1
   for page in /healthz/ / /brazos/; do
     status="$(curl -s -o /dev/null -m 30 -w '%{http_code}' "$site$page" || true)"

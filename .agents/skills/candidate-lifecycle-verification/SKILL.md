@@ -33,12 +33,12 @@ Lifecycle hash of the files last confirmed true to the spec: `96043bf14e635c95`
 1. Inspect what changed since the hash was recorded:
 
    ```sh
-   hash=$(sed -n 's/^Lifecycle hash of .*`\(.*\)`$/\1/p' .agents/skills/candidate-lifecycle-verification/SKILL.md)
-   git diff "$(git log -m -1 --format=%H -S"$hash" -- .agents/skills/candidate-lifecycle-verification/SKILL.md)" -- counties/common/
+   recorded=$(git blame --porcelain -L '/^Lifecycle hash of/,+1' HEAD -- .agents/skills/candidate-lifecycle-verification/SKILL.md | sed -n '1s/ .*//p')
+   git diff "$recorded" -- counties/common/
    ```
 
 2. When a state, lock or guard that the spec models changed, update `spec/CandidateLifecycle.tla` and run the check below. Otherwise leave the spec alone: TLC checks the spec, not the Python, so your inspection is the evidence.
-3. Record the new hash above, in the same branch. After a merge that conflicts on that line, inspect the merged files and record the hash that the test prints.
+3. Record the new hash above, in the same branch, and commit it together with the files that it describes: step 1 finds it through that commit. After a merge that conflicts on that line, inspect the merged files and record the hash that the test prints.
 
 ## Run the check
 

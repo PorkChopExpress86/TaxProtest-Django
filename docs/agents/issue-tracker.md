@@ -39,6 +39,10 @@ the main checkout can be production. When a skill says to commit to the current 
 that `issue-<n>-<topic>` branch. Then assign the issue (`gh issue edit <n> --add-assignee @me`) and
 comment the branch name on it, so the next agent finds the work from the issue.
 
+For a `ready-for-agent` issue, `scripts/ticket claim <n> <topic>` does these steps from the worktree
+on. It refuses any other issue: do them by hand there, and go on with step 2 of
+[Building an issue](building-an-issue.md).
+
 ## After your pull request merges
 
 A brief is read cold, so a sentence your change made false misleads the agent that builds it.
@@ -54,8 +58,8 @@ Run the **Read an issue** command above.
 
 ## Pull requests as a triage surface
 
-**PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_ How to do that:
-[External pull requests](triage-labels.md#external-pull-requests).
+**PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_ When it
+is `yes`, triage them as [External pull requests](triage-labels.md#external-pull-requests) says.
 
 ## When a skill says "publish to the issue tracker"
 

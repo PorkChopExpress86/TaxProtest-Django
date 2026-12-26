@@ -29,8 +29,32 @@ esac
 FAKE
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
+if [ -n "${FAKE_RACE:-}" ]; then "$TEST_ROOT/push-to-main" race; fi
 exit "${FAKE_IMPORTS:-0}"
 FAKE
+# The first fetch of a run fails while FAKE_COLLISION is set, as when two fetches lock one ref.
+export TEST_ROOT REAL_GIT COLLIDED="$TEST_ROOT/collided"
+REAL_GIT="$(command -v git)"
+cat >"$TEST_ROOT/bin/git" <<'FAKE'
+#!/usr/bin/env bash
+if [ "$1" = fetch ] && [ -n "${FAKE_COLLISION:-}" ] && [ ! -e "$COLLIDED" ]; then
+    touch "$COLLIDED"
+    echo "error: cannot lock ref" >&2
+    exit 1
+fi
+exec "$REAL_GIT" "$@"
+FAKE
+printf '#!/usr/bin/env bash\n' >"$TEST_ROOT/bin/sleep"
+# Commits file $1 to main on origin from another clone, so that $MAIN does not know of it.
+cat >"$TEST_ROOT/push-to-main" <<'FAKE'
+#!/usr/bin/env bash
+set -e
+cd "$TEST_ROOT/other"
+git pull --quiet
+echo "$1 $RANDOM" >"$1"
+git add . && git commit --quiet -m "other $1" && git push --quiet
+FAKE
+chmod +x "$TEST_ROOT/push-to-main"
 cat >"$TEST_ROOT/bin/curl" <<'FAKE'
 #!/usr/bin/env bash
 case "${!#}" in *"${FAKE_BROKEN_PAGE:-none}") printf 500 ;; *) printf 200 ;; esac
@@ -50,8 +74,10 @@ echo base >"$MAIN/file"
 git -C "$MAIN" add .
 git -C "$MAIN" commit --quiet -m base
 git -C "$MAIN" push --quiet -u origin main
+git clone --quiet "$TEST_ROOT/origin.git" "$TEST_ROOT/other"
+push_to_main() { "$TEST_ROOT/push-to-main" "$1"; }
 
-run() { : >"$LOG"; "$MAIN/scripts/ticket" "$@" >"$TEST_ROOT/output" 2>&1; }
+run() { : >"$LOG"; rm -f "$COLLIDED"; "$MAIN/scripts/ticket" "$@" >"$TEST_ROOT/output" 2>&1; }
 expect_stop() {
     local message="$1"
     shift
@@ -65,8 +91,10 @@ for state in "CLOSED 0 true" "OPEN 1 true" "OPEN 0 false"; do
     FAKE_ISSUE="$state" expect_stop "it is: $state" claim 7 topic
     if grep -qE "gh issue (edit|comment)" "$LOG"; then fail "a refused claim wrote to GitHub"; fi
 done
+push_to_main new
 run claim 7 topic || fail "claim was refused: $(cat "$TEST_ROOT/output")"
 W="$MAIN/.claude/worktrees/issue-7-topic"
+[ -f "$W/new" ] || fail "claim started from an old origin/main"
 [ "$(git -C "$W" branch --show-current)" = issue-7-topic ] || fail "claim made no worktree on its branch"
 grep -q "gh issue edit 7 --add-assignee @me" "$LOG" || fail "claim did not assign the issue"
 grep -q "gh issue comment 7 .*issue-7-topic" "$LOG" || fail "claim did not name the branch"
@@ -78,8 +106,10 @@ run claim 77 topic || fail "claim took another issue's branch for its own"
 echo mine >"$W/file"
 expect_stop "uncommitted" push issue-7-topic
 git -C "$W" commit --quiet -am mine
-echo other >"$MAIN/other"
-git -C "$MAIN" add . && git -C "$MAIN" commit --quiet -m other && git -C "$MAIN" push --quiet
+git -C "$MAIN" worktree add --quiet --detach "$MAIN/.claude/worktrees/detached"
+expect_stop "not on a branch of its own" push detached
+expect_stop "not on a branch of its own" push ../..
+push_to_main other
 run push issue-7-topic || fail "push failed: $(cat "$TEST_ROOT/output")"
 [ -f "$W/other" ] || fail "push did not merge main in"
 tip="$(git -C "$W" rev-parse HEAD)"
@@ -95,11 +125,16 @@ FAKE_IMPORTS=1 expect_stop "exit code 1" merge 9 "$tip"
 expect_not_merged "failed import check"
 expect_stop "full commit id" merge 9 "${tip:0:12}"
 expect_not_merged "short commit"
+FAKE_COLLISION=1 run merge 9 "$tip" || fail "merge did not retry a fetch: $(cat "$TEST_ROOT/output")"
 run merge 9 "$tip" || fail "merge was refused: $(cat "$TEST_ROOT/output")"
 grep -q "gh pr merge 9 --merge --match-head-commit $tip" "$LOG" || fail "merge is not tied to the commit"
 
-echo changed >"$MAIN/file"
-git -C "$MAIN" commit --quiet -am conflict && git -C "$MAIN" push --quiet
+# Another merge while the import check runs.
+FAKE_RACE=1 expect_stop "does not contain origin/main" merge 9 "$tip"
+expect_not_merged "main moved during the import check"
+FAKE_COLLISION=1 run push issue-7-topic || fail "push did not retry a fetch: $(cat "$TEST_ROOT/output")"
+tip="$(git -C "$W" rev-parse HEAD)"
+push_to_main file
 expect_stop "does not contain origin/main" merge 9 "$tip"
 expect_not_merged "branch behind main"
 expect_stop "conflicts" push issue-7-topic
@@ -108,9 +143,14 @@ expect_stop "conflicts" push issue-7-topic
 # confirm: the deploy and every page.
 run confirm "$tip" || fail "confirm failed: $(cat "$TEST_ROOT/output")"
 grep -q "ci-wait $tip --deploy" "$LOG" || fail "confirm did not wait for the deploy"
+push_to_main merged
+merged="$(git -C "$TEST_ROOT/other" rev-parse HEAD)"
+FAKE_COLLISION=1 run confirm "$merged" || fail "confirm failed after a fetch collision"
+git -C "$MAIN" cat-file -e "$merged" || fail "confirm did not fetch the merge commit"
 FAKE_BROKEN_PAGE=/brazos/ expect_stop "not confirmed live" confirm "$tip"
 FAKE_CI=1 expect_stop "not confirmed live" confirm "$tip"
 
+FAKE_COLLISION=1 run claim 8 topic || fail "claim did not retry a fetch"
 if run; then fail "no command was accepted"; fi
 grep -q "scripts/ticket claim" "$TEST_ROOT/output" || fail "the usage is not shown"
 echo "scripts/ticket: all checks passed"

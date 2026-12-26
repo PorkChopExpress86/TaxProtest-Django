@@ -16,8 +16,9 @@ report surface.
 - Code review: use the saved workflow `review-branch` (Standards, Spec and Correctness reviewers, then
   a skeptic for each) on a worktree of the branch under review, per `docs/guides/WORKTREES.md`.
   The repository owner has approved running it without asking first. `.claude/workflows/review-branch.js`
-  lists its arguments. Where you cannot run workflows, give the file's three briefs to separate
-  reviewers.
+  lists its arguments. Where you cannot run workflows, give the file's standards, spec and
+  correctness briefs to separate reviewers, or only its text brief to one when nothing but text changed
+  since the last review.
 - Writing code: read `CODING_STANDARDS.md` first; the review checks the branch against it.
 - Building an issue: `docs/agents/building-an-issue.md`, from the claim to the deploy. Reading,
   triaging or filing one: `docs/agents/issue-tracker.md`; labels: `docs/agents/triage-labels.md`.

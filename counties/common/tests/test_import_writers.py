@@ -717,7 +717,7 @@ class PriorImportStatusTests(SourceVersionTestCase):
 
     def test_every_status_and_candidate_state_has_a_decision(self):
         """A new status or state fails here until someone decides whether it supplies files."""
-        any_live_candidate = {
+        unless_rejected_or_superseded = {
             None,
             "preparing",
             "prepared",
@@ -728,18 +728,18 @@ class PriorImportStatusTests(SourceVersionTestCase):
         }
         supplies: dict[str, set[str | None]] = {
             "running": set(),
-            "completed": any_live_candidate,
-            "completed_with_warnings": any_live_candidate,
-            "partial": any_live_candidate,
-            "prepared": any_live_candidate,
+            "completed": unless_rejected_or_superseded,
+            "completed_with_warnings": unless_rejected_or_superseded,
+            "partial": unless_rejected_or_superseded,
+            "prepared": unless_rejected_or_superseded,
             "blocked": set(),
-            "awaiting_review": any_live_candidate,
-            "published": any_live_candidate,
+            "awaiting_review": unless_rejected_or_superseded,
+            "published": unless_rejected_or_superseded,
             "already_applied": set(),
             "failed": {"prepared", "awaiting_review", "approved", "published"},
-            "validated": any_live_candidate,
+            "validated": unless_rejected_or_superseded,
         }
-        candidate_states = any_live_candidate | {"rejected", "superseded"}
+        candidate_states = unless_rejected_or_superseded | {"rejected", "superseded"}
         self.assertEqual(set(supplies), {*OperationStatus, *LegacyOperationStatus})
         self.assertEqual(candidate_states, {None, *CandidateState})
 

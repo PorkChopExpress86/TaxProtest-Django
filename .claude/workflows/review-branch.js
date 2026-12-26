@@ -3,7 +3,7 @@ export const meta = {
   description: 'Review a branch for standards, spec and correctness, then try to refute each finding',
   whenToUse: 'Before opening or merging a pull request, or when asked to review a branch',
   phases: [
-    { title: 'Review', detail: 'one reviewer for standards, one for spec, one or more for correctness' },
+    { title: 'Review', detail: 'one reviewer for standards, one for spec, one or more for correctness; with textOnly, one for the text' },
     { title: 'Verify', detail: 'one skeptic per reviewer that found something' },
   ],
 }
