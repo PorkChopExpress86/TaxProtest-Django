@@ -120,6 +120,11 @@ run push issue-7-topic || fail "push failed: $(cat "$TEST_ROOT/output")"
 tip="$(git -C "$W" rev-parse HEAD)"
 [ "$(git -C "$TEST_ROOT/origin.git" rev-parse issue-7-topic)" = "$tip" ] || fail "the branch was not pushed"
 grep -q "ci-wait $tip" "$LOG" || fail "push did not wait for CI on the tip"
+# claim prints the full path, so push takes that too.
+run push "$W" || fail "push refused the path that claim prints: $(cat "$TEST_ROOT/output")"
+grep -q "ci-wait $tip" "$LOG" || fail "push by path waited on something else: $(cat "$LOG")"
+expect_stop "not on a branch of its own" push "$MAIN"
+expect_stop "no worktree $TEST_ROOT/nowhere" push "$TEST_ROOT/nowhere"
 
 # merge: each condition alone stops it.
 FAKE_CI=1 expect_stop "CI has not passed" merge 9 "$tip"
