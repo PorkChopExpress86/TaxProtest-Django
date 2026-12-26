@@ -44,8 +44,8 @@ comment the branch name on it, so the next agent finds the work from the issue.
 unassigned `ready-for-agent` issues that no `issue-` branch names, alone or with others, and that no other
 open issue blocks. Several issues share one branch, `issue-<n>-<n>-<topic>`. When someone is assigned or
 an open issue blocks it, ask the user before starting, as for an existing branch. For any other issue that
-you are to build, do the
-steps by hand, and go on with step 2 of [Building an issue](building-an-issue.md).
+you are to build, do the steps by hand, and go on with step 2 of
+[Building an issue](building-an-issue.md).
 
 ## After your pull request merges
 

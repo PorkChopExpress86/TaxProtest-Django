@@ -89,7 +89,7 @@ merged_without_commit() {
 }
 
 merge() {
-  local pr="$1" commit="$2" code=0
+  local pr="$1" commit="$2" code=0 failed="" result
   [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || stop "give the full commit id, not '$commit'"
   cd "$main"
   CI_WAIT_RUN_SECONDS=60 "$root/scripts/ci-wait" "$commit" || stop "CI has not passed on $commit"
@@ -100,9 +100,15 @@ merge() {
   fetch || stop "could not fetch origin"
   git merge-base --is-ancestor origin/main "$commit" ||
     stop "$commit does not contain origin/main" "$MAIN_MOVED"
-  gh pr merge "$pr" --merge --match-head-commit "$commit"
-  gh pr view "$pr" --json state,mergeCommit --jq '"\(.state) \(.mergeCommit.oid)"' ||
+  gh pr merge "$pr" --merge --match-head-commit "$commit" || failed=1
+  # Asked after a failure too, because the answer to a merge that went through can be lost.
+  result="$(gh pr view "$pr" --json state,mergeCommit --jq '"\(.state) \(.mergeCommit.oid)"')" || {
+    [ -z "$failed" ] || stop "pull request $pr may be merged: gh failed, and its state is unknown"
     merged_without_commit "$pr"
+  }
+  echo "$result"
+  [ -z "$failed" ] || [[ "$result" = MERGED* ]] || stop "gh did not merge pull request $pr"
+  [[ "$result" != *" null" ]] || merged_without_commit "$pr"
 }
 
 confirm() {

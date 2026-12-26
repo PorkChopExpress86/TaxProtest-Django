@@ -27,7 +27,7 @@ echo "gh $*" >>"$LOG"
 "$REAL_GIT" rev-parse --git-dir >/dev/null 2>&1 || { echo "gh: not a git repository" >&2; exit 1; }
 case "$1 $2" in
     "issue view") if [ "$3" = "${FAKE_TAKEN:-}" ]; then echo "OPEN 1 true"; else echo "${FAKE_ISSUE:-OPEN 0 true}"; fi ;;
-    "pr view") [ "${FAKE_NO_COMMIT:-}" != offline ] || exit 1; case "$*" in *"--json mergeCommit "*) [ "${FAKE_NO_COMMIT:-}" != error ] || exit 1; [ -z "${FAKE_NO_COMMIT:-}" ] && echo abc || echo ;; *) echo "MERGED abc" ;; esac ;;
+    "pr view") [ "${FAKE_NO_COMMIT:-}" != offline ] || exit 1; case "$*" in *"--json mergeCommit "*) [ "${FAKE_NO_COMMIT:-}" != error ] || exit 1; [ -z "${FAKE_NO_COMMIT:-}" ] && echo abc || echo ;; *) echo "${FAKE_PR:-MERGED abc}" ;; esac ;;
     "pr merge") exit "${FAKE_MERGE:-0}" ;;
     "api "*) [ -z "${FAKE_API_DOWN:-}" ] || exit 1; jq -r "${!#}" <<<"${FAKE_BLOCKERS:-[]}" ;;
 esac
@@ -208,8 +208,15 @@ FAKE_CI=1 expect_stop "" land 9 issue-20-land
 expect_not_merged "failed CI in land"
 FAKE_IMPORTS=3 expect_stop "an import is running" land 9 issue-20-land
 expect_not_merged "running import in land"
-if FAKE_MERGE=4 run land 9 issue-20-land; then fail "land went on after gh failed to merge"; fi
+if FAKE_MERGE=4 FAKE_PR="OPEN null" run land 9 issue-20-land; then fail "land went on after gh failed to merge"; fi
 [ "$(grep -c "gh pr merge" "$LOG")" = 1 ] || fail "land took a failure of gh for a moved main"
+# merge: what it says when gh does not. The answer to a merge that went through can be lost.
+commit="$(git -C "$L" rev-parse HEAD)"
+FAKE_PR="MERGED null" expect_stop "merged, but its merge commit is unknown" merge 9 "$commit"
+FAKE_MERGE=1 run merge 9 "$commit" || fail "merge did not see that the pull request is merged"
+grep -qxF "MERGED abc" "$TEST_ROOT/output" || fail "merge did not name the merge commit"
+FAKE_MERGE=1 FAKE_PR="OPEN null" expect_stop "gh did not merge pull request 9" merge 9 "$commit"
+FAKE_MERGE=1 FAKE_NO_COMMIT=offline expect_stop "may be merged" merge 9 "$commit"
 # gh fails right after the merge, fails later, or does not know the commit yet.
 for answer in offline error empty; do
     FAKE_NO_COMMIT="$answer" expect_stop "merged, but its merge commit is unknown" land 9 issue-20-land
