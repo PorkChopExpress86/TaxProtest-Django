@@ -66,9 +66,10 @@ def _operation_lock_key(operation_id: UUID | str) -> list[int]:
 
 @contextmanager
 def operation_alive(operation: ImportOperation) -> Iterator[None]:
-    """Hold a session lock from an operation's start until its ending is recorded.
+    """Hold a session lock from before an operation is stored until its ending is recorded.
 
-    Another session that can take the lock knows the operation's worker is gone.
+    Another session that can take the lock knows the operation's worker is gone. The lock needs
+    only the operation's id, so the operation need not be stored yet.
     """
     if connection.vendor != "postgresql":
         yield
@@ -83,8 +84,10 @@ def operation_alive(operation: ImportOperation) -> Iterator[None]:
                 cursor.execute(
                     "SELECT pg_advisory_unlock(%s, %s)", _operation_lock_key(operation.pk)
                 )
-        except DatabaseError:
-            pass  # a lost session already released it
+        except Error:
+            # A lost session already released it. Django can raise ``InterfaceError`` for one, which
+            # is no ``DatabaseError``, and must not replace the error that the block raised.
+            pass
 
 
 def operation_is_alive(operation_id: UUID | str) -> bool:

@@ -16,6 +16,7 @@ from counties.common.import_states import OperationStatus
 from counties.common.import_writers import (
     RECOVERED_OPERATION_ERROR,
     fenced_write,
+    operation_is_alive,
     recover_writer,
     working_source_root,
     writer_status,
@@ -199,6 +200,50 @@ class LostSessionTests(LostSessionAssertions):
         with self.importing() as following:
             pass
         self.assert_ended(following, "completed", warnings=())
+
+    def test_a_session_that_ends_before_the_operation_is_stored_leaves_no_entry(self):
+        for query in ("SELECT pg_advisory_lock(", 'INSERT INTO "data_importoperation"'):
+            with self.subTest(query):
+                with (
+                    self.assertRaisesMessage(
+                        OperationalError, "server closed the connection unexpectedly"
+                    ),
+                    session_ends_before(query),
+                    audited_operation(FAKE_COUNTY, "annual"),
+                ):
+                    self.fail("The import has no stored operation")
+
+                self.assertFalse(ImportOperation.objects.exists())
+                self.assertEqual(writer_status(FAKE_COUNTY), "Available")
+                with self.importing() as following:
+                    pass
+                self.assert_ended(following, "completed", warnings=())
+                following.delete()
+
+    def test_a_stored_operation_is_alive_until_its_ending_is_stored(self):
+        """Another session looks after each query of the import."""
+        alive: list[bool] = []
+
+        def look():
+            try:
+                unfinished = ImportOperation.objects.filter(finished_at__isnull=True)
+                alive.extend(operation_is_alive(operation.pk) for operation in unfinished)
+            finally:
+                connection.close()
+
+        def look_after(execute, sql, params, many, context):
+            result = execute(sql, params, many, context)
+            other = Thread(target=look)
+            other.start()
+            other.join(60)
+            return result
+
+        with connection.execute_wrapper(look_after), self.importing() as operation:
+            pass
+
+        self.assert_ended(operation, "completed", warnings=())
+        self.assertGreater(len(alive), 1)
+        self.assertTrue(all(alive), alive)
 
     def test_an_interruption_keeps_the_error_of_a_recovery(self):
         with self.assertRaises(KeyboardInterrupt), self.importing() as operation:
