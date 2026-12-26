@@ -19,7 +19,7 @@ Checks every reachable interleaving of two concurrent county import operations a
 
 ## Coverage record
 
-Last confirmed true to the code at sync commit `85e1d07`:
+Lifecycle hash of the files last confirmed true to the spec: `96043bf14e635c95`
 
 - `counties/common/candidate_lifecycle.py`: `prepare`, `publish`, `apply`
 - `counties/common/candidate_transitions.py`: `end_preparation`, `block_unsaved_preparation`, `block_unfinished`, `decide_review`, `publish_candidate`
@@ -28,9 +28,17 @@ Last confirmed true to the code at sync commit `85e1d07`:
 - `counties/common/import_audit.py`: `audited_operation`, `_reconcile_dead_operations`, `_dead_operations`, `_abandoned_candidates`
 - `counties/common/import_states.py`: `CandidateState`, `RETIRED_CANDIDATE_STATES`, `OperationStatus`
 
-If `git diff 85e1d07 -- counties/common/candidate_lifecycle.py counties/common/candidate_transitions.py counties/common/import_review.py counties/common/import_writers.py counties/common/import_audit.py counties/common/import_states.py` is non-empty, inspect the diff and update `spec/CandidateLifecycle.tla` before trusting a pass.
+`counties/common/tests/test_lifecycle_record.py`, one of the guard tests, fails when a listed file no longer has that hash, and prints the new one. Then:
 
-If that diff changes no state, lock or guard the spec models, leave the spec alone and set the sync commit in this file to the commit you inspected, in the same branch. TLC checks the spec, not the Python, so the inspection is the evidence.
+1. Inspect what changed since the hash was recorded:
+
+   ```sh
+   hash=$(sed -n 's/^Lifecycle hash of .*`\(.*\)`$/\1/p' .agents/skills/candidate-lifecycle-verification/SKILL.md)
+   git diff "$(git log -m -1 --format=%H -S"$hash" -- .agents/skills/candidate-lifecycle-verification/SKILL.md)" -- counties/common/
+   ```
+
+2. When a state, lock or guard that the spec models changed, update `spec/CandidateLifecycle.tla` and run the check below. Otherwise leave the spec alone: TLC checks the spec, not the Python, so your inspection is the evidence.
+3. Record the new hash above, in the same branch. After a merge that conflicts on that line, inspect the merged files and record the hash that the test prints.
 
 ## Run the check
 
@@ -38,13 +46,13 @@ If that diff changes no state, lock or guard the spec models, leave the spec alo
 .agents/skills/candidate-lifecycle-verification/scripts/check.sh
 ```
 
-If the pstack `/statechart` skill is installed, read the TLC result with it (pass `spec/CandidateLifecycle.tla`, `spec/CandidateLifecycle.cfg`, and `spec/view.mjs`). `/statechart` renders the shortest counterexample path in plain words when an invariant breaks, or draws the statechart when all invariants pass. All six invariants pass at `85e1d07` (57,992 distinct states, 0 errors).
+If the pstack `/statechart` skill is installed, read the TLC result with it (pass `spec/CandidateLifecycle.tla`, `spec/CandidateLifecycle.cfg`, and `spec/view.mjs`). `/statechart` renders the shortest counterexample path in plain words when an invariant breaks, or draws the statechart when all invariants pass. All six invariants pass (57,992 distinct states, 0 errors).
 
 ## Telling a real bug from model drift
 
 1. Trace each step of TLC's counterexample against the exact Python lines listed in the Coverage record.
 2. If every step in the counterexample is reachable in the Python code, it is a real bug. Report it with the exact sequence of calls.
-3. If a step is impossible in the Python code (for example, a new guard or transaction boundary was added), update `spec/CandidateLifecycle.tla` so the action's enabling condition matches the code, re-run `scripts/check.sh`, and update the sync commit in this file.
+3. If a step is impossible in the Python code (for example, a new guard or transaction boundary was added), update `spec/CandidateLifecycle.tla` so the action's enabling condition matches the code, re-run `scripts/check.sh`, and record the new hash in this file.
 
 ## Scope, bounds, and assumptions
 

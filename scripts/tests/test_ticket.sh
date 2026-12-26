@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Behavior checks for scripts/ticket. Runs with Bash, real git repositories in a temporary directory,
+# and fake gh, docker, curl and ci-wait; it never contacts GitHub, a Docker daemon or a site.
+set -euo pipefail
+
+SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/ticket"
+TEST_ROOT="$(cd "$(mktemp -d)" && pwd -P)"
+trap 'rm -rf "$TEST_ROOT"' EXIT
+
+fail() {
+    echo "FAIL: $*" >&2
+    exit 1
+}
+
+export GIT_CONFIG_GLOBAL="$TEST_ROOT/gitconfig" GIT_CONFIG_NOSYSTEM=1
+git config --global user.name test
+git config --global user.email test@example.invalid
+git config --global init.defaultBranch main
+
+export LOG="$TEST_ROOT/log"
+mkdir -p "$TEST_ROOT/bin"
+cat >"$TEST_ROOT/bin/gh" <<'FAKE'
+#!/usr/bin/env bash
+echo "gh $*" >>"$LOG"
+case "$1 $2" in
+    "issue view") echo "${FAKE_ISSUE:-OPEN 0 true}" ;;
+    "pr view") echo "MERGED abc" ;;
+esac
+FAKE
+cat >"$TEST_ROOT/bin/docker" <<'FAKE'
+#!/usr/bin/env bash
+exit "${FAKE_IMPORTS:-0}"
+FAKE
+cat >"$TEST_ROOT/bin/curl" <<'FAKE'
+#!/usr/bin/env bash
+case "${!#}" in *"${FAKE_BROKEN_PAGE:-none}") printf 500 ;; *) printf 200 ;; esac
+FAKE
+chmod +x "$TEST_ROOT"/bin/*
+export PATH="$TEST_ROOT/bin:$PATH"
+
+MAIN="$TEST_ROOT/main"
+git init --quiet --bare "$TEST_ROOT/origin.git"
+git clone --quiet "$TEST_ROOT/origin.git" "$MAIN" 2>/dev/null
+mkdir "$MAIN/scripts"
+cp "$SCRIPT" "$MAIN/scripts/ticket"
+printf '#!/usr/bin/env bash\necho "ci-wait $*" >>"$LOG"\nexit "${FAKE_CI:-0}"\n' >"$MAIN/scripts/ci-wait"
+chmod +x "$MAIN/scripts/ci-wait"
+echo ".claude/" >"$MAIN/.gitignore"
+echo base >"$MAIN/file"
+git -C "$MAIN" add .
+git -C "$MAIN" commit --quiet -m base
+git -C "$MAIN" push --quiet -u origin main
+
+run() { : >"$LOG"; "$MAIN/scripts/ticket" "$@" >"$TEST_ROOT/output" 2>&1; }
+expect_stop() {
+    local message="$1"
+    shift
+    if run "$@"; then fail "'$*' went on; expected: $message"; fi
+    grep -qF -- "$message" "$TEST_ROOT/output" || fail "'$*': expected '$message', got: $(cat "$TEST_ROOT/output")"
+}
+expect_not_merged() { if grep -q "gh pr merge" "$LOG"; then fail "$1: it merged"; fi; }
+
+# claim: only an open, unassigned issue that is ready for an agent and has no branch.
+for state in "CLOSED 0 true" "OPEN 1 true" "OPEN 0 false"; do
+    FAKE_ISSUE="$state" expect_stop "it is: $state" claim 7 topic
+    if grep -qE "gh issue (edit|comment)" "$LOG"; then fail "a refused claim wrote to GitHub"; fi
+done
+run claim 7 topic || fail "claim was refused: $(cat "$TEST_ROOT/output")"
+W="$MAIN/.claude/worktrees/issue-7-topic"
+[ "$(git -C "$W" branch --show-current)" = issue-7-topic ] || fail "claim made no worktree on its branch"
+grep -q "gh issue edit 7 --add-assignee @me" "$LOG" || fail "claim did not assign the issue"
+grep -q "gh issue comment 7 .*issue-7-topic" "$LOG" || fail "claim did not name the branch"
+expect_stop "already has a branch" claim 7 other
+# Issue 77 has nothing to do with the branch of issue 7.
+run claim 77 topic || fail "claim took another issue's branch for its own"
+
+# push: refuses uncommitted files, merges main in, and stops at a conflict before it pushes.
+echo mine >"$W/file"
+expect_stop "uncommitted" push issue-7-topic
+git -C "$W" commit --quiet -am mine
+echo other >"$MAIN/other"
+git -C "$MAIN" add . && git -C "$MAIN" commit --quiet -m other && git -C "$MAIN" push --quiet
+run push issue-7-topic || fail "push failed: $(cat "$TEST_ROOT/output")"
+[ -f "$W/other" ] || fail "push did not merge main in"
+tip="$(git -C "$W" rev-parse HEAD)"
+[ "$(git -C "$TEST_ROOT/origin.git" rev-parse issue-7-topic)" = "$tip" ] || fail "the branch was not pushed"
+grep -q "ci-wait $tip" "$LOG" || fail "push did not wait for CI on the tip"
+
+# merge: each condition alone stops it.
+FAKE_CI=1 expect_stop "CI has not passed" merge 9 "$tip"
+expect_not_merged "failed CI"
+FAKE_IMPORTS=3 expect_stop "an import is running" merge 9 "$tip"
+expect_not_merged "running import"
+FAKE_IMPORTS=1 expect_stop "exit code 1" merge 9 "$tip"
+expect_not_merged "failed import check"
+expect_stop "full commit id" merge 9 "${tip:0:12}"
+expect_not_merged "short commit"
+run merge 9 "$tip" || fail "merge was refused: $(cat "$TEST_ROOT/output")"
+grep -q "gh pr merge 9 --merge --match-head-commit $tip" "$LOG" || fail "merge is not tied to the commit"
+
+echo changed >"$MAIN/file"
+git -C "$MAIN" commit --quiet -am conflict && git -C "$MAIN" push --quiet
+expect_stop "does not contain origin/main" merge 9 "$tip"
+expect_not_merged "branch behind main"
+expect_stop "conflicts" push issue-7-topic
+[ "$(git -C "$TEST_ROOT/origin.git" rev-parse issue-7-topic)" = "$tip" ] || fail "a conflict was pushed"
+
+# confirm: the deploy and every page.
+run confirm "$tip" || fail "confirm failed: $(cat "$TEST_ROOT/output")"
+grep -q "ci-wait $tip --deploy" "$LOG" || fail "confirm did not wait for the deploy"
+FAKE_BROKEN_PAGE=/brazos/ expect_stop "not confirmed live" confirm "$tip"
+FAKE_CI=1 expect_stop "not confirmed live" confirm "$tip"
+
+if run; then fail "no command was accepted"; fi
+grep -q "scripts/ticket claim" "$TEST_ROOT/output" || fail "the usage is not shown"
+echo "scripts/ticket: all checks passed"

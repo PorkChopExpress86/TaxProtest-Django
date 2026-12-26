@@ -60,6 +60,7 @@ guard_tests=(
   counties/brazos/tests/test_history_failure_vocabulary.py
   counties/common/tests/test_shared_code_boundaries.py
   counties/common/tests/test_similarity_boundary.py
+  counties/common/tests/test_lifecycle_record.py
   taxprotest/tests/test_no_orphan_functions.py
 )
 case "${1:-}" in

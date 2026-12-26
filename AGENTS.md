@@ -19,9 +19,8 @@ report surface.
   lists its arguments. Where you cannot run workflows, give the file's three briefs to separate
   reviewers.
 - Writing code: read `CODING_STANDARDS.md` first; the review checks the branch against it.
-- Building, triaging or filing an issue: start with `docs/agents/issue-tracker.md`. It says how to
-  read an issue, check that it is open and unclaimed, and claim it. Labels:
-  `docs/agents/triage-labels.md`.
+- Building an issue: `docs/agents/building-an-issue.md`, from the claim to the deploy. Reading,
+  triaging or filing one: `docs/agents/issue-tracker.md`; labels: `docs/agents/triage-labels.md`.
 
 Edit and commit only in a worktree (`docs/guides/WORKTREES.md`, "Creating a worktree"). On the
 deployment host the main checkout is production: the live `taxprotest-*` containers run its files,
