@@ -438,6 +438,8 @@ class SourceSelection:
                     recoveries.append(copy)
                 continue
             if held == self.digest(path):
+                if copy.may_be_elsewhere:
+                    continue  # it can have been downloaded into another folder
                 return None
             operation = copy.operation
             if not _reusable_operations(self._county).filter(pk=operation.pk).exists():

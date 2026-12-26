@@ -114,7 +114,9 @@ class SourceFolderSpellingTests(NewestCopyTestCase):
 class RepointedLinkTests(NewestCopyTestCase):
     """An import ran through a link to another folder, and the link leads to the base root now.
 
-    The import kept its copy in the other folder, so it says nothing about the base root.
+    The import kept its copy in the other folder, so the base root's own newest copy still counts.
+    The import can still cause a warning that its copy is unavailable, when a file was the same in
+    both folders.
     """
 
     BASE = {"a.zip": "old"}
@@ -125,7 +127,9 @@ class RepointedLinkTests(NewestCopyTestCase):
         "files of other names": {"b.zip": "b"},
     }
 
-    def import_through_a_link(self, files: dict[str, str | None]) -> ImportOperation:
+    def import_through_a_link(
+        self, files: dict[str, str | None], downloads: dict[str, str | None] | None = None
+    ) -> ImportOperation:
         """Import from another folder with ``files``, and point the link at the base root."""
         base_root = self.root
         self.other = Path(tempfile.mkdtemp(dir=self.temp))
@@ -133,7 +137,7 @@ class RepointedLinkTests(NewestCopyTestCase):
         link = self.temp / f"link-{base_root.name}"
         link.symlink_to(self.other)
         self.root = link
-        operation = self.run_import()
+        operation = self.run_import(downloads)
         self.root = base_root
         link.unlink()
         link.symlink_to(base_root)
@@ -180,3 +184,19 @@ class RepointedLinkTests(NewestCopyTestCase):
                     "ended failed are not reused",
                     "".join(operation.warnings),
                 )
+
+    def test_a_download_of_the_same_version_elsewhere_does_not_hide_it(self):
+        self.use_new_root(**self.BASE)
+        self.run_import({"a.zip": "n1"})
+        failed = self.run_import({"a.zip": "n2"}, fails=True)
+        self.import_through_a_link({"a.zip": "old"}, {"a.zip": "n1"})
+
+        operation = self._use_archive()
+
+        self.assertEqual(self.contents(self.copy_of(operation)), {"a.zip": "n1"})
+        (warning,) = operation.warnings
+        self.assertIn(
+            f"which import {failed.pk} downloaded later: the files of an import that ended failed "
+            "are not reused",
+            warning,
+        )
