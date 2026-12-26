@@ -120,7 +120,6 @@ def _needed_sources(county, operation):
     replaced = [
         working_root(root.resolve(), operation.pk)
         for root in registration_for(county).history_roots()
-        if operation.county == county
     ]
     recorded = {Path(source["path"]).resolve() for source in operation.evidence.get("sources", [])}
     return {
