@@ -404,6 +404,9 @@ class Command(BaseCommand):
             self.stdout.write(facts)
         supplies = "yes" if kept.unused_because is None else f"no, because {kept.unused_because}"
         self.stdout.write(f"      Supplies its files to a later import: {supplies}")
+        # A cleanup goes by the imports on record, and only directly in the registered folders.
+        if operation is None or not root.registered:
+            self.stdout.write("      No cleanup removes this folder.")
         if operation is not None:
             step = step_for(
                 root,

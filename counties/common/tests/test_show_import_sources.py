@@ -1100,6 +1100,36 @@ class OutputTests(ShowImportSourcesTestCase):
 
         self.assertEqual(output.count("no, because no import of the county has this id"), 2)
 
+    def test_which_folders_no_cleanup_removes(self):
+        """A cleanup long after the imports shows that the command is right."""
+        registered = self.root
+        old = self.run_import({"a.zip": "1"})
+        newest = self.run_import({"a.zip": "2"})
+        unknown = registered / ".imports" / "9a9fbf1e-6a0c-4b8e-8f39-0f4a7f1f2c11"
+        self.write(unknown, {"a.zip": "3"})
+        below = self.root = registered / "history"
+        self.write(below, {"b.zip": "1"})
+        old_below = self.run_import()
+        newest_below = self.run_import({"b.zip": "2"})
+
+        self.root = registered
+        output = self.show()
+        said = {
+            folder
+            for part in output.split("    /")[1:]
+            if "No cleanup removes this folder" in part
+            and (folder := Path("/" + part.splitlines()[0])).parent.name == ".imports"
+        }
+
+        never = {unknown} | {
+            below / ".imports" / str(operation.pk) for operation in (old_below, newest_below)
+        }
+        self.assertEqual(said, never)
+        self.clean_up()
+        self.assertFalse(self.copy_of(old).exists())
+        for folder in (self.copy_of(newest), *never):
+            self.assertTrue(folder.is_dir(), folder)
+
     def test_an_older_folder_supplies_when_the_newest_may_be_in_another_folder(self):
         """An import passes over the newer one."""
         older = self.run_import({"a.zip": "1"})

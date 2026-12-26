@@ -568,6 +568,18 @@ its folders goes in the first cleanup at least 90 days after it ended, except:
   own. An import that supplies nothing to the next one does not count as newer, and neither does one
   whose candidate is not published yet.
 
+**No cleanup removes** two kinds of folder, and `show_import_sources` says so under each:
+
+- **A folder whose id no import of the county has.** Its import was recorded in another database: until
+  #436, a test run in the live checkout left such folders. No import or recovery reads it, so you can
+  delete it, unless you still mean to restore the database that has its import.
+- **A folder of the Harris history import**, under `assessment_history/.imports/`. The next history
+  import starts from the newest one.
+
+**Deleting folders can free far less than `du` says.** On a file system that can share the data of
+copied files, such as XFS, a copy can take almost no space of its own, and `du` counts it in full.
+Compare `df -h` before and after.
+
 **When an import stops** with `Retained source files changed or are unavailable: <operation id>`, run
 `show_import_sources` for its county and do the step that it names. A missing extracted file is in its
 zip, usually the one in the same import's copy of the download folder.
