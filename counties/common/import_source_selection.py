@@ -91,9 +91,12 @@ def zip_members(archive: Path) -> set[tuple[int, int]]:
         return set()
 
 
-def storable(name: str) -> str:
-    """Escape what is not valid UTF-8 in a file name: PostgreSQL and a terminal refuse it."""
-    return name.encode("utf-8", "backslashreplace").decode()
+def storable(text: str) -> str:
+    """Escape what PostgreSQL cannot store: a NUL byte, and what is not valid UTF-8.
+
+    A terminal refuses the second too. It comes from a file name.
+    """
+    return text.encode("utf-8", "backslashreplace").decode().replace("\0", r"\x00")
 
 
 def name_files(paths: Collection[str]) -> str:

@@ -350,13 +350,13 @@ def county_writer(operation: ImportOperation) -> Iterator[None]:
     key = registration_for(county).writer_lock_key
     locked = False
     pid = None
-    if connection.vendor == "postgresql":
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_backend_pid()")
-            pid = cursor.fetchone()[0]
     reserved = False
     token = None
     try:
+        if connection.vendor == "postgresql":
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                pid = cursor.fetchone()[0]
         writer, _ = CountyWriter.objects.get_or_create(county=county)
         ensure_writer_free(county)
         while not reserved:
