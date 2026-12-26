@@ -30,9 +30,6 @@ _WAITING_STATES = (
     CandidateState.BLOCKED,
 )
 
-# A candidate in one of these states has the date since when nobody needs its files.
-_RETIRED_AFTER_PREPARATION = (CandidateState.SUPERSEDED, CandidateState.REJECTED)
-
 
 def source_availability(sources):
     """Display existence without silently asserting a digest verification."""
@@ -242,9 +239,10 @@ def cleanup_sources(county, *, actor, reason, origin="command"):
                 finished
                 for finished in ImportOperation.objects.filter(
                     # An import whose worker died after it had saved its candidate records no
-                    # end. When its candidate was retired counts instead, which is checked below.
+                    # end. When the candidate was superseded or rejected counts instead, for
+                    # which ``_owns_no_retained_candidate`` looks.
                     Q(finished_at__lte=now - timedelta(days=90))
-                    | Q(finished_at__isnull=True, candidate__state__in=_RETIRED_AFTER_PREPARATION),
+                    | Q(finished_at__isnull=True, candidate__isnull=False),
                     county=county,
                 ).exclude(status=OperationStatus.RUNNING)
                 if finished.evidence.get("working_sources")
