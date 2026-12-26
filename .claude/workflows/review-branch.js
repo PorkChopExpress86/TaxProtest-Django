@@ -134,13 +134,15 @@ test that will start failing on some date.`
 
 const TEXT_BRIEF = `
 The commits under review should change only comments, docstrings and documents. First confirm that: for each
-changed Python file, compare ast.dump of the parsed code at ${base} and at HEAD, with docstrings removed. If any
-code, test or configuration changed, report that as one blocking finding, "needs a full review", and stop.
+changed Python file, compare ast.dump of the parsed code at the merge base (git -C ${worktree} merge-base ${base}
+HEAD) and at HEAD, with docstrings removed. If any code, test or configuration changed, report that as one blocking finding, "needs a full review", and stop.
 Then check each changed sentence, and each neighbouring one that it now affects, against the code: list the
 states that it covers, for imports every OperationStatus and CandidateState in counties/common/import_states.py
 and a recovery before and after it is applied, and report a state in which the sentence is untrue, or its
 advice fails when you follow it. Report all such states at once, so that one fix can cover them. A sentence
-that leaves a case out is a finding only when that makes it untrue or misleads the reader into harm.`
+that leaves a case out is a finding only when that makes it untrue or misleads the reader into harm.
+Check the changed text also against the rules in CODING_STANDARDS.md that apply to text, including the terms on
+the _Avoid_ lines of CONTEXT.md.`
 
 const focuses = correctness.length ? correctness : ['']
 const firstReview = base === 'origin/main'

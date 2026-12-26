@@ -219,6 +219,11 @@ class ParallelReportTests(TestCase):
             r"""
 import logging
 import unittest
+import warnings
+
+
+def test_warns_of_it():
+    warnings.warn("warned of caf\udce9.zip")
 
 
 def test_logs_it():
@@ -243,9 +248,10 @@ def test_the_one_after():
 
         self.assertNotIn("INTERNALERROR", output)
         self.assertIn(r"logged caf\udce9.zip", output)
+        self.assertIn(r"warned of caf\udce9.zip", output)
         self.assertIn(r"failed for caf\udce9.zip", output)
         self.assertIn("test_the_one_after", output)
-        self.assertRegex(output, r"[23] failed, [23] passed")
+        self.assertRegex(output, r"[23] failed, [34] passed")
 
 
 class ImportFolderTests(TestCase):

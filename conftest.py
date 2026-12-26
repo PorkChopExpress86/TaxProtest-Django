@@ -168,6 +168,13 @@ def pytest_report_to_serializable():
     return _escape((yield))
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_warning_recorded(warning_message):
+    """The same for a warning. Without this, the run could even end with exit code 0."""
+    if isinstance(warning_message.message, Warning):
+        warning_message.message.args = _escape(warning_message.message.args)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def run_queued_tasks_inline():
     """Admin views queue lifecycle work; tests run it inside the request to observe its outcome.

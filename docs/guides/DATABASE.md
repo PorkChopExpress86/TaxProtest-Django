@@ -437,7 +437,8 @@ a full import that downloads: for Harris `etl_pipeline run --year <published yea
 `refresh_brazos_annual --year <published year> --force`. Until it has published, do not use
 `--skip-download`. What [Old import files](#old-import-files) says about the full import holds here too.
 The GIS zip that Brazos can need for it is in the `.imports/` of the download folder that was in use
-before the link was changed. Copy it before step 1 there.
+before the link was changed. Copy it to the download folder that is in use now, with the command in that
+section, before its step 1.
 
 The full import does not load the assessment history. Load its years again as well, without
 `--skip-download`, and for Brazos with `--force`.
