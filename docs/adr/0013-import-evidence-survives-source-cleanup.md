@@ -18,7 +18,10 @@ Superseded or rejected sources are retained for 90 days after supersession or
 rejection, then may be removed while their audit records remain. The files of a
 dry run are the source of no published data. They may be removed 90 days after it
 ended, unless the county's next import would start from them, while its audit
-record remains (decided on 2026-12-24 for #386). A monthly task for each county
+record remains (decided on 2026-12-24 for #386). So may the files that a Harris
+history import kept, although stored history came from them: each history import
+starts from a copy of the files before it, so the newest copy, which always stays,
+holds the newest zips of every year (decided on 2026-12-26). A monthly task for each county
 removes those sources. Extracted working files need not be retained if the exact
 retained sources support replay.
 

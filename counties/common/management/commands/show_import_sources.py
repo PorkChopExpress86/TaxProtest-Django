@@ -15,6 +15,7 @@ from typing import NamedTuple
 from django.core.management.base import BaseCommand
 
 from counties.common.county_registry import registered_slugs, registration_for
+from counties.common.import_retention import cleaned_roots
 from counties.common.import_source_digests import digest_once, files_under
 from counties.common.import_source_selection import (
     CAN_BE_REJECTED,
@@ -179,13 +180,13 @@ def _is_ending(operation: ImportOperation) -> bool:
 def _is_never_removed(root: BaseRoot, kept: KeptFolder) -> bool:
     """Say whether no ``cleanup_sources`` will ever take the folder.
 
-    It takes only what an import on record noted as a working source, directly in a registered
-    folder. An import that runs can still note it, also when it lost its database session and so
-    only holds the county writer. A folder that stays only for a recorded source file in it does
-    not count: a cleanup can take it once the file is gone.
+    It takes only what an import on record noted as a working source, directly in one of the
+    ``cleaned_roots``. An import that runs can still note it, also when it lost its database
+    session and so only holds the county writer. A folder that stays only for a recorded source
+    file in it does not count: a cleanup can take it once the file is gone.
     """
     operation = kept.operation
-    if operation is None or not root.registered:
+    if operation is None or root.path.resolve() not in cleaned_roots(operation.county):
         return True
     if operation.finished_at is None and (
         _is_ending(operation) or county_writer_of(operation.county).stopped == str(operation.pk)

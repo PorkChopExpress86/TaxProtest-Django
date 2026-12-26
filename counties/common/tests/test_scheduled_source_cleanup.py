@@ -499,7 +499,7 @@ class KeptFileTests(CleanupTestCase):
         self.assert_only_removes(own)
 
     def test_a_folder_an_import_made_below_a_root(self):
-        """A Harris assessment history import makes its folders there."""
+        """An option of an import can name such a folder. The county does not register it."""
         operation = self.operation()
         own = self.own_files(operation)
         downloads, _ = self.roots(FAKE_COUNTY)
@@ -509,6 +509,97 @@ class KeptFileTests(CleanupTestCase):
         operation.save(update_fields=["evidence"])
 
         self.assert_only_removes(*own)
+
+
+class HistoryRootTests(CleanupTestCase):
+    """The folders in which a history import keeps its files, as the county registers them."""
+
+    def setUp(self):
+        super().setUp()
+        self.history_root = self.roots(FAKE_COUNTY)[0] / "history"
+        for slug, key in ((FAKE_COUNTY, 742199), (OTHER_COUNTY, 742198)):
+            register(
+                fake_county_registration(
+                    slug=slug,
+                    writer_lock_key=key,
+                    source_roots=lambda slug=slug: self.roots(slug),
+                    history_roots=lambda slug=slug: (self.roots(slug)[0] / "history",),
+                )
+            )
+
+    def history(
+        self, *, finished: int = 90, status: str = "completed", county: str = FAKE_COUNTY
+    ) -> tuple[ImportOperation, Path]:
+        """A history import, and the one file that it kept and recorded."""
+        root = self.roots(county)[0] / "history"
+        operation = ImportOperation.objects.create(
+            county=county,
+            intent="assessment_history",
+            status=status,
+            finished_at=days_ago(finished),
+        )
+        # The model sets the start itself.
+        ImportOperation.objects.filter(pk=operation.pk).update(started_at=days_ago(finished))
+        file = self.write(root / ".imports" / str(operation.pk) / "2024" / "roll.zip")
+        operation.evidence = {
+            "base_sources": {str(root): {}},
+            "working_sources": [str(file.parent.parent)],
+            "sources": recorded(file),
+        }
+        operation.save(update_fields=["evidence"])
+        return operation, file
+
+    def test_all_but_the_newest_go_90_days_after_they_ended(self):
+        due, _ = self.history(finished=90)
+        _, recent = self.history(finished=89)
+        _, newest = self.history(finished=88)
+        self.history(finished=100, status="failed")
+        _, other = self.history(finished=200, county=OTHER_COUNTY)
+        self.history(finished=95)
+
+        clean_up(FAKE_COUNTY)
+
+        self.assertEqual(self.files(), {recent, newest, other})
+        self.assertEqual(self.results(due, "working_source_cleanup"), [["removed"]])
+
+    def test_the_newest_stays_however_old_it_is_and_whatever_failed_since(self):
+        _, newest = self.history(finished=400)
+        self.history(finished=200, status="failed")
+
+        clean_up(FAKE_COUNTY)
+
+        self.assertEqual(self.files(), {newest})
+
+    def test_a_folder_stays_while_another_import_lists_a_file_in_it(self):
+        for lister in ("a candidate", "an import without one", "one of another county"):
+            with self.subTest(lister):
+                _, listed = self.history(finished=200)
+                _, newest = self.history(finished=100)
+                if lister == "a candidate":
+                    self.candidate("awaiting_review", lists=[listed])
+                else:
+                    county = FAKE_COUNTY if lister == "an import without one" else OTHER_COUNTY
+                    other = self.operation(finished=10, county=county)
+                    other.evidence["sources"] = recorded(listed)
+                    other.save(update_fields=["evidence"])
+
+                clean_up(FAKE_COUNTY)
+
+                self.assertLessEqual({listed, newest}, self.files())
+                ImportCandidate.objects.all().delete()
+                ImportOperation.objects.all().delete()
+
+    def test_what_it_recorded_outside_its_own_history_folder_stays(self):
+        history, own = self.history(finished=200)
+        _, newest = self.history(finished=100)
+        registered = self.operation(finished=200)
+        kept, other = self.own_files(registered)
+        history.evidence["sources"] += recorded(kept)
+        history.save(update_fields=["evidence"])
+
+        clean_up(FAKE_COUNTY)
+
+        self.assertEqual(self.files(), {newest, kept})
 
 
 class DryRunTests(CleanupTestCase):

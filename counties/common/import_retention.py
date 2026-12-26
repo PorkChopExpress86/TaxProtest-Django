@@ -13,7 +13,7 @@ from counties.common.candidate_staging import drop_candidate_schema
 from counties.common.county_registry import registration_for
 from counties.common.import_audit import audited_operation
 from counties.common.import_disposition import PREVIEW_INTENT
-from counties.common.import_source_selection import newest_copies
+from counties.common.import_source_selection import newest_copies, working_root
 from counties.common.import_states import (
     RETIRED_CANDIDATE_STATES,
     CandidateState,
@@ -99,11 +99,33 @@ def _managed_path(candidate, path):
     return False
 
 
+def cleaned_roots(county):
+    """The base roots, resolved, whose kept folders a cleanup of ``county`` may remove."""
+    registration = registration_for(county)
+    return {
+        root.resolve() for root in (*registration.source_roots(), *registration.history_roots())
+    }
+
+
 def _working_directory(operation, path):
-    return any(
-        path == source_root.resolve() / ".imports" / str(operation.pk)
-        for source_root in registration_for(operation.county).source_roots()
-    )
+    return path in {working_root(root, operation.pk) for root in cleaned_roots(operation.county)}
+
+
+def _needed_sources(county, operation):
+    """The files that ``operation``, which has no candidate, recorded and that have to stay.
+
+    What it kept in a history folder of ``county`` does not count: the next import there starts
+    from a copy of it, so the newest folder holds what the older ones do.
+    """
+    replaced = [
+        working_root(root.resolve(), operation.pk)
+        for root in registration_for(county).history_roots()
+        if operation.county == county
+    ]
+    recorded = {Path(source["path"]).resolve() for source in operation.evidence.get("sources", [])}
+    return {
+        path for path in recorded if not any(path.is_relative_to(folder) for folder in replaced)
+    }
 
 
 def _file_state(candidate, path, protected):
@@ -208,14 +230,12 @@ def cleanup_sources(county, *, actor, reason, origin="command"):
                 if not _eligible(candidate, now)
                 for source in candidate.sources
             }
-            # Unknown lifecycle and independent history/tax inputs remain retained. A dry run loads
+            # Unknown lifecycle and independent tax inputs remain retained. A dry run loads
             # nothing, so the files it recorded are the source of no published row.
             for other in ImportOperation.objects.filter(candidate__isnull=True).exclude(
                 intent=PREVIEW_INTENT
             ):
-                protected.update(
-                    Path(source["path"]).resolve() for source in other.evidence.get("sources", [])
-                )
+                protected |= _needed_sources(county, other)
             # Without these, the next import could load an older file from the base root.
             protected |= newest_copies(county)
             owned = {candidate.operation_id: candidate for candidate in candidates}

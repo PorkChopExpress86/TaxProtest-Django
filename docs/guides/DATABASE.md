@@ -584,17 +584,20 @@ its folders goes in the first cleanup at least 90 days after it ended, except:
 
 - **A folder with a source file that this import or another one recorded**, for as long as such a file
   is there. An example is the folder with the extracted files that `load_gis_data` loaded. What a dry
-  run of a property, building or GIS import recorded does not count, because it loads nothing.
+  run of a property, building or GIS import recorded does not count, because it loads nothing. Nor does
+  what a Harris history import recorded in its own folder under `assessment_history/.imports/`: the
+  next one starts from a copy of it, so the newest folder has the newest zips of every year.
 - **The newest copy of the download folder, and that of the extracted files**, which the next import
   [starts from](#which-source-files-an-import-uses). It can go once a newer import has a copy of its
   own. An import that supplies nothing to the next one does not count as newer, and neither does one
   whose candidate is not published yet.
 
 **A cleanup removes a folder only if** an import on record noted it as its working copy, and it lies
-directly in the `.imports/` of the county's download folder or folder of extracted files
-(`cleanup_sources` in `counties/common/import_retention.py`). Under a folder that no cleanup will ever
-remove, `show_import_sources` says so. While an import still holds the county writer, that line can be
-missing and appear later. It is also missing under a folder that stays only because a recorded source
+directly in the `.imports/` of the county's download folder or folder of extracted files, or of the
+`assessment_history` folder that Harris has in each of them (`cleanup_sources` in
+`counties/common/import_retention.py`). Under a folder that no cleanup will ever remove,
+`show_import_sources` says so. While an import still holds the county writer, that line can be missing
+and appear later. It is also missing under a folder that stays only because a recorded source
 file is in it, as in the first exception above: a cleanup can take that folder once the file is gone.
 The line alone is no reason to delete the folder. The recorded source files of a rejected or
 superseded candidate still go after 90 days, also from a folder that itself stays. Examples:
@@ -609,8 +612,8 @@ superseded candidate still go after 90 days, also from a folder that itself stay
   wait: the next import marks it `blocked`.
 - **The web page that `import_brazos_tax_rates` keeps**, under an import that the command calls
   `tax_rates`. It is the evidence of the rates, so leave it, also when that import was killed.
-- **A folder of the Harris history import**, under `assessment_history/.imports/`. The next history
-  import starts from the newest one.
+- **A folder of a history import that got `--download-root` or `--extract-root`.** The next import with
+  the same options starts from the newest one.
 
 **Deleting folders can free far less than `du` says.** On a file system that can share the data of
 copied files, such as XFS, a copy can take almost no space of its own, and `du` counts it in full.
@@ -691,9 +694,6 @@ step 2 then fails, and the county stays without coordinates.
 
 If the folder also has certified zips of other years, which a history import downloaded, run
 `import_brazos_assessment_history` with `--force` for these years at the end.
-
-The cleanup also leaves the folders of a Harris assessment history import, which are under
-`assessment_history/.imports/`.
 
 `import_hcad_jur_exempt` leaves nothing for the cleanup. It deletes its extracted files when it ends,
 also after a dry run or a failure, and warns when it cannot. With `--keep-extracted` they stay until

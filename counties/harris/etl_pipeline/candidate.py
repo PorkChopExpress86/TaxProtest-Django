@@ -43,6 +43,11 @@ def source_roots() -> tuple[Path, ...]:
     return (Path(settings.HCAD_DOWNLOAD_DIR), Path(settings.HCAD_EXTRACT_DIR))
 
 
+def history_roots() -> tuple[Path, ...]:
+    """The folders in which the history import keeps its files, unless an option names others."""
+    return tuple(root / "assessment_history" for root in source_roots())
+
+
 class HarrisCandidatePort:
     """What the shared Candidate lifecycle asks Harris."""
 

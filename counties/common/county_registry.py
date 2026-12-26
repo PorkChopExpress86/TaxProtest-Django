@@ -50,6 +50,9 @@ class CountyRegistration:
     # Given the candidate just published, says how its values fail to match the county's
     # assessment history, or returns None. It cannot change or stop the publication.
     history_check: Callable[[ImportCandidate], str | None] | None = None
+    # The folders below the source roots where a history import keeps its files. Each import
+    # there starts from the newest one's copy, so a cleanup keeps only that one for good.
+    history_roots: Callable[[], tuple[Path, ...]] = tuple
 
     def __post_init__(self) -> None:
         if not isinstance(self.slug, str) or not _SLUG.fullmatch(self.slug):
@@ -68,6 +71,8 @@ class CountyRegistration:
             raise InvalidRegistration(f"{self.slug}: warning logger must be a logger name")
         if not callable(self.source_roots):
             raise InvalidRegistration(f"{self.slug}: source roots must be a reader")
+        if not callable(self.history_roots):
+            raise InvalidRegistration(f"{self.slug}: history roots must be a reader")
         if self.history_check is not None and not callable(self.history_check):
             raise InvalidRegistration(f"{self.slug}: history check must be a reader or None")
 

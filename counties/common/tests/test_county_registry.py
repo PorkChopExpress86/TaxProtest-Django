@@ -73,6 +73,17 @@ class RegistryTests(SimpleTestCase):
         self.assertIsNone(registration_for("brazos").history_check)
         self.assertIsNone(fake_county_registration().history_check)
 
+    def test_only_harris_has_folders_for_its_history_import(self):
+        with self.settings(HCAD_DOWNLOAD_DIR="/managed/downloads", HCAD_EXTRACT_DIR="/managed/x"):
+            self.assertEqual(
+                registration_for("harris").history_roots(),
+                (
+                    Path("/managed/downloads/assessment_history"),
+                    Path("/managed/x/assessment_history"),
+                ),
+            )
+        self.assertEqual(registration_for("brazos").history_roots(), ())
+
     def test_an_unregistered_county_is_unknown(self):
         with self.assertRaises(UnknownCounty):
             registration_for(FAKE_COUNTY)
@@ -107,6 +118,7 @@ class MalformedRegistrationTests(SimpleTestCase):
             "empty warning logger": {"warning_logger": ""},
             "source roots as a path, not a reader": {"source_roots": "/downloads"},
             "history check as text, not a reader": {"history_check": "warn"},
+            "history roots as a path, not a reader": {"history_roots": "/downloads/history"},
         }
         for case, overrides in malformed.items():
             with self.subTest(case), self.assertRaises(InvalidRegistration):

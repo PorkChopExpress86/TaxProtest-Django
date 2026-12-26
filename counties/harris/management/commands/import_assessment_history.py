@@ -19,6 +19,7 @@ from counties.common.import_writers import (
 from counties.common.tax_models import AssessmentHistory
 from counties.harris.assessment_history import HEARING_MEMBER, AssessmentHistoryImporter
 from counties.harris.etl_pipeline import DownloadManager, ETLConfig, ExtractManager
+from counties.harris.etl_pipeline.candidate import history_roots
 from counties.harris.etl_pipeline.config import DataSource
 from counties.harris.etl_pipeline.download import DownloadResult
 from counties.harris.etl_pipeline.extract import ZIP_READ_ERRORS
@@ -56,6 +57,7 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--actor", default="")
         current_year = datetime.now().year
+        download_root, extract_root = history_roots()
         parser.add_argument("--start-year", type=int, default=current_year - 4)
         parser.add_argument("--end-year", type=int, default=current_year)
         parser.add_argument("--skip-download", action="store_true")
@@ -84,12 +86,12 @@ class Command(BaseCommand):
         parser.add_argument(
             "--download-root",
             type=str,
-            default=str(Path(settings.HCAD_DOWNLOAD_DIR) / "assessment_history"),
+            default=str(download_root),
         )
         parser.add_argument(
             "--extract-root",
             type=str,
-            default=str(Path(settings.HCAD_EXTRACT_DIR) / "assessment_history"),
+            default=str(extract_root),
         )
 
     def handle(self, *args, **options):
