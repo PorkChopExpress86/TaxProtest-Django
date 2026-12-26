@@ -64,9 +64,10 @@ newest_run() {
 
 on_origin() { [ -n "$(git branch --remotes --contains "$sha")" ]; }
 # Another checkout can have pushed it since the last fetch. Without a connection nothing is known. A
-# commit that a force-push replaced is on no branch either, and can have a run.
+# commit that a force-push replaced is on no branch either, and can have a run. When gh fails, the
+# wait below says why.
 if ! on_origin && git fetch --quiet origin 2>/dev/null && ! on_origin &&
-  [ -z "$(newest_run ci.yml || true)" ]; then
+  found="$(newest_run ci.yml)" && [ -z "$found" ]; then
   echo "scripts/ci-wait: ${sha:0:12} is on no branch of origin, so CI will not run it; push it first" >&2
   exit 1
 fi

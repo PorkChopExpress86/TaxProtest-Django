@@ -20,6 +20,7 @@ cat >"$TEST_ROOT/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
 printf 'hint: use gh event listen\n  - indented detail\n%s' "${FAKE_ERROR:+$FAKE_ERROR$'\n'}" >&2
 case "$*" in
+    "run list "*) if [ -n "${FAKE_NO_GH:-}" ]; then exit 4; fi ;;&
     "run list --workflow ci.yml --commit $FAKE_SHA "*) echo 11 ;;
     "run list --workflow deploy.yml "*)
         jq -n --arg title "Deploy $FAKE_SHA" --arg none "${FAKE_NO_DEPLOY:-}" \
@@ -130,9 +131,15 @@ git clone -q --bare "$repo" "$TEST_ROOT/empty.git" 2>/dev/null
 git -C "$repo" remote add origin "$TEST_ROOT/empty.git"
 git -C "$repo" fetch -q origin
 git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m unpushed
-FIND_SECONDS=0 ci_wait
+started=$SECONDS
+FIND_SECONDS=20 ci_wait
+[ $((SECONDS - started)) -lt 10 ] || fail "an unpushed commit was waited on"
 [ "$status" = 1 ] || fail "an unpushed commit exited $status: $output"
 [[ "$output" == *"is on no branch of origin"* ]] || fail "an unpushed commit was not explained: $output"
+# When gh cannot say whether it has a run, gh's error is the reason to show.
+FAKE_NO_GH=1 FAKE_ERROR="gh: not logged in" FIND_SECONDS=0 ci_wait
+[ "$status" = 1 ] || fail "a failing gh exited $status: $output"
+[[ "$output" == *"not logged in"* && "$output" != *"push it first"* ]] || fail "gh's error was lost: $output"
 # One that a force-push replaced has a run.
 FAKE_SHA="$(git -C "$repo" rev-parse HEAD)" ci_wait
 [ "$status" = 0 ] || fail "a replaced commit with a run exited $status: $output"

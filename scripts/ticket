@@ -2,7 +2,7 @@
 # The mechanical steps of taking one issue from claim to production.
 #
 #   scripts/ticket claim <issue> <topic>   # check that it is free, make its worktree, assign, comment
-#   scripts/ticket push <worktree>         # its name or path: merge main in, push, wait for CI
+#   scripts/ticket push <worktree>         # its name or full path: merge main in, push, wait for CI
 #   scripts/ticket merge <pr> <commit>     # check the merge conditions, then merge
 #   scripts/ticket confirm <commit>        # wait for the deploy, then check the live pages
 #
