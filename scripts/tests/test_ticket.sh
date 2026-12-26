@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Behavior checks for scripts/ticket. Runs with Bash, real git repositories in a temporary directory,
+# Behavior checks for scripts/ticket. Runs with Bash, jq, real git repositories in a temporary directory,
 # a git wrapper that can fail a fetch, and fake gh, docker, curl, sleep and ci-wait; it never
 # contacts GitHub, a Docker daemon or a site.
 set -euo pipefail
@@ -26,7 +26,7 @@ echo "gh $*" >>"$LOG"
 case "$1 $2" in
     "issue view") echo "${FAKE_ISSUE:-OPEN 0 true}" ;;
     "pr view") echo "MERGED abc" ;;
-    "api "*) [ -z "${FAKE_API_DOWN:-}" ] || exit 1; echo "${FAKE_BLOCKERS:-}" ;;
+    "api "*) [ -z "${FAKE_API_DOWN:-}" ] || exit 1; jq -r "${!#}" <<<"${FAKE_BLOCKERS:-[]}" ;;
 esac
 FAKE
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
@@ -96,7 +96,8 @@ for state in "CLOSED 0 true" "OPEN 1 true" "OPEN 0 false"; do
     if grep -qE "gh issue (edit|comment)" "$LOG"; then fail "a refused claim wrote to GitHub"; fi
 done
 # An issue can be ready for an agent and still wait for another one.
-FAKE_BLOCKERS="5 6" expect_stop "issue 7 is blocked by open issues: 5 6" claim 7 topic
+BLOCKERS='[{"number": 4, "state": "closed"}, {"number": 5, "state": "open"}, {"number": 6, "state": "open"}]'
+FAKE_BLOCKERS="$BLOCKERS" expect_stop "issue 7 is blocked by open issues: 5 6" claim 7 topic
 if grep -qE "gh issue (edit|comment)" "$LOG"; then fail "a blocked claim wrote to GitHub"; fi
 grep -q "gh api .*/issues/7/dependencies/blocked_by" "$LOG" || fail "claim read another issue's blockers"
 FAKE_API_DOWN=1 expect_stop "could not read what blocks issue 7" claim 7 topic
@@ -111,6 +112,8 @@ W="$MAIN/.claude/worktrees/issue-7-topic"
 grep -q "gh issue edit 7 --add-assignee @me" "$LOG" || fail "claim did not assign the issue"
 grep -q "gh issue comment 7 .*issue-7-topic" "$LOG" || fail "claim did not name the branch"
 expect_stop "already has a branch" claim 7 other
+# A closed blocker holds nothing up.
+FAKE_BLOCKERS='[{"number": 4, "state": "closed"}]' run claim 9 topic || fail "a closed issue blocked a claim"
 # Issue 77 has nothing to do with the branch of issue 7.
 run claim 77 topic || fail "claim took another issue's branch for its own"
 

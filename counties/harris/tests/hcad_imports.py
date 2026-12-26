@@ -11,13 +11,15 @@ Start here to reproduce an import fault or to test an import. The cases build on
 - ``RecoveredFilesTestCase`` in ``hcad_releases`` has whole releases, whose values name the files
   that an import loaded.
 
-Values, living areas and parcel places differ between years, so a published row names the year of
-the file it came from. What the files of a test must keep to:
+Values and living areas differ between years, and so do parcel places in ``MixedYearTestCase``, so
+a published one names the year of the file it came from. What the files of a test must keep to:
 
 - ``place`` puts a zip in the download folder. An import with ``KEPT`` (``--skip-download``) uses
   it, unless a later import kept another zip of that source.
-- A file placed in the extracted folder is used with ``--skip-extract``. If the source's zip is
-  there too, the import fails unless the zip holds the same file.
+- A file placed in the extracted folder is used with ``--skip-extract``, unless a later import kept
+  other extracted files of that source. If the import also has the source's zip, it fails unless
+  the zip holds the same file. That zip can be one in the download folder, one that an earlier
+  import kept, as ``publish`` does, or without ``KEPT`` the one that the import downloads.
 - A building source has one ``fixtures.txt``. A second one, in a folder below it too, fails the
   import.
 - Where there is an ``extra_features_detail*.txt``, ``extra_features.txt`` is not read.

@@ -33,16 +33,16 @@ git branch -a --list "*<n>*"
 ```
 
 If either finds a branch or pull request, ask the user before starting. Do the same when an open issue
-blocks this one (`gh api repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by`). When you start, create a
-worktree with a branch named `issue-<n>-<topic>` from `origin/main`
+blocks this one (`gh api repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by`). When you start,
+create a worktree with a branch named `issue-<n>-<topic>` from `origin/main`
 ([Creating a worktree](../guides/WORKTREES.md#creating-a-worktree)), and edit and commit only there:
 the main checkout can be production. When a skill says to commit to the current branch, commit to
 that `issue-<n>-<topic>` branch. Then assign the issue (`gh issue edit <n> --add-assignee @me`) and
 comment the branch name on it, so the next agent finds the work from the issue.
 
 `scripts/ticket claim <n> <topic>` does these steps from the worktree on. It takes only an open,
-unassigned `ready-for-agent` issue that has no `issue-<n>-` branch and that no open issue blocks. When someone is assigned, ask the
-user before starting, as for an existing branch. For any other issue that you are to build, do the
+unassigned `ready-for-agent` issue that has no `issue-<n>-` branch and that no open issue blocks. When
+someone is assigned or an open issue blocks it, ask the user before starting, as for an existing branch. For any other issue that you are to build, do the
 steps by hand, and go on with step 2 of [Building an issue](building-an-issue.md).
 
 ## After your pull request merges

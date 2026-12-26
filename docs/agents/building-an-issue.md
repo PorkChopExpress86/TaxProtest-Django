@@ -9,14 +9,15 @@ it. `scripts/ticket` does the mechanical steps; its header lists them.
 3. **Review** with the workflow `review-branch`, and fix what its skeptics confirm. Review each fix
    with `base` set to the last reviewed commit, before `main` is merged in. When a fix changes only
    comments, docstrings or documents, add `textOnly: true`: one reviewer reads the text in place of three.
-4. **Push:** `scripts/ticket push <worktree>`. When it stops at a conflict, review the resolution too.
+4. **Push:** first put what you leave unfixed
+   [where it is found again](issue-tracker.md#faults-that-a-change-leaves), because the merge closes the
+   issue. Then `scripts/ticket push <worktree>`. When it stops at a conflict, review the resolution too.
 5. **Merge and confirm**, when the user has approved merging: `scripts/ticket merge`, then
    `scripts/ticket confirm` with the merge commit it prints. When the branch changes stored import
    evidence, first run the `check_running_imports` command from `AGENTS.md`, "Delivery", and merge only
    when it lists no `awaiting_review` or `approved` candidate of that county (ADR-0024). Candidates that
    "could not be listed" are not an empty list.
-6. **Tidy:** put what you left unfixed [where it is found again](issue-tracker.md#faults-that-a-change-leaves),
-   then [After your pull request merges](issue-tracker.md#after-your-pull-request-merges), then
+6. **Tidy:** [After your pull request merges](issue-tracker.md#after-your-pull-request-merges), then
    `scripts/worktree-done`.
 
 ## Rules for the builder
