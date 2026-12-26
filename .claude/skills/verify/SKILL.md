@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Launch a throwaway, seeded instance of the TaxProtest-Django web app (Harris and Brazos property search, comparables, protest report, CSV/PDF exports, import admin) and drive it in a browser or over HTTP to prove a change works the way a user sees it. Use after changing views, templates, adapters, similarity, exports or anything a page renders, after changing either county's history import or a Harris property import, after changing how Django admin queues, reviews or applies an import, or when asked to verify, demo or screenshot the app.
+description: Launch a throwaway, seeded instance of the TaxProtest-Django web app (Harris and Brazos property search, comparables, protest report, CSV/PDF exports, import admin) and drive it in a browser or over HTTP to prove a change works the way a user sees it. Use after changing views, templates, adapters, similarity, exports or anything a page renders, after changing either county's history import, a Harris property import or the Harris jurisdiction import, after changing how Django admin queues, reviews or applies an import, or when asked to verify, demo or screenshot the app.
 ---
 
 # Verify TaxProtest-Django
@@ -13,7 +13,8 @@ Brazos at `/brazos/`), rendered from `templates/counties/`. Operators have two m
 - [`import_brazos_assessment_history`](commands/brazos-history-import.md)
 - [`import_assessment_history`](commands/harris-history-import.md) (Harris)
 - [`etl_pipeline run`, `import_all_data`, `import_building_data`](commands/harris-property-import.md)
-  (Harris property, building and parcel files)
+  (Harris property, building and parcel files, also an import that is interrupted)
+- [`import_hcad_jur_exempt`](commands/harris-jurisdiction-import.md) (Harris)
 
 Everything runs through one helper, from the checkout root, in Bash (Git Bash on Windows):
 
@@ -24,6 +25,7 @@ Everything runs through one helper, from the checkout root, in Bash (Git Bash on
 .claude/skills/verify/scripts/verify.sh seed-tax   # adds a source year and tax rows to the Harris subject
 .claude/skills/verify/scripts/verify.sh seed-admin   # adds an admin user and prints its login
 .claude/skills/verify/scripts/verify.sh evidence <name>   # creates and prints an evidence directory
+.claude/skills/verify/scripts/verify.sh url       # prints the address of this checkout's instance
 .claude/skills/verify/scripts/verify.sh logs [N]  # last N lines of seed, runserver and worker output
 .claude/skills/verify/scripts/verify.sh exec <command...>   # runs a command in the app container
 .claude/skills/verify/scripts/verify.sh down      # removes the instance and its database
@@ -40,12 +42,12 @@ repo's own compose file, never stop `taxprotest-*` containers.
 `verify.sh` runs a separate Compose project named `tpverify-<checkout-dir>`, with
 `compose.verify.yml` layered on `docker-compose.yml`. It has its own postgres container and volume
 and its own redis, neither with a published port, and fixed throwaway credentials that override any
-`.env`. One container serves this checkout's source with Django `runserver` on
-`127.0.0.1:${VERIFY_PORT:-18020}` and runs a Celery worker for the tasks that admin pages queue.
+`.env`. One container serves this checkout's source with Django `runserver` on a port of its own on
+`127.0.0.1` and runs a Celery worker for the tasks that admin pages queue.
 
-- Two checkouts (worktrees) can each run one instance at the same time. Give the second one
-  another port, e.g. `VERIFY_PORT=18021`, and pass the same `VERIFY_PORT` to every
-  `verify.sh` command for it.
+- Several checkouts (worktrees) can each run one instance at the same time. `up` takes the first free
+  port from 18020, and the other commands find it. The recipes write 18020: use the address that `up`
+  or `url` prints. To choose the port yourself, set `VERIFY_PORT` for `up`.
 - One checkout has one instance. If `doctor` already passes when you start, another agent may
   be driving it. Use another checkout rather than double-driving, and never `down` an instance
   you did not `up`.
@@ -68,7 +70,7 @@ and its own redis, neither with a published port, and fixed throwaway credential
   foreground and chain `doctor`.
 - The container runs `migrate`, then `scripts/seed.py`, then `runserver`. Seeding happens only
   on an empty database. The Celery worker starts beside `runserver`.
-- **Ready** means `verify.sh up` printed `READY http://127.0.0.1:18020`. The script waits until
+- **Ready** means `verify.sh up` printed `READY` and the address. The script waits until
   `/similar/HT0000000001/` returns 200. That page needs migrations applied, seed rows present
   and the server answering, so it is a stronger signal than `/healthz/`.
 - If it exits early, it prints the container log tail. A failed migration or seed error is a
@@ -103,7 +105,7 @@ Run this first, and again whenever anything looks off:
 .claude/skills/verify/scripts/verify.sh doctor
 ```
 
-It checks that this project's `taxprotest-dev` container is running, that `VERIFY_PORT` is
+It checks that this project's `taxprotest-dev` container is running, that its port is
 published by that container (not someone else's server), that `/healthz/` (database) and `/`
 return 200, that the seeded subject resolves, and that the Celery worker answers. It also prints the `/app` mount source and the
 checkout HEAD, so you can confirm the instance serves the code you think it does. Exit code 0

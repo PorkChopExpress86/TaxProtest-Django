@@ -3,7 +3,7 @@
 For the agent that takes a `ready-for-agent` issue to production, and for the subagents that build for
 it. `scripts/ticket` does the mechanical steps; its header lists them.
 
-1. **Claim:** `scripts/ticket claim <issue> <topic>`, once
+1. **Claim:** `scripts/ticket claim <issue>... <topic>`, with every issue that the branch will close, once
    [Starting work on an issue](issue-tracker.md#starting-work-on-an-issue) finds nothing in the way.
 2. **Build** in the worktree it prints, by the rules below.
 3. **Review** with the workflow `review-branch`, and fix what its skeptics confirm. Review each fix
@@ -12,11 +12,12 @@ it. `scripts/ticket` does the mechanical steps; its header lists them.
 4. **Push:** first put what you leave unfixed
    [where it is found again](issue-tracker.md#faults-that-a-change-leaves), because the merge closes the
    issue. Then `scripts/ticket push <worktree>`. When it stops at a conflict, review the resolution too.
-5. **Merge and confirm**, when the user has approved merging: `scripts/ticket merge`, then
-   `scripts/ticket confirm` with the merge commit it prints. When the branch changes stored import
-   evidence, first run the `check_running_imports` command from `AGENTS.md`, "Delivery", and merge only
-   when it lists no `awaiting_review` or `approved` candidate of that county (ADR-0024). Candidates that
-   "could not be listed" are not an empty list.
+5. **Merge and confirm**, when the user has approved merging: `scripts/ticket land <pr> <worktree>`, in
+   the background. It pushes, merges and confirms, and starts over when `main` moved meanwhile. When the
+   branch changes stored import evidence, do not use `land`. Run the `check_running_imports` command from
+   `AGENTS.md`, "Delivery". Only when it lists no `awaiting_review` or `approved` candidate of that county
+   (ADR-0024), run `scripts/ticket merge`, then `scripts/ticket confirm` with the merge commit it prints.
+   Candidates that "could not be listed" are not an empty list.
 6. **Tidy:** [After your pull request merges](issue-tracker.md#after-your-pull-request-merges), then
    `scripts/worktree-done`.
 

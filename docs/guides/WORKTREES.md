@@ -132,8 +132,9 @@ host a full-size run can slow the site.
 
 On Windows the full suite takes 13–20 minutes in Docker, because the checkout is a slow
 bind mount, and longer when several agents share the machine. On the deployment host it took
-7 minutes 18 seconds while other work kept the machine busy, and on CI's Linux runner it takes
-1 to 2 minutes with four workers. CI runs on every branch push, so:
+7 minutes 18 seconds while other work kept the machine busy, and a whole CI run takes
+about 6 minutes, of which the tests take 3 with four workers (December 2026). The log of its test step
+ends with the slowest tests. CI runs on every branch push, so:
 
 - **Implementer:** run the focused tests, then `scripts/dc fmt` and `scripts/dc check` (`ruff`,
   `black --check`, `mypy`, and `makemigrations --check`). Push the ticket branch and read its CI run

@@ -1,28 +1,33 @@
 #!/usr/bin/env bash
-# The mechanical steps of taking one issue from claim to production.
+# The mechanical steps of taking an issue, or several that share a branch, from claim to production.
 #
-#   scripts/ticket claim <issue> <topic>   # check that it is free, make its worktree, assign, comment
+#   scripts/ticket claim <issue>... <topic>   # check that each is free, make a worktree, assign, comment
 #   scripts/ticket push <worktree>         # its name or full path: merge main in, push, wait for CI
 #   scripts/ticket merge <pr> <commit>     # check the merge conditions, then merge
 #   scripts/ticket confirm <commit>        # wait for the deploy, then check the live pages
+#   scripts/ticket land <pr> <worktree>    # push, merge and confirm; again if main moved meanwhile
 #
-# `merge` deploys to production, so run it only when the user has approved merging. Each command stops
-# at the first condition that does not hold and says which. `merge` cannot judge two of them: that the
-# review is finished, and the ADR-0024 release rule: list the open candidates before you run it, because
-# it merges straight after it prints them.
+# `merge` and `land` deploy to production, so run them only when the user has approved merging. Each
+# command stops at the first condition that does not hold and says which. They cannot judge two of them:
+# that the review is finished, and the ADR-0024 release rule, because they merge straight after they
+# print the open candidates. For a branch under that rule, list the candidates after `push`, then `merge`.
+# `land` takes as long as CI and the deploy, so run it in the background.
 # Building and reviewing are described in docs/agents/building-an-issue.md.
 #
 # TICKET_SITE (default http://127.0.0.1:8020) is the site that `confirm` checks.
 set -euo pipefail
 
 usage() {
-  sed -n '4,7p' "${BASH_SOURCE[0]}" | sed 's/^#   //' >&2
+  sed -n '4,8p' "${BASH_SOURCE[0]}" | sed 's/^#   //' >&2
   exit 2
 }
 stop() {
   echo "scripts/ticket: $1" >&2
-  exit 1
+  exit "${2:-1}"
 }
+# The exit code of `merge` when main has commits that the branch lacks. `land` then starts over. None of
+# gh's own codes, which `merge` passes on: 1, 2 and 4.
+MAIN_MOVED=75
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 main="$(git -C "$root" worktree list --porcelain | sed -n '1s/^worktree //p')"
@@ -31,25 +36,33 @@ main="$(git -C "$root" worktree list --porcelain | sed -n '1s/^worktree //p')"
 fetch() { git fetch --quiet origin || { sleep 5; git fetch --quiet origin; }; }
 
 claim() {
-  local issue="$1" branch="issue-$1-$2" state blockers found
-  [[ "$issue" =~ ^[0-9]+$ ]] || usage
+  local topic="${*: -1}" issues=("${@:1:$#-1}") issue branch state blockers found
+  [[ "$topic" =~ [^0-9] ]] || usage
+  for issue in "${issues[@]}"; do [[ "$issue" =~ ^[0-9]+$ ]] || usage; done
+  branch="issue-$(IFS=-; echo "${issues[*]}")-$topic"
   cd "$main"
-  state="$(gh issue view "$issue" --json state,assignees,labels \
-    --jq '"\(.state) \(.assignees | length) \([.labels[].name] | index("ready-for-agent") != null)"')"
-  [ "$state" = "OPEN 0 true" ] ||
-    stop "issue $issue must be open, unassigned and ready-for-agent; it is: $state"
-  blockers="$(gh api "repos/{owner}/{repo}/issues/$issue/dependencies/blocked_by" \
-    --jq '[.[] | select(.state == "open") | .number] | join(" ")')" ||
-    stop "could not read what blocks issue $issue"
-  [ -z "$blockers" ] || stop "issue $issue is blocked by open issues: $blockers"
   fetch
-  found="$(git branch --all --list "*issue-$issue-*")"
-  [ -z "$found" ] || stop "issue $issue already has a branch: $found"
-  gh pr list --state open --search "$issue in:body" --json number,title \
-    --jq '.[] | "open pull request that mentions it: \(.number) \(.title)"'
+  for issue in "${issues[@]}"; do
+    state="$(gh issue view "$issue" --json state,assignees,labels \
+      --jq '"\(.state) \(.assignees | length) \([.labels[].name] | index("ready-for-agent") != null)"')"
+    [ "$state" = "OPEN 0 true" ] ||
+      stop "issue $issue must be open, unassigned and ready-for-agent; it is: $state"
+    # An issue that is claimed with it blocks nothing: the shared branch closes both.
+    blockers="$(gh api "repos/{owner}/{repo}/issues/$issue/dependencies/blocked_by" \
+      --jq "[.[] | select(.state == \"open\") | .number] - [$(IFS=,; echo "${issues[*]}")] | join(\" \")")" ||
+      stop "could not read what blocks issue $issue"
+    [ -z "$blockers" ] || stop "issue $issue is blocked by open issues: $blockers"
+    # Also a branch that it shares with other issues: issue-<n>-<n>-<topic>.
+    found="$(git branch --all | grep -E "issue-([0-9]+-)*$issue-" || true)"
+    [ -z "$found" ] || stop "issue $issue already has a branch: $found"
+    gh pr list --state open --search "$issue in:body" --json number,title \
+      --jq '.[] | "open pull request that mentions it: \(.number) \(.title)"'
+  done
   git worktree add --quiet --no-track ".claude/worktrees/$branch" -b "$branch" origin/main
-  gh issue edit "$issue" --add-assignee @me >/dev/null
-  gh issue comment "$issue" --body "Building this on branch \`$branch\`."
+  for issue in "${issues[@]}"; do
+    gh issue edit "$issue" --add-assignee @me >/dev/null
+    gh issue comment "$issue" --body "Building this on branch \`$branch\`."
+  done
   echo "$main/.claude/worktrees/$branch"
 }
 
@@ -71,8 +84,12 @@ push() {
   "$root/scripts/ci-wait" "$(git rev-parse HEAD)"
 }
 
+merged_without_commit() {
+  stop "pull request $1 is merged, but its merge commit is unknown; run confirm with it"
+}
+
 merge() {
-  local pr="$1" commit="$2" code=0
+  local pr="$1" commit="$2" code=0 failed="" result
   [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || stop "give the full commit id, not '$commit'"
   cd "$main"
   CI_WAIT_RUN_SECONDS=60 "$root/scripts/ci-wait" "$commit" || stop "CI has not passed on $commit"
@@ -81,9 +98,17 @@ merge() {
   [ "$code" -eq 0 ] || stop "check_running_imports failed with exit code $code"
   # Last, because main can move while the import check runs.
   fetch || stop "could not fetch origin"
-  git merge-base --is-ancestor origin/main "$commit" || stop "$commit does not contain origin/main"
-  gh pr merge "$pr" --merge --match-head-commit "$commit"
-  gh pr view "$pr" --json state,mergeCommit --jq '"\(.state) \(.mergeCommit.oid)"'
+  git merge-base --is-ancestor origin/main "$commit" ||
+    stop "$commit does not contain origin/main" "$MAIN_MOVED"
+  gh pr merge "$pr" --merge --match-head-commit "$commit" || failed=1
+  # Asked after a failure too, because the answer to a merge that went through can be lost.
+  result="$(gh pr view "$pr" --json state,mergeCommit --jq '"\(.state) \(.mergeCommit.oid)"')" || {
+    [ -z "$failed" ] || stop "pull request $pr may be merged: gh failed, and its state is unknown"
+    merged_without_commit "$pr"
+  }
+  echo "$result"
+  [ -z "$failed" ] || [[ "$result" = MERGED* ]] || stop "gh did not merge pull request $pr"
+  [[ "$result" != *" null" ]] || merged_without_commit "$pr"
 }
 
 confirm() {
@@ -101,8 +126,29 @@ confirm() {
   [ -z "$failed" ] || stop "$1 is not confirmed live"
 }
 
+land() {
+  local pr="$1" worktree="$2" self="$root/scripts/ticket" try code landed
+  [[ "$worktree" = /* ]] || worktree="$main/.claude/worktrees/$worktree"
+  cd "$main"
+  for try in 1 2 3; do
+    # As commands of their own, because `set -e` does not hold in a function whose exit code is read.
+    "$self" push "$worktree"
+    code=0
+    "$self" merge "$pr" "$(git -C "$worktree" rev-parse HEAD)" || code=$?
+    [ "$code" -eq "$MAIN_MOVED" ] || break
+    echo "main moved; starting over"
+  done
+  [ "$code" -ne "$MAIN_MOVED" ] || stop "main moved $try times; run it again"
+  [ "$code" -eq 0 ] || exit "$code"
+  landed="$(gh pr view "$pr" --json mergeCommit --jq .mergeCommit.oid)" && [ -n "$landed" ] ||
+    merged_without_commit "$pr"
+  "$self" confirm "$landed"
+}
+
 case "${1:-}:$#" in
-  claim:3 | merge:3) "$1" "$2" "$3" ;;
+  claim:[012]) usage ;;
+  claim:*) claim "${@:2}" ;;
+  merge:3 | land:3) "$1" "$2" "$3" ;;
   push:2 | confirm:2) "$1" "$2" ;;
   *) usage ;;
 esac

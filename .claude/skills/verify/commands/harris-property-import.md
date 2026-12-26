@@ -41,7 +41,8 @@ After each import, compare these lines with what the change promises:
 - `subject`: the published value and living area of `HT0000000001`.
 - `published`: the live candidate and its source year.
 - `operation`, `warnings` and `errors`: the last Import operation, the year it asked for, its
-  candidate's state and its stored messages. An `apply`
+  candidate's state and its stored messages. `ended` says whether it has an end time, and `writer`
+  whether the county writer is free. An `apply`
   prepares no candidate, so it shows `candidate None`: read `published` instead.
 
 To see the result as a user does, open `/similar/HT0000000001/`: it shows the living area.
@@ -58,6 +59,15 @@ To see the result as a user does, open `/similar/HT0000000001/`: it shows the li
 - **Some of the files:** name them after the area: `property`, `building`, `gis`.
 - **Another year:** give `stage` another year, and the import `ETL_DATA_YEAR` or `--year`.
 - **Flags** pass straight through, such as `--dry-run` or `--skip-contract-validation`.
+- **An interrupted import:** `$H interrupt ctrl-c etl_pipeline run --scope building-only` stops a real
+  import with Ctrl-C while it holds the county writer. It exits 130, its operation is `failed` with
+  "Interrupted (KeyboardInterrupt)", and `writer` is `Available`. With `lost`, its database session ends
+  first: `writer` is `Recovery required`, and every import is refused until `$H recover`. With
+  `recovered`, an operator has recovered the writer meanwhile: the operation keeps the recovery's error,
+  and has two warnings. `lost` and `recovered` sometimes stop the import in the middle of a query. It
+  then exits 1, and its only error is "server closed the connection unexpectedly"; `recovered` then has
+  one warning. Run it again, after `$H recover` for `lost`. After each, `subject` is unchanged, and the
+  next import runs, after `lost` once the writer is recovered.
 - **A running import:** `python manage.py check_running_imports` through `verify.sh exec`, while
   another shell runs an import.
 - **Fresh sources:** `reset` deletes the staged zips and the files kept for the published candidate.

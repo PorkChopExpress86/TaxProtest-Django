@@ -10,8 +10,9 @@ from pathlib import Path
 from counties.common.tax_models import PropertyJurisdictionExemption, TaxUnitRate
 
 TAX_YEAR = 2025
-#: Enough rows for a damaged ``jur_value.txt`` to be written part way before it fails.
-ROWS = 20_000
+#: Enough rows for a damaged ``jur_value.txt`` to be written part way before it fails: extraction
+#: writes nothing until it has read 256 KiB (``shutil.COPY_BUFSIZE``) or the whole file.
+ROWS = 10_000
 RATES = 300
 
 VALUE_MEMBER = "jur_value.txt"

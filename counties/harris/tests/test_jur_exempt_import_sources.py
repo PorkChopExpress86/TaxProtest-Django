@@ -6,6 +6,7 @@ import hashlib
 import io
 import tempfile
 import zipfile
+import zlib
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
@@ -146,6 +147,21 @@ class JurExemptImportSourceTests(TestCase):
                     self.assertNotIn("source_archive", operation.evidence)
                     self.assertEqual(list(self.extracted.glob(f".imports/{operation.pk}/*")), [])
                     self.assertEqual(stored(), whole("loaded"))
+
+    def test_the_damaged_archives_fail_after_a_part_of_the_file_was_written(self):
+        """What the tests above need: rows on disk that look like a file, but not all of them."""
+        for damage in (corrupt, wrong_checksum):
+            with self.subTest(damage=damage.__name__):
+                damage(write_archive(self.archive, "newer"))
+                folder = self.root / damage.__name__
+                with (
+                    zipfile.ZipFile(self.archive) as contents,
+                    self.assertRaises((zipfile.BadZipFile, zlib.error)),
+                ):
+                    contents.extractall(folder)
+                written = (folder / VALUE_MEMBER).stat().st_size
+                self.assertGreater(written, 0)
+                self.assertLess(written, len(members("newer")[VALUE_MEMBER]))
 
     def _no_source(self) -> str:
         return (

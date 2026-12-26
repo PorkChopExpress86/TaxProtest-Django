@@ -23,15 +23,23 @@ mkdir -p "$TEST_ROOT/bin"
 cat >"$TEST_ROOT/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
 echo "gh $*" >>"$LOG"
+# Like the real one, it knows the repository only from the directory it runs in.
+"$REAL_GIT" rev-parse --git-dir >/dev/null 2>&1 || { echo "gh: not a git repository" >&2; exit 1; }
 case "$1 $2" in
-    "issue view") echo "${FAKE_ISSUE:-OPEN 0 true}" ;;
-    "pr view") echo "MERGED abc" ;;
+    "issue view") if [ "$3" = "${FAKE_TAKEN:-}" ]; then echo "OPEN 1 true"; else echo "${FAKE_ISSUE:-OPEN 0 true}"; fi ;;
+    "pr view") [ "${FAKE_NO_COMMIT:-}" != offline ] || exit 1; case "$*" in *"--json mergeCommit "*) [ "${FAKE_NO_COMMIT:-}" != error ] || exit 1; [ -z "${FAKE_NO_COMMIT:-}" ] && echo abc || echo ;; *) echo "${FAKE_PR:-MERGED abc}" ;; esac ;;
+    "pr merge") exit "${FAKE_MERGE:-0}" ;;
     "api "*) [ -z "${FAKE_API_DOWN:-}" ] || exit 1; jq -r "${!#}" <<<"${FAKE_BLOCKERS:-[]}" ;;
 esac
 FAKE
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
-if [ -n "${FAKE_RACE:-}" ]; then "$TEST_ROOT/push-to-main" race; fi
+# Another branch is merged during the first FAKE_RACE import checks.
+raced="$(cat "$TEST_ROOT/raced" 2>/dev/null || echo 0)"
+if [ "$raced" -lt "${FAKE_RACE:-0}" ]; then
+    echo $((raced + 1)) >"$TEST_ROOT/raced"
+    "$TEST_ROOT/push-to-main" race
+fi
 exit "${FAKE_IMPORTS:-0}"
 FAKE
 # The first fetch of a run fails while FAKE_COLLISION is set, as when two fetches lock one ref. Every
@@ -81,7 +89,7 @@ git -C "$MAIN" push --quiet -u origin main
 git clone --quiet "$TEST_ROOT/origin.git" "$TEST_ROOT/other"
 push_to_main() { "$TEST_ROOT/push-to-main" "$1"; }
 
-run() { : >"$LOG"; rm -f "$COLLIDED"; "$MAIN/scripts/ticket" "$@" >"$TEST_ROOT/output" 2>&1; }
+run() { : >"$LOG"; rm -f "$COLLIDED" "$TEST_ROOT/raced"; "$MAIN/scripts/ticket" "$@" >"$TEST_ROOT/output" 2>&1; }
 expect_stop() {
     local message="$1"
     shift
@@ -116,6 +124,26 @@ expect_stop "already has a branch" claim 7 other
 FAKE_BLOCKERS='[{"number": 4, "state": "closed"}]' run claim 9 topic || fail "a closed issue blocked a claim"
 # Issue 77 has nothing to do with the branch of issue 7.
 run claim 77 topic || fail "claim took another issue's branch for its own"
+
+# claim: several issues that share one branch. All are checked before anything is made or written.
+FAKE_TAKEN=12 expect_stop "issue 12 must be open" claim 11 12 shared
+expect_stop "issue 77 already has a branch" claim 11 77 shared
+expect_stop "scripts/ticket claim" claim 11 12
+if grep -qE "gh issue (edit|comment)" "$LOG"; then fail "a refused claim wrote to GitHub"; fi
+[ -z "$(git -C "$MAIN" branch --list "issue-11-*")" ] || fail "a refused claim made a branch"
+BLOCKERS='[{"number": 5, "state": "open"}, {"number": 11, "state": "open"}]'
+FAKE_BLOCKERS="$BLOCKERS" expect_stop "is blocked by open issues: 5" claim 12 11 shared
+# Issues that share a branch do not hold each other up.
+FAKE_BLOCKERS='[{"number": 11, "state": "open"}]' run claim 11 12 shared || fail "claim refused two issues: $(cat "$TEST_ROOT/output")"
+[ "$(tail -n 1 "$TEST_ROOT/output")" = "$MAIN/.claude/worktrees/issue-11-12-shared" ] ||
+    fail "claim did not print the shared worktree: $(cat "$TEST_ROOT/output")"
+for issue in 11 12; do
+    grep -q "gh issue edit $issue --add-assignee @me" "$LOG" || fail "claim did not assign issue $issue"
+    grep -q "gh issue comment $issue .*issue-11-12-shared" "$LOG" || fail "claim did not comment on $issue"
+done
+for issue in 11 12; do
+    expect_stop "issue $issue already has a branch" claim "$issue" other
+done
 
 # push: refuses uncommitted files, merges main in, and stops at a conflict before it pushes.
 echo mine >"$W/file"
@@ -159,6 +187,42 @@ expect_stop "does not contain origin/main" merge 9 "$tip"
 expect_not_merged "branch behind main"
 expect_stop "conflicts" push issue-7-topic
 [ "$(git -C "$TEST_ROOT/origin.git" rev-parse issue-7-topic)" = "$tip" ] || fail "a conflict was pushed"
+
+# land: push, merge and confirm. It starts over when another branch is merged meanwhile.
+run claim 20 land || fail "claim failed: $(cat "$TEST_ROOT/output")"
+L="$MAIN/.claude/worktrees/issue-20-land"
+echo land >"$L/land"
+git -C "$L" add . && git -C "$L" commit --quiet -m land
+cd "$TEST_ROOT"  # land works from any directory
+run land 9 issue-20-land || fail "land failed: $(cat "$TEST_ROOT/output")"
+landed="$(git -C "$L" rev-parse HEAD)"
+grep -q "gh pr merge 9 --merge --match-head-commit $landed" "$LOG" || fail "land did not merge the tip"
+grep -qxF "ci-wait abc --deploy" "$LOG" || fail "land did not confirm the merge commit: $(cat "$LOG")"
+FAKE_RACE=1 run land 9 "$L" || fail "land did not start over: $(cat "$TEST_ROOT/output")"
+[ "$(grep -c "gh pr merge" "$LOG")" = 1 ] || fail "land did not merge once: $(cat "$LOG")"
+grep -q -- "--match-head-commit $(git -C "$L" rev-parse HEAD)" "$LOG" || fail "land merged an old tip"
+git -C "$L" merge-base --is-ancestor origin/main HEAD || fail "land merged a branch behind main"
+FAKE_RACE=9 expect_stop "main moved 3 times" land 9 issue-20-land
+expect_not_merged "main kept moving"
+FAKE_CI=1 expect_stop "" land 9 issue-20-land
+expect_not_merged "failed CI in land"
+FAKE_IMPORTS=3 expect_stop "an import is running" land 9 issue-20-land
+expect_not_merged "running import in land"
+if FAKE_MERGE=4 FAKE_PR="OPEN null" run land 9 issue-20-land; then fail "land went on after gh failed to merge"; fi
+[ "$(grep -c "gh pr merge" "$LOG")" = 1 ] || fail "land took a failure of gh for a moved main"
+# merge: what it says when gh does not. The answer to a merge that went through can be lost.
+commit="$(git -C "$L" rev-parse HEAD)"
+FAKE_PR="MERGED null" expect_stop "merged, but its merge commit is unknown" merge 9 "$commit"
+FAKE_MERGE=1 run merge 9 "$commit" || fail "merge did not see that the pull request is merged"
+grep -qxF "MERGED abc" "$TEST_ROOT/output" || fail "merge did not name the merge commit"
+FAKE_MERGE=1 FAKE_PR="OPEN null" expect_stop "gh did not merge pull request 9" merge 9 "$commit"
+FAKE_MERGE=1 FAKE_NO_COMMIT=offline expect_stop "may be merged" merge 9 "$commit"
+# gh fails right after the merge, fails later, or does not know the commit yet.
+for answer in offline error empty; do
+    FAKE_NO_COMMIT="$answer" expect_stop "merged, but its merge commit is unknown" land 9 issue-20-land
+    if grep -q -- "--deploy" "$LOG"; then fail "land confirmed without a commit ($answer)"; fi
+done
+FAKE_BROKEN_PAGE=/brazos/ expect_stop "not confirmed live" land 9 issue-20-land
 
 # confirm: the deploy and every page.
 run confirm "$tip" || fail "confirm failed: $(cat "$TEST_ROOT/output")"
