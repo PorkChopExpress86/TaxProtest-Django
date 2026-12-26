@@ -37,13 +37,16 @@ from counties.common.import_source_digests import tree_digests
 from counties.common.import_source_selection import choose_sources
 from counties.common.import_states import CandidateState, LegacyOperationStatus, OperationStatus
 from counties.common.import_writers import (
+    fail_operation,
     read_only_source_root,
+    scratch_root,
     warn_of_newer_version,
     working_source_root,
 )
 from counties.common.models import CountyWriter, ImportCandidate, ImportOperation
 from counties.common.tests.fake_county import FAKE_COUNTY, fake_county_registration
 from counties.common.tests.test_newest_copy_cleanup import NewestCopyTestCase
+from counties.common.tests.test_scheduled_source_cleanup import clean_up, days_ago
 
 UUID = r"[0-9a-f-]{36}"
 STARTS_FROM_A_FOLDER = re.compile(rf"The next import starts from the folder of import ({UUID})")
@@ -1099,6 +1102,95 @@ class OutputTests(ShowImportSourcesTestCase):
         output = self.show()
 
         self.assertEqual(output.count("no, because no import of the county has this id"), 2)
+
+    def test_which_folders_no_cleanup_removes(self):
+        """A cleanup long after the imports shows that the command is right."""
+        registered = self.root
+        old = self.run_import({"a.zip": "1"})
+        with audited_operation(FAKE_COUNTY, "fixture") as scratch:
+            scratch_root(self.root).mkdir(parents=True)
+            about = self.part_about(self.copy_of(scratch), self.show())
+            self.assertNotIn("No cleanup", about, "It can still note its folder.")
+            # As when its database session ended while its worker goes on.
+            with patch("counties.common.import_writers._lock_held", return_value=False):
+                output = self.show()
+            self.assertIn(f"Import {scratch.pk} still holds it.", output)
+            self.assertNotIn("No cleanup", self.part_about(self.copy_of(scratch), output))
+        # Killed: what an import notes is stored only when it ends or prepares a candidate.
+        killed = self.run_import()
+        ImportOperation.objects.filter(pk=killed.pk).update(
+            status="running", finished_at=None, evidence={}
+        )
+        about = self.part_about(self.copy_of(killed), self.show())
+        self.assertIn("No cleanup", about)
+        killed.refresh_from_db()
+        fail_operation(killed, "Its worker stopped")
+        newest = self.run_import({"a.zip": "2"})
+        unknown = registered / ".imports" / "9a9fbf1e-6a0c-4b8e-8f39-0f4a7f1f2c11"
+        self.write(unknown, {"a.zip": "3"})
+        below = self.root = registered / "history"
+        self.write(below, {"b.zip": "1"})
+        old_below = self.run_import()
+        newest_below = self.run_import({"b.zip": "2"})
+
+        self.root = registered
+        output = self.show()
+        said = {
+            folder
+            for part in output.split("    /")[1:]
+            if "No cleanup removes this folder" in part
+            and (folder := Path("/" + part.splitlines()[0])).parent.name == ".imports"
+        }
+
+        never = {unknown, self.copy_of(scratch), self.copy_of(killed)} | {
+            below / ".imports" / str(operation.pk) for operation in (old_below, newest_below)
+        }
+        self.assertEqual(said, never)
+        self.clean_up()
+        self.assertFalse(self.copy_of(old).exists())
+        for folder in (self.copy_of(newest), *never):
+            self.assertTrue(folder.is_dir(), folder)
+
+    def test_a_cleanup_and_an_import_killed_with_a_candidate(self):
+        """The next import ends a killed one only while its candidate is not yet prepared."""
+        for state in CandidateState:
+            with self.subTest(state.value):
+                self.use_new_root(**{"a.zip": "1"})
+                killed = self.run_candidate_import(state.value)
+                about = self.part_about(self.copy_of(killed), self.show())
+                self.assertNotIn("No cleanup", about, "Its end is recorded.")
+                ImportOperation.objects.filter(pk=killed.pk).update(
+                    status="running", finished_at=None
+                )
+                ImportCandidate.objects.update(
+                    storage_schema=f"{FAKE_COUNTY}_candidate_{killed.pk.hex}"
+                )
+
+                said = "No cleanup" in self.part_about(self.copy_of(killed), self.show())
+
+                for text in ("2", "3"):  # the next import, and a newer copy than any other
+                    self.run_import({"a.zip": text})
+                ImportOperation.objects.filter(finished_at__isnull=False).update(
+                    finished_at=days_ago(91)
+                )
+                if state in ("preparing", "blocked"):
+                    self.decide(killed, "rejected")
+                clean_up(FAKE_COUNTY)
+                self.assertEqual(said, self.copy_of(killed).exists())
+                self.assertEqual(said, state not in ("preparing", "blocked"))
+
+    def test_a_cleanup_removes_a_folder_noted_through_a_link(self):
+        link = self.temp / "link"
+        link.symlink_to(self.root)
+        registered, self.root = self.root, link
+        old = self.run_import({"a.zip": "1"})
+        self.root = registered
+        self.run_import({"a.zip": "2"})
+
+        self.assertNotIn("No cleanup", self.part_about(self.copy_of(old), self.show()))
+
+        self.clean_up()
+        self.assertFalse(self.copy_of(old).exists())
 
     def test_an_older_folder_supplies_when_the_newest_may_be_in_another_folder(self):
         """An import passes over the newer one."""
