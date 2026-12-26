@@ -9,7 +9,8 @@
 # Deploy run also ends "success" when it skipped the deploy. Matching the commit, not the
 # branch, keeps a newer push's run or a superseded one from being read as this commit's.
 #
-# It stops at once when no branch of origin has the commit, and names what failed in a failed run.
+# It stops at once when the commit has no run and is on no branch of origin. For a failed run it names
+# the failed tests, shell checks and lint, type and Rust errors.
 #
 # CI_WAIT_FIND_SECONDS (default 180) bounds the wait for a run to appear and
 # CI_WAIT_RUN_SECONDS (default 2700) the wait for it to finish.
@@ -42,13 +43,6 @@ sha="$(git rev-parse --verify --quiet "${commit}^{commit}")" || {
   exit 2
 }
 
-on_origin() { [ -n "$(git branch --remotes --contains "$sha")" ]; }
-# Another checkout can have pushed it since the last fetch. Without a connection nothing is known.
-if ! on_origin && git fetch --quiet origin 2>/dev/null && ! on_origin; then
-  echo "scripts/ci-wait: ${sha:0:12} is on no branch of origin, so CI will not run it; push it first" >&2
-  exit 1
-fi
-
 # gh repeats its usage hints on stderr at every poll. Keep only the last call's stderr, and
 # show it when waiting fails, where it can be the reason (not logged in, no network).
 gh_errors="$(mktemp)"
@@ -68,7 +62,16 @@ newest_run() {
   fi
 }
 
-# The same, waiting for the run to appear.
+on_origin() { [ -n "$(git branch --remotes --contains "$sha")" ]; }
+# Another checkout can have pushed it since the last fetch. Without a connection nothing is known. A
+# commit that a force-push replaced is on no branch either, and can have a run.
+if ! on_origin && git fetch --quiet origin 2>/dev/null && ! on_origin &&
+  [ -z "$(newest_run ci.yml || true)" ]; then
+  echo "scripts/ci-wait: ${sha:0:12} is on no branch of origin, so CI will not run it; push it first" >&2
+  exit 1
+fi
+
+# newest_run, waiting for the run to appear.
 find_run() {
   local deadline=$((SECONDS + find_seconds)) id
   while :; do
@@ -96,11 +99,14 @@ conclusion_of() {
   done
 }
 
-# Print the lines of run $1's log that name a failure: tests, ruff, black and mypy.
+# Print the lines of run $1's log that name a failure: pytest, the shell checks, ruff, black, mypy
+# and Cargo. A log record that pytest shows starts with ERROR and several spaces, and names none.
 show_failures() {
   local failures shown=30 count
-  failures="$(quiet_gh run view "$1" --log-failed | cut -f3- | sed -E 's/^[^ ]*Z //' |
-    grep -E '^(FAILED|ERROR|SUBFAILED)|^[A-Z]+[0-9]+ |^ *--> |^would reformat |: error: ' || true)"
+  failures="$(quiet_gh run view "$1" --log-failed | cut -f3- |
+    sed -E $'s/^[^ ]*Z //; s/\x1b\\[[0-9;]*m//g' |
+    grep -E -e '^(FAILED|ERROR( [^ ]|:)|SUBFAILED|FAIL: )|^[A-Z]+[0-9]+ |^ *--> |^would reformat ' \
+      -e ': error: |^error(\[|:)|^test .* FAILED$|^Diff in ' || true)"
   if [ -n "$failures" ]; then
     count="$(wc -l <<<"$failures")"
     head -n "$shown" <<<"$failures" | sed 's/^/  /'

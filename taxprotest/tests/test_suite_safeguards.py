@@ -164,11 +164,13 @@ def test_nothing():
 class LeftStateTests(TestCase):
     def test_a_test_that_leaves_a_context_variable_set_fails_and_the_next_one_passes(self):
         output = run_tests("""
+import sys
 from contextvars import ContextVar
 
 from counties.common.import_source_digests import _DIGESTS, digest_once
 
 OF_A_TEST = ContextVar("of_a_test", default=None)
+sys.modules["counties.sample.tests.test_sample"] = sys.modules[__name__]
 
 
 def test_leaves_it_set():

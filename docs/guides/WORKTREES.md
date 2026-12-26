@@ -159,8 +159,9 @@ scripts/ci-wait <commit> --deploy  # a merge commit on main, then its production
 Run it, and `scripts/ticket`, as the last command of its call: with `; echo "exit $?"` behind it, a
 background task ends as a success when CI failed.
 
-It follows the exact commit, names the tests and lint errors that failed, and exits non-zero unless CI
-passed. It stops at once when the commit is not on origin. Except for `HEAD` it fetches from
+It follows the exact commit and exits non-zero unless CI passed. It names the failed tests, shell checks
+and lint, type and Rust errors; for any other failure it gives only the command that shows the log. It
+stops at once when the commit is not on origin. Except for `HEAD` it fetches from
 origin first, so it knows a merge made on GitHub and `origin/main` is up to date. Wait on the newest
 commit: a newer push to a branch other than `main` cancels the run in progress (a concurrency group
 in `ci.yml`). With `--deploy` it also fails when the Deploy run skipped the deploy.

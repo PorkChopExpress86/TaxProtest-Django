@@ -63,7 +63,8 @@ def _take_left_state_message() -> str:
     """Name the app's context variables that are still set, and clear them for the next test.
 
     Each one holds state for the length of one import, command or response. Two such blocks that
-    end in another order than they began leave theirs set for the rest of the process.
+    end in another order than they began leave theirs set for the rest of the process. One held for
+    a whole class or module fails too: the first test is blamed, and the others run without it.
     """
     left = []
     for variable, value in copy_context().items():
@@ -77,8 +78,9 @@ def _take_left_state_message() -> str:
     if not left:
         return ""
     return (
-        f"This test left {', '.join(sorted(left))} set for the tests after it. End each block in "
-        "the reverse order, or run one of them in a context of its own (contextvars.copy_context)."
+        f"This test left {', '.join(sorted(left))} set for the tests after it. End every block "
+        "that sets it before the test ends, the last one started first, and open none for a whole "
+        "class or module. A block that must overlap another can run in contextvars.copy_context()."
     )
 
 

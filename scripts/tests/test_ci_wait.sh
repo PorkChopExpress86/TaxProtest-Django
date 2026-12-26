@@ -76,7 +76,15 @@ FAKE_CI=failure ci_wait HEAD --deploy
 [[ "$output" == *"gh run view 11 --log-failed"* ]] || fail "no way to the log is named: $output"
 
 # What failed is named, whichever step it was, and the rest of the log is left out.
+red=$'\e[1m\e[31m' plain=$'\e[0m'
 FAKE_LOG="noise FAILED in passing
+ERROR    counties.x:file.py:9 noise in a captured log
+FAIL: a shell check
+ERROR: file or directory not found: x.py
+${red}error[E0425]${plain}: cannot find value
+${red}error${plain}: unused variable
+test tests::reads_quotes ... FAILED
+Diff in /app/crates/a.rs:1:
 FAILED a/test_b.py::C::test_d - AssertionError
 ERROR a/test_b.py::C::test_e
 SUBFAILED(x) a/test_b.py::C::test_f
@@ -86,7 +94,8 @@ would reformat /app/a/c.py
 a/d.py:3: error: Incompatible types
 ##[error]Process completed with exit code 1." FAKE_CI=failure ci_wait
 for part in "FAILED a/test_b.py::C::test_d" "ERROR a/test_b.py::C::test_e" "SUBFAILED(x)" \
-    "E501 Line too long" "--> a/b.py:212:101" "would reformat /app/a/c.py" "a/d.py:3: error:"; do
+    "FAIL: a shell check" "ERROR: file or directory" "error[E0425]: cannot" "error: unused" \
+    "test tests::reads_quotes ... FAILED" "Diff in /app/crates/a.rs" "E501 Line too long" "--> a/b.py:212:101" "would reformat /app/a/c.py" "a/d.py:3: error:"; do
     [[ "$output" == *"$part"* ]] || fail "the failure '$part' was not named: $output"
 done
 [[ "$output" != *noise* && "$output" != *"2026-12-26T"* ]] || fail "the log was not cut down: $output"
@@ -121,9 +130,12 @@ git clone -q --bare "$repo" "$TEST_ROOT/empty.git" 2>/dev/null
 git -C "$repo" remote add origin "$TEST_ROOT/empty.git"
 git -C "$repo" fetch -q origin
 git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m unpushed
-FIND_SECONDS=600 CI_WAIT_POLL_SECONDS=600 ci_wait
+FIND_SECONDS=0 ci_wait
 [ "$status" = 1 ] || fail "an unpushed commit exited $status: $output"
 [[ "$output" == *"is on no branch of origin"* ]] || fail "an unpushed commit was not explained: $output"
+# One that a force-push replaced has a run.
+FAKE_SHA="$(git -C "$repo" rev-parse HEAD)" ci_wait
+[ "$status" = 0 ] || fail "a replaced commit with a run exited $status: $output"
 # Another checkout can have pushed it since this one last fetched.
 unpushed="$(git -C "$repo" rev-parse HEAD)"
 git -C "$repo" push -q "$TEST_ROOT/empty.git" HEAD:refs/heads/elsewhere
