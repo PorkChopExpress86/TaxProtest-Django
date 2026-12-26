@@ -27,7 +27,7 @@ echo "gh $*" >>"$LOG"
 "$REAL_GIT" rev-parse --git-dir >/dev/null 2>&1 || { echo "gh: not a git repository" >&2; exit 1; }
 case "$1 $2" in
     "issue view") if [ "$3" = "${FAKE_TAKEN:-}" ]; then echo "OPEN 1 true"; else echo "${FAKE_ISSUE:-OPEN 0 true}"; fi ;;
-    "pr view") case "$*" in *"--json mergeCommit "*) [ -z "${FAKE_NO_COMMIT:-}" ] || exit 1; echo abc ;; *) echo "MERGED abc" ;; esac ;;
+    "pr view") [ "${FAKE_NO_COMMIT:-}" != offline ] || exit 1; case "$*" in *"--json mergeCommit "*) [ "${FAKE_NO_COMMIT:-}" != error ] || exit 1; [ -z "${FAKE_NO_COMMIT:-}" ] && echo abc || echo ;; *) echo "MERGED abc" ;; esac ;;
     "pr merge") exit "${FAKE_MERGE:-0}" ;;
 esac
 FAKE
@@ -197,7 +197,11 @@ FAKE_IMPORTS=3 expect_stop "an import is running" land 9 issue-20-land
 expect_not_merged "running import in land"
 if FAKE_MERGE=4 run land 9 issue-20-land; then fail "land went on after gh failed to merge"; fi
 [ "$(grep -c "gh pr merge" "$LOG")" = 1 ] || fail "land took a failure of gh for a moved main"
-FAKE_NO_COMMIT=1 expect_stop "merged, but its merge commit is unknown" land 9 issue-20-land
+# gh fails right after the merge, fails later, or does not know the commit yet.
+for answer in offline error empty; do
+    FAKE_NO_COMMIT="$answer" expect_stop "merged, but its merge commit is unknown" land 9 issue-20-land
+    if grep -q -- "--deploy" "$LOG"; then fail "land confirmed without a commit ($answer)"; fi
+done
 FAKE_BROKEN_PAGE=/brazos/ expect_stop "not confirmed live" land 9 issue-20-land
 
 # confirm: the deploy and every page.

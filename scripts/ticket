@@ -79,6 +79,10 @@ push() {
   "$root/scripts/ci-wait" "$(git rev-parse HEAD)"
 }
 
+merged_without_commit() {
+  stop "pull request $1 is merged, but its merge commit is unknown; run confirm with it"
+}
+
 merge() {
   local pr="$1" commit="$2" code=0
   [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || stop "give the full commit id, not '$commit'"
@@ -92,7 +96,8 @@ merge() {
   git merge-base --is-ancestor origin/main "$commit" ||
     stop "$commit does not contain origin/main" "$MAIN_MOVED"
   gh pr merge "$pr" --merge --match-head-commit "$commit"
-  gh pr view "$pr" --json state,mergeCommit --jq '"\(.state) \(.mergeCommit.oid)"'
+  gh pr view "$pr" --json state,mergeCommit --jq '"\(.state) \(.mergeCommit.oid)"' ||
+    merged_without_commit "$pr"
 }
 
 confirm() {
@@ -124,8 +129,8 @@ land() {
   done
   [ "$code" -ne "$MAIN_MOVED" ] || stop "main moved $try times; run it again"
   [ "$code" -eq 0 ] || exit "$code"
-  landed="$(gh pr view "$pr" --json mergeCommit --jq .mergeCommit.oid)" ||
-    stop "pull request $pr is merged, but its merge commit is unknown; run confirm with it"
+  landed="$(gh pr view "$pr" --json mergeCommit --jq .mergeCommit.oid)" && [ -n "$landed" ] ||
+    merged_without_commit "$pr"
   "$self" confirm "$landed"
 }
 

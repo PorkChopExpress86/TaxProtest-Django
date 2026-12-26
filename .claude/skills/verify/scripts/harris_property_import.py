@@ -116,8 +116,9 @@ def apply(start: str = "") -> None:
 def interrupt(how: str, *command: str) -> None:
     """Send Ctrl-C to a real import while it holds the county writer.
 
-    The import stands still meanwhile, so its database session and its county writer are gone before
-    it runs on. One that stopped in the middle of a query reports the closed connection, not Ctrl-C.
+    The import stands still meanwhile, so before it runs on, ``lost`` has ended its database
+    session, and ``recovered`` has also freed its county writer. An import that either stopped in
+    the middle of a query reports the closed connection, not Ctrl-C.
     """
     if (status := writer_status("harris")) != "Available":
         advice = "wait for that import to end" if status.startswith("Active") else "run: recover"
