@@ -629,7 +629,8 @@ def choose_sources(
     """Choose what an import starts from for ``root``, and record nothing.
 
     It reads every file in ``root`` and in the copy found, and raises ``OSError`` for one that
-    cannot be read. A name in ``root`` that is not valid UTF-8 is a ``RuntimeError``. See ``SourceSelection`` and ``copy_to_start_from`` for the arguments.
+    cannot be read. A name in ``root`` that is not valid UTF-8 is a ``RuntimeError``.
+    See ``SourceSelection`` and ``copy_to_start_from`` for the arguments.
     """
     selection = SourceSelection(county, root, extracted=extracted, recovery=recovery)
     # Reading the base root can take minutes, so another import can have ended since.

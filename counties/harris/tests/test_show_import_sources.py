@@ -177,7 +177,8 @@ class ShowHarrisImportSourcesTests(NewestCopyCase):
                     self.assert_stopped_by_the_copy_of(self.last_operation(), *command)
                 step = (
                     "run the assessment_history import again, with a download and the same "
-                    "folder options, for all that the folder held (2025, 2026). Then run this command again."
+                    "folder options, for all that the folder held (2025, 2026). "
+                    "Then run this command again."
                 )
                 output = self.show()
                 if gone:

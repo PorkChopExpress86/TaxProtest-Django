@@ -209,8 +209,8 @@ class Command(BaseCommand):
         writer = county_writer_of(county)
         if writer.running:
             self.stdout.write(
-                f"Import {writer.running} of {county} is running. Its files do not count yet, so run "
-                "this command again when it has ended.\n\n"
+                f"Import {writer.running} of {county} is running. Its files do not count yet, so "
+                "run this command again when it has ended.\n\n"
             )
         elif writer.stopped:
             self.stdout.write(
