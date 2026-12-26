@@ -1,5 +1,6 @@
 import ipaddress
 import socket
+import tempfile
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -8,6 +9,7 @@ import time_machine
 from django.test import override_settings
 
 from taxprotest.celery import app
+from taxprotest.runtime_paths import COUNTY_RUNTIME_SPECS, resolve_runtime_paths
 
 
 def pytest_addoption(parser):
@@ -41,9 +43,33 @@ def _look_up_local(host, *args, **kwargs):
     raise RuntimeError(f"A test tried to reach {host}. Fake the request instead.")
 
 
+def _use_own_import_folders(config) -> None:
+    """Point every county's runtime folders at a temporary one, which goes when the run ends.
+
+    An import copies its whole download and extract folder. In the main checkout of the deployment
+    host those are the live ones, and the copy stays there without an operation, which only the
+    test database had.
+    """
+    root = tempfile.TemporaryDirectory(prefix="taxprotest-tests-")
+    config.add_cleanup(root.cleanup)
+    paths = resolve_runtime_paths(root.name, env={})
+    folders = {"COUNTY_PATHS": paths, "PROJECT_REPORT_DIR": paths.harris.report_dir}
+    for spec in COUNTY_RUNTIME_SPECS:
+        county = paths[spec.slug]
+        folders |= {
+            f"{spec.slug.upper()}_PATHS": county,
+            f"{spec.env_prefix}_DOWNLOAD_DIR": county.download_dir,
+            f"{spec.env_prefix}_EXTRACT_DIR": county.extract_dir,
+            f"{spec.env_prefix}_LOG_DIR": county.log_dir,
+            f"{spec.env_prefix}_REPORT_DIR": county.report_dir,
+        }
+    override_settings(**folders).enable()
+
+
 def pytest_configure(config):
-    # Both before any test module is imported, so that they hold for what one does at import too.
+    # All before any test module is imported, so that they hold for what one does at import too.
     patch("socket.getaddrinfo", _look_up_local).start()
+    _use_own_import_folders(config)
     # Postgres and file times keep the real clock.
     if days := config.getoption("--clock-ahead"):
         time_machine.travel(datetime.now(UTC) + timedelta(days=days)).start()

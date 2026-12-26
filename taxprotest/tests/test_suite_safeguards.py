@@ -1,4 +1,4 @@
-"""What the root conftest.py does for every test: no internet, and --clock-ahead.
+"""What the root conftest.py does for every test: no internet, own import folders, --clock-ahead.
 
 Each case runs pytest on a small test file of its own under a copy of that conftest.py, because
 the safeguards work by failing a test.
@@ -157,6 +157,44 @@ def test_nothing():
         self.assertIn("ERROR test_sample.py", output)
         self.assertIn("A test tried to reach import.example.com. Fake the request", output)
         self.assertNotIn("passed", output)
+
+
+class ImportFolderTests(TestCase):
+    def test_no_setting_names_a_folder_of_this_checkout(self):
+        output = run_tests("""
+from pathlib import Path
+
+from django.conf import settings
+
+from taxprotest.runtime_paths import resolve_runtime_paths
+
+COUNTIES = list(resolve_runtime_paths(settings.BASE_DIR))
+CHECKOUT = {str(path) for county in COUNTIES for path in (county.root, *county.all_dirs())}
+
+
+def settings_in_the_checkout():
+    return [
+        name
+        for name in dir(settings)
+        if name.isupper() and any(path in repr(getattr(settings, name)) for path in CHECKOUT)
+    ]
+
+
+AT_IMPORT = settings_in_the_checkout()
+
+
+def test_folders():
+    print("at import", AT_IMPORT)
+    print("in a test", settings_in_the_checkout())
+    print("folder", settings.HCAD_DOWNLOAD_DIR)
+    Path(settings.HCAD_DOWNLOAD_DIR).mkdir(parents=True)
+""")
+
+        self.assertIn("PASSED test_sample.py::test_folders", output)
+        self.assertIn("at import []", output)
+        self.assertIn("in a test []", output)
+        folder = next(line for line in output.splitlines() if line.startswith("folder "))
+        self.assertFalse(Path(folder.removeprefix("folder ")).exists(), "It goes with the run.")
 
 
 class ClockAheadTests(TestCase):
