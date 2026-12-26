@@ -26,7 +26,8 @@ cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 eval "${FAKE_DOCKER:-}"
 case "$*" in
     "ps -aq --filter label=com.docker.compose.project=${FAKE_INSTANCE:-none}") echo 0123456789ab ;;
-    "ps -aq --filter "*) ;;
+    "volume ls -q --filter label=com.docker.compose.project=${FAKE_VOLUME:-none}") echo tpstack_pgdata ;;
+    "ps -aq --filter "* | "volume ls -q --filter "*) ;;
     *) exit 1 ;;
 esac
 FAKE
@@ -144,7 +145,19 @@ make_worktree Serving
 merge Serving
 FAKE_INSTANCE=tpverify-serving expect_refused Serving "verify instance"
 FAKE_INSTANCE=tpstack-serving expect_refused Serving "throwaway stack"
-FAKE_DOCKER="exit 1" expect_refused Serving "could not ask Docker"
+FAKE_VOLUME=tpstack-serving expect_refused Serving "throwaway stack"
+FAKE_DOCKER='[[ "$*" != "ps "*tpstack-* ]] || exit 1' expect_refused Serving "could not ask Docker for a throwaway stack"
+FAKE_DOCKER='[[ "$*" != "volume "* ]] || exit 1' expect_refused Serving "could not ask Docker for a throwaway stack"
+FAKE_DOCKER="exit 1" expect_refused Serving "could not ask Docker for a verify instance"
+# Only the copy is left. Its name is unique, because it is in the real /tmp.
+copy="/tmp/tpstack-stackless-$$-$(id -u)"
+trap 'rm -rf "$TEST_ROOT" "$copy"' EXIT
+make_worktree "Stackless-$$"
+merge "Stackless-$$"
+mkdir "$copy"
+expect_refused "Stackless-$$" "throwaway stack"
+rmdir "$copy"
+expect_removed "Stackless-$$"
 expect_removed Serving
 
 # Someone pushes to the branch after its commits were checked: their commit stays on origin.

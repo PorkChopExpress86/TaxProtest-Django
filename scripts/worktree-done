@@ -85,9 +85,12 @@ instance="$(docker ps -aq --filter "label=com.docker.compose.project=tpverify-$s
   refuse "could not ask Docker for a verify instance"
 [ -z "$instance" ] ||
   refuse "a verify instance runs from it; run its .claude/skills/verify/scripts/verify.sh down"
-stack="$(docker ps -aq --filter "label=com.docker.compose.project=tpstack-$slug")" ||
+# Its containers can be gone while its copy or its database is left.
+stack="$(docker ps -aq --filter "label=com.docker.compose.project=tpstack-$slug" &&
+  docker volume ls -q --filter "label=com.docker.compose.project=tpstack-$slug")" ||
   refuse "could not ask Docker for a throwaway stack"
-[ -z "$stack" ] || refuse "it has a throwaway stack; run its scripts/throwaway-stack remove"
+[ -z "$stack" ] && [ ! -e "/tmp/tpstack-$slug-$(id -u)" ] ||
+  refuse "it has a throwaway stack; run its scripts/throwaway-stack remove"
 
 git worktree remove "$worktree"
 git branch --quiet -D "$branch"

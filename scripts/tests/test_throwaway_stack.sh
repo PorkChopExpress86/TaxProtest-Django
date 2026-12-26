@@ -17,25 +17,30 @@ fail() {
     exit 1
 }
 
-# The fake docker answers `compose config` with FAKE_CONFIG, or with an isolated stack, and `ps` with
-# FAKE_CONTAINERS. It logs every other call with the project and files that Compose would use.
+# The fake docker answers `compose config` with FAKE_CONFIG, or with an isolated stack, or through the
+# real Compose when FAKE_CONFIG is "real". `ps` answers FAKE_CONTAINERS and `volume ls` FAKE_VOLUMES. It logs every other call with the project and files that Compose would use.
 mkdir -p "$TEST_ROOT/bin"
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 case " $* " in
     *" config "*)
+        [[ "$*" = *"--profile * config"* ]] || { echo "config leaves out services in profiles" >&2; exit 1; }
+        [ "${FAKE_CONFIG:-}" != real ] || exec "$REAL_DOCKER" "$@"
         [ -n "${FAKE_CONFIG:-}" ] || FAKE_CONFIG='{"name": "PROJECT", "services": {"web": {"volumes":
             [{"type": "bind", "source": "TREE"}]}}, "networks": {"default": {"name": "PROJECT_default",
             "internal": true}}, "volumes": {"pgdata": {"name": "PROJECT_pgdata"}}}'
         FAKE_CONFIG="${FAKE_CONFIG//PROJECT/$COMPOSE_PROJECT_NAME}"
         echo "${FAKE_CONFIG//TREE/$PWD}"
         ;;
+    " volume ls "*"volume=pgdata "*) echo "$* | ${COMPOSE_PROJECT_NAME:-} |" >>"$DOCKER_LOG" ;;
+    " volume ls "*) printf '%s' "${FAKE_VOLUMES:-}" ;;
     " ps "*) printf '%s' "${FAKE_CONTAINERS:-}" ;;
     *) echo "$* | ${COMPOSE_PROJECT_NAME:-} | ${COMPOSE_FILE:-} | ${POSTGRES_PASSWORD:-}" >>"$DOCKER_LOG" ;;
 esac
 FAKE
 chmod +x "$TEST_ROOT/bin/docker"
-export PATH="$TEST_ROOT/bin:$PATH" DOCKER_LOG="$TEST_ROOT/docker.log"
+REAL_DOCKER="$(command -v docker || true)"
+export REAL_DOCKER PATH="$TEST_ROOT/bin:$PATH" DOCKER_LOG="$TEST_ROOT/docker.log"
 : >"$DOCKER_LOG"
 
 mkdir -p "$CHECKOUT/scripts" "$CHECKOUT/docs"
@@ -63,6 +68,7 @@ refused() {
 # Before there is a stack
 refused "run: scripts/throwaway-stack create" run true
 FAKE_CONTAINERS=0123 refused "run: scripts/throwaway-stack remove" create
+FAKE_VOLUMES=pgdata refused "run: scripts/throwaway-stack remove" create
 [ ! -e "$directory" ] || fail "a refused create left a copy"
 
 # create: the working files, with settings of its own
@@ -72,6 +78,7 @@ output_has "$tree"
 [ -f "$tree/docs/new file.md" ] || fail "the copy lacks an untracked file"
 [ ! -e "$tree/docs/deleted.md" ] || fail "the copy has a deleted file"
 if grep -q live-secret "$tree/.env"; then fail "the copy has the checkout's .env"; fi
+[ "$(stat -c %a "$directory")" = 700 ] || fail "others can read the copy"
 grep -qx "UID=$(id -u)" "$tree/.env" || fail "the copy's containers would run as another user"
 # env_setup.py asks for a running database, which must never be the live one.
 if grep -v "| $project |" "$DOCKER_LOG"; then fail "create asked about another project"; fi
@@ -83,6 +90,8 @@ COMPOSE_PROJECT_NAME=taxprotest-django COMPOSE_FILE=docker-compose.prod.yml POST
     stack run docker compose down -v || fail "run failed"
 grep -qxF "compose down -v | $project | $tree/docker-compose.yml:$directory/overlay.yml | " "$DOCKER_LOG" ||
     fail "docker compose did not act on the copy: $(cat "$DOCKER_LOG")"
+COMPOSE_PROFILES=leaked COMPOSE_ENV_FILES=leaked SKIP_DATA_DOWNLOAD=leaked stack run env || fail "run env failed"
+if grep leaked "$TEST_ROOT/output"; then fail "the shell's settings reach the copy"; fi
 stack run 'pwd && echo "one  shell" && false; echo after' && fail "run hid a failure"
 output_has "$tree"
 output_has "one  shell"
@@ -112,6 +121,24 @@ not_isolated "volumes pgdata is not its own" \
 not_isolated "network default reaches the internet" \
     '{"name": "PROJECT", "services": {}, "networks": {"default": {"name": "PROJECT_default"}}}'
 
+not_isolated "service dev builds an image named shared" \
+    '{"name": "PROJECT", "services": {"dev": {"build": {}, "image": "shared"}}, '"$own}"
+# The overlay isolates what docker-compose.yml has today. Reading it needs Compose, but no daemon.
+if [ -n "$REAL_DOCKER" ] && "$REAL_DOCKER" compose version >/dev/null 2>&1; then
+    FAKE_CONFIG=real stack run true || fail "docker-compose.yml has something that the overlay does not isolate"
+fi
+
+# Another checkout whose name gives the same project
+mkdir -p "$TEST_ROOT/other"
+cp -r "$CHECKOUT" "$TEST_ROOT/other/"
+for action in "run true" remove; do
+    # shellcheck disable=SC2086
+    if "$TEST_ROOT/other/$(basename "$CHECKOUT")/scripts/throwaway-stack" $action >"$TEST_ROOT/output" 2>&1; then
+        fail "$action acted on the stack of another checkout"
+    fi
+    output_has "this stack is of $CHECKOUT"
+done
+
 # answer: a password prompt that drops what was typed too early
 ask='python3 -c "
 import getpass, time
@@ -131,5 +158,10 @@ grep -q "^compose -p $project .* down --volumes --remove-orphans --rmi local " "
     fail "remove did not take the project down: $(cat "$DOCKER_LOG")"
 [ ! -e "$directory" ] || fail "remove left the copy"
 stack remove || fail "remove failed without a copy"
+
+# A link that somebody else can put at a path in /tmp is not followed.
+ln -s /usr "$directory"
+stack remove || fail "remove failed on a link"
+[ -L "$directory" ] || fail "remove deleted what it does not own"
 
 echo "throwaway-stack checks passed"

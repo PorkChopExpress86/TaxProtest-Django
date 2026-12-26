@@ -84,11 +84,14 @@ redirects and what it does not:
 ```bash
 scripts/throwaway-stack create
 scripts/throwaway-stack run docker compose up -d
-scripts/throwaway-stack run docker compose exec web python manage.py migrate --check
-scripts/throwaway-stack answer 'docker compose exec web python manage.py createsuperuser' \
+scripts/throwaway-stack run 'timeout 300 bash -c "until docker compose exec -T worker python manage.py migrate --check; do sleep 2; done"'
+scripts/throwaway-stack answer 'docker compose exec worker python manage.py createsuperuser' \
   'Username=admin' 'Email address:=' 'Password:=throwaway-Zq9' '(again):=throwaway-Zq9'
 scripts/throwaway-stack remove
 ```
+
+The third command waits for the migrations. `worker` stays up, while `web` restarts until an import
+succeeds.
 
 The edited guide is in the copy that `create` prints: after another edit, copy the file there again. For an
 import, put small synthetic source files under the copy's `counties/harris/var/extracted`.
