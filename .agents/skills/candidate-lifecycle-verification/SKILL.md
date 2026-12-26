@@ -58,4 +58,5 @@ If the pstack `/statechart` skill is installed, read the TLC result with it (pas
 
 - Bounded to 1 county, 2 concurrent workers (`w1`, `w2`), 2 candidates (`c1`, `c2`), and `publishedVersion <= 2` (57,992 distinct states, checked in ~3s).
 - Assumes PostgreSQL `SELECT ... FOR UPDATE` and advisory locks (`pg_try_advisory_lock`) are atomic at the database boundary.
+- Does not cover an operation's own lock (`operation_alive`, `operation_is_alive`) or the moment its row is stored.
 - Does not cover SQL DDL internals inside `candidate_staging.py`, filesystem SHA-256 hashing of retained sources, or `recover()` replay validation (`import_recovery.py`).
