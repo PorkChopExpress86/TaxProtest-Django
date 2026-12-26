@@ -437,8 +437,7 @@ a full import that downloads: for Harris `etl_pipeline run --year <published yea
 `refresh_brazos_annual --year <published year> --force`. Until it has published, do not use
 `--skip-download`. What [Old import files](#old-import-files) says about the full import holds here too.
 The GIS zip that Brazos can need for it is in the `.imports/` of the download folder that was in use
-before the link was changed. Copy it to the download folder that is in use now, before step 1 there: in
-the command shown there, `<folder>/../../` is the earlier one.
+before the link was changed. Copy it before step 1 there.
 
 The full import does not load the assessment history. Load its years again as well, without
 `--skip-download`, and for Brazos with `--force`.
@@ -671,7 +670,7 @@ newer version of the same zip is in the download folder or in a newer folder tha
 a later import. `show_import_sources` lists the zips of each folder.
 
 ```bash
-docker compose exec web cp <folder>/bcad_gis_<year>.zip <folder>/../../
+docker compose exec web sh -c 'cp <folder>/bcad_gis_<year>.zip "$BCAD_DOWNLOAD_DIR"/'
 ```
 
 If the refresh has failed for that reason, the published data is as it was. Do not run step 1 without a
