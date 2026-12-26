@@ -437,6 +437,23 @@ class SourceSelection:
         copies = (_RetainedCopy.of(operation, self.root) for operation in operations)
         return [copy for copy in copies if copy is not None]
 
+    @cached_property
+    def _known_here(self) -> set[str]:
+        """The operations that started from this base root, because one that did reused their copy.
+
+        An operation reuses only a copy that is on disk in its own base root. So a copy in this
+        chain that is gone, as after a source cleanup, was here.
+        """
+        known: set[str] = set()
+        for copy in self._retained_copies:
+            if copy.reused_id and not self._may_be_elsewhere(copy, known):
+                known.add(copy.reused_id)
+        return known
+
+    @staticmethod
+    def _may_be_elsewhere(copy: _RetainedCopy, known_here: set[str]) -> bool:
+        return copy.may_be_elsewhere and str(copy.operation.pk) not in known_here
+
     def _started_with(self, copy: _RetainedCopy, path: str) -> str | None:
         """The digest of the version of a file that ``copy``'s operation started from."""
         base = copy.base_digests.get(path)
@@ -458,7 +475,7 @@ class SourceSelection:
         recoveries: list[_RetainedCopy] = []
         for copy in self._retained_copies:
             if copy.base_digests.get(path) != self.base_digests.get(path):
-                if copy.may_be_elsewhere:
+                if self._may_be_elsewhere(copy, self._known_here):
                     continue  # it can be another folder's file that differs
                 return None
             held = (copy.digests or {}).get(path)
@@ -473,7 +490,7 @@ class SourceSelection:
                     recoveries.append(copy)
                 continue
             if held == self.digest(path):
-                if copy.may_be_elsewhere:
+                if self._may_be_elsewhere(copy, self._known_here):
                     continue  # it can have been downloaded into another folder
                 return None
             operation = copy.operation
@@ -506,6 +523,9 @@ def select_sources(
 
     ``fallback`` ends the warning given when the prior copy is unavailable, saying what the
     caller does instead.
+
+    A missing copy that was recorded under another path is passed over for an older one that is
+    there, because it may belong to another folder. ``newer_version`` still reports it.
     """
     evidence: dict[str, dict[str, Any]] = operation.evidence
     selection = SourceSelection(
@@ -539,7 +559,8 @@ def newest_copies(county: str) -> set[Path]:
 
     For each base root that is the copy ``select_sources`` would find first. If that import's
     candidate is not published, it is also the copy before it, and so on. A copy that is not on
-    disk does not count.
+    disk is passed over, so the copy before it is kept too, even where ``select_sources`` would
+    stop at the lost one and use the base root.
     """
     copies: set[Path] = set()
     settled: set[Path] = set()

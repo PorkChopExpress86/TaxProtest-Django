@@ -132,6 +132,52 @@ class SourceFolderSpellingTests(NewestCopyTestCase):
                 # The candidate that still waits keeps its files, and the copy before it goes.
                 self.assert_copies(failed, operation)
 
+    def assert_nothing_newer_after_a_cleanup(self, *, uses: str) -> None:
+        """Run an import, a cleanup and two imports. None knows of a newer file than ``uses``."""
+        for before in (lambda: None, self.clean_up, lambda: None):
+            before()
+            operation = self._use_archive()
+            self.assertEqual((self.copy_of(operation) / "a.zip").read_text(), uses)
+            self.assertEqual((operation.status, operation.warnings), ("completed", []))
+
+    def test_an_older_download_is_not_called_later_once_its_copy_expired(self):
+        for paths in CHANGED:
+            with self.case(*paths, **{"a.zip": "old"}) as second:
+                self.run_import({"a.zip": "n1"})
+                self.run_import({"a.zip": "n2"})
+                self.run_import()  # so that two copies in a row expire
+                self.root = second
+
+                self.assert_nothing_newer_after_a_cleanup(uses="n2")
+
+    def test_a_download_before_the_operator_changed_the_base_file_is_not_called_later(self):
+        for paths in CHANGED:
+            with self.case(*paths, **{"a.zip": "old", "b.zip": "b"}) as second:
+                self.run_import({"a.zip": "n1"})
+                self.write(self.root, {"a.zip": "chosen"})
+                self.run_import()
+                self.write(self.root, {"a.zip": "old"})
+                self.root = second
+
+                self.assert_nothing_newer_after_a_cleanup(uses="old")
+
+    def test_a_lost_copy_made_under_the_other_path_is_passed_over_and_reported(self):
+        for paths in CHANGED:
+            with self.case(*paths, **{"a.zip": "old"}) as second:
+                self.run_import({"a.zip": "v1"})
+                lost = self.run_import({"a.zip": "v2"})
+                shutil.rmtree(self.copy_of(lost))
+                self.root = second
+
+                operation = self._use_archive()
+
+                self.assertEqual(self.contents(self.copy_of(operation)), {"a.zip": "v1"})
+                (warning,) = operation.warnings
+                self.assertIn(
+                    f"which import {lost.pk} downloaded later: {UNAVAILABLE}",
+                    warning,
+                )
+
 
 class RepointedLinkTests(NewestCopyTestCase):
     """An import ran through a link to another folder, and the link leads to the base root now.
@@ -150,7 +196,11 @@ class RepointedLinkTests(NewestCopyTestCase):
     }
 
     def import_through_a_link(
-        self, files: dict[str, str | None], downloads: dict[str, str | None] | None = None
+        self,
+        files: dict[str, str | None],
+        downloads: dict[str, str | None] | None = None,
+        *,
+        times: int = 1,
     ) -> ImportOperation:
         """Import from another folder with ``files``, and point the link at the base root."""
         base_root = self.root
@@ -159,7 +209,8 @@ class RepointedLinkTests(NewestCopyTestCase):
         link = self.temp / f"link-{base_root.name}"
         link.symlink_to(self.other)
         self.root = link
-        operation = self.run_import(downloads)
+        for _ in range(times):
+            operation = self.run_import(downloads)
         self.root = base_root
         link.unlink()
         link.symlink_to(base_root)
@@ -196,7 +247,7 @@ class RepointedLinkTests(NewestCopyTestCase):
             with self.subTest(case):
                 self.use_new_root(**self.BASE)
                 failed = self.run_import({"a.zip": "new"}, fails=True)
-                self.import_through_a_link(files)
+                self.import_through_a_link(files, times=2)
 
                 operation = self._use_archive()
 
