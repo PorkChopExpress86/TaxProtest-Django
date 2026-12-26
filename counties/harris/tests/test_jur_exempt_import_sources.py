@@ -336,6 +336,44 @@ class JurExemptImportSourceTests(TestCase):
         without_value_columns(self.archive)
         self._assert_refused(f"Could not read the files in {self.archive}: {MISSING_COLUMNS}")
 
+    def test_a_file_saved_as_utf_16_fails_with_an_error_that_names_it(self):
+        self._import(path=str(write_folder(self.root / "loaded", "loaded")))
+        given = write_folder(self.root / "given", "newer")
+        write_folder(self.folder, "newer")
+        utf_16 = b"\xff\xfe" + "acct\ttax_district\n0\t000\n".encode("utf-16-le")
+        for folder in (given, self.folder):
+            (folder / VALUE_MEMBER).write_bytes(utf_16)
+
+        for source, options in (
+            (given, {"path": str(given)}),
+            (self.folder, {}),
+            (self.archive, {}),
+        ):
+            if source == self.archive:
+                write_archive(self.archive, "newer", without=VALUE_MEMBER)
+                with zipfile.ZipFile(self.archive, "a") as contents:
+                    contents.writestr(VALUE_MEMBER, utf_16)
+            with self.subTest(source=source):
+                rows, before = stored(), self._files()
+
+                with self.assertRaisesMessage(
+                    CommandError, f"Could not read the files in {source}: {VALUE_MEMBER}: "
+                ):
+                    self._import(**options)
+
+                operation = self._last_operation()
+                self.assertEqual(operation.status, "failed")
+                self.assertIsNotNone(operation.finished_at)
+                (error,) = operation.errors
+                self.assertIn(
+                    f"Could not read the files in {source}: {VALUE_MEMBER}: missing required "
+                    "column(s) acct, tax_district, pct_district, appraised_val, taxable_val; "
+                    r"header is ÿþa\x00c\x00c\x00t\x00",
+                    error,
+                )
+                self.assertEqual(stored(), rows)
+                self._assert_nothing_left(before)
+
     def test_a_given_path_that_does_not_exist_is_named(self):
         self._import(path=str(write_folder(self.root / "loaded", "loaded")))
         missing = self.root / "missing"
@@ -352,6 +390,42 @@ class JurExemptImportSourceTests(TestCase):
                     f"Could not extract {self.archive}: it holds a file without a usable name "
                     f"({name!r}). Replace it with a readable copy, then import again."
                 )
+
+    def test_a_zip_that_holds_a_file_and_a_folder_of_the_same_name_is_refused(self):
+        self._import(path=str(write_folder(self.root / "loaded", "loaded")))
+        for added, name in (
+            ((f"{VALUE_MEMBER}/x",), VALUE_MEMBER),
+            ((f"{VALUE_MEMBER}/",), VALUE_MEMBER),
+            ((f"./{VALUE_MEMBER}//../x/y",), VALUE_MEMBER),
+            (("notes/", "/notes"), "notes"),
+            (("a/b/c", "a/b"), "a/b"),
+        ):
+            with self.subTest(added=added):
+                write_archive(self.archive, "newer")
+                with zipfile.ZipFile(self.archive, "a") as contents:
+                    for member in added:
+                        contents.writestr(member, "")
+
+                self._assert_refused(
+                    f"Could not extract {self.archive}: it holds a file and a folder of the same "
+                    f"name ({name!r}). Replace it with a readable copy, then import again."
+                )
+
+    def test_a_zip_with_files_in_folders_is_extracted_whole(self):
+        write_archive(self.archive, "newer")
+        extra = {"notes/": "", "notes/a.txt": "a", "notes/more/a.txt": "b", "notes.txt": "c"}
+        with zipfile.ZipFile(self.archive, "a") as contents:
+            for name, text in extra.items():
+                contents.writestr(name, text)
+
+        self._import(keep_extracted=True)
+
+        self.assertEqual(stored(), whole("newer"))
+        kept = self._kept(self._own_folder() / "Real_jur_exempt")
+        self.assertEqual(
+            {name: text for name, text in kept.items() if name.startswith("notes")},
+            {"notes/a.txt": b"a", "notes/more/a.txt": b"b", "notes.txt": b"c"},
+        )
 
     def test_a_zip_is_loaded_if_only_a_part_of_a_name_or_only_a_folder_is_nameless(self):
         write_archive(self.archive, "newer")
