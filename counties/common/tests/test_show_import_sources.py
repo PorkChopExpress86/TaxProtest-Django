@@ -298,6 +298,10 @@ class NextImportTests(ShowImportSourcesTestCase):
 
         self.assertIn(f"{FAKE_COUNTY} folder of extracted files: {history}\n", output)
         self.assertEqual(STARTS_FROM_A_FOLDER.findall(output), [str(operation.pk)])
+        self.assertEqual(
+            re.findall("whether every file in the (.*) can be read", self.show("--no-hash")),
+            ["download folder", "folder of extracted files", "folder of extracted files"],
+        )
 
 
 REJECT, DELETE_AND_IMPORT, IMPORT = "reject", "delete, full import", "full import"
@@ -1188,7 +1192,7 @@ class OutputTests(ShowImportSourcesTestCase):
             output = self.show("--no-hash")
 
         self.assertEqual(STARTS_FROM_A_FOLDER.findall(output), [str(prior.pk)])
-        self.assertIn("Not checked: whether files in that folder are missing", output)
+        self.assertIn("in that folder are missing, changed, added or unreadable, and", output)
         self.assertIn(" since. If all changed, the next import", output)
         self.assertNotIn("as that import left them", output)
         self.assertIn(NOT_READ, self.part_about_the_start(output))
