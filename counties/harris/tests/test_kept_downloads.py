@@ -37,6 +37,14 @@ from counties.harris.etl_pipeline import (
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
 from counties.harris.models import BuildingDetail
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
+from counties.harris.tests.hcad_imports import (
+    ACCOUNT,
+    AREAS,
+    BUILDINGS,
+    DefaultImportYearTestCase,
+    buildings_zip,
+    zipped,
+)
 from counties.harris.tests.test_assessment_history_sources import (
     HEARING,
     HEARING_MEMBER,
@@ -49,14 +57,6 @@ from counties.harris.tests.test_assessment_history_years import (
     heard,
     hearings,
     real_accounts,
-)
-from counties.harris.tests.test_default_import_year import (
-    ACCOUNT,
-    AREAS,
-    BUILDINGS,
-    DefaultImportYearTestCase,
-    buildings_zip,
-    zipped,
 )
 
 

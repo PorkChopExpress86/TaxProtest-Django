@@ -23,7 +23,7 @@ from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_setti
 from counties.harris.etl_pipeline.tests.test_import_publication import harris_request
 from counties.harris.models import PropertyRecord
 from counties.harris.source_catalog import HcadSourceId
-from counties.harris.tests.test_unrecorded_source_year import UNRECORDED_2026
+from counties.harris.tests.hcad_imports import UNRECORDED_2026
 
 IMPORT_LOG = "etl_orchestrator"
 VALIDATION_GAP = "Completeness validation failed: Quality Code: only 0.0% populated (1 missing)"

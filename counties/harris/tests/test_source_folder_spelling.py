@@ -11,7 +11,7 @@ from pathlib import Path
 
 from django.test import override_settings
 
-from counties.harris.tests.test_default_import_year import (
+from counties.harris.tests.hcad_imports import (
     AREAS,
     DefaultImportYearTestCase,
     buildings_zip,
