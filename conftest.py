@@ -1,6 +1,8 @@
 import ipaddress
 import socket
+import sys
 import tempfile
+from contextvars import ContextVar, copy_context
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -41,6 +43,43 @@ def _look_up_local(host, *args, **kwargs):
         return _look_up(host, *args, **kwargs)
     _internet_hosts.append(str(host))
     raise RuntimeError(f"A test tried to reach {host}. Fake the request instead.")
+
+
+def _app_variable_name(variable: ContextVar) -> str | None:
+    """Name the context variable by its module, or give ``None`` when no app module holds it."""
+    for module_name, module in list(sys.modules.items()):
+        if module_name.startswith(("counties.", "taxprotest.")) and ".tests" not in module_name:
+            for name, value in vars(module).items():
+                if value is variable:
+                    return f"{module_name}.{name}"
+    return None
+
+
+#: What ``_app_variable_name`` gave, because the search reads every app module.
+_variable_names: dict[ContextVar, str | None] = {}
+
+
+def _take_left_state_message() -> str:
+    """Name the app's context variables that are still set, and clear them for the next test.
+
+    Each one holds state for the length of one import, command or response. Two such blocks that
+    end in another order than they began leave theirs set for the rest of the process.
+    """
+    left = []
+    for variable, value in copy_context().items():
+        if value is None:
+            continue
+        if variable not in _variable_names:
+            _variable_names[variable] = _app_variable_name(variable)
+        if name := _variable_names[variable]:
+            left.append(name)
+            variable.set(None)
+    if not left:
+        return ""
+    return (
+        f"This test left {', '.join(sorted(left))} set for the tests after it. End each block in "
+        "the reverse order, or run one of them in a context of its own (contextvars.copy_context)."
+    )
 
 
 def _use_own_import_folders(config) -> None:
@@ -84,20 +123,25 @@ def _take_internet_message() -> str:
     )
 
 
+def _take_messages() -> str:
+    return "\n".join(filter(None, (_take_internet_message(), _take_left_state_message())))
+
+
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_runtest_teardown():
     """Fail a test that asked for an internet host, even where the code under test hid the error.
 
-    The last test of a class or module also answers for its teardown, which is part of this hook.
+    Also fail one that leaves the app's state set for later tests. The last test of a class or
+    module also answers for its teardown, which is part of this hook.
     """
     try:
         result = yield
     except BaseException as error:
         # The teardown's own error keeps its traceback, which can show where the lookup was made.
-        if message := _take_internet_message():
+        if message := _take_messages():
             error.add_note(message)
         raise
-    if message := _take_internet_message():
+    if message := _take_messages():
         pytest.fail(message, pytrace=False)
     return result
 

@@ -1,4 +1,6 @@
-"""What the root conftest.py does for every test: no internet, own import folders, --clock-ahead.
+"""What the root conftest.py does for every test.
+
+No internet, no state left for later tests, own import folders, and --clock-ahead.
 
 Each case runs pytest on a small test file of its own under a copy of that conftest.py, because
 the safeguards act on a whole run, from before its test modules are imported.
@@ -157,6 +159,54 @@ def test_nothing():
         self.assertIn("ERROR test_sample.py", output)
         self.assertIn("A test tried to reach import.example.com. Fake the request", output)
         self.assertNotIn("passed", output)
+
+
+class LeftStateTests(TestCase):
+    def test_a_test_that_leaves_a_context_variable_set_fails_and_the_next_one_passes(self):
+        output = run_tests("""
+from contextvars import ContextVar
+
+from counties.common.import_source_digests import _DIGESTS, digest_once
+
+OF_A_TEST = ContextVar("of_a_test", default=None)
+
+
+def test_leaves_it_set():
+    _DIGESTS.set({})
+
+
+def test_the_one_after():
+    assert _DIGESTS.get() is None
+
+
+def test_closed_out_of_order():
+    first, second = digest_once(), digest_once()
+    first.__enter__()
+    second.__enter__()
+    first.__exit__(None, None, None)
+    second.__exit__(None, None, None)
+
+
+def test_puts_it_back():
+    with digest_once():
+        pass
+
+
+def test_sets_one_that_is_not_the_apps():
+    OF_A_TEST.set(1)
+""")
+
+        name = "counties.common.import_source_digests._DIGESTS"
+        for guilty in ("test_leaves_it_set", "test_closed_out_of_order"):
+            self.assertIn(f"ERROR test_sample.py::{guilty} - Failed: This test", output)
+        self.assertEqual(output.count(f"left {name} set for the tests after it"), 2, output)
+        for innocent in (
+            "test_the_one_after",
+            "test_puts_it_back",
+            "test_sets_one_that_is_not_the_apps",
+        ):
+            self.assertIn(f"PASSED test_sample.py::{innocent}", output)
+            self.assertNotIn(f"ERROR test_sample.py::{innocent}", output)
 
 
 class ImportFolderTests(TestCase):
