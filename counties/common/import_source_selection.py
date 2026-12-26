@@ -42,6 +42,19 @@ def working_root(root: Path, operation_id: UUID | str) -> Path:
     return root / ".imports" / str(operation_id)
 
 
+def recorded_as(folder: Path, recorded: Collection[str]) -> str:
+    """The path under which ``recorded`` holds ``folder``: its own, or another that leads there.
+
+    Import evidence names a folder by the path that its import used. When ``recorded`` does
+    not hold the folder, this is the folder's own path.
+    """
+    own = str(folder)
+    if own in recorded:
+        return own
+    place = folder.resolve()
+    return next((path for path in recorded if Path(path).resolve() == place), own)
+
+
 def link_file(source: str | os.PathLike[str], target: str | os.PathLike[str]) -> None:
     """Stand a link to ``source`` at ``target``, for a caller that only reads."""
     os.symlink(os.path.abspath(source), target)
@@ -144,19 +157,34 @@ class _RetainedCopy:
     def of(cls, operation: ImportOperation, root: Path) -> "_RetainedCopy | None":
         """Return ``None`` when the operation started no working copy from ``root``."""
         path = working_root(root, operation.pk)
-        base_digests = operation.evidence.get("base_sources", {}).get(str(root))
+        base_sources = operation.evidence.get("base_sources", {})
+        base_digests = base_sources.get(recorded_as(root, base_sources))
+        working_sources = operation.evidence.get("working_sources", [])
         # A recovery prepared before #357 recorded a working copy without its base root.
-        if str(path) not in operation.evidence.get("working_sources", []) or base_digests is None:
+        if recorded_as(path, working_sources) not in working_sources or base_digests is None:
             return None
+        retained = operation.evidence.get("retained_source_digests", {})
+        reused_from = operation.evidence.get("reused_from", {})
         recovery = operation.evidence.get("recovery")
         return cls(
             operation,
             path,
             base_digests,
-            operation.evidence.get("retained_source_digests", {}).get(str(path)),
-            operation.evidence.get("reused_from", {}).get(str(root)),
+            retained.get(recorded_as(path, retained)),
+            reused_from.get(recorded_as(root, reused_from)),
             frozenset(item["sha256"] for item in recovery["sources"]) if recovery else None,
         )
+
+    @property
+    def may_be_elsewhere(self) -> bool:
+        """Say whether the operation may have started from another folder than this base root.
+
+        When true, it recorded the base root under another path that leads here today, and its
+        copy is not here: the copy was removed since, or that path led to another folder then. A
+        copy recorded under this very path never counts, though a link in it can have moved too.
+        """
+        recorded = self.operation.evidence["working_sources"]
+        return str(self.path) not in recorded and not self.path.is_dir()
 
 
 def _replaced_files(county: str, recovery: Mapping[str, Any]) -> dict[str, Path]:
@@ -410,6 +438,23 @@ class SourceSelection:
         copies = (_RetainedCopy.of(operation, self.root) for operation in operations)
         return [copy for copy in copies if copy is not None]
 
+    @cached_property
+    def _known_here(self) -> set[str]:
+        """The ids of operations that count as from here, because one that counts reused their copy.
+
+        An operation reuses only a copy that is on disk in its own base root. So a copy that is
+        gone, as after a source cleanup, still counts when a chain of reuse leads to it.
+        """
+        known: set[str] = set()
+        for copy in self._retained_copies:
+            if copy.reused_id and not self._may_be_elsewhere(copy, known):
+                known.add(copy.reused_id)
+        return known
+
+    @staticmethod
+    def _may_be_elsewhere(copy: _RetainedCopy, known_here: set[str]) -> bool:
+        return copy.may_be_elsewhere and str(copy.operation.pk) not in known_here
+
     def _started_with(self, copy: _RetainedCopy, path: str) -> str | None:
         """The digest of the version of a file that ``copy``'s operation started from."""
         base = copy.base_digests.get(path)
@@ -424,13 +469,17 @@ class SourceSelection:
     def newer_version(self, path: str) -> str | None:
         """Describe the version of a file downloaded after the selected one, if there is one.
 
-        ``None`` when the base file changed since that download: an operator chose it.
+        ``None`` when the base file changed since that download: an operator chose it. An
+        operation that may have started from another folder is no proof of such a change, nor of
+        when the selected version was downloaded, so this can then name an older version.
         """
         # The recoveries applied after the operation that the loop has reached. One is the reason
         # only if it was prepared before that operation, or is known to have left the download out.
         recoveries: list[_RetainedCopy] = []
         for copy in self._retained_copies:
             if copy.base_digests.get(path) != self.base_digests.get(path):
+                if self._may_be_elsewhere(copy, self._known_here):
+                    continue  # it can be another folder's file that differs
                 return None
             held = (copy.digests or {}).get(path)
             # A recovery chose the files it replayed, even one that it had started with.
@@ -444,6 +493,8 @@ class SourceSelection:
                     recoveries.append(copy)
                 continue
             if held == self.digest(path):
+                if self._may_be_elsewhere(copy, self._known_here):
+                    continue  # it can have been downloaded into another folder
                 return None
             operation = copy.operation
             if not _reusable_operations(self._county).filter(pk=operation.pk).exists():
@@ -475,16 +526,30 @@ def select_sources(
 
     ``fallback`` ends the warning given when the prior copy is unavailable, saying what the
     caller does instead.
+
+    A missing copy that was recorded under another path may belong to another folder, so it is
+    passed over without a warning. ``newer_version`` can still report a later download that it
+    held, but it is asked only about archives in a download folder, not about extracted files.
+    When every copy found is such a one, the newest is tried after all, and can then be reported
+    as unavailable.
     """
     evidence: dict[str, dict[str, Any]] = operation.evidence
     selection = SourceSelection(
         operation.county, root, extracted=extracted, recovery=evidence.get("recovery")
     )
+    doubtful: _RetainedCopy | None = None
     for prior in _reusable_operations(operation.county).exclude(pk=operation.pk):
         copy = _RetainedCopy.of(prior, root)
-        if copy is not None:
-            selection.start_from(copy)
-            break
+        if copy is None:
+            continue
+        if copy.may_be_elsewhere:
+            doubtful = doubtful or copy
+            continue
+        selection.start_from(copy)
+        break
+    else:
+        if doubtful is not None:
+            selection.start_from(doubtful)  # its copy is not here, so this can warn of the loss
     if selection.unavailable is not None:
         operation.warnings.append(
             f"Retained sources of {selection.unavailable.pk} are unavailable; {fallback}"
@@ -499,10 +564,12 @@ def newest_copies(county: str) -> set[Path]:
     """Return the working copies that the county's next import may start from, resolved.
 
     For each base root that is the copy ``select_sources`` would find first. If that import's
-    candidate is not published, it is also the copy before it, and so on.
+    candidate is not published, it is also the copy before it, and so on. A copy that is not on
+    disk is passed over, so the copy before it is kept, even where ``select_sources`` would
+    stop at the lost one and use the base root.
     """
     copies: set[Path] = set()
-    settled: set[str] = set()
+    settled: set[Path] = set()
     operations = _reusable_operations(county).values_list(
         "pk",
         "candidate__state",
@@ -511,15 +578,18 @@ def newest_copies(county: str) -> set[Path]:
         "evidence__working_sources",
     )
     for pk, state, base_sources, working_sources in operations:
-        for root in (base_sources or {}).keys() - settled:
-            copy = working_root(Path(root), pk)
-            if str(copy) not in (working_sources or []):
-                continue  # the operation only read the files
+        for root in map(Path, base_sources or {}):
+            folder = root.resolve()  # imports can have named it by different paths
+            copy = working_root(root, pk)
+            if folder in settled or str(copy) not in (working_sources or []):
+                continue  # a later import settled it, or this one only read the files
+            if not copy.is_dir():
+                continue  # removed, or made in another folder that ``root`` led to then
             copies.add(copy.resolve())
             # A prepared, awaiting-review or blocked candidate can still be rejected, and then
             # no import starts from its copy.
             if state in (None, CandidateState.PUBLISHED):
-                settled.add(root)
+                settled.add(folder)
     return copies
 
 

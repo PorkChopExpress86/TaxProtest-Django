@@ -19,6 +19,7 @@ from counties.common.import_source_digests import file_digest, tree_digests
 from counties.common.import_source_selection import (
     SourceSelection,
     link_file,
+    recorded_as,
     rejected_candidate_with,
     select_sources,
     working_root,
@@ -123,8 +124,9 @@ class ReusedSource(NamedTuple):
         A file the base root replaced, or the operation downloaded, is not. Nor is one that
         is there although ``prior`` had none.
         """
-        retained = str(working_root(self.base_root, self.prior.pk))
-        kept = self.prior.evidence.get("retained_source_digests", {}).get(retained, {})
+        copy = working_root(self.base_root, self.prior.pk)
+        retained = self.prior.evidence.get("retained_source_digests", {})
+        kept = retained.get(recorded_as(copy, retained), {})
         held = file_digest(path) if path.is_file() else None
         return kept.get(str(path.relative_to(self.working))) == held
 
