@@ -30,6 +30,8 @@ from counties.brazos.property_import import (
 )
 from counties.brazos.tests.test_property_import import _stage_complete_pacs_export
 from counties.common.import_audit import audited_operation
+from counties.common.import_source_selection import _reusable_operations
+from counties.common.import_states import CandidateState, LegacyOperationStatus, OperationStatus
 from counties.common.import_writers import (
     FencedWriter,
     WriterConflict,
@@ -712,6 +714,47 @@ class PriorImportStatusTests(SourceVersionTestCase):
             cls._give_candidate(state)(operation)
 
         return end
+
+    def test_every_status_and_candidate_state_has_a_decision(self):
+        """A new status or state fails here until someone decides whether it supplies files."""
+        unless_rejected_or_superseded = {
+            None,
+            "preparing",
+            "prepared",
+            "awaiting_review",
+            "blocked",
+            "approved",
+            "published",
+        }
+        supplies: dict[str, set[str | None]] = {
+            "running": set(),
+            "completed": unless_rejected_or_superseded,
+            "completed_with_warnings": unless_rejected_or_superseded,
+            "partial": unless_rejected_or_superseded,
+            "prepared": unless_rejected_or_superseded,
+            "blocked": set(),
+            "awaiting_review": unless_rejected_or_superseded,
+            "published": unless_rejected_or_superseded,
+            "already_applied": set(),
+            "failed": {"prepared", "awaiting_review", "approved", "published"},
+            "validated": unless_rejected_or_superseded,
+        }
+        candidate_states = unless_rejected_or_superseded | {"rejected", "superseded"}
+        self.assertEqual(set(supplies), {*OperationStatus, *LegacyOperationStatus})
+        self.assertEqual(candidate_states, {None, *CandidateState})
+
+        without, with_candidate = self.run_import(), self.run_import()
+        self._give_candidate("prepared")(with_candidate)
+        for status, supplying in supplies.items():
+            for state in candidate_states:
+                with self.subTest(status=status, candidate=state):
+                    operation = with_candidate if state else without
+                    self._end_as(status)(operation)
+                    ImportCandidate.objects.filter(operation=operation).update(state=state)
+                    self.assertEqual(
+                        _reusable_operations(FAKE_COUNTY).filter(pk=operation.pk).exists(),
+                        state in supplying,
+                    )
 
     def test_how_an_import_ended_decides_whether_its_download_is_used_again(self):
         for case, (reused, end) in self.cases.items():

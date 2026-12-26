@@ -54,7 +54,8 @@ branch="$(git -C "$worktree" branch --show-current)"
 git worktree remove deletes its ignored files, and any commit no branch has is lost"
 [ "$branch" != main ] || refuse "$worktree is on main"
 
-git fetch --quiet origin || refuse "could not fetch origin"
+# A second try, because two fetches at the same time can fail to lock a ref.
+git fetch --quiet origin || { sleep 5; git fetch --quiet origin; } || refuse "could not fetch origin"
 commit="$(git rev-parse --verify "refs/heads/$branch")"
 # Asked of origin itself: the local copy outlives a branch that GitHub already deleted.
 pushed="$(git ls-remote origin "refs/heads/$branch" | cut -f1)" || refuse "could not read origin"

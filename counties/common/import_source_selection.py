@@ -103,6 +103,24 @@ def name_files(paths: Collection[str]) -> str:
     return f"{first} and {others} more" if others > 0 else first
 
 
+def _refuse_undecodable_names(root: Path, paths: Collection[str]) -> None:
+    """Raise for a path below ``root`` that is not valid UTF-8, naming the file or folder to blame.
+
+    PostgreSQL cannot store such a name in the evidence, nor in an error unless it is escaped.
+    """
+    for path in sorted(paths):
+        for place in (Path(path), *Path(path).parents):
+            try:
+                place.name.encode()
+            except UnicodeEncodeError:
+                named = os.fsencode(root / place).decode("utf-8", "backslashreplace")
+                kind = "file" if place == Path(path) else "folder"
+                raise RuntimeError(
+                    f"The name of {named} is not valid UTF-8. "
+                    f"Rename or remove the {kind}, then import again."
+                ) from None
+
+
 _EFFECTIVE_AT = Case(When(intent=_RECOVERY, then="candidate__published_at"), default="started_at")
 """When an operation took effect: a recovery when its candidate is published, and any other as it
 starts. It is null for a recovery that is not applied yet."""
@@ -258,6 +276,7 @@ class SourceSelection:
         self.root = root
         self._extracted = extracted
         self.base_digests = tree_digests(root, self._is_whole)
+        _refuse_undecodable_names(root, self.base_digests)
         #: The copy that ``choose_sources`` found for it, whatever became of that copy.
         self.found: RetainedCopy | None = None
         self.prior: RetainedCopy | None = None
@@ -610,7 +629,7 @@ def choose_sources(
     """Choose what an import starts from for ``root``, and record nothing.
 
     It reads every file in ``root`` and in the copy found, and raises ``OSError`` for one that
-    cannot be read. See ``SourceSelection`` and ``copy_to_start_from`` for the arguments.
+    cannot be read. A name in ``root`` that is not valid UTF-8 is a ``RuntimeError``. See ``SourceSelection`` and ``copy_to_start_from`` for the arguments.
     """
     selection = SourceSelection(county, root, extracted=extracted, recovery=recovery)
     # Reading the base root can take minutes, so another import can have ended since.

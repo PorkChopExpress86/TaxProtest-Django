@@ -119,6 +119,11 @@ jobs:
           bash -n scripts/deploy.sh
           bash scripts/tests/test_deploy.sh
 
+      - name: Validate setup script
+        run: |
+          bash -n scripts/setup.sh
+          bash scripts/tests/test_setup.sh
+
       - name: Validate dev-container wrapper
         run: |
           bash -n scripts/dc
@@ -137,6 +142,9 @@ jobs:
 
       - name: Validate worktree cleanup
         run: bash scripts/tests/test_worktree_done.sh
+
+      - name: Check the ticket script
+        run: bash scripts/tests/test_ticket.sh
 
       - name: Validate passed-run lookup
         run: bash scripts/tests/test_find_passed_run.sh

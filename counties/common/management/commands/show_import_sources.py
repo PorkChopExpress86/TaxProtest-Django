@@ -241,6 +241,9 @@ class Command(BaseCommand):
             except OSError as exc:
                 self.show_unreadable(county, root, exc)
                 return
+            except RuntimeError as exc:  # a name in the root, which the error says to change
+                self.say(f"The next import stops: {exc}")
+                return
         copy = selection.found if selection else copy_to_start_from(county, root.path)
         if copy is None:
             reason = (
@@ -297,8 +300,9 @@ class Command(BaseCommand):
             if selection is None:
                 self.say(
                     "Not checked: whether files in that folder are missing, changed or added, "
-                    f"and which files changed in the {label} since. If all did, the next import "
-                    f"starts from the {label} itself."
+                    f"which files changed in the {label} since, and whether its files can be "
+                    "read. If all changed, the next import starts from the "
+                    f"{label} itself."
                 )
                 return
             self.say("All its files are as that import left them.")

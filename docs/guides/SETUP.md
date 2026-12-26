@@ -14,11 +14,18 @@ Complete installation and configuration guide for setting up the TaxProtest-Djan
 - [Troubleshooting](#troubleshooting)
 
 ## Quick Start
-You can set up the entire project, including data download and import, by running the automated setup script:
+To set up the project for development, run the setup script:
 ```bash
 ./scripts/setup.sh
 ```
-This script handles container building and migrations. The data import will start automatically when the containers launch for the first time.
+It creates `.env`, builds and starts the containers, waits until they have run the migrations, and
+offers to create a superuser. It ends with an error when the start or the migrations fail. On an empty
+database the first start also downloads and imports the Harris data, and the site answers only once
+that import has ended. Follow it with `docker compose logs -f web`. That first import is held for
+review, so search finds no homes until a superuser approves and applies it: see
+[Data imports](../../README.md#data-imports).
+
+To set up a server, see [First-time deployment](DEPLOYMENT.md#5-first-time-deployment) instead.
 
 
 ## Prerequisites
@@ -131,7 +138,8 @@ Visit http://localhost:8020 - you should see the property search page.
 
 > [!TIP]
 > **Alternative: Automated Setup**
-> Instead of running steps 3, 4, and the Data Import section manually, you can simply run `./scripts/setup.sh` from the project root.
+> For development, you can run `./scripts/setup.sh` from the project root instead of steps 2 to 4 and the Data Import section.
+> To set up a server, see [First-time deployment](DEPLOYMENT.md#5-first-time-deployment).
 
 
 ## Configuration

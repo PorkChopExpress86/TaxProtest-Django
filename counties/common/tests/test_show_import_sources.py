@@ -1087,6 +1087,24 @@ class OutputTests(ShowImportSourcesTestCase):
 
         self.assertEqual(output.count("no, because no import of the county has this id"), 2)
 
+    def test_a_name_that_is_not_utf_8_in_the_download_folder_stops_an_import(self):
+        for earlier in ("none", "kept"):
+            with self.subTest(earlier):
+                self.use_new_root(**{"a.zip": "old"})
+                if earlier == "kept":
+                    self.run_import()
+                bad = self.root / os.fsdecode(b"caf\xe9.zip")
+                bad.write_text("x")
+
+                output = self.assert_the_next_import_stops(
+                    rf"The next import stops: The name of {self.root}/caf\xe9.zip is not valid "
+                    "UTF-8. Rename or remove the file, then import again."
+                )
+
+                self.assertNotIn("If nobody can", output)
+                bad.unlink()
+                self.assert_an_import_starts_where_the_command_says()
+
     def test_a_zip_that_leads_nowhere(self):
         (self.root / "x.zip").symlink_to(self.root / "gone")
 
@@ -1153,6 +1171,7 @@ class OutputTests(ShowImportSourcesTestCase):
 
         self.assertEqual(STARTS_FROM_A_FOLDER.findall(output), [str(prior.pk)])
         self.assertIn("Not checked: whether files in that folder are missing", output)
+        self.assertIn(" since, and whether its files can be read. If all changed, the", output)
         self.assertNotIn("as that import left them", output)
 
         shutil.rmtree(self.copy_of(prior))

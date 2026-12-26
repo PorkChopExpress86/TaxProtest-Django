@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# The mechanical steps of taking one issue from claim to production.
+#
+#   scripts/ticket claim <issue> <topic>   # check that it is free, make its worktree, assign, comment
+#   scripts/ticket push <worktree>         # merge origin/main in, push, wait for CI on the tip
+#   scripts/ticket merge <pr> <commit>     # check the merge conditions, then merge
+#   scripts/ticket confirm <commit>        # wait for the deploy, then check the live pages
+#
+# `merge` deploys to production, so run it only when the user has approved merging. Each command stops
+# at the first condition that does not hold and says which. `merge` cannot judge two of them: that the
+# review is finished, and the ADR-0024 release rule: list the open candidates before you run it, because
+# it merges straight after it prints them.
+# Building and reviewing are described in docs/agents/building-an-issue.md.
+#
+# TICKET_SITE (default http://127.0.0.1:8020) is the site that `confirm` checks.
+set -euo pipefail
+
+usage() {
+  sed -n '4,7p' "${BASH_SOURCE[0]}" | sed 's/^#   //' >&2
+  exit 2
+}
+stop() {
+  echo "scripts/ticket: $1" >&2
+  exit 1
+}
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+main="$(git -C "$root" worktree list --porcelain | sed -n '1s/^worktree //p')"
+
+# Two fetches at the same time can fail to lock a ref, and the second attempt then works.
+fetch() { git fetch --quiet origin || { sleep 5; git fetch --quiet origin; }; }
+
+claim() {
+  local issue="$1" branch="issue-$1-$2" state found
+  [[ "$issue" =~ ^[0-9]+$ ]] || usage
+  cd "$main"
+  state="$(gh issue view "$issue" --json state,assignees,labels \
+    --jq '"\(.state) \(.assignees | length) \([.labels[].name] | index("ready-for-agent") != null)"')"
+  [ "$state" = "OPEN 0 true" ] ||
+    stop "issue $issue must be open, unassigned and ready-for-agent; it is: $state"
+  fetch
+  found="$(git branch --all --list "*issue-$issue-*")"
+  [ -z "$found" ] || stop "issue $issue already has a branch: $found"
+  gh pr list --state open --search "$issue in:body" --json number,title \
+    --jq '.[] | "open pull request that mentions it: \(.number) \(.title)"'
+  git worktree add --quiet --no-track ".claude/worktrees/$branch" -b "$branch" origin/main
+  gh issue edit "$issue" --add-assignee @me >/dev/null
+  gh issue comment "$issue" --body "Building this on branch \`$branch\`."
+  echo "$main/.claude/worktrees/$branch"
+}
+
+push() {
+  local worktree="$main/.claude/worktrees/$1" branch
+  cd "$worktree" 2>/dev/null || stop "no worktree $worktree"
+  branch="$(git branch --show-current)"
+  [ -n "$branch" ] && [ "$branch" != main ] || stop "$worktree is not on a branch of its own"
+  [ -z "$(git status --porcelain)" ] || stop "$worktree has uncommitted files"
+  fetch
+  if ! git merge-base --is-ancestor origin/main HEAD; then
+    git merge --quiet --no-edit origin/main ||
+      stop "origin/main conflicts; resolve it in $worktree, and review the result again"
+  fi
+  git push --quiet --set-upstream origin "$branch"
+  git rev-parse HEAD
+  "$root/scripts/ci-wait" "$(git rev-parse HEAD)"
+}
+
+merge() {
+  local pr="$1" commit="$2" code=0
+  [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || stop "give the full commit id, not '$commit'"
+  cd "$main"
+  CI_WAIT_RUN_SECONDS=60 "$root/scripts/ci-wait" "$commit" || stop "CI has not passed on $commit"
+  docker exec taxprotest-web timeout 60 python manage.py check_running_imports || code=$?
+  [ "$code" -ne 3 ] || stop "an import is running; wait for it to end"
+  [ "$code" -eq 0 ] || stop "check_running_imports failed with exit code $code"
+  # Last, because main can move while the import check runs.
+  fetch || stop "could not fetch origin"
+  git merge-base --is-ancestor origin/main "$commit" || stop "$commit does not contain origin/main"
+  gh pr merge "$pr" --merge --match-head-commit "$commit"
+  gh pr view "$pr" --json state,mergeCommit --jq '"\(.state) \(.mergeCommit.oid)"'
+}
+
+confirm() {
+  local site="${TICKET_SITE:-http://127.0.0.1:8020}" failed="" page status
+  cd "$main"
+  # ci-wait fetches only once. Fetch here with the retry, so that the merge commit is known if that
+  # fetch fails. The pages are checked anyway.
+  fetch || true
+  "$root/scripts/ci-wait" "$1" --deploy || failed=1
+  for page in /healthz/ / /brazos/; do
+    status="$(curl -s -o /dev/null -m 30 -w '%{http_code}' "$site$page" || true)"
+    echo "$page $status"
+    [ "$status" = 200 ] || failed=1
+  done
+  [ -z "$failed" ] || stop "$1 is not confirmed live"
+}
+
+case "${1:-}:$#" in
+  claim:3 | merge:3) "$1" "$2" "$3" ;;
+  push:2 | confirm:2) "$1" "$2" ;;
+  *) usage ;;
+esac

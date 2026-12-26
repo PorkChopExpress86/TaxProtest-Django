@@ -166,37 +166,55 @@ def replayable_records(
     return loaded
 
 
+def _place_below(source_folder: str, original: Path) -> Path | None:
+    """Where a file lay in the source's folder of extracted files, or None if it lay elsewhere.
+
+    The source's folder is the one directly in the import's own, ``.imports/<operation id>/``. A
+    folder deeper down can have the same name.
+    """
+    for parent in original.parents:
+        if parent.name == source_folder and parent.parent.parent.name == ".imports":
+            return original.relative_to(parent)
+    return None
+
+
 def seed_sources(
     loaded: dict[str, list[dict[str, Any]]],
     config: ETLConfig,
     sources: list[DataSource],
     operation: ImportOperation,
 ) -> None:
-    """Fill each source's zip and extracted folder with the files that ``loaded`` records."""
+    """Fill each source's zip and extracted folder with the files that ``loaded`` records.
+
+    Two recorded files that would get the same place are refused, because one would be left out.
+    """
     manager = ExtractManager(config)
     for source in sources:
-        copied = set()
+        copied: dict[Path, Path] = {}
         root = manager.get_extract_path(source)
         archive = manager.get_archive_path(source)
         clear_replayed(root, archive)
         for item in loaded[source.name]:
             original = Path(item["path"])
-            if original.suffix.lower() == ".zip":
-                destination = archive
-            else:
-                parent = next(
-                    (parent for parent in original.parents if parent.name == root.name), None
+            below = _place_below(root.name, original)
+            # A parcel layer can have a .zip among its own files, which is not the source's zip.
+            zipped = below is None and original.suffix.lower() == ".zip"
+            destination = archive if zipped else root / (below or original.name)
+            other = copied.get(destination)
+            if other == original:
+                continue  # recorded twice
+            if other is not None:
+                raise ReplayRejected(
+                    f"Retained Harris records give two files of {source.name} the same place: "
+                    f"{other} and {original}"
                 )
-                relative = original.relative_to(parent) if parent else Path(original.name)
-                destination = root / relative
-            if destination not in copied:
-                copy_exact_source(item, destination)
-                copied.add(destination)
-                if original.suffix.lower() == ".zip":
-                    operation.evidence.setdefault("acquired_sources", {})[source.filename] = {
-                        "source_url": item.get("source_url"),
-                        "source_year": item.get("source_year"),
-                    }
+            copy_exact_source(item, destination)
+            copied[destination] = original
+            if zipped:
+                operation.evidence.setdefault("acquired_sources", {})[source.filename] = {
+                    "source_url": item.get("source_url"),
+                    "source_year": item.get("source_year"),
+                }
 
 
 __all__ = [
