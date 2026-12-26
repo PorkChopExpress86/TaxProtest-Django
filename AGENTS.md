@@ -13,6 +13,9 @@ report surface.
   `docs/guides/`; verify commands against `docker-compose.yml` or `Makefile` before relying on prose.
 - Similarity behavior: use `docs/guides/SIMILARITY.md` and the county implementation/tests.
 - HCAD source fields: use `docs/hcad_docs/HCAD_DATA_REFERENCE.md` and the importer tests.
+- Reproducing or testing a county import: start from the test cases in
+  `counties/harris/tests/hcad_imports.py`, whose docstring has the rules for source files, or from
+  `BcadArchiveTestCase` in `counties/brazos/tests/test_bcad_archives.py`.
 - Code review: use the saved workflow `review-branch` (Standards, Spec and Correctness reviewers, then
   a skeptic for each) on a worktree of the branch under review, per `docs/guides/WORKTREES.md`.
   The repository owner has approved running it without asking first. `.claude/workflows/review-branch.js`

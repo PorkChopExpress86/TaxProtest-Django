@@ -15,7 +15,8 @@ it. `scripts/ticket` does the mechanical steps; its header lists them.
    evidence, first run the `check_running_imports` command from `AGENTS.md`, "Delivery", and merge only
    when it lists no `awaiting_review` or `approved` candidate of that county (ADR-0024). Candidates that
    "could not be listed" are not an empty list.
-6. **Tidy:** [After your pull request merges](issue-tracker.md#after-your-pull-request-merges), then
+6. **Tidy:** put what you left unfixed [where it is found again](issue-tracker.md#faults-that-a-change-leaves),
+   then [After your pull request merges](issue-tracker.md#after-your-pull-request-merges), then
    `scripts/worktree-done`.
 
 ## Rules for the builder
