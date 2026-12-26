@@ -110,6 +110,28 @@ class SourceFolderSpellingTests(NewestCopyTestCase):
 
                 self.assert_copies(newest)
 
+    def test_an_import_of_which_only_the_publication_failed_counts_under_both_paths(self):
+        for paths in CHANGED:
+            with self.case(*paths, **{"a.zip": "old"}) as second:
+                good = self.run_import({"a.zip": "new"})
+                failed = self.run_candidate_import("prepared", fails=True)
+                self.root = second
+
+                self.clean_up()
+
+                self.assert_copies(good, failed)
+
+                operation = self._use_archive()
+
+                self.assertEqual(operation.evidence["reused_from"], {str(second): str(failed.pk)})
+                self.assertEqual(self.contents(self.copy_of(operation)), {"a.zip": "new"})
+                self.assertEqual((operation.status, operation.warnings), ("completed", []))
+
+                self.clean_up()
+
+                # The candidate that still waits keeps its files, and the copy before it goes.
+                self.assert_copies(failed, operation)
+
 
 class RepointedLinkTests(NewestCopyTestCase):
     """An import ran through a link to another folder, and the link leads to the base root now.
