@@ -9,7 +9,9 @@ import io
 import json
 import multiprocessing
 import os
+import re
 import resource
+import shlex
 import signal
 import tempfile
 import threading
@@ -41,6 +43,7 @@ from counties.harris.tasks_new import (
     sole_download,
 )
 from counties.harris.tests.damaged_archives import (
+    add_nameless_file,
     break_checksum,
     corrupt_member_part_way,
     encrypt_member,
@@ -112,6 +115,7 @@ FAILURES: dict[str, tuple[Callable[[Path], None], Callable]] = {
     "wrong checksum": (wrong_checksum, nullcontext),
     "encrypted member": (encrypted, nullcontext),
     "not a zip": (not_a_zip, nullcontext),
+    "file without a name": (add_nameless_file, nullcontext),
     "write error": (undamaged, full_disk),
 }
 
@@ -408,6 +412,23 @@ def _download_until_interrupted(ended) -> None:
         CHANGES["etl_pipeline download"].run(Mock())
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     ended.set()
+
+
+class MissingZipAdviceTests(HcadSite, DownloadHcadTestCase):
+    def test_the_command_that_the_error_names_downloads_the_zip_of_the_imported_year(self):
+        for year, version in ((TAX_YEAR, "newer"), (TAX_YEAR + 1, "older")):
+            posted = write_archive(self.root / "posted.zip", version).read_bytes()
+            self.site[self.url(year, HcadSourceId.REAL_JUR_EXEMPT)] = posted
+        with self.assertRaises(CommandError) as raised:
+            self._import()
+        advice = re.search(r"python manage\.py (.+?), and", str(raised.exception))
+        assert advice is not None
+
+        with self.serving():
+            call_command(*shlex.split(advice[1]), stdout=io.StringIO())
+        self._import()
+
+        self.assertEqual(stored(), whole("newer"))
 
 
 class ConcurrentDownloadTests(HcadSite, DownloadHcadTestCase):

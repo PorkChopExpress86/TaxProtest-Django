@@ -103,10 +103,10 @@ def checked_binding(candidate: ImportCandidate, measured: Measurement | None = N
                     digest.update(chunk)
         except OSError as exc:
             raise ImportReviewRejected(
-                "Retained source unavailable; prepare fresh evidence"
+                f"Retained source unavailable: {path}; prepare fresh evidence"
             ) from exc
         if digest.hexdigest() != source["sha256"]:
-            raise ImportReviewRejected("Retained source changed; prepare fresh evidence")
+            raise ImportReviewRejected(f"Retained source changed: {path}; prepare fresh evidence")
     if measured is None:
         baseline = published_identity(candidate.county)
         content = dataset_identity(candidate.county, candidate.storage_schema)

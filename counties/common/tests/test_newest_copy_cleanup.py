@@ -35,12 +35,15 @@ class NewestCopyTestCase(SourceVersionTestCase):
         ImportOperation.objects.update(finished_at=days_ago(91))
         return clean_up(FAKE_COUNTY)
 
-    def run_candidate_import(self, state: str) -> ImportOperation:
+    def run_candidate_import(self, state: str, *, fails: bool = False) -> ImportOperation:
         """Run an import that downloads nothing and leaves a candidate in ``state``.
 
         The import keeps the status it ended with when an operator decides on its candidate.
+        With ``fails`` that is ``failed``, as when only the publication failed.
         """
         ended = {"prepared": "prepared", "blocked": "partial"}.get(state, "awaiting_review")
+        if fails:
+            ended = "failed"
         operation = self.run_import()
         ImportOperation.objects.filter(pk=operation.pk).update(status=ended)
         ImportCandidate.objects.create(
@@ -241,6 +244,21 @@ class WaitingCandidateTests(NewestCopyTestCase):
                 self.clean_up()
 
                 self.assert_copies(applied)
+
+    def test_a_failed_import_s_copy_counts_like_that_of_one_that_only_prepared(self):
+        for state in ("prepared", "awaiting_review", "approved"):
+            with self.subTest(state):
+                good = self.import_twice()
+                failed = self.run_candidate_import(state, fails=True)
+
+                self.clean_up()
+
+                self.assert_copies(good, failed)
+
+                self.decide(failed, "published")
+                self.clean_up()
+
+                self.assert_copies(failed)
 
     def test_the_copy_before_a_waiting_candidate_goes_once_a_later_import_has_its_own(self):
         self.import_twice()

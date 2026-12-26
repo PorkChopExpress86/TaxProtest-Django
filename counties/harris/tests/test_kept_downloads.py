@@ -4,20 +4,29 @@ from __future__ import annotations
 
 import hashlib
 import zipfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 from django.core.management import CommandError, call_command
+from django.db import DatabaseError, connections
 from django.test import override_settings
 from django.urls import reverse
 
+from counties.common import candidate_lifecycle, publication_lock
 from counties.common.candidate_lifecycle import apply
-from counties.common.import_review import captured_binding, review_candidate
+from counties.common.import_review import (
+    ImportReviewRejected,
+    captured_binding,
+    review_candidate,
+)
 from counties.common.import_source_digests import is_source_file
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.common.tax_models import AssessmentHistory
 from counties.common.tests.candidate_contract import interrupted_publication
+from counties.common.tests.test_scheduled_source_cleanup import AdminDecisions
 from counties.harris.etl_pipeline import (
     HarrisAcquisitionMode,
     HarrisImportRequest,
@@ -535,3 +544,157 @@ class InterruptedPublicationTests(DefaultImportYearTestCase):
         following = self.last_operation()
         self.assertEqual((following.status, following.warnings), ("published", []))
         self.assertEqual(BuildingDetail.objects.get().heat_area, AREAS[2027])
+
+
+class FailedPublicationTests(AdminDecisions, DefaultImportYearTestCase):
+    """Later imports start from the files of an import of which only the publication failed (#409).
+
+    An older building zip lies in the download folder when 2026 is published. HCAD then posts a
+    newer one, and the import that downloads it cannot publish. The living areas of the zips
+    differ, so the published one names its zip.
+    """
+
+    county = "harris"
+    OLDER, LIVE, NEWER = 2025, 2026, 2027
+    BUILDINGS_ONLY = ("etl_pipeline", "run", "--scope", "building-only")
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.operator)
+
+    def publish_beside_an_older_zip(self) -> None:
+        self.place("Real_building_land.zip", buildings_zip(self.OLDER))
+        self.publish(2026)
+        self.enter_january()
+
+    @contextmanager
+    def tables_held(self) -> Iterator[None]:
+        """Hold the published tables from another session, for longer than a publication waits."""
+        reader = connections.create_connection("default")
+        try:
+            with reader.cursor() as cursor:
+                cursor.execute("BEGIN")
+                cursor.execute("SELECT count(*) FROM data_propertyrecord")
+            with (
+                patch.object(publication_lock, "EXCHANGE_LOCK_TIMEOUT", "100ms"),
+                patch.object(publication_lock, "EXCHANGE_LOCK_ATTEMPTS", 1),
+            ):
+                yield
+        finally:
+            reader.close()
+
+    def fail_to_publish_the_newer_zip(self) -> ImportOperation:
+        self.site[self.url(2026, BUILDINGS)] = buildings_zip(self.NEWER)
+        with (
+            self.tables_held(),
+            self.assertRaisesMessage(DatabaseError, "could not lock the published tables"),
+        ):
+            self.call(*self.BUILDINGS_ONLY)
+        failed = self.last_operation()
+        self.assert_failed_with(failed, "prepared")
+        self.assert_area(self.LIVE)
+        return failed
+
+    def assert_failed_with(self, operation: ImportOperation, candidate_state: str) -> None:
+        operation = ImportOperation.objects.get(pk=operation.pk)
+        self.assertEqual((operation.status, operation.candidate.state), ("failed", candidate_state))
+        self.assertIn("could not lock the published tables", " ".join(operation.errors))
+
+    def assert_area(self, area_of: int) -> None:
+        self.assertEqual(BuildingDetail.objects.get().heat_area, AREAS[area_of])
+
+    def apply_in_admin(self, operation: ImportOperation) -> None:
+        self.assertEqual(self.apply(operation.candidate), "published")
+        self.assert_area(self.NEWER)
+        self.assert_failed_with(operation, "published")
+
+    def assert_the_next_import_publishes_the_newer_zip(self) -> None:
+        BuildingDetail.objects.update(heat_area=1)
+
+        self.call(*self.BUILDINGS_ONLY, "--skip-download")
+
+        self.assert_area(self.NEWER)
+        following = self.last_operation()
+        self.assertEqual((following.status, following.warnings), ("published", []))
+
+    def test_its_applied_candidate_is_not_followed_by_the_older_zip(self):
+        self.publish_beside_an_older_zip()
+        failed = self.fail_to_publish_the_newer_zip()
+        self.apply_in_admin(failed)
+
+        self.assert_the_next_import_publishes_the_newer_zip()
+
+        self.assert_failed_with(failed, "superseded")
+
+    def test_its_applied_candidate_is_not_followed_by_a_dry_run_s_older_zip(self):
+        self.publish(2026)
+        self.enter_january()
+        self.site[self.url(2026, BUILDINGS)] = buildings_zip(self.OLDER)
+        self.call(*self.BUILDINGS_ONLY, "--dry-run")
+        self.apply_in_admin(self.fail_to_publish_the_newer_zip())
+
+        self.assert_the_next_import_publishes_the_newer_zip()
+
+    def test_a_dry_run_before_the_candidate_is_applied_keeps_the_newer_zip(self):
+        self.publish_beside_an_older_zip()
+        failed = self.fail_to_publish_the_newer_zip()
+        self.call(*self.BUILDINGS_ONLY, "--skip-download", "--dry-run")
+        self.apply_in_admin(failed)
+
+        self.assert_the_next_import_publishes_the_newer_zip()
+
+    def test_the_next_import_publishes_the_newer_zip_while_the_candidate_waits(self):
+        self.publish_beside_an_older_zip()
+        failed = self.fail_to_publish_the_newer_zip()
+
+        self.assert_the_next_import_publishes_the_newer_zip()
+
+        self.assert_failed_with(failed, "prepared")
+
+    def test_after_a_rejection_the_next_import_publishes_the_live_zip_again(self):
+        self.publish_beside_an_older_zip()
+        failed = self.fail_to_publish_the_newer_zip()
+        self.assertEqual(self.review(failed.candidate, "rejected"), "rejected")
+        BuildingDetail.objects.update(heat_area=1)
+
+        self.call(*self.BUILDINGS_ONLY, "--skip-download")
+
+        self.assert_area(self.LIVE)
+        following = self.last_operation()
+        self.assertEqual(following.status, "published")
+        newer = self.root / "downloads" / ".imports" / str(failed.pk) / "Real_building_land.zip"
+        (warning,) = following.warnings
+        self.assertIn(str(newer), warning)
+        self.assertTrue(
+            warning.endswith("the files of an import that ended rejected are not reused"), warning
+        )
+        self.assert_failed_with(failed, "rejected")
+
+    def test_a_zip_damaged_before_the_publication_stops_an_import_that_does_not_download(self):
+        self.publish_beside_an_older_zip()
+        self.site[self.url(2026, BUILDINGS)] = buildings_zip(self.NEWER)
+        publish = candidate_lifecycle.publish
+
+        def damage_then_publish(operation, *arguments, **options):
+            copy = self.root / "downloads" / ".imports" / str(operation.pk)
+            (copy / "Real_building_land.zip").write_bytes(b"damaged")
+            return publish(operation, *arguments, **options)
+
+        with (
+            patch.object(candidate_lifecycle, "publish", damage_then_publish),
+            self.assertRaisesMessage(ImportReviewRejected, "Retained source changed"),
+        ):
+            self.call(*self.BUILDINGS_ONLY)
+        self.assertEqual(self.last_operation().candidate.state, "prepared")
+
+        with self.assertRaises(CommandError):
+            self.call(*self.BUILDINGS_ONLY, "--skip-download")
+
+        self.assertEqual(self.last_operation().status, "failed")
+        self.assertEqual(self.last_operation().errors, ["Failed extractions: Real Building Land"])
+        self.assert_area(self.LIVE)
+
+        self.call(*self.BUILDINGS_ONLY)
+
+        self.assertEqual(self.last_operation().status, "published")
+        self.assert_area(self.NEWER)
