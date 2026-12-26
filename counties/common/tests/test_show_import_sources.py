@@ -1152,7 +1152,7 @@ class OutputTests(ShowImportSourcesTestCase):
             self.assertTrue(folder.is_dir(), folder)
 
     def test_a_cleanup_and_an_import_killed_with_a_candidate(self):
-        """A cleanup takes the folder once the candidate was retired, so the line is not there."""
+        """A cleanup takes the folder 90 days after its candidate was superseded or rejected."""
         for state in CandidateState:
             with self.subTest(state.value):
                 self.use_new_root(**{"a.zip": "1"})

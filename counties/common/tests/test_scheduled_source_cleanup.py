@@ -335,7 +335,7 @@ class RemovalTests(CleanupTestCase):
         operation.save(update_fields=["finished_at"])
         return operation
 
-    def test_a_killed_imports_folders_go_90_days_after_its_candidate_was_retired(self):
+    def test_a_killed_imports_folders_go_90_days_after_its_candidate_was_given_up(self):
         for state in ("superseded", "rejected"):
             with self.subTest(state):
                 due = self.killed(state, retired=90)
@@ -361,6 +361,16 @@ class RemovalTests(CleanupTestCase):
                 ImportCandidate.objects.all().delete()
                 ImportOperation.objects.all().delete()
                 shutil.rmtree(self.root / FAKE_COUNTY)
+
+    def test_an_unfinished_import_without_a_candidate_keeps_its_folders(self):
+        """Nothing says how long ago it stopped."""
+        unfinished = self.operation()
+        unfinished.finished_at, unfinished.status = None, "failed"
+        unfinished.save(update_fields=["finished_at", "status"])
+
+        clean_up(FAKE_COUNTY)
+
+        self.assertEqual(self.files(), set(self.own_files(unfinished)))
 
     def test_an_unfinished_import_whose_worker_lives_keeps_its_folders(self):
         due = self.killed("superseded", retired=90)
