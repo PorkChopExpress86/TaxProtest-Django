@@ -84,10 +84,19 @@ def _raising_interruptions() -> Iterator[None]:
 
 
 def _save_ending(operation: ImportOperation, logged: list[str]) -> None:
-    """Save how ``operation`` ended, with what PostgreSQL cannot store in its texts escaped."""
+    """Save how ``operation`` ended, with what PostgreSQL cannot store in its texts escaped.
+
+    A failed one keeps the errors that are already stored, before its own: another session can
+    have recovered its county writer, or reconciled it, meanwhile.
+    """
     warnings = [storable(text) for text in [*operation.warnings, *logged]]
     operation.warnings = list(dict.fromkeys(warnings))
-    operation.errors = [storable(text) for text in operation.errors]
+    errors = [storable(text) for text in operation.errors]
+    if operation.status == OperationStatus.FAILED:
+        stored = ImportOperation.objects.values_list("errors", flat=True).get(pk=operation.pk)
+        # Preparation can have saved the operation's own errors already.
+        errors = [*stored, *(text for text in errors if text not in stored)]
+    operation.errors = errors
     failure = operation.evidence.get("post_publication_failure")
     if failure is not None:
         operation.evidence["post_publication_failure"] = storable(failure)

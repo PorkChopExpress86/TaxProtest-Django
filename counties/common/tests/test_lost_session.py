@@ -5,16 +5,20 @@ from __future__ import annotations
 import tempfile
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from pathlib import Path
 from threading import Event, Thread
 from unittest.mock import patch
 
 from django.db import Error, OperationalError, connection
 
+from counties.common.candidate_lifecycle import Loaded, prepare
 from counties.common.import_audit import audited_operation
 from counties.common.import_states import OperationStatus
 from counties.common.import_writers import (
+    DEAD_OPERATION_ERROR,
     RECOVERED_OPERATION_ERROR,
+    FencedWriter,
     fenced_write,
     operation_is_alive,
     recover_writer,
@@ -22,6 +26,7 @@ from counties.common.import_writers import (
     writer_status,
 )
 from counties.common.models import ImportOperation
+from counties.common.tests.candidate_contract import HarrisCandidateContract
 from counties.common.tests.fake_county import FAKE_COUNTY, registered_fake_county
 from counties.common.tests.lost_session import (
     LOCK_CHECK,
@@ -32,11 +37,64 @@ from counties.common.tests.lost_session import (
     end_session,
     session_ends_before,
 )
+from counties.harris.etl_pipeline import (
+    HarrisAcquisitionMode,
+    HarrisExtractionMode,
+    HarrisImportRequest,
+    HarrisImportStatus,
+    HarrisPreview,
+    run_harris_import,
+)
+from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
+from counties.harris.etl_pipeline.orchestrator import _HarrisImportExecution
+from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_settings
 
 RECOVERED_WARNING = (
     "The import lost its database session, and its county writer was recovered before it ended"
 )
 SLEEP = "counties.common.import_writers.sleep"
+
+
+@contextmanager
+def recovered_elsewhere(operation: ImportOperation, *, then_import: bool) -> Iterator[None]:
+    """Recover the operation's writer from another session, as Django admin does.
+
+    With ``then_import``, another import holds the county until the block ends.
+    """
+    ready, finish = Event(), Event()
+    failures: list[Exception] = []
+
+    def work():
+        try:
+            recover_writer(
+                ImportOperation.objects.get(pk=operation.pk), actor="operator", reason="Lost"
+            )
+            if then_import:
+                with audited_operation(operation.county, "following"):
+                    ready.set()
+                    finish.wait(60)
+        except Exception as exc:
+            failures.append(exc)
+        finally:
+            ready.set()
+            connection.close()
+
+    worker = Thread(target=work)
+    worker.start()
+    try:
+        assert ready.wait(60), "The recovery did not end"
+        assert not failures, failures
+        yield
+    finally:
+        finish.set()
+        worker.join(60)
+
+
+def lose_and_recover(operation: ImportOperation, *, then_import: bool = False) -> None:
+    """End the import's session, and recover its county writer before the import goes on."""
+    end_session()
+    with recovered_elsewhere(operation, then_import=then_import):
+        pass
 
 
 class LostSessionTests(LostSessionAssertions):
@@ -248,7 +306,7 @@ class LostSessionTests(LostSessionAssertions):
     def test_an_interruption_keeps_the_error_of_a_recovery(self):
         with self.assertRaises(KeyboardInterrupt), self.importing() as operation:
             end_session()
-            with self.recovered_elsewhere(operation, then_import=False):
+            with recovered_elsewhere(operation, then_import=False):
                 pass
             raise KeyboardInterrupt
 
@@ -261,36 +319,6 @@ class LostSessionTests(LostSessionAssertions):
         self.assert_evidence(operation)
         self.assertEqual(writer_status(FAKE_COUNTY), "Available")
 
-    @contextmanager
-    def recovered_elsewhere(self, operation: ImportOperation, *, then_import: bool) -> Iterator:
-        """Recover the operation's writer from another session, as Django admin does.
-
-        With ``then_import``, another import holds the county until the block ends.
-        """
-        ready, finish = Event(), Event()
-
-        def work():
-            try:
-                recover_writer(
-                    ImportOperation.objects.get(pk=operation.pk), actor="operator", reason="Lost"
-                )
-                if then_import:
-                    with audited_operation(FAKE_COUNTY, "following"):
-                        ready.set()
-                        finish.wait(60)
-            finally:
-                ready.set()
-                connection.close()
-
-        worker = Thread(target=work)
-        worker.start()
-        try:
-            self.assertTrue(ready.wait(60))
-            yield
-        finally:
-            finish.set()
-            worker.join(60)
-
     def test_a_writer_recovered_before_the_import_ends_is_not_reported_as_reserved(self):
         for then_import in (False, True):
             with self.subTest(then_import=then_import):
@@ -298,7 +326,7 @@ class LostSessionTests(LostSessionAssertions):
                     with self.importing() as operation:
                         end_session()
                         elsewhere.enter_context(
-                            self.recovered_elsewhere(operation, then_import=then_import)
+                            recovered_elsewhere(operation, then_import=then_import)
                         )
                     status = writer_status(FAKE_COUNTY)
 
@@ -327,3 +355,103 @@ class LostSessionTests(LostSessionAssertions):
         self.assert_ended(operation, "completed_with_warnings")
         self.assert_evidence(operation)
         self.assert_recovery_required(operation)
+
+    def test_a_failure_after_a_recovery_keeps_the_error_of_the_recovery(self):
+        with self.assertRaisesMessage(ValueError, "Bad row"), self.importing() as operation:
+            lose_and_recover(operation)
+            raise ValueError("Bad row")
+
+        self.assert_ended(
+            operation,
+            "failed",
+            warnings=(RECOVERED_WARNING,),
+            errors=(RECOVERED_OPERATION_ERROR, "Bad row"),
+        )
+        self.assert_evidence(operation)
+        self.assertEqual(writer_status(FAKE_COUNTY), "Available")
+
+    def test_a_query_that_fails_after_a_recovery_keeps_the_error_of_the_recovery(self):
+        with (
+            self.assertRaises(OperationalError) as raised,
+            self.importing() as operation,
+            connection.cursor() as cursor,
+        ):
+            lose_and_recover(operation)
+            cursor.execute("SELECT 1")
+
+        self.assert_ended(
+            operation,
+            "failed",
+            warnings=(RECOVERED_WARNING,),
+            errors=(RECOVERED_OPERATION_ERROR, str(raised.exception)),
+        )
+        self.assert_evidence(operation)
+
+
+class LostHarrisImportTests(HarrisCandidateContract, LostSessionAssertions):
+    """Real Harris imports, whose failures reach the ending in other ways."""
+
+    def test_a_preview_that_returns_a_failure_keeps_the_error_of_a_recovery(self):
+        run = _HarrisImportExecution.run
+
+        def run_and_lose(execution):
+            result = run(execution)
+            lose_and_recover(execution.operation)
+            return result
+
+        with (
+            tempfile.TemporaryDirectory() as empty,
+            self.settings(**_runtime_settings(empty)),
+            patch.object(_HarrisImportExecution, "run", run_and_lose),
+        ):
+            result = run_harris_import(
+                HarrisImportRequest(
+                    plan=HarrisImportPlan.from_legacy_scope("property-only"),
+                    acquisition=HarrisAcquisitionMode.REUSE_DOWNLOADED,
+                    extraction=HarrisExtractionMode.REUSE_EXTRACTED,
+                    load=HarrisPreview(),
+                )
+            )
+
+        self.assertIs(result.status, HarrisImportStatus.FAILED)
+        self.assertTrue(result.errors)
+        self.assertNotIn(RECOVERED_OPERATION_ERROR, result.errors)
+        operation = ImportOperation.objects.get(pk=result.operation_id)
+        self.assertEqual(
+            (operation.status, operation.errors),
+            ("failed", [RECOVERED_OPERATION_ERROR, *result.errors]),
+        )
+        self.assertEqual(operation.warnings.count(RECOVERED_WARNING), 1)
+
+    def test_a_reconciled_preparation_that_goes_on_keeps_the_error_of_the_reconciliation(self):
+        def load_after_the_next_import(candidate, operation):
+            lose_and_recover(operation, then_import=True)
+            with fenced_write():
+                self.fail("The load has no county writer")
+
+        with (
+            self.assertRaises(FencedWriter) as raised,
+            audited_operation(self.county, "fixture") as operation,
+        ):
+            prepare(
+                operation, replace(self.fixture_load(operation), run=load_after_the_next_import)
+            )
+
+        self.assert_ended(
+            operation,
+            "failed",
+            warnings=(RECOVERED_WARNING,),
+            errors=(DEAD_OPERATION_ERROR, str(raised.exception)),
+        )
+
+    def test_a_preparation_that_fails_stores_each_of_its_errors_once(self):
+        """Preparation saves the errors, and the ending finds them stored."""
+        errors = ("Source unreadable", "No records")
+
+        def load(candidate, operation):
+            return Loaded(complete=False, evidence={}, errors=errors)
+
+        with audited_operation(self.county, "fixture") as operation:
+            prepare(operation, replace(self.fixture_load(operation), run=load))
+
+        self.assert_ended(operation, "failed", warnings=(), errors=errors)

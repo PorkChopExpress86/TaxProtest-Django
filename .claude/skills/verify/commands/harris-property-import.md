@@ -65,9 +65,9 @@ To see the result as a user does, open `/similar/HT0000000001/`: it shows the li
   first: `writer` is `Recovery required`, and every import is refused until `$H recover`. With
   `recovered`, an operator has recovered the writer meanwhile: the operation keeps the recovery's error,
   and has two warnings. `lost` and `recovered` sometimes stop the import in the middle of a query. It
-  then exits 1, and its only error is "server closed the connection unexpectedly"; `recovered` then has
-  one warning. Run it again, after `$H recover` for `lost`. After each, `subject` is unchanged, and the
-  next import runs, after `lost` once the writer is recovered.
+  then exits 1 with the error "server closed the connection unexpectedly", which `recovered` stores after
+  the recovery's error, with one warning. Run it again, after `$H recover` for `lost`. After each,
+  `subject` is unchanged, and the next import runs, after `lost` once the writer is recovered.
 - **A session that ends at a chosen query:** `$H ends-before '<part of the query>' etl_pipeline run --scope
   building-only` ends the import's session just before its first query outside a transaction that contains
   the text. With `SELECT pg_advisory_lock(` or `INSERT INTO "data_importoperation"` it exits 1 with "server
