@@ -1,8 +1,8 @@
 """A Harris import finds the files that earlier ones kept under any path to their folder (#414).
 
 In most cases an older building zip lies in the download folder and 2026 was published from newer
-downloads. Then a building-only import runs without a download, with the source folders moved or
-named otherwise.
+downloads. Then the source folders are moved, the settings name another path, or a link that an
+import used is pointed at another folder. Building-only imports without a download follow.
 """
 
 from __future__ import annotations
@@ -107,7 +107,7 @@ class SourceFolderSpellingTests(DefaultImportYearTestCase):
         self.assertNotIn("reused_from", self.last_operation().evidence)
 
     def assert_an_import_through_a_link_to_another_folder_is_passed_over(self, *command: str):
-        """Run ``command`` through a link to another folder, then point it at the source folders."""
+        """Run ``command`` through a link to another folder, then at the parent of the source ones."""
         self.publish_over_an_older_zip()
         other = self.root / "other"
         (other / "downloads").mkdir(parents=True)

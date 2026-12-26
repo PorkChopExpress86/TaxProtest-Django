@@ -17,7 +17,7 @@ from counties.common.tests.fake_county import FAKE_COUNTY
 from counties.common.tests.test_import_writers import UNAVAILABLE
 from counties.common.tests.test_newest_copy_cleanup import NewestCopyTestCase
 
-#: The path configured for the first imports of a case, then the one for the rest.
+#: The two paths of a case, in the order in which they are first configured.
 CHANGED = (("own path", "link"), ("link", "own path"))
 UNCHANGED = (("own path", "own path"), ("link", "link"))
 
@@ -133,7 +133,7 @@ class SourceFolderSpellingTests(NewestCopyTestCase):
                 self.assert_copies(failed, operation)
 
     def assert_nothing_newer_after_a_cleanup(self, *, uses: str) -> None:
-        """Run an import, a cleanup and two imports. None knows of a newer file than ``uses``."""
+        """Run an import, a cleanup and two imports. None warns of a newer file than ``uses``."""
         for before in (lambda: None, self.clean_up, lambda: None):
             before()
             operation = self._use_archive()
@@ -145,7 +145,7 @@ class SourceFolderSpellingTests(NewestCopyTestCase):
             with self.case(*paths, **{"a.zip": "old"}) as second:
                 self.run_import({"a.zip": "n1"})
                 self.run_import({"a.zip": "n2"})
-                self.run_import()  # so that two copies in a row expire
+                self.run_import()  # so that the next import starts from another copy than n2's
                 self.root = second
 
                 self.assert_nothing_newer_after_a_cleanup(uses="n2")
@@ -180,11 +180,11 @@ class SourceFolderSpellingTests(NewestCopyTestCase):
 
 
 class RepointedLinkTests(NewestCopyTestCase):
-    """An import ran through a link to another folder, and the link leads to the base root now.
+    """One or two imports ran through a link to another folder, and it leads to the base root now.
 
-    The import kept its copy in the other folder, so the base root's own newest copy still counts.
-    The import can still cause a warning that its copy is unavailable, when a file was the same in
-    both folders.
+    They kept their copies in the other folder, so the base root's own newest copy still counts.
+    They can still cause a warning that a copy is unavailable, when a file was the same in both
+    folders.
     """
 
     BASE = {"a.zip": "old"}
