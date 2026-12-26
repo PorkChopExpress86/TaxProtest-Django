@@ -26,6 +26,7 @@ echo "gh $*" >>"$LOG"
 case "$1 $2" in
     "issue view") echo "${FAKE_ISSUE:-OPEN 0 true}" ;;
     "pr view") echo "MERGED abc" ;;
+    "api "*) [ -z "${FAKE_API_DOWN:-}" ] || exit 1; echo "${FAKE_BLOCKERS:-}" ;;
 esac
 FAKE
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
@@ -94,6 +95,12 @@ for state in "CLOSED 0 true" "OPEN 1 true" "OPEN 0 false"; do
     FAKE_ISSUE="$state" expect_stop "it is: $state" claim 7 topic
     if grep -qE "gh issue (edit|comment)" "$LOG"; then fail "a refused claim wrote to GitHub"; fi
 done
+# An issue can be ready for an agent and still wait for another one.
+FAKE_BLOCKERS="5 6" expect_stop "issue 7 is blocked by open issues: 5 6" claim 7 topic
+if grep -qE "gh issue (edit|comment)" "$LOG"; then fail "a blocked claim wrote to GitHub"; fi
+grep -q "gh api .*/issues/7/dependencies/blocked_by" "$LOG" || fail "claim read another issue's blockers"
+FAKE_API_DOWN=1 expect_stop "could not read what blocks issue 7" claim 7 topic
+[ -z "$(git -C "$MAIN" branch --list "issue-7-*")" ] || fail "a refused claim made a branch"
 expect_stop "scripts/ticket claim" claim x7 topic
 [ ! -s "$LOG" ] || fail "claim used a bad issue number: $(cat "$LOG")"
 push_to_main new
