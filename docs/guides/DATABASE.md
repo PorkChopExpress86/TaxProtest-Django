@@ -583,9 +583,9 @@ An import, or approving or applying a candidate, can also stop with
 `Retained source unavailable: <file>; prepare fresh evidence` or
 `Retained source changed: <file>; prepare fresh evidence`. Put the same version of the file back, and
 make sure that it can be read. If nobody has it any more, do the step that `show_import_sources` gives
-under the file's folder. It does not list a folder that is gone. The id in the path is then that of the
-import: if its candidate is `prepared`, `awaiting_review` or `blocked`, reject it, and otherwise run a
-full import.
+under the file's folder. It does not list a folder that is gone. Then do the step that it names above
+its list for the same import, whose id is in the path. If it names none, reject the candidate of that
+import if it is `prepared`, `awaiting_review` or `blocked`, and otherwise run a full import.
 
 If the step is to reject a candidate, leave its folder alone. If it is to delete the folder and run a
 full import, do this for Harris, with the year of the published dataset:
@@ -609,7 +609,8 @@ folder:
 - **The Harris history import** has folders of its own, under `assessment_history/.imports/`. For them
   the command names the years to load again in place of the full import. Run
   `import_assessment_history` for these years, without `--skip-download`. If it knows no step, take the
-  years that the import loaded.
+  years that the import loaded. If the folder is not under `assessment_history/`, give the same
+  `--download-root` and `--extract-root` as before.
 
 **For Brazos** the full import is `refresh_brazos_annual --year <published year> --force`. Until it has
 published, an import without `--force` can load older files too.
