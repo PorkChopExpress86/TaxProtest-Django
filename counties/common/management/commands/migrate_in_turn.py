@@ -29,8 +29,9 @@ class Command(BaseCommand):
                 interactive=False,
                 skip_checks=False,  # ``call_command`` skips them otherwise
                 verbosity=options["verbosity"],
-                stdout=self.stdout,
-                stderr=self.stderr,
+                # Not this command's own wrappers, which would end the line after "Applying ...".
+                stdout=options.get("stdout"),
+                stderr=options.get("stderr"),
             )
 
     @contextmanager

@@ -18,7 +18,9 @@ from django.core.management.base import SystemCheckError
 from django.db import DatabaseError, OperationalError, connection
 from django.test import SimpleTestCase, TransactionTestCase, override_settings
 
+from counties.common.import_writers import _OPERATION_LOCK_FAMILY
 from counties.common.management.commands.migrate_in_turn import MIGRATION_LOCK
+from counties.common.publication_lock import _PUBLISHED_READ_LOCK
 
 ROOT = Path(__file__).resolve().parents[3]
 SLEEP = "counties.common.management.commands.migrate_in_turn.sleep"
@@ -95,6 +97,7 @@ class MigrateInTurnTests(TransactionTestCase):
         self.assertEqual(held, [True])
         self.assertEqual(self.applied(), (1, 1))
         self.assertNotIn(WAITING, self.output.getvalue())
+        self.assertIn("Applying counties_common.0001_add_one... OK\n", self.output.getvalue())
         self.assertTrue(self.take_lock())
 
     def test_nothing_is_applied_until_another_session_frees_the_lock(self):
@@ -175,6 +178,11 @@ class MigrateInTurnTests(TransactionTestCase):
 
         self.assertEqual(self.applied(), (0, 0))
         self.assertTrue(self.take_lock())
+
+
+class MigrationLockTests(SimpleTestCase):
+    def test_the_lock_is_not_that_of_an_import_or_a_page(self):
+        self.assertNotIn(MIGRATION_LOCK[0], (_OPERATION_LOCK_FAMILY, _PUBLISHED_READ_LOCK[0]))
 
 
 class EntrypointTests(SimpleTestCase):
