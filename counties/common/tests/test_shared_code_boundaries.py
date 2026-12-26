@@ -43,6 +43,7 @@ SHARED_MODULES = (
     COMMON / "admin.py",
     COMMON / "benchmarking.py",
     COMMON / "management" / "commands" / "cleanup_import_sources.py",
+    COMMON / "management" / "commands" / "show_import_sources.py",
 )
 
 # Source abbreviations used for county identifiers; the fake third county's slug is

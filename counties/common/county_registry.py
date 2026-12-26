@@ -45,7 +45,8 @@ class CountyRegistration:
     port: CandidatePort
     writer_lock_key: int  # declared and frozen, never derived from the slug
     warning_logger: str
-    source_roots: Callable[[], tuple[Path, ...]]  # read from settings on every call
+    # The download folder, then the folder of extracted files; read from settings on every call.
+    source_roots: Callable[[], tuple[Path, ...]]
     # Given the candidate just published, says how its values fail to match the county's
     # assessment history, or returns None. It cannot change or stop the publication.
     history_check: Callable[[ImportCandidate], str | None] | None = None
