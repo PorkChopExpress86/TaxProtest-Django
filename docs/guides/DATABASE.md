@@ -568,11 +568,17 @@ its folders goes in the first cleanup at least 90 days after it ended, except:
   own. An import that supplies nothing to the next one does not count as newer, and neither does one
   whose candidate is not published yet.
 
-**No cleanup removes** two kinds of folder, and `show_import_sources` says so under each:
+**A cleanup removes a folder only if** an import on record noted it as its working copy, and it lies
+directly in the `.imports/` of the county's download folder or folder of extracted files
+(`cleanup_sources` in `counties/common/import_retention.py`). `show_import_sources` says under any
+other folder that no cleanup removes it. Examples:
 
 - **A folder whose id no import of the county has.** Its import was recorded in another database: until
   #436, a test run in the live checkout left such folders. No import or recovery reads it, so you can
   delete it, unless you still mean to restore the database that has its import.
+- **What an import left whose worker was killed.** It supplies nothing to a later import, so you can
+  delete it.
+- **The web page that `import_brazos_tax_rates` keeps.** It is the evidence of the rates, so leave it.
 - **A folder of the Harris history import**, under `assessment_history/.imports/`. The next history
   import starts from the newest one.
 

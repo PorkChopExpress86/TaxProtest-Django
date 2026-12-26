@@ -37,7 +37,9 @@ from counties.common.import_source_digests import tree_digests
 from counties.common.import_source_selection import choose_sources
 from counties.common.import_states import CandidateState, LegacyOperationStatus, OperationStatus
 from counties.common.import_writers import (
+    fail_operation,
     read_only_source_root,
+    scratch_root,
     warn_of_newer_version,
     working_source_root,
 )
@@ -1104,6 +1106,17 @@ class OutputTests(ShowImportSourcesTestCase):
         """A cleanup long after the imports shows that the command is right."""
         registered = self.root
         old = self.run_import({"a.zip": "1"})
+        with audited_operation(FAKE_COUNTY, "fixture") as scratch:
+            scratch_root(self.root).mkdir(parents=True)
+        # Killed: what an import notes is stored only when it ends.
+        killed = self.run_import()
+        ImportOperation.objects.filter(pk=killed.pk).update(
+            status="running", finished_at=None, evidence={}
+        )
+        about = self.part_about(self.copy_of(killed), self.show())
+        self.assertNotIn("No cleanup", about, "It can still note its folder.")
+        killed.refresh_from_db()
+        fail_operation(killed, "Its worker stopped")
         newest = self.run_import({"a.zip": "2"})
         unknown = registered / ".imports" / "9a9fbf1e-6a0c-4b8e-8f39-0f4a7f1f2c11"
         self.write(unknown, {"a.zip": "3"})
@@ -1121,7 +1134,7 @@ class OutputTests(ShowImportSourcesTestCase):
             and (folder := Path("/" + part.splitlines()[0])).parent.name == ".imports"
         }
 
-        never = {unknown} | {
+        never = {unknown, self.copy_of(scratch), self.copy_of(killed)} | {
             below / ".imports" / str(operation.pk) for operation in (old_below, newest_below)
         }
         self.assertEqual(said, never)

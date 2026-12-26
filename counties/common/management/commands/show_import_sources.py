@@ -24,6 +24,7 @@ from counties.common.import_source_selection import (
     copy_to_start_from,
     kept_folders,
     name_files,
+    recorded_as,
     storable,
 )
 from counties.common.import_states import CandidateState
@@ -140,6 +141,19 @@ def step_for(
     if candidate is not None and state in CAN_BE_REJECTED and not may_be_whole:
         return f"reject candidate {candidate.pk} ({state}) under Import candidates in Django admin"
     return f"{delete}run a full import that downloads"
+
+
+def _is_never_removed(root: BaseRoot, kept: KeptFolder) -> bool:
+    """Say whether no ``cleanup_sources`` will ever take the folder.
+
+    It takes only what an import on record noted as a working source, directly in a registered
+    folder. An import that has not ended can still note it.
+    """
+    operation = kept.operation
+    if operation is None or not root.registered:
+        return True
+    noted = operation.evidence.get("working_sources", [])
+    return operation.finished_at is not None and recorded_as(kept.path, noted) not in noted
 
 
 def _moment(when: datetime) -> str:
@@ -404,8 +418,7 @@ class Command(BaseCommand):
             self.stdout.write(facts)
         supplies = "yes" if kept.unused_because is None else f"no, because {kept.unused_because}"
         self.stdout.write(f"      Supplies its files to a later import: {supplies}")
-        # A cleanup goes by the imports on record, and only directly in the registered folders.
-        if operation is None or not root.registered:
+        if _is_never_removed(root, kept):
             self.stdout.write("      No cleanup removes this folder.")
         if operation is not None:
             step = step_for(
