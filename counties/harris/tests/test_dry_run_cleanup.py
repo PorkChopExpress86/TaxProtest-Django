@@ -14,15 +14,14 @@ from django.urls import reverse
 from django.utils import timezone
 
 from counties.common.models import ImportOperation
-from counties.harris.tests.test_default_import_year import BUILDINGS
-from counties.harris.tests.test_files_after_recovery import (
+from counties.harris.tests.hcad_imports import BUILDING_RUN, BUILDINGS, KEPT
+from counties.harris.tests.hcad_releases import (
     FIRST,
     FULL_RUN,
     OLDER,
     SECOND,
     RecoveredFilesTestCase,
 )
-from counties.harris.tests.test_unrecorded_source_year import BUILDING_RUN, KEPT
 
 
 class DryRunCleanupTests(RecoveredFilesTestCase):

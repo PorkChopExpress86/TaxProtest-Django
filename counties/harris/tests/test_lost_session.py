@@ -20,6 +20,18 @@ from counties.common.tests.lost_session import (
     session_ends_before,
 )
 from counties.harris.models import BuildingDetail, PropertyRecord
+from counties.harris.tests.hcad_imports import (
+    ACCOUNT,
+    AREAS,
+    BUILDINGS,
+    NEWER,
+    OLDER,
+    PARCELS,
+    DefaultImportYearTestCase,
+    buildings_zip,
+    parcel_layer,
+    zipped,
+)
 from counties.harris.tests.jur_exempt_sources import (
     TAX_YEAR,
     stored,
@@ -27,16 +39,6 @@ from counties.harris.tests.jur_exempt_sources import (
     write_archive,
     write_folder,
 )
-from counties.harris.tests.test_default_import_year import (
-    ACCOUNT,
-    AREAS,
-    BUILDINGS,
-    PARCELS,
-    DefaultImportYearTestCase,
-    buildings_zip,
-    zipped,
-)
-from counties.harris.tests.test_load_gis_data import NEWER, OLDER, parcel_layer
 
 
 class LostHarrisSessionTestCase(DefaultImportYearTestCase, LostSessionAssertions):

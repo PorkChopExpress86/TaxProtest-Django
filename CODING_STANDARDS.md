@@ -48,7 +48,8 @@ Where the spec freezes a file or limits its edits to forced ones, style and nami
 that file are reported, not applied.
 
 A bug that predates the change is reported under **Existing bugs**, apart from the findings.
-Whoever asked for the review files each one as an issue or states why not.
+Whoever asked for the review gives each one
+[a place where it is found again](docs/agents/issue-tracker.md#faults-that-a-change-leaves).
 
 ## Domain vocabulary
 
