@@ -1152,21 +1152,22 @@ class OutputTests(ShowImportSourcesTestCase):
             self.assertTrue(folder.is_dir(), folder)
 
     def test_a_cleanup_and_an_import_killed_with_a_candidate(self):
-        """The next import ends a killed one only while its candidate is not yet prepared."""
+        """A cleanup takes the folder 90 days after its candidate was superseded or rejected."""
         for state in CandidateState:
             with self.subTest(state.value):
                 self.use_new_root(**{"a.zip": "1"})
                 killed = self.run_candidate_import(state.value)
                 about = self.part_about(self.copy_of(killed), self.show())
                 self.assertNotIn("No cleanup", about, "Its end is recorded.")
-                ImportOperation.objects.filter(pk=killed.pk).update(
-                    status="running", finished_at=None
-                )
+                ImportOperation.objects.filter(pk=killed.pk).update(finished_at=None)
+                if state == "preparing":
+                    ImportOperation.objects.filter(pk=killed.pk).update(status="running")
                 ImportCandidate.objects.update(
                     storage_schema=f"{FAKE_COUNTY}_candidate_{killed.pk.hex}"
                 )
 
-                said = "No cleanup" in self.part_about(self.copy_of(killed), self.show())
+                about = self.part_about(self.copy_of(killed), self.show())
+                self.assertNotIn("No cleanup", about)
 
                 for text in ("2", "3"):  # the next import, and a newer copy than any other
                     self.run_import({"a.zip": text})
@@ -1176,8 +1177,8 @@ class OutputTests(ShowImportSourcesTestCase):
                 if state in ("preparing", "blocked"):
                     self.decide(killed, "rejected")
                 clean_up(FAKE_COUNTY)
-                self.assertEqual(said, self.copy_of(killed).exists())
-                self.assertEqual(said, state not in ("preparing", "blocked"))
+                waits = state in ("prepared", "awaiting_review", "approved", "published")
+                self.assertEqual(self.copy_of(killed).exists(), waits)
 
     def test_a_cleanup_removes_a_folder_noted_through_a_link(self):
         link = self.temp / "link"

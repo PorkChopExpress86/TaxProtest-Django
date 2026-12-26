@@ -325,6 +325,66 @@ class RemovalTests(CleanupTestCase):
         self.assertEqual(stored[0].warnings, [WAITING.format(named)])
         self.assertEqual(stored[0].evidence.get("retired_candidates"), [str(due.pk)])
 
+    def killed(self, state: str, retired: int | None = None) -> ImportOperation:
+        """An import whose worker died after it saved its candidate, so its end is not recorded.
+
+        The candidate lists no files, so only the folders can go.
+        """
+        operation = self.candidate(state, retired=retired, lists=[]).operation
+        operation.finished_at = None
+        operation.save(update_fields=["finished_at"])
+        return operation
+
+    def test_a_killed_imports_folders_go_90_days_after_its_candidate_was_given_up(self):
+        for state in ("superseded", "rejected"):
+            with self.subTest(state):
+                due = self.killed(state, retired=90)
+                kept = [
+                    self.killed(state, retired=89),
+                    self.killed(state),
+                    *(
+                        self.killed(other)
+                        for other in ("prepared", "awaiting_review", "approved", "published")
+                    ),
+                ]
+
+                cleanup = clean_up(FAKE_COUNTY)
+
+                self.assertEqual(
+                    self.files(), {file for operation in kept for file in self.own_files(operation)}
+                )
+                self.assertEqual(cleanup.evidence["stale_operations"], [str(due.pk)])
+                self.assertEqual(self.results(due, "working_source_cleanup"), [["removed"] * 2])
+                due.refresh_from_db()
+                self.assertIsNone(due.finished_at, "The cleanup does not know when it ended.")
+                ImportAuditEntry.objects.all().delete()
+                ImportCandidate.objects.all().delete()
+                ImportOperation.objects.all().delete()
+                shutil.rmtree(self.root / FAKE_COUNTY)
+
+    def test_an_unfinished_import_without_a_candidate_keeps_its_folders(self):
+        """Nothing says how long ago it stopped."""
+        unfinished = self.operation()
+        unfinished.finished_at, unfinished.status = None, "failed"
+        unfinished.save(update_fields=["finished_at", "status"])
+
+        clean_up(FAKE_COUNTY)
+
+        self.assertEqual(self.files(), set(self.own_files(unfinished)))
+
+    def test_an_unfinished_import_whose_worker_lives_keeps_its_folders(self):
+        due = self.killed("superseded", retired=90)
+        worker = WorkerSession()
+        self.addCleanup(worker.close)
+        worker.keep_operation_alive(due)
+
+        clean_up(FAKE_COUNTY)
+        self.assertEqual(self.files(), set(self.own_files(due)))
+
+        worker.close()
+        clean_up(FAKE_COUNTY)
+        self.assertEqual(self.files(), set())
+
     def test_a_running_import_refuses_the_cleanup(self):
         due = self.candidate("superseded", retired=90)
         running = ImportOperation.objects.create(county=FAKE_COUNTY, intent="annual")
