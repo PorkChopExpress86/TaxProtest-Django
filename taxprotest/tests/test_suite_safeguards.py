@@ -1,7 +1,7 @@
 """What the root conftest.py does for every test: no internet, own import folders, --clock-ahead.
 
 Each case runs pytest on a small test file of its own under a copy of that conftest.py, because
-the safeguards work by failing a test.
+the safeguards act on a whole run, from before its test modules are imported.
 """
 
 import os
