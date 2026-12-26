@@ -141,7 +141,7 @@ def audited_operation(
     was saved, or a publication committed.
     """
     registration = registration_for(county)  # an unknown county records no operation
-    operation = ImportOperation.objects.create(
+    operation = ImportOperation(
         county=county,
         intent=intent,
         actor=actor,
@@ -153,8 +153,10 @@ def audited_operation(
     warnings: list[str] = []
     # In memory only: the failure that a committed publication suppressed, if any.
     operation.post_publication_failure = None
-    # Its ending is saved before this lock goes, so no writer mistakes it for dead.
+    # It is stored after this lock is taken, and its ending is saved before the lock goes. So no
+    # writer mistakes it for dead, and a session lost before the lock leaves no unfinished entry.
     with _raising_interruptions(), operation_alive(operation):
+        operation.save(force_insert=True)
         try:
             try:
                 with (
