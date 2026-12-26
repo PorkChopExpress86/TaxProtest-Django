@@ -531,9 +531,11 @@ docker compose up --build
 docker compose exec postgres createdb -U taxprotest taxprotest
 ```
 
-The containers keep restarting until the database exists, and then run the migrations. That can take
-up to about a minute, because Docker waits longer after each failed start. `web` then imports the
-Harris data, and the site answers only once that import has ended.
+Containers that started without the database keep restarting until it exists, and then run the
+migrations. That can take up to about a minute, because Docker waits longer after each failed start.
+Containers that were already running when the database was lost do not restart by themselves: run
+`docker compose restart web worker beat`. `web` then imports the Harris data, and the site answers
+only once that import has ended.
 
 **"Port already in use"**
 ```bash
