@@ -725,7 +725,7 @@ def kept_folders(county: str, root: Path) -> list[KeptFolder]:
             elif copy.is_lost:
                 reason = "it has not recorded its files"
             elif copy.path not in reached:
-                reason = "a newer import counts instead"
+                reason = "an import that took effect later counts instead"
             else:
                 reason = None
         elif operation.finished_at is None:

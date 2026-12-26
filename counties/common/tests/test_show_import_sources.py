@@ -58,7 +58,10 @@ STEP_FOR_A_FOLDER = re.compile(
     r"(reject candidate \S+ \(\w+\)|(?:delete this folder and )?run .*? that downloads"
     r"|(?:delete this folder and )?run .*?folder held \([^)]*\))"
 )
-NOT_READ = "Not checked: whether its files can be read."
+NOT_READ = (
+    "Not checked: whether every file in the download folder can be read and has a name in valid "
+    "UTF-8. If not, the next import stops."
+)
 REPEAT_IMPORT = (
     "run the fixture import again, with a download and the same folder options, for all that the "
     "folder held (2025, 2026)"
@@ -885,6 +888,7 @@ class RunningImportTests(ShowImportSourcesTestCase):
                     self.assertIn("no, because it has not recorded its files", output)
                     self.assertNotIn("starts from the download folder itself", output)
                     self.assertNotIn("run a full import", output)
+                    self.assertEqual(NOT_READ in output, output == outputs[1])
 
                 self.assert_the_next_import_starts_from(ending)
 
@@ -1036,8 +1040,8 @@ class OutputTests(ShowImportSourcesTestCase):
             ("prepared", None),
             ("awaiting_review", None),
             ("blocked", None),
-            ("approved", "a newer import counts instead"),
-            ("published", "a newer import counts instead"),
+            ("approved", "an import that took effect later counts instead"),
+            ("published", "an import that took effect later counts instead"),
             ("rejected", None),
         ):
             with self.subTest(state):
@@ -1046,7 +1050,7 @@ class OutputTests(ShowImportSourcesTestCase):
         self.assertEqual(STARTS_FROM_A_FOLDER.findall(self.show()), [str(older.pk)])
 
         newest = self.run_import({"a.zip": "3"})
-        self.assert_supplies(older, "a newer import counts instead")
+        self.assert_supplies(older, "an import that took effect later counts instead")
         self.assert_supplies(newest, None)
 
     def test_an_older_folder_supplies_nothing_when_the_newest_one_is_gone(self):
@@ -1056,7 +1060,7 @@ class OutputTests(ShowImportSourcesTestCase):
         newest = self.run_import({"a.zip": "2"})
         shutil.rmtree(self.copy_of(newest))
 
-        self.assert_supplies(older, "a newer import counts instead")
+        self.assert_supplies(older, "an import that took effect later counts instead")
 
         self.assertNotIn("reused_from", self.run_import().evidence)
 
@@ -1087,6 +1091,19 @@ class OutputTests(ShowImportSourcesTestCase):
 
         self.assertEqual(output.count("no, because no import of the county has this id"), 2)
 
+    def test_an_older_folder_supplies_when_the_newest_may_be_in_another_folder(self):
+        """An import passes over the newer one."""
+        older = self.run_import({"a.zip": "1"})
+        base_root, self.root = self.root, self.temp / "link"
+        self.root.symlink_to(tempfile.mkdtemp(dir=self.temp))
+        self.run_import({"a.zip": "2"})
+        self.root.unlink()
+        self.root.symlink_to(base_root)
+        self.root = base_root
+
+        self.assert_supplies(older, None)
+        self.assert_the_next_import_starts_from(older)
+
     def test_a_name_that_is_not_utf_8_in_the_download_folder_stops_an_import(self):
         for earlier in ("none", "kept"):
             with self.subTest(earlier):
@@ -1102,6 +1119,7 @@ class OutputTests(ShowImportSourcesTestCase):
                 )
 
                 self.assertNotIn("If nobody can", output)
+                self.assertIn(NOT_READ, self.show("--no-hash"))
                 bad.unlink()
                 self.assert_an_import_starts_where_the_command_says()
 
@@ -1119,7 +1137,7 @@ class OutputTests(ShowImportSourcesTestCase):
             self.show(),
         )
         self.assertIn(
-            "to a later import.\n  Not checked: whether its files can be read.",
+            f"to a later import.\n  {NOT_READ}",
             self.show("--no-hash"),
         )
 
@@ -1171,8 +1189,9 @@ class OutputTests(ShowImportSourcesTestCase):
 
         self.assertEqual(STARTS_FROM_A_FOLDER.findall(output), [str(prior.pk)])
         self.assertIn("Not checked: whether files in that folder are missing", output)
-        self.assertIn(" since, and whether its files can be read. If all changed, the", output)
+        self.assertIn(" since. If all changed, the next import", output)
         self.assertNotIn("as that import left them", output)
+        self.assertIn(NOT_READ, self.part_about_the_start(output))
 
         shutil.rmtree(self.copy_of(prior))
         output = self.show("--no-hash")

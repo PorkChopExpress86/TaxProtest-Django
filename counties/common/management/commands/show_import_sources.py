@@ -221,6 +221,11 @@ class Command(BaseCommand):
         for root in roots:
             self.stdout.write(f"{county} {root.label}: {root.path}")
             self.show_start(county, root, hashing=hashing)
+            if not hashing:
+                self.say(
+                    f"Not checked: whether every file in the {root.label} can be read and has a "
+                    "name in valid UTF-8. If not, the next import stops."
+                )
             self.show_zips(root.path, {}, "    ", heading=f"  Zips in the {root.label} itself:")
             self.show_kept(county, root)
             self.stdout.write("")
@@ -252,8 +257,6 @@ class Command(BaseCommand):
                 else "no import kept files for it"
             )
             self.say(f"The next import starts from the {label} itself: {reason}.")
-            if not hashing:
-                self.say("Not checked: whether its files can be read.")
             return
         if selection is None:
             # A folder that was empty when its import ended has lost nothing.
@@ -275,8 +278,6 @@ class Command(BaseCommand):
                 f"The next import starts from the {label} itself, and needs nothing that import "
                 f"{copy.operation.pk} kept."
             )
-            if not hashing:
-                self.say("Not checked: whether its files can be read.")
         elif selection is not None and selection.damaged is not None:
             self.say(
                 "The next import stops: the folder that it would start from is not as import "
@@ -299,10 +300,9 @@ class Command(BaseCommand):
             )
             if selection is None:
                 self.say(
-                    "Not checked: whether files in that folder are missing, changed or added, "
-                    f"which files changed in the {label} since, and whether its files can be "
-                    "read. If all changed, the next import starts from the "
-                    f"{label} itself."
+                    "Not checked: whether files in that folder are missing, changed, added or "
+                    f"unreadable, and which files changed in the {label} since. If all changed, "
+                    f"the next import starts from the {label} itself."
                 )
                 return
             self.say("All its files are as that import left them.")
@@ -349,9 +349,8 @@ class Command(BaseCommand):
         self.show_step(when, root, copy, trouble)
         if not hashing:
             self.say(
-                "Not checked: whether its files can be read.",
                 f"Not checked: whether the {root.label} now has another version of every file "
-                "that import kept. If so, nothing is lost.",
+                "that import kept. If so, nothing is lost."
             )
 
     def show_step(self, when: str, root: BaseRoot, copy: RetainedCopy, trouble: Trouble) -> None:
