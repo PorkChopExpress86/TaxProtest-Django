@@ -50,10 +50,10 @@ you are to build, do the steps by hand, and go on with step 2 of
 ## After your pull request merges
 
 A brief is read cold, so a sentence your change made false misleads the agent that builds it.
-Search the open issues for what you changed
-(`gh issue list --state open --search "<command, task or message>"`), and read the ones your own
-issue names. On each one with a sentence that is now false, comment the sentence and what is true
-instead, with your pull request. Done when each issue you found is either still right or has the
+Search the open issues once the deploy is confirmed, because a brief can be posted while it runs
+(`gh issue list --state open --search "<command, task or message>"`). Read each issue that it finds or
+that your own issue names, with its comments, because one of them can be the brief. On each one with a
+sentence that is now false, comment the sentence and what is true instead, with your pull request. Done when each issue you found is either still right or has the
 comment.
 
 ## When a skill says "fetch the relevant ticket"

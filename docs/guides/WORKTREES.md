@@ -75,6 +75,27 @@ docker ps -a --filter name=taxprotest-dc-
 docker compose -p taxprotest-dc-<hash> down -v
 ```
 
+## Trying the real stack
+
+`scripts/dc` runs single commands. To see what `web`, `worker` and `beat` do as they start, or to follow a
+guide's `docker compose` commands, use a throwaway copy of the whole stack. Its header says what it
+redirects and what it does not:
+
+```bash
+scripts/throwaway-stack create
+scripts/throwaway-stack run docker compose up -d
+scripts/throwaway-stack run 'timeout 300 bash -c "until docker compose exec -T worker python manage.py migrate --check; do sleep 2; done"'
+scripts/throwaway-stack answer 'docker compose exec worker python manage.py createsuperuser' \
+  'Username=admin' 'Email address:=' 'Password:=throwaway-Zq9' '(again):=throwaway-Zq9'
+scripts/throwaway-stack remove
+```
+
+The third command waits for the migrations. `worker` stays up, while `web` restarts until an import
+succeeds.
+
+The edited guide is in the copy that `create` prints: after another edit, copy the file there again. For an
+import, put small synthetic source files under the copy's `counties/harris/var/extracted`.
+
 ## Creating a worktree
 
 Create a worktree from the main checkout:
@@ -104,7 +125,8 @@ scripts/worktree-done <name>
 ```
 
 It changes nothing when a commit of the branch, here or on GitHub, is not in `origin/main`, when the
-worktree holds uncommitted or ignored files, or when a verify instance runs from it, and says which.
+worktree holds uncommitted or ignored files, or when it has a verify instance or a throwaway stack, and
+says which.
 For ignored files you do not need, add `--discard-ignored`, which deletes them.
 Do not delete the branch by hand instead: `git branch -d` also deletes an unmerged branch once it has
 been pushed.

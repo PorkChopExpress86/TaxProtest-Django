@@ -18,7 +18,7 @@ git config --global user.name test
 git config --global user.email test@example.invalid
 git config --global init.defaultBranch main
 
-# The fake docker knows the verify instance of the project in FAKE_INSTANCE. FAKE_DOCKER is a command
+# The fake docker knows the containers of the project in FAKE_INSTANCE. FAKE_DOCKER is a command
 # it runs first, once the script has checked the branches.
 mkdir -p "$TEST_ROOT/bin"
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
@@ -26,7 +26,8 @@ cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 eval "${FAKE_DOCKER:-}"
 case "$*" in
     "ps -aq --filter label=com.docker.compose.project=${FAKE_INSTANCE:-none}") echo 0123456789ab ;;
-    "ps -aq --filter "*) ;;
+    "volume ls -q --filter label=com.docker.compose.project=${FAKE_VOLUME:-none}") echo tpstack_pgdata ;;
+    "ps -aq --filter "* | "volume ls -q --filter "*) ;;
     *) exit 1 ;;
 esac
 FAKE
@@ -143,7 +144,23 @@ expect_removed ignored --discard-ignored
 make_worktree Serving
 merge Serving
 FAKE_INSTANCE=tpverify-serving expect_refused Serving "verify instance"
-FAKE_DOCKER="exit 1" expect_refused Serving "could not ask Docker"
+stack_project() { # of worktree $1
+    printf 'tpstack-%s-%08x' "${1,,}" "$(printf '%s' "$TEST_ROOT/wt/$1" | cksum | cut -d ' ' -f 1)"
+}
+FAKE_INSTANCE="$(stack_project Serving)" expect_refused Serving "throwaway stack"
+FAKE_VOLUME="$(stack_project Serving)" expect_refused Serving "throwaway stack"
+FAKE_DOCKER='[[ "$*" != "ps "*tpstack-* ]] || exit 1' expect_refused Serving "could not ask Docker for a throwaway stack"
+FAKE_DOCKER='[[ "$*" != "volume "* ]] || exit 1' expect_refused Serving "could not ask Docker for a throwaway stack"
+FAKE_DOCKER="exit 1" expect_refused Serving "could not ask Docker for a verify instance"
+# Only the copy is left, in the real /tmp.
+make_worktree Stackless
+merge Stackless
+copy="/tmp/$(stack_project Stackless)-$(id -u)"
+trap 'rm -rf "$TEST_ROOT" "$copy"' EXIT
+mkdir "$copy"
+expect_refused Stackless "throwaway stack"
+rmdir "$copy"
+expect_removed Stackless
 expect_removed Serving
 
 # Someone pushes to the branch after its commits were checked: their commit stays on origin.
