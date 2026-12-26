@@ -6,9 +6,11 @@ stops because a kept file changed. ``import_source_selection`` decides, as it do
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Mapping
 from datetime import UTC, datetime
+from enum import Enum
 from pathlib import Path
+from typing import NamedTuple
 
 from django.core.management.base import BaseCommand
 
@@ -29,64 +31,134 @@ from counties.common.models import ImportCandidate, ImportOperation
 
 GUIDE = '"Old import files" in docs/guides/DATABASE.md'
 
-# A candidate in one of these states can no longer be rejected.
-_DECIDED = (
+
+class BaseRoot(NamedTuple):
+    label: str
+    path: Path
+    #: Whether it holds extracted files, which are compared a whole folder at a time.
+    extracted: bool
+    #: Whether the county registers it. A full import uses only these.
+    registered: bool
+
+
+class Trouble(Enum):
+    """What is wrong with the folder that an import kept."""
+
+    FILE_LOST = "a file in it is missing, changed or unreadable"
+    FOLDER_GONE = "it is not there"
+    MAYBE_ELSEWHERE = "it is not there, and may be in another folder that its path led to"
+    NOT_RECORDED = "its import did not record its files"
+
+
+def base_roots(county: str) -> tuple[list[BaseRoot], list[Path]]:
+    """Give the base roots of a county, and those outside its registered folders.
+
+    The first are the registered ones, and each folder below one that an import of the county
+    also started from, under the path that the newest such import used. Evidence does not say
+    whether such a folder holds extracted files, so it counts as the registered folder above it
+    does. That is wrong for extracted files that an option put below the download folder.
+    """
+    downloads, extracted = registration_for(county).source_roots()
+    registered = [
+        BaseRoot("download folder", downloads, False, True),
+        BaseRoot("folder of extracted files", extracted, True, True),
+    ]
+    roots, outside = list(registered), []
+    seen = {root.path.resolve() for root in registered}
+    recorded = (
+        ImportOperation.objects.filter(county=county, evidence__has_key="base_sources")
+        .order_by("-started_at")
+        .values_list("evidence__base_sources", flat=True)
+    )
+    for path in (Path(path) for base_sources in recorded for path in base_sources):
+        folder = path.resolve()
+        if folder in seen or not folder.is_dir():
+            continue
+        seen.add(folder)
+        above = next(
+            (root for root in registered if folder.is_relative_to(root.path.resolve())), None
+        )
+        if above is None:
+            outside.append(path)
+        else:
+            roots.append(above._replace(path=path, registered=False))
+    return roots, outside
+
+
+# Who reads the files of an import that no later one starts from: a review of its candidate, or an
+# import that keeps published rows, whose sources can lie in the folder of a superseded dataset.
+_READ_IN_STATES = (
+    CandidateState.PREPARED,
+    CandidateState.AWAITING_REVIEW,
     CandidateState.APPROVED,
-    CandidateState.REJECTED,
     CandidateState.PUBLISHED,
     CandidateState.SUPERSEDED,
 )
+_CAN_BE_REJECTED = (
+    CandidateState.PREPARED,
+    CandidateState.AWAITING_REVIEW,
+    CandidateState.BLOCKED,
+)
 
 
-_LABELS = ("download folder", "folder of extracted files")
+def step_for(
+    root: BaseRoot,
+    operation: ImportOperation,
+    candidate: ImportCandidate | None,
+    trouble: Trouble,
+    held: Collection[str],
+    *,
+    supplies: bool,
+    running: bool,
+) -> str | None:
+    """Name the step that repairs ``trouble`` when nobody has the lost files any more.
+
+    ``held`` has the paths of the files that ``operation`` kept for ``root``, and ``supplies``
+    says whether an import can start from them. ``None`` when nothing needs the files, or when no
+    step is known to repair this: while an import is ``running``, for instance, because what it
+    leaves decides.
+    """
+    state = candidate.state if candidate is not None else None
+    if running or state == CandidateState.PREPARING:
+        return None
+    if not supplies and state not in _READ_IN_STATES:
+        return None
+    # A folder with a lost file would stop the next import again.
+    delete = "delete this folder and " if trouble is Trouble.FILE_LOST else ""
+    if not root.registered:
+        if candidate is not None or not held:
+            return None
+        parts = storable(", ".join(sorted({Path(path).parts[0] for path in held})))
+        return (
+            f"{delete}run the {operation.intent} import again, with a download, for all that the "
+            f"folder held ({parts})"
+        )
+    # A candidate whose folder may be whole can still be applied, so it is not rejected.
+    may_be_whole = trouble in (Trouble.NOT_RECORDED, Trouble.MAYBE_ELSEWHERE)
+    if candidate is not None and state in _CAN_BE_REJECTED and not may_be_whole:
+        return f"reject candidate {candidate.pk} ({state}) under Import candidates in Django admin"
+    return f"{delete}run a full import that downloads"
 
 
 def _moment(when: datetime) -> str:
     return f"{when:%Y-%m-%d %H:%M %Z}"
 
 
-def _labelled_roots(county: str) -> Iterator[tuple[str, Path, bool]]:
-    """Give each base root with its label, and whether it holds extracted files.
+def _is_running(county: str) -> bool:
+    return writer_status(county).startswith("Active writer")
 
-    These are the registered ones, and each folder below one that an import of the county also
-    used as a base root, under the path that the newest such import used.
+
+def _is_ending(operation: ImportOperation) -> bool:
+    """Say whether ``operation`` was still to record its files when it was read.
+
+    A worker that was stopped leaves ``finished_at`` empty for good, so that alone says nothing.
     """
-    registered = registration_for(county).source_roots()
-    seen = set()
-    for place, root in enumerate(registered):
-        seen.add(root.resolve())
-        yield _LABELS[place > 0], root, place > 0
-    recorded = (
-        ImportOperation.objects.filter(county=county, evidence__has_key="base_sources")
-        .order_by("-started_at")
-        .values_list("evidence__base_sources", flat=True)
+    if operation.finished_at is not None:
+        return False
+    return (
+        writer_status(operation.county) == f"Active writer: {operation.pk}"
+        or ImportOperation.objects.filter(pk=operation.pk, finished_at__isnull=False).exists()
     )
-    for root in (Path(path) for base_sources in recorded for path in base_sources):
-        folder = root.resolve()
-        if folder in seen or not folder.is_dir():
-            continue
-        seen.add(folder)
-        above = [
-            (len(parent.resolve().parts), place)
-            for place, parent in enumerate(registered)
-            if folder.is_relative_to(parent.resolve())
-        ]
-        if above:
-            _, place = max(above)
-            yield _LABELS[place > 0], root, place > 0
-
-
-def _way_out(candidate: ImportCandidate | None, *, deleting: bool = True) -> str:
-    """Say what to do when nobody has a lost file of an import's folder any more.
-
-    With ``deleting`` the folder is still there, and it would stop the next import again.
-    """
-    if candidate is not None and candidate.state not in _DECIDED:
-        return (
-            f"reject candidate {candidate.pk} ({candidate.state}) under Import candidates in "
-            "Django admin"
-        )
-    return f"{'delete this folder and ' if deleting else ''}run a full import that downloads"
 
 
 class Command(BaseCommand):
@@ -131,68 +203,88 @@ class Command(BaseCommand):
                 f"No import of {county} can start until its county writer is recovered under "
                 f"Imports in Django admin ({status}).\n\n"
             )
-        for label, root, extracted in _labelled_roots(county):
-            self.stdout.write(f"{county} {label}: {root}")
-            self.show_start(county, label, root, extracted=extracted, hashing=hashing)
-            self.show_zips(root, {}, "    ", heading=f"  Zips in the {label} itself:")
+        roots, outside = base_roots(county)
+        for root in roots:
+            self.stdout.write(f"{county} {root.label}: {root.path}")
+            self.show_start(county, root, hashing=hashing)
+            self.show_zips(root.path, {}, "    ", heading=f"  Zips in the {root.label} itself:")
             self.show_kept(county, root)
             self.stdout.write("")
+        for path in outside:
+            self.stdout.write(
+                f"Not checked: {storable(str(path))}, which an import of {county} also started "
+                "from. It is outside the folders of the county.\n\n"
+            )
 
-    def show_start(
-        self, county: str, label: str, root: Path, *, extracted: bool, hashing: bool
-    ) -> None:
-        copy = copy_to_start_from(county, root)
+    def show_start(self, county: str, root: BaseRoot, *, hashing: bool) -> None:
+        label = root.label
+        selection = None
+        if hashing:
+            self.say("Reading the files...")
+            self.stdout.flush()
+            try:
+                selection = choose_sources(county, root.path, extracted=root.extracted)
+            except OSError as exc:
+                self.show_unreadable(county, root, exc)
+                return
+        copy = selection.found if selection else copy_to_start_from(county, root.path)
         if copy is None:
-            self.say(
-                f"The next import starts from the {label} itself: no import kept files for it."
+            reason = (
+                "no kept folder supplies its files to a later import"
+                if kept_folders(county, root.path)
+                else "no import kept files for it"
             )
+            self.say(f"The next import starts from the {label} itself: {reason}.")
+            if not hashing:
+                self.say("Not checked: whether its files can be read.")
             return
-        candidate = ImportCandidate.objects.filter(operation=copy.operation).only("state").first()
-        if not hashing:
-            if copy.is_lost and copy.digests == {}:
-                self.show_nothing_needed(copy, label)
-                return
-            if copy.is_lost:
-                self.show_lost(copy, label, candidate)
-                self.say(
-                    f"Not checked: whether the {label} now has another version of every file that "
-                    "import kept. If so, nothing is lost."
-                )
-                return
-            self.show_folder_to_start_from(copy)
+        if selection is None:
+            # A folder that was empty when its import ended has lost nothing.
+            is_lost = copy.is_lost and copy.digests != {}
+            is_needed = not copy.is_lost
+        else:
+            is_lost = selection.unavailable is not None
+            is_needed = selection.prior is not None or selection.damaged is not None
+        if is_lost and _is_ending(copy.operation):
             self.say(
-                "Not checked: whether files in that folder are missing, changed or added, and "
-                f"which files changed in the {label} since. If all did, the next import starts "
-                f"from the {label} itself."
+                "Not known until the running import has ended: the next import can then start "
+                "from its folder.",
+                f"  {copy.path}",
             )
-            return
-
-        self.say("Reading the files...")
-        self.stdout.flush()
-        try:
-            selection = choose_sources(county, root, extracted=extracted)
-        except OSError as exc:
-            self.say(f"The next import stops: {storable(str(exc))}", "Make that file readable.")
-            if Path(str(exc.filename)).is_relative_to(copy.path):
-                self.say(f"If nobody can: {_way_out(candidate)}. Then run this command again.")
-            return
-        if selection.damaged is not None:
+        elif is_lost:
+            self.show_lost(root, copy, hashing=hashing)
+        elif not is_needed:
+            self.say(
+                f"The next import starts from the {label} itself, and needs nothing that import "
+                f"{copy.operation.pk} kept."
+            )
+        elif selection is not None and selection.damaged is not None:
             self.say(
                 "The next import stops: the folder that it would start from is not as import "
                 f"{copy.operation.pk} left it.",
                 f"  {copy.path}",
                 f"  {selection.damage}",
-                "Put the files back as they were: remove what was added, and restore the same "
-                "version of the others.",
-                f"If nobody has that version any more: {_way_out(candidate)}. Then run this "
-                "command again.",
             )
-        elif selection.unavailable is not None:
-            self.show_lost(copy, label, candidate)
-        elif selection.prior is None:
-            self.show_nothing_needed(copy, label)
+            if selection.only_added:
+                self.say("Remove what was added. Then run this command again.")
+                return
+            self.say(
+                "Put the files back as they were: remove what was added, and restore the same "
+                "version of the others."
+            )
+            self.show_step("If nobody has that version any more", root, copy, Trouble.FILE_LOST)
         else:
-            self.show_folder_to_start_from(copy)
+            self.say(
+                f"The next import starts from the folder of import {copy.operation.pk}:",
+                f"  {copy.path}",
+            )
+            if selection is None:
+                self.say(
+                    "Not checked: whether files in that folder are missing, changed or added, "
+                    f"and which files changed in the {label} since. If all did, the next import "
+                    f"starts from the {label} itself."
+                )
+                return
             self.say("All its files are as that import left them.")
             if selection.from_base:
                 self.say(
@@ -200,43 +292,75 @@ class Command(BaseCommand):
                     f"{name_files(selection.from_base)}"
                 )
 
+    def show_unreadable(self, county: str, root: BaseRoot, exc: OSError) -> None:
+        self.say(f"The next import stops: {storable(str(exc))}", "Make that file readable.")
+        copy = copy_to_start_from(county, root.path)
+        if copy is not None and Path(str(exc.filename)).is_relative_to(copy.path):
+            self.show_step("If nobody can", root, copy, Trouble.FILE_LOST)
+
+    def show_lost(self, root: BaseRoot, copy: RetainedCopy, *, hashing: bool) -> None:
+        if copy.path.is_dir():
+            trouble, what = Trouble.NOT_RECORDED, "were not recorded"
+        elif copy.may_be_elsewhere:
+            trouble = Trouble.MAYBE_ELSEWHERE
+            what = "are gone, or lie in another folder that its path led to then"
+        else:
+            trouble, what = Trouble.FOLDER_GONE, "are gone"
+        self.say(
+            f"The next import starts from the {root.label} itself: the files of import "
+            f"{copy.operation.pk} {what}.",
+            f"  {copy.path}",
+            "The files used instead can be older.",
+        )
+        when = (
+            "To load newer ones"
+            if trouble is Trouble.NOT_RECORDED
+            else "If nobody can put that folder back"
+        )
+        self.show_step(when, root, copy, trouble)
+        if not hashing:
+            self.say(
+                f"Not checked: whether the {root.label} now has another version of every file "
+                "that import kept. If so, nothing is lost."
+            )
+
+    def show_step(self, when: str, root: BaseRoot, copy: RetainedCopy, trouble: Trouble) -> None:
+        """Print the step for the copy that the next import would start from."""
+        held: Collection[str] = copy.digests or {}
+        if trouble is Trouble.NOT_RECORDED:
+            held = [str(path.relative_to(copy.path)) for path in files_under(copy.path)]
+        running = _is_running(copy.operation.county)
+        step = step_for(
+            root,
+            copy.operation,
+            ImportCandidate.objects.filter(operation=copy.operation).only("state").first(),
+            trouble,
+            held,
+            supplies=True,
+            running=running,
+        )
+        if step is not None:
+            self.say(f"{when}: {step}. Then run this command again.")
+        elif running:
+            self.say(f"{when}: the step is not known until the running import has ended.")
+        else:
+            self.say(f"{when}: this command knows no step that repairs it.")
+
     def say(self, *lines: str) -> None:
         for line in lines:
             self.stdout.write(f"  {line}")
 
-    def show_folder_to_start_from(self, copy: RetainedCopy) -> None:
-        self.say(
-            f"The next import starts from the folder of import {copy.operation.pk}:",
-            f"  {copy.path}",
-        )
-
-    def show_nothing_needed(self, copy: RetainedCopy, label: str) -> None:
-        self.say(
-            f"The next import starts from the {label} itself, and needs nothing that import "
-            f"{copy.operation.pk} kept."
-        )
-
-    def show_lost(self, copy: RetainedCopy, label: str, candidate: ImportCandidate | None) -> None:
-        is_there = copy.path.is_dir()
-        self.say(
-            f"The next import starts from the {label} itself: the files of import "
-            f"{copy.operation.pk} {'were not recorded when it ended' if is_there else 'are gone'}.",
-            f"  {copy.path}",
-            "The files used instead can be older.",
-            ("To load newer ones: " if is_there else "If nobody can put that folder back: ")
-            + f"{_way_out(candidate, deleting=False)}. Then run this command again.",
-        )
-
-    def show_kept(self, county: str, root: Path) -> None:
-        folders = kept_folders(county, root)
+    def show_kept(self, county: str, root: BaseRoot) -> None:
+        folders = kept_folders(county, root.path)
         if not folders:
             self.stdout.write("  No folder is kept.")
             return
         self.stdout.write("  Kept folders, newest first:")
+        running = _is_running(county)
         for kept in folders:
-            self.show_folder(kept)
+            self.show_folder(root, kept, running=running)
 
-    def show_folder(self, kept: KeptFolder) -> None:
+    def show_folder(self, root: BaseRoot, kept: KeptFolder, *, running: bool) -> None:
         self.stdout.write(f"    {storable(str(kept.path))}")
         operation, candidate = kept.operation, kept.candidate
         if operation is not None:
@@ -251,8 +375,21 @@ class Command(BaseCommand):
             self.stdout.write(facts)
         supplies = "yes" if kept.unused_because is None else f"no, because {kept.unused_because}"
         self.stdout.write(f"      Supplies its files to a later import: {supplies}")
-        if operation is not None and operation.finished_at is not None:
-            self.stdout.write(f"      If a file in it is lost for good: {_way_out(candidate)}")
+        if operation is not None:
+            step = step_for(
+                root,
+                operation,
+                candidate,
+                Trouble.FILE_LOST,
+                kept.digests,
+                supplies=kept.unused_because is None,
+                running=running,
+            )
+            if step is not None:
+                self.stdout.write(
+                    "      If an import or a review stops because a file in it is lost for good: "
+                    f"{step}"
+                )
         self.show_zips(kept.path, kept.digests, "      ")
 
     def show_zips(

@@ -250,6 +250,8 @@ class SourceSelection:
         self.root = root
         self._extracted = extracted
         self.base_digests = tree_digests(root, self._is_whole)
+        #: The copy that ``choose_sources`` found for it, whatever became of that copy.
+        self.found: RetainedCopy | None = None
         self.prior: RetainedCopy | None = None
         self.unavailable: ImportOperation | None = None
         #: How the copy to start from differs from what its operation left. An import then stops.
@@ -386,6 +388,11 @@ class SourceSelection:
 
     def _is_from_base(self, path: str) -> bool:
         return not self._is_from_copy(path) and self._unit(path) not in self._base_left_out
+
+    @property
+    def only_added(self) -> bool:
+        """Say whether ``damage`` is nothing but added files, so that none is lost."""
+        return self.damage.startswith("added: ")
 
     @property
     def from_base(self) -> frozenset[str]:
@@ -577,9 +584,10 @@ def choose_sources(
     cannot be read. See ``SourceSelection`` and ``copy_to_start_from`` for the arguments.
     """
     selection = SourceSelection(county, root, extracted=extracted, recovery=recovery)
-    copy = copy_to_start_from(county, root, besides=besides)
-    if copy is not None:
-        selection.start_from(copy)
+    # Reading the base root can take minutes, so another import can have ended since.
+    selection.found = copy_to_start_from(county, root, besides=besides)
+    if selection.found is not None:
+        selection.start_from(selection.found)
     return selection
 
 
@@ -664,11 +672,11 @@ def kept_folders(county: str, root: Path) -> list[KeptFolder]:
             if copy is None:
                 reason = "it recorded no copy of this folder to start from"
             elif copy.is_lost:
-                reason = "its files were not recorded when it ended"
+                reason = "it has not recorded its files"
             else:
                 reason = None
         elif operation.finished_at is None:
-            reason = "it has not ended"
+            reason = "it has not recorded how it ended"
         elif operation.effective_at is None:
             reason = "it is a recovery import that is not applied"
         else:
