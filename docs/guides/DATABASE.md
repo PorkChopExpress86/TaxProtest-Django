@@ -349,6 +349,8 @@ from the newest successful import's copy, file by file:
 - **Any other zip** is the copy's version, so a newer download is kept.
 - **Extracted files** are taken a whole folder at a time, from one side or the other.
 - **A download still in progress**, `<name>.part`, is left out.
+- **A name that is not valid UTF-8** stops the import with an error that names the file or folder. Rename
+  or remove it, then import again.
 
 A Brazos import that finds a zip for the year this way uses it, also after BCAD has replaced its own
 file, unless you give `--force` without `--skip-download`. Without `--skip-download` it asks BCAD for

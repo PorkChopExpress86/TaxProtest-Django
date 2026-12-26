@@ -119,6 +119,11 @@ jobs:
           bash -n scripts/deploy.sh
           bash scripts/tests/test_deploy.sh
 
+      - name: Validate setup script
+        run: |
+          bash -n scripts/setup.sh
+          bash scripts/tests/test_setup.sh
+
       - name: Validate dev-container wrapper
         run: |
           bash -n scripts/dc

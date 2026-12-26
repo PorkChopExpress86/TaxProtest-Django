@@ -1,5 +1,6 @@
 #!/bin/bash
-# setup.sh - Automated setup script for TaxProtest-Django
+# setup.sh - Set up TaxProtest-Django for development. To set up a server, see
+# "First-time deployment" in docs/guides/DEPLOYMENT.md.
 
 # Color codes
 GREEN='\033[0;32m'
@@ -7,66 +8,52 @@ YELLOW='\033[1;33m'
 RED='\033[0;31m'
 NC='\033[0m' # No Color
 
+# How often, and how many seconds apart, to ask whether the migrations have run.
+readonly MIGRATION_CHECKS=60
+readonly MIGRATION_CHECK_SECONDS=5
+
+die() {
+    echo -e "${RED}Error: $1${NC}" >&2
+    exit 1
+}
+
 echo -e "${GREEN}===============================================${NC}"
-echo -e "${GREEN}   TaxProtest-Django - Automated Setup Loop    ${NC}"
+echo -e "${GREEN}   TaxProtest-Django - Development Setup       ${NC}"
 echo -e "${GREEN}===============================================${NC}"
 
 # Check for Docker
-if ! command -v docker &> /dev/null; then
-    echo -e "${RED}Error: Docker is not installed.${NC}"
-    exit 1
-fi
+command -v docker &> /dev/null || die "Docker is not installed."
 
 # Create .env, or fill any generated secret it is missing
 python3 scripts/env_setup.py || exit 1
 
-# Build and Start Containers
-echo -e "\n${YELLOW}Deploying for Production? (y/N)${NC}"
-read -t 10 -n 1 -r REPLY_PROD
-echo
-COMPOSE_FILE=""
-if [[ $REPLY_PROD =~ ^[Yy]$ ]]; then
-    echo -e "${GREEN}Using Production Configuration (docker-compose.prod.yml)...${NC}"
-    COMPOSE_FILE="-f docker-compose.prod.yml"
-else
-    echo -e "${GREEN}Using Development Configuration (docker-compose.yml)...${NC}"
-    COMPOSE_FILE=""
-fi
-
 echo -e "\n${YELLOW}Building and starting Docker containers...${NC}"
-docker compose $COMPOSE_FILE up -d --build
+docker compose up -d --build || die "the containers did not start; see the messages above."
 
-echo -e "\n${YELLOW}Waiting for database to be ready (10s)...${NC}"
-sleep 10
-
-# Run Migrations
-echo -e "\n${YELLOW}Running database migrations...${NC}"
-docker compose $COMPOSE_FILE exec web python manage.py migrate
+# scripts/entrypoint.sh runs the migrations in the web, worker and beat containers. On an empty
+# database they collide, and the containers restart until it works. So only wait for them here.
+echo -e "\n${YELLOW}Waiting for the containers to run the database migrations...${NC}"
+checks=0
+# Without a terminal or stdin of its own, or the check would take the answer to the question below.
+until docker compose exec -T web python manage.py migrate --check < /dev/null &> /dev/null; do
+    checks=$((checks + 1))
+    ((checks < MIGRATION_CHECKS)) ||
+        die "the database migrations have not finished; see: docker compose logs web"
+    sleep "$MIGRATION_CHECK_SECONDS"
+done
 
 # Create Superuser (interactive check)
 echo -e "\n${YELLOW}Would you like to create a superuser? (y/n)${NC}"
 read -t 10 -n 1 -r REPLY
 echo
 if [[ $REPLY =~ ^[Yy]$ ]]; then
-    docker compose $COMPOSE_FILE exec web python manage.py createsuperuser
+    docker compose exec web python manage.py createsuperuser ||
+        echo -e "${RED}No superuser was created. To try again: docker compose exec web python manage.py createsuperuser${NC}" >&2
 fi
-
-# Data Import
-echo -e "\n${GREEN}===============================================${NC}"
-echo -e "${GREEN}              DATA IMPORT PHASE                ${NC}"
-echo -e "${GREEN}===============================================${NC}"
-echo -e "${YELLOW}Data import is now automated on container startup.${NC}"
-echo -e "${YELLOW}Check progress with: docker compose logs -f web${NC}"
-
-# Building Data
-# echo -e "\n${GREEN}[1/2] Importing Building Data (with progress details)...${NC}"
-# docker compose $COMPOSE_FILE exec web python manage.py import_building_data
-
-# GIS Data
-# echo -e "\n${GREEN}[2/2] Importing GIS Data (with progress details)...${NC}"
-# docker compose $COMPOSE_FILE exec web python manage.py load_gis_data
 
 echo -e "\n${GREEN}===============================================${NC}"
 echo -e "${GREEN}           SETUP COMPLETE! 🎉                  ${NC}"
 echo -e "${GREEN}===============================================${NC}"
 echo -e "Access the application at: http://localhost:8020"
+echo -e "${YELLOW}On an empty database the site answers only once the first Harris import has ended.${NC}"
+echo -e "${YELLOW}Follow it with: docker compose logs -f web${NC}"
