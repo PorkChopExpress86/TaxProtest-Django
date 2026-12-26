@@ -60,7 +60,7 @@ def is_source_file(path: Path) -> bool:
     return path.is_file() and not path.name.startswith(PROVENANCE_FILENAME)
 
 
-def _files(root: Path) -> Iterator[Path]:
+def files_under(root: Path) -> Iterator[Path]:
     """Yield the files under ``root``, leaving out the Import operations' working roots."""
     for directory, children, files in os.walk(root):
         children[:] = [name for name in children if name != ".imports"]
@@ -75,7 +75,7 @@ def tree_digests(root: Path, wanted: Callable[[str], bool] = lambda path: True) 
     """
     return {
         path: file_digest(source)
-        for source in _files(root)
+        for source in files_under(root)
         if wanted(path := str(source.relative_to(root))) and is_source_file(source)
     }
 
@@ -92,7 +92,7 @@ def carry_digests(
     digests = _DIGESTS.get()
     if digests is None:
         return
-    for source in _files(source_root):
+    for source in files_under(source_root):
         path = source.relative_to(source_root)
         if not copied(str(path)):
             continue

@@ -537,6 +537,17 @@ After a new year is published, reports show no tax totals until that year's adop
 
 ### Old import files
 
+To see each folder of kept import files, which one the next import starts from, and what to do when
+files in it are lost or changed, run this for `harris` or `brazos`:
+
+```bash
+docker compose exec web python manage.py show_import_sources --county harris
+```
+
+It changes nothing, and also works while imports stop because of such a file, or while one runs. It
+reads all the files that the next import would compare, which can take minutes. With `--no-hash` it
+answers at once, and says what it did not check.
+
 The files an import kept under `.imports/<operation id>/` go in the first cleanup at least 90 days
 after its dataset was superseded or rejected, unless a newer dataset still uses them. That dataset can
 then no longer be restored with a recovery import.
@@ -555,41 +566,30 @@ its folders goes in the first cleanup at least 90 days after it ended, except:
   own. An import that supplies nothing to the next one does not count as newer, and neither does one
   whose candidate is not published yet.
 
-If source files in that newest copy were added, changed or deleted, an import that would start from it
-stops with `Retained source files changed or are unavailable: <operation id>`, and the cleanup keeps
-the copy. The error also names the folder, and its missing, changed and added files. Put them back as
-they were: remove what was added, and restore the same version of the others. An extracted file is in
-its zip, usually the one in the same import's copy of the download folder.
-
-This does not stop a recovery import, unless a changed or deleted file belongs to the dataset it
-restores. Otherwise it starts without that copy, and records a warning that begins with
+**When an import stops** with `Retained source files changed or are unavailable: <operation id>`, run
+`show_import_sources` for its county and do the step that it names. A missing extracted file is in its
+zip, usually the one in the same import's copy of the download folder. The error does not stop a
+recovery import, unless a changed or deleted file belongs to the dataset it restores. Otherwise it
+starts without that copy, and records a warning that begins with
 `Retained sources of <operation id> are unavailable`.
 
 An import, or approving or applying a candidate, can also stop with
 `Retained source unavailable: <file>; prepare fresh evidence` or
-`Retained source changed: <file>; prepare fresh evidence`. Here too, put the same version of the file
-back, and make sure that it can be read. The import's id is in the path.
+`Retained source changed: <file>; prepare fresh evidence`. Put the same version of the file back, and
+make sure that it can be read. If nobody has it any more, do the step that `show_import_sources` gives
+under the file's folder.
 
-**If nobody has that version of a file any more**, after any of these errors, do this for Harris:
+If the step is to reject a candidate, leave its folder alone. If it is to delete the folder and run a
+full import, do this for Harris, with the year of the published dataset:
 
-1. **Find the candidate of the import that the error names.** Under Import candidates in Django admin,
-   it was made soon after that import started, and its page names the import under Operation. If it is
-   waiting (`prepared` or `awaiting_review`) or `blocked`, reject it and leave the folder alone. The
-   next import starts from the copy before it.
-2. **Otherwise delete the folder that the error names**, `.imports/<operation id>/`, if it is still
-   there. This covers a published, superseded or `approved` candidate, and an import without one. The
-   path in the error is the one inside the container. Then run a full import that downloads, for the
-   year of the published dataset:
+```bash
+docker compose exec web rm -r <folder>
+docker compose exec web python manage.py etl_pipeline run --year <published year>
+```
 
-   ```bash
-   docker compose exec web rm -r <folder>
-   docker compose exec web python manage.py etl_pipeline run --year <published year>
-   ```
-
-   It can warn that the retained sources are unavailable, which is expected. Until it has published, do
-   not run an import with `--skip-download`: it can load older files.
-
-If an import then names another folder, start again at step 1. Before you delete a folder:
+The import can warn that the retained sources are unavailable, which is expected. Until it has
+published, do not run an import with `--skip-download`: it can load older files. Before you delete a
+folder:
 
 - The dataset that the lost file belonged to can no longer be restored with a recovery import.
 - After a recovery import, the county can still offer the file that was replaced, and the full import
@@ -599,16 +599,16 @@ If an import then names another folder, start again at step 1. Before you delete
   they came from a zip that you put in the download folder, move that zip away before the full import,
   put it back afterwards, and run their import with `--skip-download` instead.
 - **The Harris history import** has folders of its own, under `assessment_history/.imports/`, with a
-  folder for each year in them. Delete the one that the error names. In place of the full import, run
-  `import_assessment_history` again for the years that were in it, without `--skip-download`.
+  folder for each year in them. In place of the full import, run `import_assessment_history` again for
+  the years that were in the deleted folder, without `--skip-download`.
 
-**For Brazos** the steps are the same, with `refresh_brazos_annual --year <published year> --force` as
-the full import. Until it has published, an import without `--force` can load older files too.
+**For Brazos** the full import is `refresh_brazos_annual --year <published year> --force`. Until it has
+published, an import without `--force` can load older files too.
 
 The refresh fails when BCAD's newest GIS files are of another year. So before you delete the folder,
-copy its GIS zip to the download folder, as shown below. Do not copy it if the error names it, or if a
-newer version of the same zip is in the download folder or in the folder of a later import. A later
-import counts only if it [supplies its files](#which-source-files-an-import-uses) to the next one.
+copy its GIS zip to the download folder, as shown below. Do not copy it if it is the lost file, or if a
+newer version of the same zip is in the download folder or in a newer folder that supplies its files to
+a later import. `show_import_sources` lists the zips of each folder.
 
 ```bash
 docker compose exec web cp <folder>/bcad_gis_<year>.zip <folder>/../../
