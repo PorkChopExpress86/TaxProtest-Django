@@ -555,6 +555,7 @@ class HistoryRootTests(CleanupTestCase):
             "base_sources": {str(root): {}},
             "working_sources": [str(file.parent.parent)],
             "sources": recorded(file),
+            "retained_source_digests": {str(file.parent.parent): {"2024/roll.zip": "0"}},
         }
         operation.save(update_fields=["evidence"])
         return operation, file
@@ -597,6 +598,45 @@ class HistoryRootTests(CleanupTestCase):
 
                 self.assertLessEqual({listed, newest}, self.files())
                 ImportCandidate.objects.all().delete()
+                ImportOperation.objects.all().delete()
+
+    def test_a_folder_stays_while_the_newest_cannot_replace_a_file_in_it(self):
+        def lacks_it(newest: ImportOperation, file: Path) -> None:
+            newest.evidence["retained_source_digests"] = {str(file.parent.parent): {}}
+
+        def has_one_that_no_import_loaded(newest: ImportOperation, file: Path) -> None:
+            newest.evidence["retained_source_digests"] = {
+                str(file.parent.parent): {"2024/roll.zip": "1"}
+            }
+
+        def has_one_loaded_only_for_another_year(newest: ImportOperation, file: Path) -> None:
+            has_one_that_no_import_loaded(newest, file)
+            other = self.write(file.parent.parent / "2023" / "roll.zip")
+            newest.evidence["sources"] = [{"path": str(other), "sha256": "1"}]
+
+        def did_not_record_its_files(newest: ImportOperation, file: Path) -> None:
+            del newest.evidence["retained_source_digests"]
+
+        def lost_it(newest: ImportOperation, file: Path) -> None:
+            file.unlink()
+
+        for change in (
+            lacks_it,
+            has_one_that_no_import_loaded,
+            has_one_loaded_only_for_another_year,
+            did_not_record_its_files,
+            lost_it,
+        ):
+            with self.subTest(change.__name__):
+                old, only_one = self.history(finished=200)
+                newest, file = self.history(finished=100)
+                change(newest, file)
+                newest.save(update_fields=["evidence"])
+
+                clean_up(FAKE_COUNTY)
+
+                self.assertTrue(only_one.exists())
+                self.assertFalse(old.audit_entries.exists())
                 ImportOperation.objects.all().delete()
 
     def test_what_it_recorded_outside_its_own_history_folder_stays(self):

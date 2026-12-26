@@ -108,20 +108,45 @@ def _working_directory(operation, path):
     return path in {working_root(root, operation.pk) for root in cleaned_roots(operation.county)}
 
 
-def _needed_sources(county, operation):
-    """The files that ``operation``, which has no candidate, recorded and that have to stay.
+def _history_files(county, operations, newest):
+    """Sort the files in the history folders of ``county`` that the ``newest`` copy lacks or has.
 
-    What it kept in a history folder of ``county`` does not count: the next import there starts
-    from a copy of it, so the newest folder holds what the older ones do.
+    Returns the files to keep, and those that the newest copy replaces. It replaces a file when it
+    has one at the same place, in a version that an import loaded. A newer download can be damaged,
+    and a copy can lack a year, so an older folder can hold the last good file. That folder need
+    not be the one of the import that loaded the file: each import copies the files before it.
     """
-    replaced = [
-        working_root(root.resolve(), operation.pk)
-        for root in registration_for(county).history_roots()
-    ]
-    recorded = {Path(source["path"]).resolve() for source in operation.evidence.get("sources", [])}
-    return {
-        path for path in recorded if not any(path.is_relative_to(folder) for folder in replaced)
+    roots = [root.resolve() for root in registration_for(county).history_roots()]
+    folders = {
+        working_root(root, operation.pk): (root, operation)
+        for root in roots
+        for operation in operations
     }
+    loaded, versions = {}, set()
+    for folder, (root, operation) in folders.items():
+        for source in operation.evidence.get("sources", []):
+            path = Path(source["path"]).resolve()
+            if path.is_relative_to(folder):
+                place = (root, path.relative_to(folder))
+                loaded[path] = place
+                versions.add((*place, source["sha256"]))
+    held = {}
+    for folder, (root, operation) in folders.items():
+        for recorded, digests in operation.evidence.get("retained_source_digests", {}).items():
+            if Path(recorded).resolve() == folder:
+                held |= {
+                    folder / path: (root, Path(path))
+                    for path, digest in digests.items()
+                    if (root, Path(path), digest) in versions
+                }
+    in_newest = {
+        place
+        for path, place in held.items()
+        if any(path.is_relative_to(copy) for copy in newest) and path.is_file()
+    }
+    good = loaded | held
+    replaced = {path for path, place in good.items() if place in in_newest}
+    return good.keys() - replaced, replaced
 
 
 def _file_state(candidate, path, protected):
@@ -228,12 +253,22 @@ def cleanup_sources(county, *, actor, reason, origin="command"):
             }
             # Unknown lifecycle and independent tax inputs remain retained. A dry run loads
             # nothing, so the files it recorded are the source of no published row.
-            for other in ImportOperation.objects.filter(candidate__isnull=True).exclude(
+            newest = newest_copies(county)
+            others = ImportOperation.objects.filter(candidate__isnull=True).exclude(
                 intent=PREVIEW_INTENT
-            ):
-                protected |= _needed_sources(county, other)
+            )
+            last_good, replaced = _history_files(county, others, newest)
+            protected |= last_good
+            for other in others:
+                own = {working_root(root, other.pk) for root in cleaned_roots(county)}
+                protected.update(
+                    path
+                    for source in other.evidence.get("sources", [])
+                    if (path := Path(source["path"]).resolve()) not in replaced
+                    or not any(path.is_relative_to(folder) for folder in own)
+                )
             # Without these, the next import could load an older file from the base root.
-            protected |= newest_copies(county)
+            protected |= newest
             owned = {candidate.operation_id: candidate for candidate in candidates}
             stale = [
                 finished

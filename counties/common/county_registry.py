@@ -50,8 +50,8 @@ class CountyRegistration:
     # Given the candidate just published, says how its values fail to match the county's
     # assessment history, or returns None. It cannot change or stop the publication.
     history_check: Callable[[ImportCandidate], str | None] | None = None
-    # The folders below the source roots where a history import keeps its files. Each import
-    # there starts from the newest one's copy, so a cleanup keeps only that one for good.
+    # The folders below the source roots where a history import keeps its files. The next import
+    # there starts from the newest copy, so a cleanup removes an older one that it can replace.
     history_roots: Callable[[], tuple[Path, ...]] = tuple
 
     def __post_init__(self) -> None:

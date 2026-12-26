@@ -19,9 +19,10 @@ rejection, then may be removed while their audit records remain. The files of a
 dry run are the source of no published data. They may be removed 90 days after it
 ended, unless the county's next import would start from them, while its audit
 record remains (decided on 2026-12-24 for #386). So may the files that a Harris
-history import kept, although stored history came from them: each history import
-starts from a copy of the files before it, so the newest copy, which always stays,
-holds the newest zips of every year (decided on 2026-12-26). A monthly task for each county
+history import kept, although stored history came from them: the next history import
+starts from the newest copy, which always stays (decided on 2026-12-26). An older
+folder also stays while it has a file that the newest copy lacks, or has only in a
+version that no import could load, because it can be the last good one. A monthly task for each county
 removes those sources. Extracted working files need not be retained if the exact
 retained sources support replay.
 

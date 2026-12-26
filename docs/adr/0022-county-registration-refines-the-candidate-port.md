@@ -33,7 +33,7 @@ Brazos has none.
 
 A registration may also give a reader for its history roots (added on 2026-12-26):
 the folders below its source roots in which a history import keeps its files.
-Retention keeps only the newest copy there (ADR-0013). Harris has two; Brazos has
+Retention removes older copies there that the newest can replace (ADR-0013). Harris has two; Brazos has
 none, because its history import uses the source roots themselves.
 
 Writer lock keys are declared, unique, and frozen (742101 for Harris, 742102 for

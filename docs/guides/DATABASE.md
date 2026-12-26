@@ -585,8 +585,9 @@ its folders goes in the first cleanup at least 90 days after it ended, except:
 - **A folder with a source file that this import or another one recorded**, for as long as such a file
   is there. An example is the folder with the extracted files that `load_gis_data` loaded. What a dry
   run of a property, building or GIS import recorded does not count, because it loads nothing. Nor does
-  what a Harris history import recorded in its own folder under `assessment_history/.imports/`: the
-  next one starts from a copy of it, so the newest folder has the newest zips of every year.
+  a file that a Harris history import recorded in its own folder under `assessment_history/.imports/`,
+  once the newest folder there has that file too, in the same or another version that an import loaded.
+  So a folder with the last good zip of a year stays.
 - **The newest copy of the download folder, and that of the extracted files**, which the next import
   [starts from](#which-source-files-an-import-uses). It can go once a newer import has a copy of its
   own. An import that supplies nothing to the next one does not count as newer, and neither does one

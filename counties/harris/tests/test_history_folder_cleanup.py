@@ -15,7 +15,11 @@ from counties.common.models import ImportOperation
 from counties.common.tax_models import AssessmentHistory
 from counties.harris.tests.test_assessment_history_sources import (
     CERTIFIED,
+    HEARD,
+    HEARING,
+    HEARING_MEMBER,
     REAL_ZIP,
+    hearing_text,
     real_account_text,
 )
 from counties.harris.tests.test_default_import_year import OWNERS, zipped
@@ -79,6 +83,60 @@ class HistoryFolderCleanupTests(NewestCopyCase):
         again = self.load(2024, 2025, "--skip-download")
         self.assertEqual(again.warnings, [])
         self.assertEqual({year: self.values(year) for year in stored}, stored)
+
+    def test_the_last_good_hearing_zip_stays_until_a_newer_good_one_was_loaded(self):
+        self.serve(2024, "older")
+        hearings = self.url(2024, HEARING)
+        self.site[hearings] = zipped({HEARING_MEMBER: hearing_text(2024, "older")})
+        good = self.load(2024, 2024)
+        stored = self.values(2024)
+        self.assertEqual(stored[0], Decimal(HEARD["older"]))
+        self.site[hearings] = b"<html>Service unavailable</html>"
+        self.call("import_assessment_history", "--start-year=2024", "--end-year=2024")
+        self.assertIn("Hearing Files for 2024 could not be", self.last_operation().warnings[0])
+        self.serve(2025, "newer")
+        self.load(2025, 2025)  # Its folder has the broken zip too.
+
+        self.clean_up()
+
+        self.assertEqual(self.values(2024), stored)
+        self.assertTrue((self.folders(good)[0] / "2024" / "Hearing_files.zip").is_file())
+
+        self.site[hearings] = zipped({HEARING_MEMBER: hearing_text(2024, "newer")})
+        self.load(2024, 2024)
+        self.clean_up()
+
+        self.assertFalse(self.folders(good)[0].exists())
+
+    def test_a_folder_that_inherited_the_last_good_hearing_zip_stays(self):
+        self.serve(2024, "older")
+        self.serve(2025, "newer")
+        hearings = self.url(2024, HEARING)
+        self.site[hearings] = zipped({HEARING_MEMBER: hearing_text(2024, "older")})
+        first, heir = self.load(2024, 2024), self.load(2025, 2025)
+        self.clean_up()
+        self.assertFalse(self.folders(first)[0].exists())
+        self.site[hearings] = b"<html>Service unavailable</html>"
+        self.call("import_assessment_history", "--start-year=2024", "--end-year=2024")
+
+        self.clean_up()
+
+        self.assertTrue((self.folders(heir)[0] / "2024" / "Hearing_files.zip").is_file())
+
+    def test_the_only_zip_of_a_year_stays_when_the_newest_folder_lacks_it(self):
+        self.serve(2024, "newer")
+        base = self.root / "downloads" / "assessment_history" / "2024" / REAL_ZIP
+        base.parent.mkdir(parents=True)
+        base.write_bytes(zipped({"real_acct.txt": real_account_text(2024, "older")}))
+        only = self.load(2024, 2024)
+        base.unlink()
+        self.serve(2025, "newer")
+        newest = self.load(2025, 2025)
+        self.assertFalse((self.folders(newest)[0] / "2024" / REAL_ZIP).exists())
+
+        self.clean_up()
+
+        self.assertTrue((self.folders(only)[0] / "2024" / REAL_ZIP).is_file())
 
     def test_the_command_says_so(self):
         self.serve(2024, "older")
