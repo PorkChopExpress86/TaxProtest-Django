@@ -7,6 +7,7 @@ SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_ROOT="$(cd "$(mktemp -d)" && pwd -P)"
 CHECKOUT="$TEST_ROOT/Stack-$(basename "$TEST_ROOT")"
 project="tpstack-$(basename "$CHECKOUT" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-')"
+project+="-$(printf '%08x' "$(printf '%s' "$CHECKOUT" | cksum | cut -d ' ' -f 1)")"
 directory="/tmp/$project-$(id -u)"
 tree="$directory/tree"
 trap 'rm -rf "$TEST_ROOT" "$directory"' EXIT
@@ -35,7 +36,7 @@ case " $* " in
     " volume ls "*"volume=pgdata "*) echo "$* | ${COMPOSE_PROJECT_NAME:-} |" >>"$DOCKER_LOG" ;;
     " volume ls "*) printf '%s' "${FAKE_VOLUMES:-}" ;;
     " ps "*) printf '%s' "${FAKE_CONTAINERS:-}" ;;
-    *) echo "$* | ${COMPOSE_PROJECT_NAME:-} | ${COMPOSE_FILE:-} | ${POSTGRES_PASSWORD:-}" >>"$DOCKER_LOG" ;;
+    *) echo "$* | ${COMPOSE_PROJECT_NAME:-} | ${COMPOSE_FILE:-} | ${POSTGRES_PASSWORD:-} | ${TAXPROTEST_DEV_IMAGE:-}" >>"$DOCKER_LOG" ;;
 esac
 FAKE
 chmod +x "$TEST_ROOT/bin/docker"
@@ -88,7 +89,7 @@ refused "exists; run: scripts/throwaway-stack remove" create
 # run: plain docker compose means the copy's project, whatever the shell has set
 COMPOSE_PROJECT_NAME=taxprotest-django COMPOSE_FILE=docker-compose.prod.yml POSTGRES_PASSWORD=live-secret \
     stack run docker compose down -v || fail "run failed"
-grep -qxF "compose down -v | $project | $tree/docker-compose.yml:$directory/overlay.yml | " "$DOCKER_LOG" ||
+grep -qxF "compose down -v | $project | $tree/docker-compose.yml:$directory/overlay.yml |  | " "$DOCKER_LOG" ||
     fail "docker compose did not act on the copy: $(cat "$DOCKER_LOG")"
 COMPOSE_PROFILES=leaked COMPOSE_ENV_FILES=leaked SKIP_DATA_DOWNLOAD=leaked stack run env || fail "run env failed"
 if grep leaked "$TEST_ROOT/output"; then fail "the shell's settings reach the copy"; fi
@@ -128,16 +129,17 @@ if [ -n "$REAL_DOCKER" ] && "$REAL_DOCKER" compose version >/dev/null 2>&1; then
     FAKE_CONFIG=real stack run true || fail "docker-compose.yml has something that the overlay does not isolate"
 fi
 
-# Another checkout whose name gives the same project
-mkdir -p "$TEST_ROOT/other"
-cp -r "$CHECKOUT" "$TEST_ROOT/other/"
-for action in "run true" remove; do
-    # shellcheck disable=SC2086
-    if "$TEST_ROOT/other/$(basename "$CHECKOUT")/scripts/throwaway-stack" $action >"$TEST_ROOT/output" 2>&1; then
-        fail "$action acted on the stack of another checkout"
-    fi
-    output_has "this stack is of $CHECKOUT"
-done
+# Another checkout of the same name has a stack of its own, or none.
+other="$TEST_ROOT/other/$(basename "$CHECKOUT")"
+mkdir "$TEST_ROOT/other"
+cp -r "$CHECKOUT" "$other"
+: >"$DOCKER_LOG"
+if "$other/scripts/throwaway-stack" run true >"$TEST_ROOT/output" 2>&1; then
+    fail "run used the stack of another checkout"
+fi
+output_has "no stack"
+"$other/scripts/throwaway-stack" remove >"$TEST_ROOT/output" 2>&1 || fail "remove failed in another checkout"
+if grep -qF -- "-p $project " "$DOCKER_LOG" || [ ! -d "$tree" ]; then fail "remove took another checkout's stack"; fi
 
 # answer: a password prompt that drops what was typed too early
 ask='python3 -c "
@@ -151,11 +153,19 @@ stack answer 'read -rp "Go on? " reply; exit 7' "Go on?=y" && fail "answer hid a
 [ "$(stack answer 'read -rp "Go on? " reply; exit 7' "Go on?=y"; echo $?)" = 7 ] || fail "answer changed the exit code"
 refused "answer <command> <prompt>=<answer>" answer true "no answer"
 
+# The limit counts from the last output. Tried with 2 seconds in place of 120.
+sed 's/time.monotonic() + 120/time.monotonic() + 2/' "$SCRIPTS/throwaway-stack" >"$CHECKOUT/scripts/throwaway-stack"
+stack answer 'read -rp "Go on? " reply; for i in 1 2 3 4 5 6; do sleep 0.6; echo "$i"; done' "Go on?=y" ||
+    fail "answer stopped a command that kept printing"
+refused "without output: no prompt 'never'" answer 'sleep 20' "never=x"
+cp "$SCRIPTS/throwaway-stack" "$CHECKOUT/scripts/"
+
 # remove: only this project, with or without the copy
 : >"$DOCKER_LOG"
 stack remove || fail "remove failed"
 grep -q "^compose -p $project .* down --volumes --remove-orphans --rmi local " "$DOCKER_LOG" ||
     fail "remove did not take the project down: $(cat "$DOCKER_LOG")"
+grep -q " down .* | $project-taxprotest-dev$" "$DOCKER_LOG" || fail "remove named the shared dev image"
 [ ! -e "$directory" ] || fail "remove left the copy"
 stack remove || fail "remove failed without a copy"
 

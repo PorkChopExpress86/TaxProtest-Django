@@ -144,20 +144,23 @@ expect_removed ignored --discard-ignored
 make_worktree Serving
 merge Serving
 FAKE_INSTANCE=tpverify-serving expect_refused Serving "verify instance"
-FAKE_INSTANCE=tpstack-serving expect_refused Serving "throwaway stack"
-FAKE_VOLUME=tpstack-serving expect_refused Serving "throwaway stack"
+stack_project() { # of worktree $1
+    printf 'tpstack-%s-%08x' "${1,,}" "$(printf '%s' "$TEST_ROOT/wt/$1" | cksum | cut -d ' ' -f 1)"
+}
+FAKE_INSTANCE="$(stack_project Serving)" expect_refused Serving "throwaway stack"
+FAKE_VOLUME="$(stack_project Serving)" expect_refused Serving "throwaway stack"
 FAKE_DOCKER='[[ "$*" != "ps "*tpstack-* ]] || exit 1' expect_refused Serving "could not ask Docker for a throwaway stack"
 FAKE_DOCKER='[[ "$*" != "volume "* ]] || exit 1' expect_refused Serving "could not ask Docker for a throwaway stack"
 FAKE_DOCKER="exit 1" expect_refused Serving "could not ask Docker for a verify instance"
-# Only the copy is left. Its name is unique, because it is in the real /tmp.
-copy="/tmp/tpstack-stackless-$$-$(id -u)"
+# Only the copy is left, in the real /tmp.
+make_worktree Stackless
+merge Stackless
+copy="/tmp/$(stack_project Stackless)-$(id -u)"
 trap 'rm -rf "$TEST_ROOT" "$copy"' EXIT
-make_worktree "Stackless-$$"
-merge "Stackless-$$"
 mkdir "$copy"
-expect_refused "Stackless-$$" "throwaway stack"
+expect_refused Stackless "throwaway stack"
 rmdir "$copy"
-expect_removed "Stackless-$$"
+expect_removed Stackless
 expect_removed Serving
 
 # Someone pushes to the branch after its commits were checked: their commit stays on origin.

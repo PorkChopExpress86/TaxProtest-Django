@@ -22,16 +22,17 @@
 # the images, from this checkout and never under the live stack's names.
 set -euo pipefail
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 # scripts/worktree-done finds a stack by this project name and this directory: change both together.
+# The checksum of the checkout's path keeps two checkouts of one name apart.
 slug="$(basename "$root" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-')"
-project="tpstack-$slug"
+project="tpstack-$slug-$(printf '%08x' "$(printf '%s' "$root" | cksum | cut -d ' ' -f 1)")"
 # Not under TMPDIR, which can differ between shells that must find the same copy.
 directory="/tmp/$project-$(id -u)"
 tree="$directory/tree"
 
 usage() {
-  sed -n '5,13p' "${BASH_SOURCE[0]}" | sed 's/^#   //' >&2
+  sed -n '5,12p' "${BASH_SOURCE[0]}" | sed 's/^#   //' >&2
   exit 2
 }
 stop() {
@@ -48,15 +49,8 @@ use_copy() {
   export COMPOSE_FILE="$tree/docker-compose.yml:$directory/overlay.yml"
 }
 
-# Checkouts whose names give the same slug would share a stack, and one would test the other's code.
-check_owner() {
-  [ ! -f "$directory/checkout" ] || [ "$(cat "$directory/checkout")" = "$root" ] ||
-    stop "this stack is of $(cat "$directory/checkout"); use the script there"
-}
-
 enter() {
   [ -O "$directory" ] && [ -f "$directory/overlay.yml" ] || stop "no stack; run: scripts/throwaway-stack create"
-  check_owner
   use_copy
   check_isolation
 }
@@ -101,7 +95,6 @@ create() {
   [ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$project")" ] ||
     stop "volumes of $project are left; run: scripts/throwaway-stack remove"
   mkdir -m 700 "$directory"
-  echo "$root" >"$directory/checkout"
   mkdir "$tree"
   # What git tracks or would add: never .env or the data under var/. A deleted file is still listed.
   (cd "$root" && git ls-files -z --cached --others --exclude-standard |
@@ -164,9 +157,8 @@ sys.exit(f"\nstopped after 120 seconds without output: {waiting}")
 }
 
 remove() {
-  check_owner
   # From the checkout's own file, so that it works without the copy, which a reboot can delete.
-  # The dev image has a name of its own there; this is the one that the overlay gives it.
+  # That file names the dev image that every checkout shares; name the one that the overlay gives instead.
   TAXPROTEST_DEV_IMAGE="$project-taxprotest-dev" \
     POSTGRES_PASSWORD=unused DJANGO_SECRET_KEY=unused docker compose -p "$project" \
     --project-directory "$root" -f "$root/docker-compose.yml" --profile '*' --progress quiet \
