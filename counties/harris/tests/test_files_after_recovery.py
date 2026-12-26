@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import io
 import shutil
+import zipfile
 from dataclasses import dataclass
 from datetime import timedelta
 from functools import cached_property
@@ -32,10 +33,14 @@ from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG
 from counties.harris.tests.jur_exempt_sources import TAX_YEAR, write_archive
 from counties.harris.tests.test_default_import_year import (
     ACCOUNT,
+    AREAS,
     BUILDINGS,
     OWNERS,
     PARCELS,
     UNDATED_PARCELS,
+    building_files,
+    owners_text,
+    parcels_zip,
     zipped,
 )
 from counties.harris.tests.test_load_gis_data import parcel_layer
@@ -561,3 +566,125 @@ class RestoredDatasetAloneTests(RecoveredFilesTestCase):
                             dated=not placed,
                         )
                     self.assert_stores_coordinates(FIRST)
+
+
+class NestedFolderTests(RecoveredFilesTestCase):
+    """A dataset was loaded from two files of one name, in two folders of a source (#417)."""
+
+    #: A folder with the source folder's own name, and one with another name.
+    FOLDERS = ("Real_building_land", "sub")
+    FEATURES = "extra_features.txt"
+    MORE_FEATURES = f"acct\tbld_num\tcd\n{ACCOUNT}\t1\tPOOL\n{ACCOUNT}\t1\tSPA\n".encode()
+
+    def features(self) -> set[str]:
+        return set(ExtraFeature.objects.values_list("feature_code", flat=True))
+
+    def place_extracted(self, source_id: str, members: dict[str, bytes]) -> None:
+        for name, content in members.items():
+            path = extracted(self.root, source_id) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+
+    def publish_extracted(self, *others: tuple[str, dict[str, bytes]]) -> ImportOperation:
+        """Publish the first release from extracted files alone, with ``others`` among them."""
+        for source_id, members in (*FIRST.members.items(), *others):
+            self.place_extracted(source_id, members)
+        return self.publish_files(*FULL_RUN, KEPT, "--skip-extract", "--year", "2026")
+
+    def assert_every_feature_comes_back(self, first: ImportOperation) -> None:
+        self.assertEqual(self.features(), {"F1", "POOL", "SPA"})
+        self.publish_files(*BUILDING_RUN, KEPT)
+        self.assertEqual(self.features(), {"F2"})
+
+        self.apply(self.restore(first))
+
+        self.assertEqual(self.features(), {"F1", "POOL", "SPA"})
+
+    def test_extracted_features_without_a_zip(self):
+        for folder in self.FOLDERS:
+            with self.subTest(folder):
+                shutil.rmtree(self.root / "downloads", ignore_errors=True)
+                shutil.rmtree(extracted(self.root, BUILDINGS), ignore_errors=True)
+                first = self.publish_extracted(
+                    (BUILDINGS, {f"{folder}/{self.FEATURES}": self.MORE_FEATURES})
+                )
+                self.place(filename(BUILDINGS), SECOND.zips[BUILDINGS])
+
+                self.assert_every_feature_comes_back(first)
+
+    def test_features_in_one_zip(self):
+        for folder in self.FOLDERS:
+            with self.subTest(folder):
+                self.place_zips(FIRST)
+                members = FIRST.members[BUILDINGS]
+                nested = {f"{folder}/{self.FEATURES}": self.MORE_FEATURES}
+                self.place(filename(BUILDINGS), zipped({**members, **nested}))
+                first = self.publish_files(*FULL_RUN, KEPT, "--year", "2026")
+                self.place(filename(BUILDINGS), SECOND.zips[BUILDINGS])
+
+                self.assert_every_feature_comes_back(first)
+
+    def homes(self) -> list[tuple[str, int]]:
+        """Each home with its living area."""
+        rows = BuildingDetail.objects.order_by("property__account_number")
+        return list(rows.values_list("property__account_number", "heat_area"))
+
+    def test_a_second_home_in_files_of_its_own(self):
+        other = "P200"
+        folders = {source_id: extracted(self.root, source_id).name for source_id in FIRST.zips}
+        area = building_files(2026, other)["building_res.txt"].encode()
+        # An import takes only one fixtures file, so it lists both homes.
+        fixtures = building_files(2026, ACCOUNT, other)["fixtures.txt"].encode()
+        with zipfile.ZipFile(io.BytesIO(parcels_zip(ACCOUNT, other))) as layer:
+            parcels = {name: layer.read(name) for name in layer.namelist()}
+        first = self.publish_extracted(
+            (OWNERS, {f"{folders[OWNERS]}/real_acct.txt": owners_text(2026, other).encode()}),
+            (
+                BUILDINGS,
+                {f"{folders[BUILDINGS]}/building_res.txt": area, "fixtures.txt": fixtures},
+            ),
+            (PARCELS, parcels),
+        )
+        homes = [(ACCOUNT, FIRST.rows[1]), (other, AREAS[2026])]
+        self.assertEqual(self.homes(), homes)
+
+        recovery = self.recover(first)
+
+        self.assertEqual((recovery.status, recovery.errors), ("prepared", []))
+        self.apply(recovery)
+        self.assertEqual(self.homes(), homes)
+
+    def test_two_records_with_one_place_stop_the_recovery(self):
+        first = self.publish_extracted((BUILDINGS, {f"sub/{self.FEATURES}": self.MORE_FEATURES}))
+        _, files = self.copies(first)
+        folder = files / extracted(self.root, BUILDINGS).name
+        kept, second = folder / self.FEATURES, folder / "sub" / self.FEATURES
+        # Outside the source's folder, so it goes back by its name alone.
+        moved = files / "elsewhere" / self.FEATURES
+        moved.parent.mkdir()
+        shutil.copy(second, moved)
+
+        def edit(record):
+            if record["path"] == str(second):
+                record["path"] = str(moved)
+
+        self.edit_records(first, edit)
+        features = self.features()
+
+        self.assert_refused(
+            first,
+            "Retained Harris records give two files of Real Building Land the same place: "
+            f"{kept} and {moved}",
+        )
+
+        self.assertEqual(self.features(), features)
+
+    def test_a_file_that_is_recorded_twice_is_copied_once(self):
+        first = self.publish_release(FIRST)
+        candidate = ImportCandidate.objects.get(operation=first)
+        candidate.sources += [dict(record) for record in candidate.sources]
+        candidate.save(update_fields=["sources"])
+
+        self.apply(self.restore(first))
+
+        self.assertEqual(self.rows(), FIRST.rows)
