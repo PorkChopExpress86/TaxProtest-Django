@@ -171,8 +171,9 @@ def pytest_report_to_serializable():
 @pytest.hookimpl(tryfirst=True)
 def pytest_warning_recorded(warning_message):
     """The same for a warning. Without this, the run could even end with exit code 0."""
-    if isinstance(warning_message.message, Warning):
-        warning_message.message.args = _escape(warning_message.message.args)
+    text = str(warning_message.message)
+    if text != _escape(text):
+        warning_message.message = Warning(_escape(text))
 
 
 @pytest.fixture(autouse=True, scope="session")

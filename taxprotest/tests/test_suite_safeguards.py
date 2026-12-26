@@ -218,12 +218,33 @@ class ParallelReportTests(TestCase):
         output = run_tests(
             r"""
 import logging
+import time
 import unittest
 import warnings
+from collections import namedtuple
+
+Point = namedtuple("Point", "x y")
 
 
 def test_warns_of_it():
     warnings.warn("warned of caf\udce9.zip")
+
+
+class PathWarning(UserWarning):
+    def __init__(self, path):
+        super().__init__()
+        self.path = path
+
+    def __str__(self):
+        return f"own text for {self.path}"
+
+
+def test_warns_with_a_text_of_its_own():
+    warnings.warn(PathWarning("caf\udce9.zip"))
+
+
+def test_warns_with_a_named_tuple():
+    warnings.warn(UserWarning(time.gmtime(0), Point(1, 2)))
 
 
 def test_logs_it():
@@ -249,9 +270,11 @@ def test_the_one_after():
         self.assertNotIn("INTERNALERROR", output)
         self.assertIn(r"logged caf\udce9.zip", output)
         self.assertIn(r"warned of caf\udce9.zip", output)
+        self.assertIn(r"own text for caf\udce9.zip", output)
+        self.assertIn("Point(x=1, y=2)", output)
         self.assertIn(r"failed for caf\udce9.zip", output)
         self.assertIn("test_the_one_after", output)
-        self.assertRegex(output, r"[23] failed, [34] passed")
+        self.assertRegex(output, r"[23] failed, [56] passed")
 
 
 class ImportFolderTests(TestCase):
