@@ -377,6 +377,16 @@ class LostFileTests(ShowImportSourcesTestCase):
         # That import has a folder of its own, so the one after it starts from there.
         self.assertRegex(self.show(), STARTS_FROM_A_FOLDER)
 
+    def test_a_deleted_folder_that_was_empty(self):
+        prior = self.run_import()
+        shutil.rmtree(self.copy_of(prior))
+
+        for output in (
+            self.show("--no-hash"),
+            self.assert_the_next_import_starts_from(None),
+        ):
+            self.assertIn(f"itself, and needs nothing that import {prior.pk} kept.", output)
+
     def test_a_deleted_folder_of_a_waiting_candidate(self):
         good = self.run_import({"a.zip": "1"})
         prior = self.run_candidate_import("prepared")
@@ -480,10 +490,10 @@ class OutputTests(ShowImportSourcesTestCase):
 
         about = self.part_about(self.copy_of(failed), output)
         self.assertRegex(
-            about, r"a\.zip: 5 bytes, of 202[56]-\d\d-\d\d \d\d:\d\d \w+, recorded SHA-256 "
+            about, r"a\.zip: 5 bytes, modified 202[56]-\d\d-\d\d \d\d:\d\d \w+, recorded SHA-256 "
         )
         self.assertIn("2025/B.ZIP: 1 bytes", about)
-        self.assertRegex(output, r"\n  a\.zip: 3 bytes, of ")
+        self.assertRegex(output, r"itself:\n    a\.zip: 3 bytes, modified ")
         self.assertNotIn("notes.txt", output)
 
     def test_a_folder_that_no_import_made(self):

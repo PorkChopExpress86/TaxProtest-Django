@@ -7,7 +7,7 @@ stops because a kept file changed. ``import_source_selection`` decides, as it do
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from django.core.management.base import BaseCommand
@@ -134,7 +134,7 @@ class Command(BaseCommand):
         for label, root, extracted in _labelled_roots(county):
             self.stdout.write(f"{county} {label}: {root}")
             self.show_start(county, label, root, extracted=extracted, hashing=hashing)
-            self.show_zips(root, {}, "  ")
+            self.show_zips(root, {}, "    ", heading=f"  Zips in the {label} itself:")
             self.show_kept(county, root)
             self.stdout.write("")
 
@@ -149,6 +149,9 @@ class Command(BaseCommand):
             return
         candidate = ImportCandidate.objects.filter(operation=copy.operation).only("state").first()
         if not hashing:
+            if copy.is_lost and copy.digests == {}:
+                self.show_nothing_needed(copy, label)
+                return
             if copy.is_lost:
                 self.show_lost(copy, label, candidate)
                 self.say(
@@ -187,10 +190,7 @@ class Command(BaseCommand):
         elif selection.unavailable is not None:
             self.show_lost(copy, label, candidate)
         elif selection.prior is None:
-            self.say(
-                f"The next import starts from the {label} itself, and needs nothing that import "
-                f"{copy.operation.pk} kept."
-            )
+            self.show_nothing_needed(copy, label)
         else:
             self.show_folder_to_start_from(copy)
             self.say("All its files are as that import left them.")
@@ -208,6 +208,12 @@ class Command(BaseCommand):
         self.say(
             f"The next import starts from the folder of import {copy.operation.pk}:",
             f"  {copy.path}",
+        )
+
+    def show_nothing_needed(self, copy: RetainedCopy, label: str) -> None:
+        self.say(
+            f"The next import starts from the {label} itself, and needs nothing that import "
+            f"{copy.operation.pk} kept."
         )
 
     def show_lost(self, copy: RetainedCopy, label: str, candidate: ImportCandidate | None) -> None:
@@ -249,19 +255,22 @@ class Command(BaseCommand):
             self.stdout.write(f"      If a file in it is lost for good: {_way_out(candidate)}")
         self.show_zips(kept.path, kept.digests, "      ")
 
-    def show_zips(self, folder: Path, digests: Mapping[str, str], indent: str) -> None:
+    def show_zips(
+        self, folder: Path, digests: Mapping[str, str], indent: str, *, heading: str = ""
+    ) -> None:
         """List the zips below ``folder``, with the digest that its import recorded for each."""
-        for path in files_under(folder):
-            if path.suffix.lower() != ".zip":
-                continue
+        zips = [path for path in files_under(folder) if path.suffix.lower() == ".zip"]
+        if zips and heading:
+            self.stdout.write(heading)
+        for path in zips:
             name = str(path.relative_to(folder))
             try:
                 stat = path.stat()
             except OSError as exc:
                 facts = f"cannot be read: {exc.strerror}"
             else:
-                modified = datetime.fromtimestamp(stat.st_mtime).astimezone()
-                facts = f"{stat.st_size:,} bytes, of {_moment(modified)}"
+                modified = datetime.fromtimestamp(stat.st_mtime, UTC)
+                facts = f"{stat.st_size:,} bytes, modified {_moment(modified)}"
             if name in digests:
                 facts += f", recorded SHA-256 {digests[name][:12]}"
             self.stdout.write(f"{indent}{storable(name)}: {facts}")

@@ -577,7 +577,9 @@ An import, or approving or applying a candidate, can also stop with
 `Retained source unavailable: <file>; prepare fresh evidence` or
 `Retained source changed: <file>; prepare fresh evidence`. Put the same version of the file back, and
 make sure that it can be read. If nobody has it any more, do the step that `show_import_sources` gives
-under the file's folder.
+under the file's folder. It does not list a folder that is gone. The id in the path is then that of the
+import: if its candidate is `prepared`, `awaiting_review` or `blocked`, reject it, and otherwise run a
+full import.
 
 If the step is to reject a candidate, leave its folder alone. If it is to delete the folder and run a
 full import, do this for Harris, with the year of the published dataset:

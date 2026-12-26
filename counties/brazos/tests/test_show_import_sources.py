@@ -45,7 +45,8 @@ class ShowBrazosImportSourcesTests(EnrichmentTestCase):
         output = self.show()
         named = re.findall(r"The next import starts from the folder of import (\S+):", output)
         self.assertEqual(named, [str(expected.pk)] * 2 if expected else [], output)
-        self.assertEqual(output.count(" itself"), 0 if expected else 2, output)
+        themselves = re.findall(r"The next import starts from the .* itself", output)
+        self.assertEqual(len(themselves), 0 if expected else 2, output)
 
         operation = self.apply()
 
