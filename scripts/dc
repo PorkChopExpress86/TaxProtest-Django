@@ -9,10 +9,11 @@
 #   scripts/dc image
 #   scripts/dc ruff check .
 #
-# ``fmt`` runs ruff --fix and black in one container; ``check`` runs ruff, black --check,
-# mypy, and makemigrations --check --dry-run in one container; ``guards`` runs the
-# source-text guard tests, which a deletion, move, or rename can break far from the edited
-# module, and a change to a candidate-lifecycle file until its hash is recorded again; ``rust-check`` runs rustfmt, clippy, and cargo test on the host when Cargo is
+# ``fmt`` runs ruff --fix and black in one container, and fails when a long line is left; ``check``
+# runs ruff, black --check, mypy, and makemigrations --check --dry-run in one container; ``guards``
+# runs the source-text guard tests, which a deletion, move, or rename can break far from the edited
+# module, and a change to a candidate-lifecycle file until its hash is recorded again;
+# ``rust-check`` runs rustfmt, clippy, and cargo test on the host when Cargo is
 # installed; ``image`` prints the dev image's name, building it first when it is missing.
 #
 # The dev image is tagged by a hash of what the build bakes outside the ``.:/app`` bind
@@ -84,8 +85,8 @@ case "${1:-}" in
     ;;
   fmt)
     if [ "$#" -eq 1 ]; then
-      # Black wraps most long lines, so E501 must not stop it. ``check`` reports the rest.
-      set -- sh -ec 'ruff check --fix --extend-ignore E501 . && black .'
+      # Black wraps most long lines, so E501 must not stop it. The last command lists the rest.
+      set -- sh -ec 'ruff check --fix --extend-ignore E501 .; black .; ruff check --quiet --output-format concise --select E501 .'
     fi
     ;;
   guards)

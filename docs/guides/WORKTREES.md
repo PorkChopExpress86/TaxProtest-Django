@@ -9,7 +9,7 @@ Run every dev-container command through the checkout's own wrapper:
 
 ```bash
 scripts/dc pytest counties/brazos/tests -q
-scripts/dc fmt     # ruff --fix, then black; `check` reports long lines black cannot wrap
+scripts/dc fmt     # ruff --fix, then black; it fails and lists the long lines black cannot wrap
 scripts/dc check   # ruff, black --check, mypy, makemigrations --check in one container
 scripts/dc guards  # the source-text guard tests, after a deletion, move, or rename, or a change to a candidate-lifecycle file
 ```
@@ -156,7 +156,11 @@ scripts/ci-wait                    # HEAD, after a push
 scripts/ci-wait <commit> --deploy  # a merge commit on main, then its production deploy
 ```
 
-It follows the exact commit and exits non-zero unless CI passed. Except for `HEAD` it fetches from
+Run it, and `scripts/ticket`, as the last command of its call: with `; echo "exit $?"` behind it, a
+background task ends as a success when CI failed.
+
+It follows the exact commit, names the tests and lint errors that failed, and exits non-zero unless CI
+passed. It stops at once when the commit is not on origin. Except for `HEAD` it fetches from
 origin first, so it knows a merge made on GitHub and `origin/main` is up to date. Wait on the newest
 commit: a newer push to a branch other than `main` cancels the run in progress (a concurrency group
 in `ci.yml`). With `--deploy` it also fails when the Deploy run skipped the deploy.

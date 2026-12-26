@@ -50,7 +50,9 @@ claim() {
 }
 
 push() {
-  local worktree="$main/.claude/worktrees/$1" branch
+  local worktree="$1" branch
+  # Its name, or the full path that `claim` prints.
+  [[ "$worktree" = /* ]] || worktree="$main/.claude/worktrees/$worktree"
   cd "$worktree" 2>/dev/null || stop "no worktree $worktree"
   branch="$(git branch --show-current)"
   [ -n "$branch" ] && [ "$branch" != main ] || stop "$worktree is not on a branch of its own"

@@ -9,6 +9,8 @@
 # Deploy run also ends "success" when it skipped the deploy. Matching the commit, not the
 # branch, keeps a newer push's run or a superseded one from being read as this commit's.
 #
+# It stops at once when no branch of origin has the commit, and names what failed in a failed run.
+#
 # CI_WAIT_FIND_SECONDS (default 180) bounds the wait for a run to appear and
 # CI_WAIT_RUN_SECONDS (default 2700) the wait for it to finish.
 set -euo pipefail
@@ -39,6 +41,13 @@ sha="$(git rev-parse --verify --quiet "${commit}^{commit}")" || {
   echo "scripts/ci-wait: no commit '$commit' here or on a branch of origin" >&2
   exit 2
 }
+
+on_origin() { [ -n "$(git branch --remotes --contains "$sha")" ]; }
+# Another checkout can have pushed it since the last fetch. Without a connection nothing is known.
+if ! on_origin && git fetch --quiet origin 2>/dev/null && ! on_origin; then
+  echo "scripts/ci-wait: ${sha:0:12} is on no branch of origin, so CI will not run it; push it first" >&2
+  exit 1
+fi
 
 # gh repeats its usage hints on stderr at every poll. Keep only the last call's stderr, and
 # show it when waiting fails, where it can be the reason (not logged in, no network).
@@ -87,6 +96,19 @@ conclusion_of() {
   done
 }
 
+# Print the lines of run $1's log that name a failure: tests, ruff, black and mypy.
+show_failures() {
+  local failures shown=30 count
+  failures="$(quiet_gh run view "$1" --log-failed | cut -f3- | sed -E 's/^[^ ]*Z //' |
+    grep -E '^(FAILED|ERROR|SUBFAILED)|^[A-Z]+[0-9]+ |^ *--> |^would reformat |: error: ' || true)"
+  if [ -n "$failures" ]; then
+    count="$(wc -l <<<"$failures")"
+    head -n "$shown" <<<"$failures" | sed 's/^/  /'
+    [ "$count" -le "$shown" ] || echo "  and $((count - shown)) more"
+  fi
+  echo "  The whole log: gh run view $1 --log-failed"
+}
+
 # Wait for workflow $1's run and report it; sets run_id. Returns 1 unless it succeeded.
 wait_for() {
   local conclusion
@@ -105,6 +127,7 @@ wait_for() {
   if [ "$conclusion" = cancelled ]; then
     echo "  A newer push to the branch cancels the run in progress; wait on the newer commit."
   fi
+  if [ "$conclusion" = failure ]; then show_failures "$run_id"; fi
   [ "$conclusion" = success ]
 }
 
