@@ -138,6 +138,9 @@ jobs:
       - name: Validate worktree cleanup
         run: bash scripts/tests/test_worktree_done.sh
 
+      - name: Check the ticket script
+        run: bash scripts/tests/test_ticket.sh
+
       - name: Validate passed-run lookup
         run: bash scripts/tests/test_find_passed_run.sh
 

@@ -1,0 +1,28 @@
+# Writing a ticket
+
+A ticket an agent will implement is read cold, so it carries:
+
+- **Where**: the files and symbols it touches (file and symbol, never line numbers).
+- **Checked premises**: every claim about today's code, read from the code before publishing:
+  which message fires, which callers reach a branch, how a helper handles errors. A ticket that
+  keeps a branch names a caller that reaches it. (#179 assumed a validation message that does not
+  exist, and kept a warning only its unit test reaches.) Operator advice, such as a workaround or a
+  release note, is a premise too: run its exact command sequence first. (A note drafted
+  for #232 called `--skip-extract` safe after one normal import; that sequence deleted rows, #254.)
+- **Every hit accounted for**: for each "no longer refers to X", search for X and say what
+  happens to each hit. (#258 asked to remove `_copy_value` and to leave alone the GIS step
+  that uses it.)
+- **An observation point per criterion**: the real interface each acceptance criterion is read
+  through. (#176 asked for per-dataset load counts at an entry point whose result reports totals.)
+- **A characterization net that can go red**: the fixture's required cases, or the breakages its
+  tests must catch, and a run on the base commit before it merges.
+- **Scoped "unchanged" rules**: which tests must pass unchanged (the entry-point contract tests).
+  Unit tests of the module being reshaped take mechanical signature edits; otherwise the code
+  keeps dead parameters to fit them. When the ticket removes or reorders behaviour, find the
+  tests that assert the old behaviour and list each by name with its new expectation; they are
+  exempt. (#234 froze the `publish()` contract tests, but three tests required the scan it
+  removed.)
+- **Plural and failure cases**: for anything read once or shared, what happens with several
+  matching files and on a read failure.
+- **Doc edits as target meaning**: the sentence's intended meaning after the edit, so a
+  surrounding clause cannot be left contradicting it.

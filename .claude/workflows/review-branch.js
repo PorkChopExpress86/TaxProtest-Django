@@ -3,7 +3,7 @@ export const meta = {
   description: 'Review a branch for standards, spec and correctness, then try to refute each finding',
   whenToUse: 'Before opening or merging a pull request, or when asked to review a branch',
   phases: [
-    { title: 'Review', detail: 'one reviewer for standards, one for spec, one or more for correctness' },
+    { title: 'Review', detail: 'one reviewer for standards, one for spec, one or more for correctness; with textOnly, one for the text' },
     { title: 'Verify', detail: 'one skeptic per reviewer that found something' },
   ],
 }
@@ -16,11 +16,16 @@ export const meta = {
 //                (give issues, spec or both)
 //   correctness  one entry per correctness reviewer: the part of the diff it covers, the files to
 //                read and the hard cases to try; default one reviewer for the whole diff
+//   textOnly     true for a follow-up review of commits that change only comments, docstrings or documents:
+//                one reviewer in place of the three axes. Set base to the last reviewed commit
 //   notes        choices made on purpose, and checks that already passed
 const input = typeof args === 'string' ? JSON.parse(args) : args || {}
-const { worktree, base = 'origin/main', issues = [], spec = '', correctness = [], notes = '' } = input
+const { worktree, base = 'origin/main', issues = [], spec = '', correctness = [], textOnly = false, notes = '' } = input
 if (!worktree) throw new Error('review-branch needs args.worktree, the full path of the worktree')
 if (!issues.length && !spec) throw new Error('review-branch needs args.issues or args.spec')
+if (textOnly && base === 'origin/main') {
+  throw new Error('a textOnly review needs args.base, the last commit that had a full review')
+}
 
 const SPEC = [
   issues.length &&
@@ -43,11 +48,12 @@ ${notes && `Notes from the author, which are claims to check and not facts:\n${n
 Rules:
 - Change nothing in ${worktree} or in any other checkout, and nothing on GitHub. The taxprotest-*
   containers are production: leave them alone, and run no plain docker compose command.
-- To run or change code, first make a copy of your own in a new directory under your scratchpad:
-  mkdir -p <copy> && git -C ${worktree} archive HEAD | tar -x -C <copy>
-  Then use the copy's own wrapper: cd <copy> && timeout 250 scripts/dc pytest <path> -q
+- To run or change code, first make a copy of your own. Other agents share your scratchpad, so make a new
+  directory for all your files, and delete that directory and nothing else when you are done:
+  copy=$(mktemp -d <scratchpad>/review-XXXXXX) && git -C ${worktree} archive HEAD | tar -x -C $copy
+  Then use the copy's own wrapper: cd $copy && timeout 250 scripts/dc pytest <path> -q
   Host Python cannot run this project. Runs are safe in parallel. CI runs the whole suite, ruff, black and
-  mypy, so run focused tests only. Remove your copy when you are done.
+  mypy, so run focused tests only.
 - ${worktree}/scripts/mutants.py breaks the code one way at a time and says which breakages the tests catch.
   Run it from there, not from your copy: it works on copies of its own. Its docstring has the format.
 - Report only what the change adds or makes worse. Put a bug that was there before in existing_bugs.
@@ -128,8 +134,18 @@ ${focus || 'Cover the whole diff. Read every caller of what changed, and list th
 Also run each changed or new test file twice in your copy: as it is, and with --clock-ahead 180, which shows a
 test that will start failing on some date.`
 
+const TEXT_BRIEF = `
+The commits under review should change only comments, docstrings and documents. First confirm that: for each
+changed Python file, compare ast.dump of the parsed code at ${base} and at HEAD, with docstrings removed. If any
+code, test or configuration changed, report that as one blocking finding, "needs a full review", and stop.
+Then check each changed sentence, and each neighbouring one that it now affects, against the code: list the
+states that it covers, for imports every OperationStatus and CandidateState in counties/common/import_states.py
+and a recovery before and after it is applied, and report a state in which the sentence is untrue, or its
+advice fails when you follow it. Report all such states at once, so that one fix can cover them. A sentence
+that leaves a case out is a finding only when that makes it untrue or misleads the reader into harm.`
+
 const focuses = correctness.length ? correctness : ['']
-const REVIEWERS = [
+const REVIEWERS = textOnly ? [{ key: 'text', brief: TEXT_BRIEF }] : [
   { key: 'standards', brief: STANDARDS_BRIEF },
   { key: 'spec', brief: SPEC_BRIEF },
   ...focuses.map((focus, index) => ({
@@ -154,7 +170,8 @@ Another reviewer (axis: ${key}) reported the findings below. Try to refute each 
 quoted standard or spec line yourself, and settle anything about behaviour by running it in a copy of your own.
 "refuted" means the claim is false or the change did not cause it. "judgement-call" means it is true but
 reasonable people could leave it. Return one verdict per finding, with its title unchanged and the smallest
-right fix for each confirmed one.
+right fix for each confirmed one. Test a fix before you give it: run a code fix, and check a new sentence
+against every state that it covers, as you checked the old one. Say in best_fix what you tested.
 ${JSON.stringify(review.findings, null, 1)}`,
       { label: `verify:${key}`, phase: 'Verify', schema: VERDICTS },
     ).catch(() => null)

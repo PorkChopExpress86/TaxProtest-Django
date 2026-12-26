@@ -31,6 +31,11 @@ the message, follow its advice in each one, and report a state where the advice 
 something other than it says. (#335: "name the year: --year 2026" also appeared with
 `--skip-download` when only the kept parcels file was of 2026, and failed there. Fixed in #356.)
 
+A sentence about which imports do something states the rule and links to the rule's one definition,
+because a list of kinds goes incomplete. The first review checks it against every `OperationStatus` and
+`CandidateState`, and against a recovery before and after it is applied. (#405 listed the kinds, and three
+reviews in turn each found one that it had missed.)
+
 ## Checks that guard production
 
 For a check that protects production or data, remove each protection in turn and confirm the

@@ -15,6 +15,8 @@ Infer the repo from `git remote -v` — `gh` does this automatically when run in
 
 ## Starting work on an issue
 
+[Building an issue](building-an-issue.md) has the whole path, from the claim to the deploy.
+
 Check the state first. If the issue is closed, name the pull request that closed it
 (`gh issue view <n> --json closedByPullRequestsReferences`) and ask which issue was meant.
 
@@ -37,6 +39,11 @@ the main checkout can be production. When a skill says to commit to the current 
 that `issue-<n>-<topic>` branch. Then assign the issue (`gh issue edit <n> --add-assignee @me`) and
 comment the branch name on it, so the next agent finds the work from the issue.
 
+`scripts/ticket claim <n> <topic>` does these steps from the worktree on. It takes only an open,
+unassigned `ready-for-agent` issue that has no `issue-<n>-` branch. When someone is assigned, ask the
+user before starting, as for an existing branch. For any other issue that you are to build, do the
+steps by hand, and go on with step 2 of [Building an issue](building-an-issue.md).
+
 ## After your pull request merges
 
 A brief is read cold, so a sentence your change made false misleads the agent that builds it.
@@ -46,58 +53,21 @@ issue names. On each one with a sentence that is now false, comment the sentence
 instead, with your pull request. Done when each issue you found is either still right or has the
 comment.
 
-## Pull requests as a triage surface
-
-**PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
-
-When set to `yes`, PRs run through the same labels and states as issues, using the `gh pr` equivalents:
-
-- **Read a PR**: `gh pr view <number> --json number,title,body,labels,comments` and `gh pr diff <number>` for the diff.
-- **List external PRs for triage**: `gh pr list --state open --json number,title,body,labels,author,authorAssociation,comments` then keep only `authorAssociation` of `CONTRIBUTOR`, `FIRST_TIME_CONTRIBUTOR`, or `NONE` (drop `OWNER`/`MEMBER`/`COLLABORATOR`).
-- **Comment / label / close**: `gh pr comment`, `gh pr edit --add-label`/`--remove-label`, `gh pr close`.
-
-GitHub shares one number space across issues and PRs, so a bare `#42` may be either — resolve with `gh pr view 42` and fall back to `gh issue view 42`.
-
-## When a skill says "publish to the issue tracker"
-
-Create a GitHub issue. A ticket an agent will implement is read cold, so it carries:
-
-- **Where**: the files and symbols it touches (file and symbol, never line numbers).
-- **Checked premises**: every claim about today's code, read from the code before publishing:
-  which message fires, which callers reach a branch, how a helper handles errors. A ticket that
-  keeps a branch names a caller that reaches it. (#179 assumed a validation message that does not
-  exist, and kept a warning only its unit test reaches.) Operator advice, such as a workaround or a
-  release note, is a premise too: run its exact command sequence first. (A note drafted
-  for #232 called `--skip-extract` safe after one normal import; that sequence deleted rows, #254.)
-- **Every hit accounted for**: for each "no longer refers to X", search for X and say what
-  happens to each hit. (#258 asked to remove `_copy_value` and to leave alone the GIS step
-  that uses it.)
-- **An observation point per criterion**: the real interface each acceptance criterion is read
-  through. (#176 asked for per-dataset load counts at an entry point whose result reports totals.)
-- **A characterization net that can go red**: the fixture's required cases, or the breakages its
-  tests must catch, and a run on the base commit before it merges.
-- **Scoped "unchanged" rules**: which tests must pass unchanged (the entry-point contract tests).
-  Unit tests of the module being reshaped take mechanical signature edits; otherwise the code
-  keeps dead parameters to fit them. When the ticket removes or reorders behaviour, find the
-  tests that assert the old behaviour and list each by name with its new expectation; they are
-  exempt. (#234 froze the `publish()` contract tests, but three tests required the scan it
-  removed.)
-- **Plural and failure cases**: for anything read once or shared, what happens with several
-  matching files and on a read failure.
-- **Doc edits as target meaning**: the sentence's intended meaning after the edit, so a
-  surrounding clause cannot be left contradicting it.
-
 ## When a skill says "fetch the relevant ticket"
 
 Run the **Read an issue** command above.
 
+## Pull requests as a triage surface
+
+**PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_ When it
+is `yes`, triage them as [External pull requests](triage-labels.md#external-pull-requests) says.
+
+## When a skill says "publish to the issue tracker"
+
+Create a GitHub issue. Before you write a ticket that an agent will implement, read
+[Writing a ticket](writing-a-ticket.md): it lists what the ticket must carry.
+
 ## Wayfinding operations
 
-Used by `/wayfinder`. The **map** is a single issue with **child** issues as tickets.
-
-- **Map**: a single issue labelled `wayfinder:map`, holding the Notes / Decisions-so-far / Fog body. `gh issue create --label wayfinder:map`.
-- **Child ticket**: an issue linked to the map as a GitHub sub-issue (`gh api` on the sub-issues endpoint). Where sub-issues aren't enabled, add the child to a task list in the map body and put `Part of #<map>` at the top of the child body. Labels: `wayfinder:<type>` (`research`/`prototype`/`grilling`/`task`). Once claimed, the ticket is assigned to the driving dev.
-- **Blocking**: GitHub's **native issue dependencies** — the canonical, UI-visible representation. Add an edge with `gh api --method POST repos/<owner>/<repo>/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`, where `<blocker-db-id>` is the blocker's numeric **database id** (`gh api repos/<owner>/<repo>/issues/<n> --jq .id`, _not_ the `#number` or `node_id`). GitHub reports `issue_dependencies_summary.blocked_by` (open blockers only — the live gate). Where dependencies aren't available, fall back to a `Blocked by: #<n>, #<n>` line at the top of the child body. A ticket is unblocked when every blocker is closed.
-- **Frontier query**: list the map's open children (`gh issue list --state open`, scoped to the map's sub-issues / task list), drop any with an open blocker (`issue_dependencies_summary.blocked_by > 0`, or an open issue in the `Blocked by` line) or an assignee; first in map order wins.
-- **Claim**: `gh issue edit <n> --add-assignee @me` — the session's first write.
-- **Resolve**: `gh issue comment <n> --body "<answer>"`, then `gh issue close <n>`, then append a context pointer (gist + link) to the map's Decisions-so-far.
+Before you run `/wayfinder`, or work on an issue with a `wayfinder:` label, read
+[Wayfinding](wayfinding.md): maps, child tickets, blocking, and how to claim and resolve one.
