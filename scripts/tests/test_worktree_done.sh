@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Behavior checks for scripts/worktree-done. Runs with Bash, real git repositories in a temporary
-# directory, and a fake docker executable; it never contacts GitHub or a Docker daemon.
+# directory, a git wrapper that can fail a fetch, and fake docker and sleep; it never contacts GitHub
+# or a Docker daemon.
 set -euo pipefail
 
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/worktree-done"
