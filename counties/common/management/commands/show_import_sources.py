@@ -143,19 +143,6 @@ def step_for(
     return f"{delete}run a full import that downloads"
 
 
-def _is_never_removed(root: BaseRoot, kept: KeptFolder) -> bool:
-    """Say whether no ``cleanup_sources`` will ever take the folder.
-
-    It takes only what an import on record noted as a working source, directly in a registered
-    folder. An import that has not ended can still note it.
-    """
-    operation = kept.operation
-    if operation is None or not root.registered:
-        return True
-    noted = operation.evidence.get("working_sources", [])
-    return operation.finished_at is not None and recorded_as(kept.path, noted) not in noted
-
-
 def _moment(when: datetime) -> str:
     return f"{when:%Y-%m-%d %H:%M %Z}"
 
@@ -186,6 +173,28 @@ def _is_ending(operation: ImportOperation) -> bool:
     return (
         county_writer_of(operation.county).running == str(operation.pk)
         or ImportOperation.objects.filter(pk=operation.pk, finished_at__isnull=False).exists()
+    )
+
+
+def _is_never_removed(root: BaseRoot, kept: KeptFolder) -> bool:
+    """Say whether no ``cleanup_sources`` will ever take the folder.
+
+    It takes only what an import on record noted as a working source, directly in a registered
+    folder, once that import recorded its end. A running import can still do both. For one whose
+    worker stopped, the next import records the end, unless its candidate got past preparation.
+    """
+    operation, candidate = kept.operation, kept.candidate
+    if operation is None or not root.registered:
+        return True
+    if operation.finished_at is None and _is_ending(operation):
+        return False
+    noted = operation.evidence.get("working_sources", [])
+    if recorded_as(kept.path, noted) not in noted:
+        return True
+    return (
+        operation.finished_at is None
+        and candidate is not None
+        and candidate.state not in (CandidateState.PREPARING, CandidateState.BLOCKED)
     )
 
 
