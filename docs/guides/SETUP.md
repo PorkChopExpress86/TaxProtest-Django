@@ -122,13 +122,18 @@ Services will start on:
 - **PostgreSQL:** 127.0.0.1:6385
 - **Redis:** 127.0.0.1:6379
 
-### 4. Run Database Migrations
+### 4. Wait for the Migrations and Create a Superuser
+
+The containers run the database migrations as they start, so only wait for them. This check changes
+nothing. It exits 0 once every migration has run; until then it fails, so repeat it:
 
 ```bash
-# Apply Django migrations
-docker compose exec web python manage.py migrate
+docker compose exec web python manage.py migrate --check && echo "Migrations have run"
+```
 
-# Create superuser for admin access
+Then create a superuser for admin access:
+
+```bash
 docker compose exec web python manage.py createsuperuser
 ```
 
@@ -466,11 +471,13 @@ docker compose restart postgres
 
 **Migrations fail:**
 ```bash
-# Reset migrations. Development only: `down -v` deletes the database.
+# Start again with an empty database. Development only: `down -v` deletes the database.
 docker compose down -v
-docker compose up -d postgres
-docker compose exec web python manage.py migrate
+docker compose up -d
 ```
+
+The containers run the migrations as they start. `web` then imports the Harris data again, and the
+site answers only once that import has ended.
 
 ### Import Issues
 
@@ -522,8 +529,13 @@ docker compose up --build
 ```bash
 # Create database
 docker compose exec postgres createdb -U taxprotest taxprotest
-docker compose exec web python manage.py migrate
 ```
+
+Containers that started without the database keep restarting until it exists, and then run the
+migrations. That can take up to about a minute, because Docker waits longer after each failed start.
+Containers that were already running when the database was lost do not restart by themselves: run
+`docker compose restart web worker beat`. `web` then imports the Harris data, and the site answers
+only once that import has ended.
 
 **"Port already in use"**
 ```bash
