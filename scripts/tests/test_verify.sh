@@ -139,6 +139,9 @@ grep -qxF "READY http://127.0.0.1:18023" "$TEST_ROOT/output" ||
     fail "the second instance took no free port: $(cat "$TEST_ROOT/output")"
 expect_url "$second" 18023 "url does not name the second instance"
 expect_url "$first" 18020 "url does not name the first instance"
+if PATH="$TEST_ROOT/bin:$PATH" bash "$third/.claude/skills/verify/scripts/verify.sh" url \
+    >"$TEST_ROOT/output" 2>/dev/null; then fail "url named an instance of another checkout"; fi
+[ ! -s "$TEST_ROOT/output" ] || fail "url printed an address without an instance"
 verify "$first" down
 verify "$second" up
 expect_url "$second" 18023 "a second up moved the instance"

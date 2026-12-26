@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Launch a throwaway, seeded instance of the TaxProtest-Django web app (Harris and Brazos property search, comparables, protest report, CSV/PDF exports, import admin) and drive it in a browser or over HTTP to prove a change works the way a user sees it. Use after changing views, templates, adapters, similarity, exports or anything a page renders, after changing either county's history import or a Harris property import, after changing how Django admin queues, reviews or applies an import, or when asked to verify, demo or screenshot the app.
+description: Launch a throwaway, seeded instance of the TaxProtest-Django web app (Harris and Brazos property search, comparables, protest report, CSV/PDF exports, import admin) and drive it in a browser or over HTTP to prove a change works the way a user sees it. Use after changing views, templates, adapters, similarity, exports or anything a page renders, after changing either county's history import, a Harris property import or the Harris jurisdiction import, after changing how Django admin queues, reviews or applies an import, or when asked to verify, demo or screenshot the app.
 ---
 
 # Verify TaxProtest-Django

@@ -23,9 +23,12 @@ mkdir -p "$TEST_ROOT/bin"
 cat >"$TEST_ROOT/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
 echo "gh $*" >>"$LOG"
+# Like the real one, it knows the repository only from the directory it runs in.
+"$REAL_GIT" rev-parse --git-dir >/dev/null 2>&1 || { echo "gh: not a git repository" >&2; exit 1; }
 case "$1 $2" in
     "issue view") if [ "$3" = "${FAKE_TAKEN:-}" ]; then echo "OPEN 1 true"; else echo "${FAKE_ISSUE:-OPEN 0 true}"; fi ;;
-    "pr view") case "$*" in *"--json mergeCommit "*) echo abc ;; *) echo "MERGED abc" ;; esac ;;
+    "pr view") case "$*" in *"--json mergeCommit "*) [ -z "${FAKE_NO_COMMIT:-}" ] || exit 1; echo abc ;; *) echo "MERGED abc" ;; esac ;;
+    "pr merge") exit "${FAKE_MERGE:-0}" ;;
 esac
 FAKE
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
@@ -177,6 +180,7 @@ run claim 20 land || fail "claim failed: $(cat "$TEST_ROOT/output")"
 L="$MAIN/.claude/worktrees/issue-20-land"
 echo land >"$L/land"
 git -C "$L" add . && git -C "$L" commit --quiet -m land
+cd "$TEST_ROOT"  # land works from any directory
 run land 9 issue-20-land || fail "land failed: $(cat "$TEST_ROOT/output")"
 landed="$(git -C "$L" rev-parse HEAD)"
 grep -q "gh pr merge 9 --merge --match-head-commit $landed" "$LOG" || fail "land did not merge the tip"
@@ -191,6 +195,9 @@ FAKE_CI=1 expect_stop "" land 9 issue-20-land
 expect_not_merged "failed CI in land"
 FAKE_IMPORTS=3 expect_stop "an import is running" land 9 issue-20-land
 expect_not_merged "running import in land"
+if FAKE_MERGE=4 run land 9 issue-20-land; then fail "land went on after gh failed to merge"; fi
+[ "$(grep -c "gh pr merge" "$LOG")" = 1 ] || fail "land took a failure of gh for a moved main"
+FAKE_NO_COMMIT=1 expect_stop "merged, but its merge commit is unknown" land 9 issue-20-land
 FAKE_BROKEN_PAGE=/brazos/ expect_stop "not confirmed live" land 9 issue-20-land
 
 # confirm: the deploy and every page.

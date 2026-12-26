@@ -64,7 +64,10 @@ To see the result as a user does, open `/similar/HT0000000001/`: it shows the li
   "Interrupted (KeyboardInterrupt)", and `writer` is `Available`. With `lost`, its database session ends
   first: `writer` is `Recovery required`, and every import is refused until `$H recover`. With
   `recovered`, an operator has recovered the writer meanwhile: the operation keeps the recovery's error,
-  and has two warnings. After each, `subject` is unchanged, and the next import runs.
+  and has two warnings. `lost` and `recovered` sometimes stop the import in the middle of a query. It
+  then exits 1, and its only error is "server closed the connection unexpectedly"; `recovered` then has
+  one warning. Run it again, after `$H recover` for `lost`. After each, `subject` is unchanged, and the
+  next import runs, after `lost` once the writer is recovered.
 - **A running import:** `python manage.py check_running_imports` through `verify.sh exec`, while
   another shell runs an import.
 - **Fresh sources:** `reset` deletes the staged zips and the files kept for the published candidate.

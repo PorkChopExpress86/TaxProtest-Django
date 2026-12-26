@@ -116,11 +116,12 @@ def apply(start: str = "") -> None:
 def interrupt(how: str, *command: str) -> None:
     """Send Ctrl-C to a real import while it holds the county writer.
 
-    The import stands still meanwhile, so what happens to its database session and its county writer
-    is over before it can notice.
+    The import stands still meanwhile, so its database session and its county writer are gone before
+    it runs on. One that stopped in the middle of a query reports the closed connection, not Ctrl-C.
     """
     if (status := writer_status("harris")) != "Available":
-        raise SystemExit(f"the county writer is not free ({status}); run: recover")
+        advice = "wait for that import to end" if status.startswith("Active") else "run: recover"
+        raise SystemExit(f"the county writer is not free ({status}); {advice}")
     worker = subprocess.Popen(["python", "manage.py", *command])
     held = CountyWriter.objects.filter(county="harris", operation__writer_held_at__isnull=False)
     while (writer := held.first()) is None:

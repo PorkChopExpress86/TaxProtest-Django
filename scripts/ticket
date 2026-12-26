@@ -25,8 +25,9 @@ stop() {
   echo "scripts/ticket: $1" >&2
   exit "${2:-1}"
 }
-# The exit code of `merge` when main has commits that the branch lacks. `land` then starts over.
-MAIN_MOVED=4
+# The exit code of `merge` when main has commits that the branch lacks. `land` then starts over. None of
+# gh's own codes, which `merge` passes on: 1, 2 and 4.
+MAIN_MOVED=75
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 main="$(git -C "$root" worktree list --porcelain | sed -n '1s/^worktree //p')"
@@ -110,8 +111,9 @@ confirm() {
 }
 
 land() {
-  local pr="$1" worktree="$2" self="$root/scripts/ticket" try code
+  local pr="$1" worktree="$2" self="$root/scripts/ticket" try code landed
   [[ "$worktree" = /* ]] || worktree="$main/.claude/worktrees/$worktree"
+  cd "$main"
   for try in 1 2 3; do
     # As commands of their own, because `set -e` does not hold in a function whose exit code is read.
     "$self" push "$worktree"
@@ -122,7 +124,9 @@ land() {
   done
   [ "$code" -ne "$MAIN_MOVED" ] || stop "main moved $try times; run it again"
   [ "$code" -eq 0 ] || exit "$code"
-  "$self" confirm "$(gh pr view "$pr" --json mergeCommit --jq .mergeCommit.oid)"
+  landed="$(gh pr view "$pr" --json mergeCommit --jq .mergeCommit.oid)" ||
+    stop "pull request $pr is merged, but its merge commit is unknown; run confirm with it"
+  "$self" confirm "$landed"
 }
 
 case "${1:-}:$#" in

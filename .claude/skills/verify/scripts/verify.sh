@@ -203,7 +203,12 @@ case "${1:-}" in
     compose down -v --remove-orphans
     ;;
   url)
-    echo "$base_url"
+    # Never a default: another checkout's instance can be there.
+    if [ -z "$running_port" ]; then
+      echo "No running instance of this checkout. Run: verify.sh up" >&2
+      exit 1
+    fi
+    echo "http://127.0.0.1:$running_port"
     ;;
   *)
     sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
