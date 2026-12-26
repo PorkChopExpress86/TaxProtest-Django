@@ -585,9 +585,9 @@ its folders goes in the first cleanup at least 90 days after it ended, except:
 - **A folder with a source file that this import or another one recorded**, for as long as such a file
   is there. An example is the folder with the extracted files that `load_gis_data` loaded. What a dry
   run of a property, building or GIS import recorded does not count, because it loads nothing. Nor does
-  a file that a Harris history import recorded in its own folder under `assessment_history/.imports/`,
-  once the newest folder there has that file too, in the same or another version that an import loaded.
-  So a folder with the last good zip of a year stays.
+  what a Harris history import recorded in its own folder under `assessment_history/.imports/`, unless
+  that folder has a good zip for a year and the newest folder has none. The cleanup opens the zips to
+  find out. Such a folder stays until a newer import has a good zip for that year.
 - **The newest copy of the download folder, and that of the extracted files**, which the next import
   [starts from](#which-source-files-an-import-uses). It can go once a newer import has a copy of its
   own. An import that supplies nothing to the next one does not count as newer, and neither does one
@@ -598,8 +598,8 @@ directly in the `.imports/` of the county's download folder or folder of extract
 `assessment_history` folder that Harris has in each of them (`cleanup_sources` in
 `counties/common/import_retention.py`). Under a folder that no cleanup will ever remove,
 `show_import_sources` says so. While an import still holds the county writer, that line can be missing
-and appear later. It is also missing under a folder that stays only because a recorded source
-file is in it, as in the first exception above: a cleanup can take that folder once the file is gone.
+and appear later. It is also missing under a folder that stays only because of a file in it, as
+in the first exception above: a cleanup can take that folder once the file is gone or replaced.
 The line alone is no reason to delete the folder. The recorded source files of a rejected or
 superseded candidate still go after 90 days, also from a folder that itself stays. Examples:
 

@@ -96,57 +96,35 @@ def _managed_path(candidate, path):
     return False
 
 
+def _history_roots(county):
+    folders = registration_for(county).history_folders
+    return [] if folders is None else [root.resolve() for root in folders.roots()]
+
+
 def cleaned_roots(county):
     """The base roots, resolved, whose kept folders a cleanup of ``county`` may remove."""
-    registration = registration_for(county)
-    return {
-        root.resolve() for root in (*registration.source_roots(), *registration.history_roots())
-    }
+    source_roots = registration_for(county).source_roots()
+    return {*(root.resolve() for root in source_roots), *_history_roots(county)}
 
 
 def _working_directory(operation, path):
     return path in {working_root(root, operation.pk) for root in cleaned_roots(operation.county)}
 
 
-def _history_files(county, operations, newest):
-    """Sort the files in the history folders of ``county`` that the ``newest`` copy lacks or has.
+def _last_good_history_files(operation, newest):
+    """The files in the history folders of ``operation`` that its county still needs.
 
-    Returns the files to keep, and those that the newest copy replaces. It replaces a file when it
-    has one at the same place, in a version that an import loaded. A newer download can be damaged,
-    and a copy can lack a year, so an older folder can hold the last good file. That folder need
-    not be the one of the import that loaded the file: each import copies the files before it.
+    ``newest`` has the copies that the next import may start from.
     """
-    roots = [root.resolve() for root in registration_for(county).history_roots()]
-    folders = {
-        working_root(root, operation.pk): (root, operation)
-        for root in roots
-        for operation in operations
-    }
-    loaded, versions = {}, set()
-    for folder, (root, operation) in folders.items():
-        for source in operation.evidence.get("sources", []):
-            path = Path(source["path"]).resolve()
-            if path.is_relative_to(folder):
-                place = (root, path.relative_to(folder))
-                loaded[path] = place
-                versions.add((*place, source["sha256"]))
-    held = {}
-    for folder, (root, operation) in folders.items():
-        for recorded, digests in operation.evidence.get("retained_source_digests", {}).items():
-            if Path(recorded).resolve() == folder:
-                held |= {
-                    folder / path: (root, Path(path))
-                    for path, digest in digests.items()
-                    if (root, Path(path), digest) in versions
-                }
-    in_newest = {
-        place
-        for path, place in held.items()
-        if any(path.is_relative_to(copy) for copy in newest) and path.is_file()
-    }
-    good = loaded | held
-    replaced = {path for path, place in good.items() if place in in_newest}
-    return good.keys() - replaced, replaced
+    roots = _history_roots(operation.county)
+    old = tuple(working_root(root, operation.pk) for root in roots)
+    if not any(folder.is_dir() and folder not in newest for folder in old):
+        return set()
+    copies = tuple(
+        next((copy for copy in newest if copy.parent == folder.parent), None) for folder in old
+    )
+    needed = registration_for(operation.county).history_folders.last_good_files(old, copies)
+    return {path.resolve() for path in needed}
 
 
 def _file_state(candidate, path, protected):
@@ -257,15 +235,18 @@ def cleanup_sources(county, *, actor, reason, origin="command"):
             others = ImportOperation.objects.filter(candidate__isnull=True).exclude(
                 intent=PREVIEW_INTENT
             )
-            last_good, replaced = _history_files(county, others, newest)
-            protected |= last_good
+            history_roots = _history_roots(county)
             for other in others:
-                own = {working_root(root, other.pk) for root in cleaned_roots(county)}
+                # The next history import starts from the newest copy, so what an older one
+                # recorded in its own folder is needed only if that copy cannot replace it.
+                own = [working_root(root, other.pk) for root in history_roots]
+                recorded = {
+                    Path(source["path"]).resolve() for source in other.evidence.get("sources", [])
+                }
                 protected.update(
                     path
-                    for source in other.evidence.get("sources", [])
-                    if (path := Path(source["path"]).resolve()) not in replaced
-                    or not any(path.is_relative_to(folder) for folder in own)
+                    for path in recorded
+                    if not any(path.is_relative_to(folder) for folder in own)
                 )
             # Without these, the next import could load an older file from the base root.
             protected |= newest
@@ -284,6 +265,9 @@ def cleanup_sources(county, *, actor, reason, origin="command"):
                 and _owns_no_retained_candidate(finished, owned, now)
                 and (finished.finished_at is not None or not operation_is_alive(finished.pk))
             ]
+        # Outside the transaction, because it can read gigabytes.
+        for finished in stale:
+            protected |= _last_good_history_files(finished, newest)
         # Only one that still has something to remove gets an audit entry.
         eligible = [
             candidate

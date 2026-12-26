@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -45,6 +45,14 @@ def _parse_int(value: Any) -> int | None:
         return int(str(value).strip())
     except (ValueError, TypeError):
         return None
+
+
+def has_rows_for(rows: Iterable[dict[str, str]], year_column: str, year: int) -> bool:
+    """Say whether the importer would load any of ``rows`` when it loads ``year``."""
+    return any(
+        str(row.get("acct", "")).strip() and (_parse_int(row.get(year_column)) or year) == year
+        for row in rows
+    )
 
 
 class HearingValues(NamedTuple):

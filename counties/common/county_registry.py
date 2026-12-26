@@ -40,6 +40,21 @@ class InvalidRegistration(ValueError):
 
 
 @dataclass(frozen=True)
+class HistoryFolders:
+    """Where a county's history import keeps its files, and which of them are still needed.
+
+    The next import starts from the newest copy, so a cleanup removes the older ones.
+    """
+
+    # The folder for downloads, then the one for extracted files.
+    roots: Callable[[], tuple[Path, ...]]
+    # Given the folders of an old import and those of the newest one, each in the order of
+    # ``roots`` and ``None`` where there is no newest, names the old files that the newest folders
+    # cannot replace. It only reads.
+    last_good_files: Callable[[tuple[Path, ...], tuple[Path | None, ...]], list[Path]]
+
+
+@dataclass(frozen=True)
 class CountyRegistration:
     slug: str
     port: CandidatePort
@@ -50,9 +65,8 @@ class CountyRegistration:
     # Given the candidate just published, says how its values fail to match the county's
     # assessment history, or returns None. It cannot change or stop the publication.
     history_check: Callable[[ImportCandidate], str | None] | None = None
-    # The folders below the source roots where a history import keeps its files. The next import
-    # there starts from the newest copy, so a cleanup removes an older one that it can replace.
-    history_roots: Callable[[], tuple[Path, ...]] = tuple
+    # Declared when a history import keeps its files in folders of its own, below the source roots.
+    history_folders: HistoryFolders | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.slug, str) or not _SLUG.fullmatch(self.slug):
@@ -71,8 +85,10 @@ class CountyRegistration:
             raise InvalidRegistration(f"{self.slug}: warning logger must be a logger name")
         if not callable(self.source_roots):
             raise InvalidRegistration(f"{self.slug}: source roots must be a reader")
-        if not callable(self.history_roots):
-            raise InvalidRegistration(f"{self.slug}: history roots must be a reader")
+        if self.history_folders is not None and not isinstance(
+            self.history_folders, HistoryFolders
+        ):
+            raise InvalidRegistration(f"{self.slug}: history folders must be declared or None")
         if self.history_check is not None and not callable(self.history_check):
             raise InvalidRegistration(f"{self.slug}: history check must be a reader or None")
 

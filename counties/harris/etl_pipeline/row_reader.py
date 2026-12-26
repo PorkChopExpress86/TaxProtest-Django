@@ -254,18 +254,24 @@ class SourceLayoutError(ValueError):
 
 def iter_dict_rows(path: Path, required: Iterable[str]) -> Iterator[dict[str, str]]:
     """Yield header-keyed rows, failing before the first row if a required column is absent."""
-    reader, fh = _open_text(path)
+    _, fh = _open_text(path)
     with fh:
-        header = next(reader, [])
-        missing = [name for name in required if name not in header]
-        if missing:
-            raise SourceLayoutError(
-                f"{path.name}: missing required column(s) {', '.join(missing)}; "
-                f"header is {', '.join(header) or '(empty)'}"
-            )
-        for row in reader:
-            if row:
-                yield dict(zip(header, row, strict=False))
+        yield from dict_rows(fh, path.name, required)
+
+
+def dict_rows(stream: TextIO, name: str, required: Iterable[str]) -> Iterator[dict[str, str]]:
+    """Yield what ``iter_dict_rows`` does, from the open file that an error calls ``name``."""
+    reader = csv.reader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
+    header = next(reader, [])
+    missing = [column for column in required if column not in header]
+    if missing:
+        raise SourceLayoutError(
+            f"{name}: missing required column(s) {', '.join(missing)}; "
+            f"header is {', '.join(header) or '(empty)'}"
+        )
+    for row in reader:
+        if row:
+            yield dict(zip(header, row, strict=False))
 
 
 def _resolve_indices(header: list[str], source_names: Mapping[str, list[str]]) -> dict[str, int]:

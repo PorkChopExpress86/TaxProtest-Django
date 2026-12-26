@@ -237,7 +237,9 @@ the county facts it cannot derive: its county candidate port, writer
 reservation identity, warning source, and managed source locations. It may also
 give a history check: a reader that says after a publication whether the
 published values match the county's assessment history, and that cannot change or
-stop the publication. It declares facts and readers only, never sources, parsing,
+stop the publication. And it may declare history folders: where its history
+import keeps files of its own, with a reader that names the old ones still
+needed. It declares facts and readers only, never sources, parsing,
 readiness, or a runner. An unregistered county is rejected before any Import
 operation is recorded.
 _Avoid_: county config, county plugin, ETL registry

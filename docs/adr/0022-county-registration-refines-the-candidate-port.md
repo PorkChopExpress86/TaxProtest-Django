@@ -31,15 +31,18 @@ enters no evidence, review or binding. Shared code cannot make the comparison
 itself, because each county keeps its values in its own columns. Harris has one;
 Brazos has none.
 
-A registration may also give a reader for its history roots (added on 2026-12-26):
-the folders below its source roots in which a history import keeps its files.
-Retention removes older copies there that the newest can replace (ADR-0013). Harris has two; Brazos has
-none, because its history import uses the source roots themselves.
+A registration may also declare its history folders (added on 2026-12-26): a
+reader for the roots below its source roots in which a history import keeps its
+files, and one that names the files of an old import that the newest copy cannot
+replace. Retention keeps those and removes the other old folders (ADR-0013). The
+county answers, because only it knows which of its files an import could load.
+Harris declares them; Brazos does not, because its history import uses the source
+roots themselves.
 
 Writer lock keys are declared, unique, and frozen (742101 for Harris, 742102 for
 Brazos); they are never derived from the slug. Warning logger names and
 retention's deletion reach stay as they are: retention still deletes only
-attempt-owned sources under each county's configured roots and history roots. `property_source_year`
+attempt-owned sources under each county's configured roots and history folders. `property_source_year`
 stays an optional shared evidence key read by review and recovery, with its byte
 shape unchanged.
 

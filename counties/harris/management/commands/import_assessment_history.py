@@ -19,12 +19,12 @@ from counties.common.import_writers import (
 from counties.common.tax_models import AssessmentHistory
 from counties.harris.assessment_history import HEARING_MEMBER, AssessmentHistoryImporter
 from counties.harris.etl_pipeline import DownloadManager, ETLConfig, ExtractManager
-from counties.harris.etl_pipeline.candidate import history_roots
 from counties.harris.etl_pipeline.config import DataSource
 from counties.harris.etl_pipeline.download import DownloadResult
 from counties.harris.etl_pipeline.extract import ZIP_READ_ERRORS
 from counties.harris.etl_pipeline.logging import ETLLogger
 from counties.harris.history_check import check_imported_history
+from counties.harris.history_folders import history_roots
 from counties.harris.source_catalog import (
     DEFAULT_HCAD_SOURCE_CATALOG,
     REAL_ACCT_MEMBER_PATH,

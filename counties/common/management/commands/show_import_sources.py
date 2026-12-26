@@ -40,7 +40,7 @@ class BaseRoot(NamedTuple):
     path: Path
     #: Whether it holds extracted files, which are compared a whole folder at a time.
     extracted: bool
-    #: Whether the county registers it. A full import uses only these.
+    #: Whether it is one of the county's source roots. A full import uses only these.
     registered: bool
 
 
@@ -54,11 +54,11 @@ class Trouble(Enum):
 
 
 def base_roots(county: str) -> tuple[list[BaseRoot], list[Path]]:
-    """Give the base roots of a county, and those outside its registered folders.
+    """Give the base roots of a county, and those outside its source roots.
 
-    The first are the registered ones, and each folder below one that an import of the county
+    The first are its source roots, and each folder below one that an import of the county
     also started from, under the path that the newest such import used. Evidence does not say
-    whether such a folder holds extracted files, so it counts as the registered folder above it
+    whether such a folder holds extracted files, so it counts as the source root above it
     does. That is wrong for extracted files that an option put below the download folder.
     """
     downloads, extracted = registration_for(county).source_roots()

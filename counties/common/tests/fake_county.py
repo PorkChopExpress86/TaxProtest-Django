@@ -30,7 +30,7 @@ def fake_county_registration(**overrides) -> CountyRegistration:
         "warning_logger": FAKE_LOGGER,
         "source_roots": lambda: (Path("/downloads"), Path("/extracts")),
         "history_check": None,  # Harris's reads Harris tables
-        "history_roots": tuple,
+        "history_folders": None,  # Harris's opens Harris files
         **overrides,
     }
     return replace(registration_for("harris"), **fields)
