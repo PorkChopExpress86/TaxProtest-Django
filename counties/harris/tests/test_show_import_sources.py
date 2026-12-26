@@ -18,7 +18,13 @@ from counties.common.tax_models import AssessmentHistory
 from counties.harris.etl_pipeline.completeness import CompletenessFailure, CompletenessReport
 from counties.harris.models import BuildingDetail
 from counties.harris.tests.test_assessment_history_sources import REAL_ZIP, real_account_text
-from counties.harris.tests.test_default_import_year import AREAS, OWNERS, buildings_zip, zipped
+from counties.harris.tests.test_default_import_year import (
+    AREAS,
+    BUILDINGS,
+    OWNERS,
+    buildings_zip,
+    zipped,
+)
 from counties.harris.tests.test_newest_copy_cleanup import BUILDINGS_ONLY, FULL, NewestCopyCase
 
 START = re.compile(r"  The next import starts from the (folder of import (\S+):|.* itself)")
@@ -170,8 +176,8 @@ class ShowHarrisImportSourcesTests(NewestCopyCase):
                     (folder / "2026" / REAL_ZIP).unlink()
                     self.assert_stopped_by_the_copy_of(self.last_operation(), *command)
                 step = (
-                    "run the assessment_history import again, with a download, for all that the "
-                    "folder held (2025, 2026). Then run this command again."
+                    "run the assessment_history import again, with a download and the same "
+                    "folder options, for all that the folder held (2025, 2026). Then run this command again."
                 )
                 output = self.show()
                 if gone:
@@ -266,6 +272,27 @@ class ShowHarrisImportSourcesTests(NewestCopyCase):
                 self.call(*FULL)
 
                 self.assert_the_newer_buildings_load_without_a_download()
+
+    def test_the_step_when_a_waiting_import_recorded_no_files_and_one_folder_is_gone(self):
+        """Rejecting it would leave its newer zip unused, and no warning would name that zip."""
+        self.publish_newer_buildings_than_the_download_folder_has()
+        newer = buildings_zip(2027)
+        self.site[self.url(2026, BUILDINGS)] = newer
+        self.call(*FULL, "--prepare-only")
+        waiting = self.last_operation()
+        del waiting.evidence["retained_source_digests"]
+        waiting.save()
+        shutil.rmtree(self.root / "extracted" / ".imports" / str(waiting.pk))
+
+        output = self.show()
+
+        self.assertEqual(output.count(": run a full import that downloads. Then"), 2, output)
+        self.assertNotIn("reject candidate", output)
+        under = output.split(f"/.imports/{waiting.pk}\n      Import")[1].split("/.imports/")[0]
+        self.assertIn("lost for good: run a full import that downloads\n", under)
+        self.call(*FULL)
+        self.call(*BUILDINGS_ONLY, "--skip-download")
+        self.assert_published(self.last_operation(), year=2026, area=AREAS[2027])
 
     def test_the_step_for_a_waiting_or_blocked_candidate(self):
         self.client.force_login(self.operator)

@@ -17,6 +17,7 @@ from django.core.management.base import BaseCommand
 from counties.common.county_registry import registered_slugs, registration_for
 from counties.common.import_source_digests import digest_once, files_under
 from counties.common.import_source_selection import (
+    CAN_BE_REJECTED,
     KeptFolder,
     RetainedCopy,
     choose_sources,
@@ -75,8 +76,10 @@ def base_roots(county: str) -> tuple[list[BaseRoot], list[Path]]:
         if folder in seen or not folder.is_dir():
             continue
         seen.add(folder)
-        above = next(
-            (root for root in registered if folder.is_relative_to(root.path.resolve())), None
+        above = max(
+            (root for root in registered if folder.is_relative_to(root.path.resolve())),
+            key=lambda root: len(root.path.resolve().parts),
+            default=None,
         )
         if above is None:
             outside.append(path)
@@ -93,11 +96,6 @@ _READ_IN_STATES = (
     CandidateState.APPROVED,
     CandidateState.PUBLISHED,
     CandidateState.SUPERSEDED,
-)
-_CAN_BE_REJECTED = (
-    CandidateState.PREPARED,
-    CandidateState.AWAITING_REVIEW,
-    CandidateState.BLOCKED,
 )
 
 
@@ -117,25 +115,29 @@ def step_for(
     says whether an import can start from them. ``None`` when nothing needs the files, or when no
     step is known to repair this: while an import is ``running``, for instance, because what it
     leaves decides.
+
+    An import records the files of all its roots or of none. When it recorded none, a folder of it
+    can be whole and hold the newest files, and no warning would name them. So its candidate is
+    then not rejected and no folder of it is deleted, whichever root has the trouble.
     """
     state = candidate.state if candidate is not None else None
-    if running or state == CandidateState.PREPARING:
+    if running:
         return None
     if not supplies and state not in _READ_IN_STATES:
         return None
-    # A folder with a lost file would stop the next import again.
-    delete = "delete this folder and " if trouble is Trouble.FILE_LOST else ""
+    recorded = "retained_source_digests" in operation.evidence
+    # A folder with a lost file would stop the next import again, if its files were recorded.
+    delete = "delete this folder and " if recorded and trouble is Trouble.FILE_LOST else ""
     if not root.registered:
         if candidate is not None or not held:
             return None
         parts = storable(", ".join(sorted({Path(path).parts[0] for path in held})))
         return (
-            f"{delete}run the {operation.intent} import again, with a download, for all that the "
-            f"folder held ({parts})"
+            f"{delete}run the {operation.intent} import again, with a download and the same "
+            f"folder options, for all that the folder held ({parts})"
         )
-    # A candidate whose folder may be whole can still be applied, so it is not rejected.
-    may_be_whole = trouble in (Trouble.NOT_RECORDED, Trouble.MAYBE_ELSEWHERE)
-    if candidate is not None and state in _CAN_BE_REJECTED and not may_be_whole:
+    may_be_whole = not recorded or trouble is Trouble.MAYBE_ELSEWHERE
+    if candidate is not None and state in CAN_BE_REJECTED and not may_be_whole:
         return f"reject candidate {candidate.pk} ({state}) under Import candidates in Django admin"
     return f"{delete}run a full import that downloads"
 
@@ -144,8 +146,20 @@ def _moment(when: datetime) -> str:
     return f"{when:%Y-%m-%d %H:%M %Z}"
 
 
-def _is_running(county: str) -> bool:
-    return writer_status(county).startswith("Active writer")
+class Writer(NamedTuple):
+    """The import that holds the county writer, by its id, in one of two ways."""
+
+    running: str | None = None
+    #: Its worker stopped, so an operator has to recover the writer.
+    stopped: str | None = None
+
+
+def county_writer_of(county: str) -> Writer:
+    """Read ``writer_status``, which words the state for display."""
+    state, _, operation_id = writer_status(county).partition(": ")
+    if state == "Active writer":
+        return Writer(running=operation_id)
+    return Writer(stopped=operation_id or None)
 
 
 def _is_ending(operation: ImportOperation) -> bool:
@@ -156,7 +170,7 @@ def _is_ending(operation: ImportOperation) -> bool:
     if operation.finished_at is not None:
         return False
     return (
-        writer_status(operation.county) == f"Active writer: {operation.pk}"
+        county_writer_of(operation.county).running == str(operation.pk)
         or ImportOperation.objects.filter(pk=operation.pk, finished_at__isnull=False).exists()
     )
 
@@ -192,16 +206,16 @@ class Command(BaseCommand):
         )
 
     def show_county(self, county: str, *, hashing: bool) -> None:
-        status = writer_status(county)
-        if status.startswith("Active writer"):
+        writer = county_writer_of(county)
+        if writer.running:
             self.stdout.write(
-                f"An import of {county} is running ({status}). Its files do not count yet, so run "
+                f"Import {writer.running} of {county} is running. Its files do not count yet, so run "
                 "this command again when it has ended.\n\n"
             )
-        elif status.startswith("Recovery required"):
+        elif writer.stopped:
             self.stdout.write(
                 f"No import of {county} can start until its county writer is recovered under "
-                f"Imports in Django admin ({status}).\n\n"
+                f"Imports in Django admin. Import {writer.stopped} still holds it.\n\n"
             )
         roots, outside = base_roots(county)
         for root in roots:
@@ -258,6 +272,8 @@ class Command(BaseCommand):
                 f"The next import starts from the {label} itself, and needs nothing that import "
                 f"{copy.operation.pk} kept."
             )
+            if not hashing:
+                self.say("Not checked: whether its files can be read.")
         elif selection is not None and selection.damaged is not None:
             self.say(
                 "The next import stops: the folder that it would start from is not as import "
@@ -293,9 +309,18 @@ class Command(BaseCommand):
                 )
 
     def show_unreadable(self, county: str, root: BaseRoot, exc: OSError) -> None:
-        self.say(f"The next import stops: {storable(str(exc))}", "Make that file readable.")
+        self.say(f"The next import stops: {storable(str(exc))}")
         copy = copy_to_start_from(county, root.path)
-        if copy is not None and Path(str(exc.filename)).is_relative_to(copy.path):
+        file = Path(str(exc.filename))
+        if copy is None or not file.is_relative_to(copy.path):
+            self.say("Make that file readable.")
+        elif copy.digests is not None and str(file.relative_to(copy.path)) not in copy.digests:
+            self.say(
+                f"Remove that file: import {copy.operation.pk} did not leave it there. Then run "
+                "this command again."
+            )
+        else:
+            self.say("Make that file readable.")
             self.show_step("If nobody can", root, copy, Trouble.FILE_LOST)
 
     def show_lost(self, root: BaseRoot, copy: RetainedCopy, *, hashing: bool) -> None:
@@ -320,8 +345,9 @@ class Command(BaseCommand):
         self.show_step(when, root, copy, trouble)
         if not hashing:
             self.say(
+                "Not checked: whether its files can be read.",
                 f"Not checked: whether the {root.label} now has another version of every file "
-                "that import kept. If so, nothing is lost."
+                "that import kept. If so, nothing is lost.",
             )
 
     def show_step(self, when: str, root: BaseRoot, copy: RetainedCopy, trouble: Trouble) -> None:
@@ -329,7 +355,7 @@ class Command(BaseCommand):
         held: Collection[str] = copy.digests or {}
         if trouble is Trouble.NOT_RECORDED:
             held = [str(path.relative_to(copy.path)) for path in files_under(copy.path)]
-        running = _is_running(copy.operation.county)
+        running = county_writer_of(copy.operation.county).running is not None
         step = step_for(
             root,
             copy.operation,
@@ -356,7 +382,7 @@ class Command(BaseCommand):
             self.stdout.write("  No folder is kept.")
             return
         self.stdout.write("  Kept folders, newest first:")
-        running = _is_running(county)
+        running = county_writer_of(county).running is not None
         for kept in folders:
             self.show_folder(root, kept, running=running)
 

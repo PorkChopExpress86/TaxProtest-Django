@@ -11,6 +11,8 @@ import os
 import re
 import shutil
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from io import StringIO
 from itertools import product
 from pathlib import Path
@@ -53,7 +55,13 @@ STEP = re.compile(
 )
 STEP_FOR_A_FOLDER = re.compile(
     r"If an import or a review stops because a file in it is lost for good: "
-    r"(reject candidate \S+ \(\w+\)|(?:delete this folder and )?run a full import that downloads)"
+    r"(reject candidate \S+ \(\w+\)|(?:delete this folder and )?run .*? that downloads"
+    r"|(?:delete this folder and )?run .*?folder held \([^)]*\))"
+)
+NOT_READ = "Not checked: whether its files can be read."
+REPEAT_IMPORT = (
+    "run the fixture import again, with a download and the same folder options, for all that the "
+    "folder held (2025, 2026)"
 )
 
 
@@ -98,6 +106,10 @@ class ShowImportSourcesTestCase(NewestCopyTestCase):
             len(rest),
         )
         return " ".join(line.strip() for line in rest[:last])
+
+    def part_about_the_start(self, output: str) -> str:
+        """What the output says about the start of an import from the download folder."""
+        return output.split(f": {self.root}\n")[1].split("\n\n")[0]
 
     def assert_an_import_starts_where_the_command_says(self) -> tuple[str | None, str]:
         """Return the id of the import whose folder both name, and the command's output.
@@ -287,29 +299,58 @@ class NextImportTests(ShowImportSourcesTestCase):
 
 REJECT, DELETE_AND_IMPORT, IMPORT = "reject", "delete, full import", "full import"
 DELETE_AND_REPEAT, REPEAT = "delete, repeat", "repeat"
-INTACT, DAMAGED, GONE, NOT_RECORDED = "intact", "damaged", "gone", "not recorded"
 ENDED, STOPPED, LIVE = "ended", "worker stopped", "still running"
 REUSABLE = "failed, marked reusable"
+#: What is wrong with the newest import's two folders. "Damaged" lacks a zip of the first one.
+INTACT, DAMAGED, GONE, SECOND_GONE = "intact", "damaged", "both gone", "second gone"
+UNRECORDED = "not recorded"
+UNRECORDED_GONE = "not recorded, both gone"
+UNRECORDED_SECOND_GONE = "not recorded, second gone"
+RECORDED = (INTACT, DAMAGED, GONE, SECOND_GONE)
+TROUBLES = (*RECORDED, UNRECORDED, UNRECORDED_GONE, UNRECORDED_SECOND_GONE)
 
-#: The step for the folder that the next import would start from, by whether its root is a
-#: registered one and by its candidate's state.
-STEPS: dict[tuple[bool, str | None], dict[str, str]] = {
+#: The step when the next import would start from the newest one's folders, by whether the roots
+#: are the registered ones and by its candidate's state. An intact folder needs none.
+STEPS: dict[tuple[bool, str | None], dict[str, str | None]] = {
     **{
-        (True, state): {DAMAGED: REJECT, GONE: REJECT, NOT_RECORDED: IMPORT}
+        (True, state): {
+            DAMAGED: REJECT,
+            GONE: REJECT,
+            SECOND_GONE: REJECT,
+            UNRECORDED: IMPORT,
+            UNRECORDED_GONE: IMPORT,
+            UNRECORDED_SECOND_GONE: IMPORT,
+        }
         for state in ("prepared", "awaiting_review", "blocked")
     },
     **{
-        (True, state): {DAMAGED: DELETE_AND_IMPORT, GONE: IMPORT, NOT_RECORDED: IMPORT}
+        (True, state): {
+            DAMAGED: DELETE_AND_IMPORT,
+            GONE: IMPORT,
+            SECOND_GONE: IMPORT,
+            UNRECORDED: IMPORT,
+            UNRECORDED_GONE: IMPORT,
+            UNRECORDED_SECOND_GONE: IMPORT,
+        }
         for state in (None, "approved", "published")
     },
-    (False, None): {DAMAGED: DELETE_AND_REPEAT, GONE: REPEAT, NOT_RECORDED: REPEAT},
+    (False, None): {
+        DAMAGED: DELETE_AND_REPEAT,
+        GONE: REPEAT,
+        SECOND_GONE: REPEAT,
+        UNRECORDED: REPEAT,
+        UNRECORDED_GONE: None,  # nothing says what the folders held
+        UNRECORDED_SECOND_GONE: REPEAT,
+    },
 }
-#: The step for a damaged folder that the next import does not start from.
-STEPS_FOR_OTHER_FOLDERS = {
-    "prepared": REJECT,
-    "awaiting_review": REJECT,
-    "approved": DELETE_AND_IMPORT,
-    "superseded": DELETE_AND_IMPORT,
+#: The step under a folder of an import whose files no import starts from, by its candidate's
+#: state: when its files were recorded, and when not. It has none for any other state.
+STEPS_FOR_READ_FOLDERS = {
+    "prepared": (REJECT, IMPORT),
+    "awaiting_review": (REJECT, IMPORT),
+    "approved": (DELETE_AND_IMPORT, IMPORT),
+    "published": (DELETE_AND_IMPORT, IMPORT),
+    "superseded": (DELETE_AND_IMPORT, IMPORT),
 }
 
 _DECIDED = {"approved", "rejected", "published", "superseded"}
@@ -334,13 +375,16 @@ def cannot_occur(
     if status == "already_applied":
         return "an operation that applies a candidate keeps no files"
     if not registered and state is not None:
+        # For a root that was registered then, see the test of a root registered no more.
         return "only imports from the registered roots prepare a candidate"
+    if not registered and recovery:
+        return "a recovery starts from the registered roots"
     if not registered and status in ("partial", "prepared", "awaiting_review", "blocked"):
         return "without a candidate, a status of one is not used"
     if not registered and status in ("published", REUSABLE):
         return "no import from another root publishes, or marks its files"
-    if recovery and state is None:
-        return "a recovery prepares a candidate"
+    if recovery and state is None and status not in ("running", "failed"):
+        return "a recovery that ends without a candidate has failed"
     if recovery and status in ("partial", "published", "validated"):
         return "a recovery does not publish, and does not end partial"
     if status in STATES_BESIDE and state not in STATES_BESIDE[status]:
@@ -349,7 +393,7 @@ def cannot_occur(
         return "the transaction that saves the status ends the preparing"
     if how == ENDED:
         return "the end is saved with another status" if status == "running" else None
-    if trouble in (INTACT, DAMAGED):
+    if trouble in RECORDED:
         return "the files are recorded as the import ends"
     if status in ("completed", "completed_with_warnings", "partial", "validated", REUSABLE):
         return "the status is saved together with the end"
@@ -357,44 +401,65 @@ def cannot_occur(
         return "before its end, only an incomplete load is failed, and it blocks its candidate"
     if status == "blocked" and state == "rejected":
         return "the decision first ends the stopped import as failed"
-    if how == LIVE and (status, state) == ("published", "superseded"):
-        return "the next publication needs the county writer, which the import holds"
-    if how == LIVE and status != "published" and state in _DECIDED:
-        return "a decision needs the county writer, which the import holds"
+    if how == LIVE and (
+        (status, state) == ("published", "superseded")
+        or (status != "published" and state in _DECIDED)
+    ):
+        return (
+            "a decision or publication needs the county writer: an import that lost it with its "
+            "database session counts here as a stopped one"
+        )
     return None
 
 
 class StepTableTests(ShowImportSourcesTestCase):
     """The step for every way in which the newest import can have ended, followed for real.
 
-    The download folder holds version 0 of two zips. One import kept version 1 of both, and the
-    newest one version 2. A download after it gives version 3.
+    Each import has two base roots with two files each. They hold version 0, one import kept
+    version 1, and the newest one version 2. A download after it gives version 3.
     """
 
     def start_over(self, *, registered: bool) -> ImportOperation:
-        self.use_new_root(**{"a.zip": "0", "b.zip": "0"})
-        base = self.base = self.root
-        register(fake_county_registration(source_roots=lambda: (base, self.extracted)))
+        self.use_new_root()
+        base, extracted = self.root, Path(tempfile.mkdtemp(dir=self.temp))
+        register(fake_county_registration(source_roots=lambda: (base, extracted)))
+        self.registered = (base, extracted)
         self.names = ("a.zip", "b.zip")
+        self.members = ("x/a.txt", "y/b.txt")
+        self.roots = self.registered
         if not registered:
-            self.root = base / "history"
+            self.roots = (base / "history", extracted / "history")
             self.names = ("2025/a.zip", "2026/b.zip")
-            self.write(self.root, dict.fromkeys(self.names, "0"))
-        return self.download("1")
+            self.members = ("2025/a.txt", "2026/b.txt")
+        self.root = self.roots[0]
+        self.write(self.roots[0], dict.fromkeys(self.names, "0"))
+        self.write(self.roots[1], dict.fromkeys(self.members, "0"))
+        with audited_operation(FAKE_COUNTY, "fixture") as operation:
+            self.download("1")
+        return operation
 
-    def download(self, version: str) -> ImportOperation:
-        return self.run_import(dict.fromkeys(self.names, version))
+    def download(self, version: str) -> None:
+        """Write ``version`` of every file into the running import's copies."""
+        downloads, extracted = self.roots
+        self.write(working_source_root(downloads), dict.fromkeys(self.names, version))
+        self.write(
+            working_source_root(extracted, extracted=True), dict.fromkeys(self.members, version)
+        )
+
+    def folders(self, operation: ImportOperation) -> tuple[Path, Path]:
+        first, second = (root / ".imports" / str(operation.pk) for root in self.roots)
+        return first, second
 
     def test_the_table(self):
         self.reviewer = get_user_model().objects.create_superuser("reviewer")
-        seen: dict[tuple[bool, str | None, str], set[str | None]] = {}
-        others: dict[str | None, set[str | None]] = {}
         reasons = set()
+        seen = set()
+        read = set()
         for case in product(
             (*OperationStatus, *LegacyOperationStatus, REUSABLE),
             (None, *CandidateState),
             (ENDED, STOPPED, LIVE),
-            (INTACT, DAMAGED, GONE, NOT_RECORDED),
+            TROUBLES,
             (True, False),
             (False, True),
         ):
@@ -405,23 +470,44 @@ class StepTableTests(ShowImportSourcesTestCase):
             with self.subTest(
                 status, state=state, how=how, trouble=trouble, root=registered, recovery=recovery
             ):
-                step, other = self.assert_the_steps_work(*case)
-                seen.setdefault((registered, state, trouble), set()).add(step)
-                if trouble == DAMAGED:
-                    others.setdefault(state, set()).add(other)
-        # Each reason is needed, and each step was printed and followed.
+                if how == LIVE:
+                    self.assert_no_step_while_it_runs(*case)
+                elif self.assert_the_steps_work(*case):
+                    seen.add((registered, state, trouble))
+                elif trouble in (DAMAGED, UNRECORDED):
+                    read.add(state)
+        # Each reason is needed, and each entry of the two tables was met.
         self.assertEqual(len(reasons), 15)
-        for (registered, state, trouble), steps in seen.items():
-            step = STEPS.get((registered, state), {}).get(trouble)
-            self.assertLessEqual(steps, {None, step}, (registered, state, trouble))
-            if step is not None:
-                self.assertIn(step, steps, (registered, state, trouble))
-        self.assertLessEqual({(*key, each) for key in STEPS for each in STEPS[key]}, set(seen))
-        for state, steps in others.items():
-            step = STEPS_FOR_OTHER_FOLDERS.get(state or "")
-            self.assertLessEqual(steps, {None, step}, state)
-            if step is not None:
-                self.assertIn(step, steps, state)
+        self.assertLessEqual({(*key, trouble) for key in STEPS for trouble in STEPS[key]}, seen)
+        self.assertLessEqual(set(STEPS_FOR_READ_FOLDERS) - {"published"}, read)
+
+    @contextmanager
+    def newest(self, status: str, state: str | None, recovery: bool) -> Iterator[ImportOperation]:
+        with audited_operation(FAKE_COUNTY, "recovery" if recovery else "fixture") as operation:
+            self.download("2")
+            operation.save()
+            if state is not None:
+                self.add_candidate(operation, state)
+            yield operation
+
+    def assert_no_step_while_it_runs(
+        self,
+        status: str,
+        state: str | None,
+        how: str,
+        trouble: str,
+        registered: bool,
+        recovery: bool,
+    ) -> None:
+        self.start_over(registered=registered)
+        with self.newest(status, state, recovery) as newest:
+            newest.status = status
+            newest.save()
+            self.remove(newest, trouble)
+            output = self.show()
+            self.assertNotRegex(output, STEP)
+            self.assertNotRegex(output, STEP_FOR_A_FOLDER)
+        self.assert_the_next_import_agrees(self.show())
 
     def assert_the_steps_work(
         self,
@@ -431,45 +517,57 @@ class StepTableTests(ShowImportSourcesTestCase):
         trouble: str,
         registered: bool,
         recovery: bool,
-    ) -> tuple[str | None, str | None]:
-        """Return the step for the next import, and else the one for the newest folder."""
+    ) -> bool:
+        """Follow the steps. Say whether the next import would start from the newest one."""
         before = self.start_over(registered=registered)
-        with audited_operation(FAKE_COUNTY, "recovery" if recovery else "fixture") as newest:
-            copy = working_source_root(self.root)
-            self.write(copy, dict.fromkeys(self.names, "2"))
-            newest.save()
-            if state is not None:
-                self.add_candidate(newest, state)
-            if how == LIVE:
-                newest.status = status
-                newest.save()
-                if trouble == GONE:
-                    shutil.rmtree(copy)
-                output = self.show()
-                self.assertNotRegex(output, STEP)
-                self.assertNotRegex(output, STEP_FOR_A_FOLDER)
-        if how == LIVE:
-            self.assert_the_next_import_agrees(self.show())
-            return None, None
+        with self.newest(status, state, recovery) as newest:
+            pass
         self.leave(newest, status, how, trouble)
 
         output = self.show()
 
-        about = self.about_the_root(output)
-        if step := STEP.search(about):
-            followed = self.follow(step[1], newest)
-            self.assert_no_newer_zip_is_lost(before, followed)
-            self.assert_the_next_import_agrees(self.show())
-            return followed, None
-        if trouble != INTACT:  # so the next import starts from the folder before it
-            self.assertEqual(STARTS_FROM_A_FOLDER.findall(about), [str(before.pk)], about)
-        self.assert_the_next_import_agrees(output)
-        step = STEP_FOR_A_FOLDER.search(self.part_about(copy, about)) if copy.is_dir() else None
-        if trouble != DAMAGED or step is None:
-            return None, None
-        followed = self.follow(step[1], newest)
-        self.assert_the_next_import_agrees(self.show())
-        return None, followed
+        # Read before any step is followed, because following one changes it.
+        steps = STEP.findall(output)
+        under_folders = [
+            (found := STEP_FOR_A_FOLDER.search(self.part_about(folder, about))) and found[1]
+            for folder, about in zip(
+                self.folders(newest), self.about_the_roots(output), strict=True
+            )
+            if folder.is_dir()
+        ]
+        is_start = any(start != str(before.pk) for start in self.starts(output).values())
+        expected = STEPS[registered, state].get(trouble) if is_start else None
+        recorded = trouble in RECORDED
+        if is_start and recorded:
+            under = STEPS[registered, state][DAMAGED]
+        else:
+            under = STEPS_FOR_READ_FOLDERS.get(state or "", (None, None))[not recorded]
+        self.assertEqual({self.kind_of(step) for step in steps}, {expected} - {None}, output)
+        self.assertEqual(
+            [step and self.kind_of(step) for step in under_folders],
+            [under] * len(under_folders),
+            output,
+        )
+        self.assertEqual(
+            "knows no step" in output,
+            trouble in (UNRECORDED_GONE, UNRECORDED_SECOND_GONE) and not registered and is_start,
+        )
+
+        step = steps[0] if steps else None
+        if step is None:
+            self.assert_the_next_import_agrees(output)
+            step = under_folders[0] if under_folders and trouble != INTACT else None
+        if step is not None:
+            self.follow(step, newest)
+            # A rejected recovery only declines to go back, so its files are no newer download.
+            declined = recovery and state in ("prepared", "awaiting_review")
+            self.assert_no_newer_zip_is_lost(
+                self.kind_of(step), except_of=newest if declined else None
+            )
+            after = self.show()
+            self.assertNotRegex(after, STEP)
+            self.assert_the_next_import_agrees(after)
+        return is_start
 
     def leave(self, operation: ImportOperation, status: str, how: str, trouble: str) -> None:
         """Store how the import ended, and do the damage."""
@@ -479,13 +577,19 @@ class StepTableTests(ShowImportSourcesTestCase):
             operation.evidence["sources_reusable"] = True
         if how == STOPPED:
             operation.finished_at = None
-        if how == STOPPED or trouble == NOT_RECORDED:
+        if trouble not in RECORDED:
             del operation.evidence["retained_source_digests"]
         operation.save()
-        if trouble == GONE:
-            shutil.rmtree(self.copy_of(operation))
-        elif trouble == DAMAGED:
-            (self.copy_of(operation) / self.names[0]).unlink()
+        self.remove(operation, trouble)
+
+    def remove(self, operation: ImportOperation, trouble: str) -> None:
+        first, second = self.folders(operation)
+        if trouble == DAMAGED:
+            (first / self.names[0]).unlink()
+        if trouble in (GONE, UNRECORDED_GONE):
+            shutil.rmtree(first)
+        if trouble in (GONE, UNRECORDED_GONE, SECOND_GONE, UNRECORDED_SECOND_GONE):
+            shutil.rmtree(second)
 
     def add_candidate(self, operation: ImportOperation, state: str) -> None:
         ImportCandidate.objects.create(
@@ -496,34 +600,41 @@ class StepTableTests(ShowImportSourcesTestCase):
             published_at=timezone.now() if state in ("published", "superseded") else None,
         )
 
-    def about_the_root(self, output: str) -> str:
-        return output.split(f": {self.root}\n")[1].split("\n\n")[0]
+    def about_the_roots(self, output: str) -> list[str]:
+        return [output.split(f": {root}\n")[1].split("\n\n")[0] for root in self.roots]
 
-    def follow(self, step: str, newest: ImportOperation) -> str:
-        """Do what ``step`` says about the newest import's folder, and name it."""
-        if rejecting := re.match(rf"reject candidate ({UUID}) ", step):
-            self.reject(ImportCandidate.objects.get(pk=rejecting[1]))
-            return REJECT
-        delete = "delete this folder and "
-        deleting = step.startswith(delete)
-        if deleting:
+    def starts(self, output: str) -> dict[str, str]:
+        """The import whose folder each root starts from. A root that is used itself has none."""
+        return {
+            str(root): named[1]
+            for root, about in zip(self.roots, self.about_the_roots(output), strict=True)
+            if (named := STARTS_FROM_A_FOLDER.search(about))
+        } or {"": ""}
+
+    @staticmethod
+    def kind_of(step: str) -> str:
+        kinds = {
+            f"delete this folder and {FULL_IMPORT}": DELETE_AND_IMPORT,
+            FULL_IMPORT: IMPORT,
+            f"delete this folder and {REPEAT_IMPORT}": DELETE_AND_REPEAT,
+            REPEAT_IMPORT: REPEAT,
+        }
+        return REJECT if step.startswith("reject candidate ") else kinds[step]
+
+    def follow(self, step: str, newest: ImportOperation) -> None:
+        """Do what ``step`` says about the newest import's folder."""
+        kind = self.kind_of(step)
+        if kind == REJECT:
+            (named,) = re.findall(rf"reject candidate ({UUID}) ", step)
+            self.reject(ImportCandidate.objects.get(pk=named))
+            return
+        if kind in (DELETE_AND_IMPORT, DELETE_AND_REPEAT):
             for candidate in ImportCandidate.objects.filter(operation=newest):
                 with self.assertRaises(ImportReviewRejected):
                     self.reject(candidate)
-            shutil.rmtree(self.copy_of(newest))
-        step = step.removeprefix(delete)
-        if step == FULL_IMPORT:
-            with audited_operation(FAKE_COUNTY, "full import"):
-                self.write(working_source_root(self.base), {"a.zip": "3", "b.zip": "3"})
-                working_source_root(self.extracted, extracted=True)
-            return DELETE_AND_IMPORT if deleting else IMPORT
-        self.assertEqual(
-            step,
-            "run the fixture import again, with a download, for all that the folder held "
-            "(2025, 2026)",
-        )
-        self.download("3")
-        return DELETE_AND_REPEAT if deleting else REPEAT
+            shutil.rmtree(self.folders(newest)[0])
+        with audited_operation(FAKE_COUNTY, "the import of the step"):
+            self.download("3")
 
     def reject(self, candidate: ImportCandidate) -> None:
         review_candidate(
@@ -534,26 +645,31 @@ class StepTableTests(ShowImportSourcesTestCase):
             expected_binding=captured_binding(candidate),
         )
 
-    def assert_no_newer_zip_is_lost(self, before: ImportOperation, followed: str) -> None:
+    def assert_no_newer_zip_is_lost(
+        self, followed: str, *, except_of: ImportOperation | None
+    ) -> None:
         """The next import uses the newest version on disk, or its warning names the newer one."""
+        downloads = self.roots[0]
         with audited_operation(FAKE_COUNTY, "fixture") as operation:
             for name in self.names:
-                warn_of_newer_version(working_source_root(self.root) / name)
+                warn_of_newer_version(working_source_root(downloads) / name)
+            working_source_root(self.roots[1], extracted=True)
         for name in self.names:
-            used = (self.copy_of(operation) / name).read_text()
+            used = (self.folders(operation)[0] / name).read_text()
             self.assertEqual(used, "1" if followed == REJECT else "3")
-            for folder in (self.root / ".imports").iterdir():
+            for folder in (downloads / ".imports").iterdir():
                 other = folder / name
+                if except_of is not None and folder.name == str(except_of.pk):
+                    continue
                 if other.is_file() and other.read_text() > used:
                     self.assertIn(f"not {other} ", "".join(operation.warnings))
-        if followed == REJECT:
-            self.assertEqual(operation.evidence["reused_from"], {str(self.root): str(before.pk)})
 
     def assert_the_next_import_agrees(self, output: str) -> None:
-        named = STARTS_FROM_A_FOLDER.search(self.about_the_root(output))
-        operation = self.run_import()
-        reused = operation.evidence.get("reused_from", {}).get(str(self.root))
-        self.assertEqual(reused, named and named[1], output)
+        starts = self.starts(output)
+        with audited_operation(FAKE_COUNTY, "fixture") as operation:
+            working_source_root(self.roots[0])
+            working_source_root(self.roots[1], extracted=True)
+        self.assertEqual(operation.evidence.get("reused_from", {"": ""}), starts, output)
 
 
 class LostFileTests(ShowImportSourcesTestCase):
@@ -568,7 +684,10 @@ class LostFileTests(ShowImportSourcesTestCase):
         prior = self.damaged()
 
         self.assert_the_next_import_stops(
-            str(self.copy_of(prior)), "missing: a.zip; changed: b.zip; added: c.zip"
+            str(self.copy_of(prior)),
+            "missing: a.zip; changed: b.zip; added: c.zip",
+            "restore the same version of the others",
+            f"If nobody has that version any more: delete this folder and {FULL_IMPORT}. Then",
         )
 
         self.write(self.copy_of(prior), {"a.zip": "2", "b.zip": "old", "c.zip": None})
@@ -591,11 +710,11 @@ class LostFileTests(ShowImportSourcesTestCase):
         prior = self.run_import()
         shutil.rmtree(self.copy_of(prior))
 
-        for output in (
-            self.show("--no-hash"),
-            self.assert_the_next_import_starts_from(None),
-        ):
+        outputs = (self.show("--no-hash"), self.assert_the_next_import_starts_from(None))
+        for output in outputs:
             self.assertIn(f"itself, and needs nothing that import {prior.pk} kept.", output)
+            part = self.part_about_the_start(output)
+            self.assertEqual(NOT_READ in part, output == outputs[0])
 
     def test_a_deleted_folder_of_a_waiting_candidate(self):
         good = self.run_import({"a.zip": "1"})
@@ -653,6 +772,35 @@ class LostFileTests(ShowImportSourcesTestCase):
             output,
         )
         self.assertIn(f"put that folder back: {FULL_IMPORT}.", output)
+
+    def test_a_candidate_of_a_root_that_is_registered_no_more(self):
+        """A full import now uses the folder above, so neither step is known to repair this."""
+        above, self.root = self.root, self.root / "downloads"
+        self.write(self.root, {"a.zip": "old"})
+        prior = self.run_candidate_import("prepared")
+        (self.copy_of(prior) / "a.zip").unlink()
+        self.root = above  # which is the registered download folder
+
+        output = self.show()
+
+        self.assertIn("missing: a.zip", output)
+        self.assertIn("any more: this command knows no step that repairs it.", output)
+        self.assertNotRegex(output, STEP)
+        self.assertNotRegex(output, STEP_FOR_A_FOLDER)
+
+    def test_an_added_file_that_cannot_be_read_is_to_be_removed(self):
+        prior = self.run_import({"a.zip": "1"})
+        added = self.copy_of(prior) / "b.zip"
+        added.write_text("x")
+        with patch("counties.common.import_source_digests._hash", self.refusing_to_read(added)):
+            output = self.assert_the_next_import_stops(
+                f"Remove that file: import {prior.pk} did not leave it there. Then run"
+            )
+        self.assertNotIn("If nobody can", output)
+        self.assertNotIn("Make that file readable", output)
+
+        added.unlink()
+        self.assert_the_next_import_starts_from(prior)
 
     def test_a_folder_below_a_registered_one_of_which_nothing_is_known(self):
         base_root, self.root = self.root, self.root / "history"
@@ -842,7 +990,7 @@ class ReadOnlyTests(ShowImportSourcesTestCase):
 
             output = self.assert_changes_nothing()
 
-        self.assertIn(f"is running (Active writer: {running.pk})", output)
+        self.assertIn(f"Import {running.pk} of {FAKE_COUNTY} is running.", output)
         self.assertEqual(STARTS_FROM_A_FOLDER.findall(output), [str(good.pk)])
         self.assertNotIn("is running", self.show())
 
@@ -851,8 +999,8 @@ class ReadOnlyTests(ShowImportSourcesTestCase):
         CountyWriter.objects.filter(county=FAKE_COUNTY).update(operation=dead, backend_pid=1)
 
         self.assertIn(
-            f"until its county writer is recovered under Imports in Django admin (Recovery "
-            f"required: {dead.pk})",
+            "until its county writer is recovered under Imports in Django admin. Import "
+            f"{dead.pk} still holds it.",
             self.assert_changes_nothing(),
         )
 
@@ -873,6 +1021,63 @@ class OutputTests(ShowImportSourcesTestCase):
         self.assertIn("2025/B.ZIP: 1 bytes", about)
         self.assertRegex(output, r"itself:\n    a\.zip: 3 bytes, modified ")
         self.assertNotIn("notes.txt", output)
+
+    def assert_supplies(self, operation: ImportOperation, reason: str | None) -> None:
+        about = self.part_about(self.copy_of(operation), self.show())
+        answer = "yes" if reason is None else f"no, because {reason}"
+        self.assertIn(f"Supplies its files to a later import: {answer}", about)
+        self.assertEqual("lost for good" in about, reason is None, about)
+
+    def test_an_older_folder_supplies_nothing_unless_the_newer_import_can_be_rejected(self):
+        older = self.run_import({"a.zip": "1"})
+        self.assert_supplies(older, None)
+        newer = self.run_candidate_import("prepared")
+        for state, reason in (
+            ("prepared", None),
+            ("awaiting_review", None),
+            ("blocked", None),
+            ("approved", "a newer import counts instead"),
+            ("published", "a newer import counts instead"),
+            ("rejected", None),
+        ):
+            with self.subTest(state):
+                self.decide(newer, state)
+                self.assert_supplies(older, reason)
+        self.assertEqual(STARTS_FROM_A_FOLDER.findall(self.show()), [str(older.pk)])
+
+        newest = self.run_import({"a.zip": "3"})
+        self.assert_supplies(older, "a newer import counts instead")
+        self.assert_supplies(newest, None)
+
+    def test_an_older_folder_supplies_nothing_when_the_newest_one_is_gone(self):
+        """The next import does not go back to it, but starts from the download folder itself."""
+        self.write(self.root, {"a.zip": "0"})
+        older = self.run_import({"a.zip": "1"})
+        newest = self.run_import({"a.zip": "2"})
+        shutil.rmtree(self.copy_of(newest))
+
+        self.assert_supplies(older, "a newer import counts instead")
+
+        self.assertNotIn("reused_from", self.run_import().evidence)
+
+    def test_a_registered_folder_inside_the_other_one(self):
+        """The deeper one says what a folder below both of them holds."""
+        for inner_is_extracted in (True, False):
+            with self.subTest(inner_is_extracted=inner_is_extracted):
+                self.use_new_root(**{"in/history/x/1.txt": "old", "in/history/x/2.txt": "old"})
+                outer, inner = self.root, self.root / "in"
+                roots = (outer, inner) if inner_is_extracted else (inner, outer)
+                register(fake_county_registration(source_roots=lambda roots=roots: roots))
+                self.root = inner / "history"
+                prior = self.run_import(extracted=inner_is_extracted)
+                self.write(self.root, {"x/1.txt": "new"})
+
+                about = self.show().split(f": {self.root}\n")[1].split("\n\n")[0]
+
+                named = STARTS_FROM_A_FOLDER.findall(about)
+                self.assertEqual(named, [] if inner_is_extracted else [str(prior.pk)])
+                operation = self.run_import(extracted=inner_is_extracted)
+                self.assertEqual("reused_from" in operation.evidence, not inner_is_extracted)
 
     def test_a_folder_that_no_import_made(self):
         for name in ("not an id", "9a9fbf1e-6a0c-4b8e-8f39-0f4a7f1f2c11"):
@@ -954,6 +1159,7 @@ class OutputTests(ShowImportSourcesTestCase):
         output = self.show("--no-hash")
         self.assertIn(STARTS_FROM_THE_BASE_ROOT, output)
         self.assertIn("another version of every file that import kept", output)
+        self.assertIn(NOT_READ, self.part_about_the_start(output))
 
     def test_every_county_is_shown_by_default(self):
         output = show("--no-hash")

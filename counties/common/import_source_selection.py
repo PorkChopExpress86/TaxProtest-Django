@@ -32,6 +32,14 @@ SOURCES_REUSABLE = "sources_reusable"
 _RECOVERY = "recovery"
 """The intent of an operation that prepares a recovery candidate."""
 
+CAN_BE_REJECTED = (
+    CandidateState.PREPARED,
+    CandidateState.AWAITING_REVIEW,
+    CandidateState.BLOCKED,
+)
+"""The states of a candidate that waits or is blocked. No import starts from its files once it is
+rejected, so the import before it can count again."""
+
 _NAMED_PATHS = 5
 """How many changed files of one kind an error names."""
 
@@ -545,6 +553,27 @@ class SourceSelection:
         return None
 
 
+def _copies_in_reach(county: str, root: Path) -> set[Path]:
+    """Name the copies of ``root`` that an import can start from, now or after a rejection.
+
+    That is the one that ``copy_to_start_from`` finds and, while its import's candidate can still
+    be rejected, the one before it, and so on. A lost one counts, because an import does not go
+    on to the copy before it.
+    """
+    states = dict(
+        ImportCandidate.objects.filter(county=county).values_list("operation_id", "state")
+    )
+    reached: set[Path] = set()
+    for operation in _reusable_operations(county):
+        copy = RetainedCopy.of(operation, root)
+        if copy is None or copy.may_be_elsewhere:
+            continue
+        reached.add(copy.path)
+        if states.get(operation.pk) not in CAN_BE_REJECTED:
+            break
+    return reached
+
+
 def copy_to_start_from(
     county: str, root: Path, *, besides: UUID | None = None
 ) -> RetainedCopy | None:
@@ -665,6 +694,8 @@ def kept_folders(county: str, root: Path) -> list[KeptFolder]:
         for pk in _reusable_operations(county).filter(pk__in=known).values_list("pk", flat=True)
     }
 
+    reached = _copies_in_reach(county, root)
+
     def describe(name: str, operation: ImportOperation) -> KeptFolder:
         copy = RetainedCopy.of(operation, root)
         candidate = candidates.get(name)
@@ -673,6 +704,8 @@ def kept_folders(county: str, root: Path) -> list[KeptFolder]:
                 reason = "it recorded no copy of this folder to start from"
             elif copy.is_lost:
                 reason = "it has not recorded its files"
+            elif copy.path not in reached:
+                reason = "a newer import counts instead"
             else:
                 reason = None
         elif operation.finished_at is None:
