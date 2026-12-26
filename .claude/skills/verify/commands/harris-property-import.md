@@ -72,9 +72,9 @@ To see the result as a user does, open `/similar/HT0000000001/`: it shows the li
   building-only` ends the import's session just before its first query outside a transaction that contains
   the text. With `SELECT pg_advisory_lock(` or `INSERT INTO "data_importoperation"` it exits 1 with "server
   closed the connection unexpectedly" and stores no operation, so `operation` still shows the import before
-  it, `writer` is `Available`, and the next import runs. With a query after the import took the county
-  writer, `writer` is `Recovery required` until `$H recover`. An import that never runs the query goes on to
-  its end, and the command then exits 1 with "No session ended".
+  it, `writer` is `Available`, and the next import runs. With a query that runs while the import holds the
+  county writer, `writer` is `Recovery required` until `$H recover`. An import that succeeds without
+  running the query then exits 1 with "No session ended"; one that fails first shows only its own error.
 - **A running import:** `python manage.py check_running_imports` through `verify.sh exec`, while
   another shell runs an import.
 - **Fresh sources:** `reset` deletes the staged zips and the files kept for the published candidate.

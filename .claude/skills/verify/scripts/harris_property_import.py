@@ -1,8 +1,9 @@
 """Synthetic sources and stored state for harris-property-import.sh, run in ``manage.py shell``.
 
-VERIFY_ARGS holds the action and its arguments, already checked by the script. VERIFY_QUERY holds the
-query of ``ends-before``, which can have spaces. The HCAD directories come from the environment too
-and lie inside the container, so nothing is written to the checkout's ``counties/harris/var/``.
+VERIFY_ARGS holds the action and its arguments, already checked by the script. VERIFY_QUERY holds
+the query of ``ends-before``, which can have spaces. The HCAD directories come from the environment
+too and lie inside the container, so nothing is written to the checkout's
+``counties/harris/var/``.
 """
 
 import os
