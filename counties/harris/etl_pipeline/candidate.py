@@ -166,8 +166,8 @@ def replayable_records(
     return loaded
 
 
-def _place_below(source_folder: str, original: Path) -> Path:
-    """Where an extracted file lay in the source's folder, or its bare name if it lay elsewhere.
+def _place_below(source_folder: str, original: Path) -> Path | None:
+    """Where a file lay in the source's folder of extracted files, or None if it lay elsewhere.
 
     The source's folder is the one directly in the import's own, ``.imports/<operation id>/``. A
     folder deeper down can have the same name.
@@ -175,7 +175,7 @@ def _place_below(source_folder: str, original: Path) -> Path:
     for parent in original.parents:
         if parent.name == source_folder and parent.parent.parent.name == ".imports":
             return original.relative_to(parent)
-    return Path(original.name)
+    return None
 
 
 def seed_sources(
@@ -196,8 +196,10 @@ def seed_sources(
         clear_replayed(root, archive)
         for item in loaded[source.name]:
             original = Path(item["path"])
-            zipped = original.suffix.lower() == ".zip"
-            destination = archive if zipped else root / _place_below(root.name, original)
+            below = _place_below(root.name, original)
+            # A parcel layer can have a .zip among its own files, which is not the source's zip.
+            zipped = below is None and original.suffix.lower() == ".zip"
+            destination = archive if zipped else root / (below or original.name)
             other = copied.get(destination)
             if other == original:
                 continue  # recorded twice

@@ -654,6 +654,33 @@ class NestedFolderTests(RecoveredFilesTestCase):
         self.apply(recovery)
         self.assertEqual(self.homes(), homes)
 
+    def test_a_zip_among_the_files_of_a_parcel_layer(self):
+        for layer, inner, flags in (
+            ("ParcelsCity.shp", "ParcelsCity.zip", ("--skip-extract",)),
+            ("Parcels.gdb", "Parcels.gdb/old.zip", ()),
+        ):
+            with self.subTest(layer):
+                shutil.rmtree(self.root / "extracted", ignore_errors=True)
+                self.place_zips(FIRST)
+                parcels = {**parcel_layer(FIRST.rows[3], layer), inner: b"a zip of its own"}
+                self.place(filename(PARCELS), zipped(parcels))
+                if flags:
+                    members = {**FIRST.members, PARCELS: parcels}
+                    for source_id, files in members.items():
+                        self.place_extracted(source_id, files)
+                first = self.publish_files(*FULL_RUN, KEPT, *flags, "--year", "2026")
+                self.assertTrue(
+                    any(item["path"].endswith(f"/{inner}") for item in first.candidate.sources)
+                )
+                self.publish_release(SECOND)
+
+                recovery = self.restore_and_apply(first)
+
+                self.assertEqual(self.rows(), FIRST.rows)
+                _, files = self.copies(recovery)
+                restored = files / extracted(self.root, PARCELS).name / inner
+                self.assertEqual(restored.read_bytes(), b"a zip of its own")
+
     def test_two_records_with_one_place_stop_the_recovery(self):
         first = self.publish_extracted((BUILDINGS, {f"sub/{self.FEATURES}": self.MORE_FEATURES}))
         _, files = self.copies(first)
