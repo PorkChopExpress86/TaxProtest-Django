@@ -593,10 +593,11 @@ its folders goes in the first cleanup at least 90 days after it ended, except:
 **A cleanup removes a folder only if** an import that recorded its end noted it as its working copy, and
 it lies directly in the `.imports/` of the county's download folder or folder of extracted files
 (`cleanup_sources` in `counties/common/import_retention.py`). Under a folder that no cleanup will ever
-remove, `show_import_sources` says so. It does not say it while the import holds the county writer, or
-for a killed one whose end the next import will record. That alone is no reason to delete the folder.
-The recorded source files of a rejected or superseded candidate still go after 90 days, also from a
-folder that itself stays. Examples:
+remove, `show_import_sources` says so. While an import still holds the county writer, that line can be
+missing and appear later. It is also missing under a folder that stays only because a recorded source
+file is in it, as in the first exception above: a cleanup can take that folder once the file is gone.
+The line alone is no reason to delete the folder. The recorded source files of a rejected or
+superseded candidate still go after 90 days, also from a folder that itself stays. Examples:
 
 - **A folder whose id no import of the county has.** Its import was recorded in another database: until
   #436, a test run in the live checkout left such folders. No import or recovery reads it, so you can
