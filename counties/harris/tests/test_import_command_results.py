@@ -27,7 +27,7 @@ from counties.harris.etl_pipeline.tests.test_harris_import import (
 from counties.harris.etl_pipeline.tests.test_import_publication import harris_request
 from counties.harris.models import BuildingDetail, PropertyRecord
 from counties.harris.tasks_new import run_etl_pipeline
-from counties.harris.tests.test_unrecorded_source_year import UNRECORDED_2026, buildings_warning
+from counties.harris.tests.hcad_imports import UNRECORDED_2026, buildings_warning
 
 REUSE = ("--skip-download", "--skip-extract")
 VALIDATION_GAP = "Completeness validation failed: Quality Code: only 0.0% populated (1 missing)"

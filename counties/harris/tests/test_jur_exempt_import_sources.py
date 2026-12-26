@@ -27,6 +27,7 @@ from counties.harris.tests.damaged_archives import (
     corrupt_member_part_way,
     encrypt_member,
 )
+from counties.harris.tests.hcad_imports import AREAS, DefaultImportYearTestCase, zipped
 from counties.harris.tests.jur_exempt_sources import (
     DESCRIPTION_MEMBER,
     TAX_YEAR,
@@ -37,7 +38,6 @@ from counties.harris.tests.jur_exempt_sources import (
     write_archive,
     write_folder,
 )
-from counties.harris.tests.test_default_import_year import AREAS, DefaultImportYearTestCase, zipped
 
 COMMAND = "counties.harris.management.commands.import_hcad_jur_exempt"
 

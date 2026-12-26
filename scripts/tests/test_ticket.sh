@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Behavior checks for scripts/ticket. Runs with Bash, real git repositories in a temporary directory,
+# Behavior checks for scripts/ticket. Runs with Bash, jq, real git repositories in a temporary directory,
 # a git wrapper that can fail a fetch, and fake gh, docker, curl, sleep and ci-wait; it never
 # contacts GitHub, a Docker daemon or a site.
 set -euo pipefail
@@ -29,6 +29,7 @@ case "$1 $2" in
     "issue view") if [ "$3" = "${FAKE_TAKEN:-}" ]; then echo "OPEN 1 true"; else echo "${FAKE_ISSUE:-OPEN 0 true}"; fi ;;
     "pr view") [ "${FAKE_NO_COMMIT:-}" != offline ] || exit 1; case "$*" in *"--json mergeCommit "*) [ "${FAKE_NO_COMMIT:-}" != error ] || exit 1; [ -z "${FAKE_NO_COMMIT:-}" ] && echo abc || echo ;; *) echo "MERGED abc" ;; esac ;;
     "pr merge") exit "${FAKE_MERGE:-0}" ;;
+    "api "*) [ -z "${FAKE_API_DOWN:-}" ] || exit 1; jq -r "${!#}" <<<"${FAKE_BLOCKERS:-[]}" ;;
 esac
 FAKE
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
@@ -102,6 +103,13 @@ for state in "CLOSED 0 true" "OPEN 1 true" "OPEN 0 false"; do
     FAKE_ISSUE="$state" expect_stop "it is: $state" claim 7 topic
     if grep -qE "gh issue (edit|comment)" "$LOG"; then fail "a refused claim wrote to GitHub"; fi
 done
+# An issue can be ready for an agent and still wait for another one.
+BLOCKERS='[{"number": 4, "state": "closed"}, {"number": 5, "state": "open"}, {"number": 6, "state": "open"}]'
+FAKE_BLOCKERS="$BLOCKERS" expect_stop "issue 7 is blocked by open issues: 5 6" claim 7 topic
+if grep -qE "gh issue (edit|comment)" "$LOG"; then fail "a blocked claim wrote to GitHub"; fi
+grep -q "gh api .*/issues/7/dependencies/blocked_by" "$LOG" || fail "claim read another issue's blockers"
+FAKE_API_DOWN=1 expect_stop "could not read what blocks issue 7" claim 7 topic
+[ -z "$(git -C "$MAIN" branch --list "issue-7-*")" ] || fail "a refused claim made a branch"
 expect_stop "scripts/ticket claim" claim x7 topic
 [ ! -s "$LOG" ] || fail "claim used a bad issue number: $(cat "$LOG")"
 push_to_main new
@@ -112,6 +120,8 @@ W="$MAIN/.claude/worktrees/issue-7-topic"
 grep -q "gh issue edit 7 --add-assignee @me" "$LOG" || fail "claim did not assign the issue"
 grep -q "gh issue comment 7 .*issue-7-topic" "$LOG" || fail "claim did not name the branch"
 expect_stop "already has a branch" claim 7 other
+# A closed blocker holds nothing up.
+FAKE_BLOCKERS='[{"number": 4, "state": "closed"}]' run claim 9 topic || fail "a closed issue blocked a claim"
 # Issue 77 has nothing to do with the branch of issue 7.
 run claim 77 topic || fail "claim took another issue's branch for its own"
 
@@ -121,7 +131,10 @@ expect_stop "issue 77 already has a branch" claim 11 77 shared
 expect_stop "scripts/ticket claim" claim 11 12
 if grep -qE "gh issue (edit|comment)" "$LOG"; then fail "a refused claim wrote to GitHub"; fi
 [ -z "$(git -C "$MAIN" branch --list "issue-11-*")" ] || fail "a refused claim made a branch"
-run claim 11 12 shared || fail "claim refused two issues: $(cat "$TEST_ROOT/output")"
+BLOCKERS='[{"number": 5, "state": "open"}, {"number": 11, "state": "open"}]'
+FAKE_BLOCKERS="$BLOCKERS" expect_stop "is blocked by open issues: 5" claim 12 11 shared
+# Issues that share a branch do not hold each other up.
+FAKE_BLOCKERS='[{"number": 11, "state": "open"}]' run claim 11 12 shared || fail "claim refused two issues: $(cat "$TEST_ROOT/output")"
 [ "$(tail -n 1 "$TEST_ROOT/output")" = "$MAIN/.claude/worktrees/issue-11-12-shared" ] ||
     fail "claim did not print the shared worktree: $(cat "$TEST_ROOT/output")"
 for issue in 11 12; do

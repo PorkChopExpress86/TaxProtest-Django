@@ -24,6 +24,7 @@ from counties.common.import_source_selection import (
     copy_to_start_from,
     kept_folders,
     name_files,
+    recorded_as,
     storable,
 )
 from counties.common.import_states import CandidateState
@@ -173,6 +174,25 @@ def _is_ending(operation: ImportOperation) -> bool:
         county_writer_of(operation.county).running == str(operation.pk)
         or ImportOperation.objects.filter(pk=operation.pk, finished_at__isnull=False).exists()
     )
+
+
+def _is_never_removed(root: BaseRoot, kept: KeptFolder) -> bool:
+    """Say whether no ``cleanup_sources`` will ever take the folder.
+
+    It takes only what an import on record noted as a working source, directly in a registered
+    folder. An import that runs can still note it, also when it lost its database session and so
+    only holds the county writer. A folder that stays only for a recorded source file in it does
+    not count: a cleanup can take it once the file is gone.
+    """
+    operation = kept.operation
+    if operation is None or not root.registered:
+        return True
+    if operation.finished_at is None and (
+        _is_ending(operation) or county_writer_of(operation.county).stopped == str(operation.pk)
+    ):
+        return False
+    noted = operation.evidence.get("working_sources", [])
+    return recorded_as(kept.path, noted) not in noted
 
 
 class Command(BaseCommand):
@@ -404,6 +424,8 @@ class Command(BaseCommand):
             self.stdout.write(facts)
         supplies = "yes" if kept.unused_because is None else f"no, because {kept.unused_because}"
         self.stdout.write(f"      Supplies its files to a later import: {supplies}")
+        if _is_never_removed(root, kept):
+            self.stdout.write("      No cleanup removes this folder.")
         if operation is not None:
             step = step_for(
                 root,

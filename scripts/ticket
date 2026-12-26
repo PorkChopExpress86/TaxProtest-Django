@@ -36,7 +36,7 @@ main="$(git -C "$root" worktree list --porcelain | sed -n '1s/^worktree //p')"
 fetch() { git fetch --quiet origin || { sleep 5; git fetch --quiet origin; }; }
 
 claim() {
-  local topic="${*: -1}" issues=("${@:1:$#-1}") issue branch state found
+  local topic="${*: -1}" issues=("${@:1:$#-1}") issue branch state blockers found
   [[ "$topic" =~ [^0-9] ]] || usage
   for issue in "${issues[@]}"; do [[ "$issue" =~ ^[0-9]+$ ]] || usage; done
   branch="issue-$(IFS=-; echo "${issues[*]}")-$topic"
@@ -47,6 +47,11 @@ claim() {
       --jq '"\(.state) \(.assignees | length) \([.labels[].name] | index("ready-for-agent") != null)"')"
     [ "$state" = "OPEN 0 true" ] ||
       stop "issue $issue must be open, unassigned and ready-for-agent; it is: $state"
+    # An issue that is claimed with it blocks nothing: the shared branch closes both.
+    blockers="$(gh api "repos/{owner}/{repo}/issues/$issue/dependencies/blocked_by" \
+      --jq "[.[] | select(.state == \"open\") | .number] - [$(IFS=,; echo "${issues[*]}")] | join(\" \")")" ||
+      stop "could not read what blocks issue $issue"
+    [ -z "$blockers" ] || stop "issue $issue is blocked by open issues: $blockers"
     # Also a branch that it shares with other issues: issue-<n>-<n>-<topic>.
     found="$(git branch --all | grep -E "issue-([0-9]+-)*$issue-" || true)"
     [ -z "$found" ] || stop "issue $issue already has a branch: $found"

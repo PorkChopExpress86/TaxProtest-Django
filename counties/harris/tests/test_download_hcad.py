@@ -48,6 +48,7 @@ from counties.harris.tests.damaged_archives import (
     corrupt_member_part_way,
     encrypt_member,
 )
+from counties.harris.tests.hcad_imports import HcadSite
 from counties.harris.tests.jur_exempt_sources import (
     TAX_YEAR,
     VALUE_MEMBER,
@@ -57,7 +58,6 @@ from counties.harris.tests.jur_exempt_sources import (
     write_archive,
     write_folder,
 )
-from counties.harris.tests.test_assessment_history_years import HcadSite
 from counties.harris.tests.test_tasks_new import FakeResponse, make_zip_bytes
 
 ARCHIVE = "Real_jur_exempt.zip"

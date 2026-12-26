@@ -27,16 +27,18 @@ from counties.common.models import ImportCandidate, ImportOperation
 from counties.common.tests.test_scheduled_source_cleanup import AdminDecisions
 from counties.harris.etl_pipeline.completeness import CompletenessFailure, CompletenessReport
 from counties.harris.models import BuildingDetail, PropertyRecord
-from counties.harris.tests.test_default_import_year import (
+from counties.harris.tests.hcad_imports import (
     ACCOUNT,
     AREAS,
+    NEWER,
+    OLDER,
     PARCELS,
     UNDATED_PARCELS,
     DefaultImportYearTestCase,
     buildings_zip,
+    parcel_layer,
     zipped,
 )
-from counties.harris.tests.test_load_gis_data import NEWER, OLDER, parcel_layer
 
 FULL = ("etl_pipeline", "run", "--year", "2026")
 BUILDINGS_ONLY = ("etl_pipeline", "run", "--scope", "building-only")

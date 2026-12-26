@@ -9,76 +9,26 @@ from __future__ import annotations
 
 from django.core.management import CommandError
 
-from counties.common.models import ImportOperation
 from counties.harris.etl_pipeline.tests.test_harris_import import extracted
 from counties.harris.etl_pipeline.tests.test_import_publication import publish_baseline
 from counties.harris.models import BuildingDetail, PropertyRecord
 from counties.harris.readiness import published_year
-from counties.harris.tests.test_default_import_year import (
+from counties.harris.tests.hcad_imports import (
     AREAS,
+    BUILDING_RUN,
     BUILDINGS,
+    GIS_RUN,
+    KEPT,
     PARCELS,
     UNDATED_PARCELS,
+    UNRECORDED_2026,
     VALUES,
-    DefaultImportYearTestCase,
-    buildings_zip,
+    UnrecordedYearTestCase,
+    buildings_warning,
     other_parcels_zip,
     owners_zip,
+    parcels_warning,
 )
-
-BUILDING_RUN = ("etl_pipeline", "run", "--scope", "building-only")
-GIS_RUN = ("etl_pipeline", "run", "--scope", "gis-only")
-KEPT = "--skip-download"
-
-
-def buildings_warning(year: int) -> str:
-    return (
-        f"Real Building Land: the year of this file is not recorded, so it is taken as {year} "
-        f"without a check. To use HCAD's file for {year}, run an import that downloads it, "
-        "without --skip-download or --skip-extract."
-    )
-
-
-def parcels_warning(year: int) -> str:
-    return (
-        f"GIS Parcels: the year of this file is not recorded, so it is taken as {year} without a "
-        f"check. To use HCAD's file for {year}, run an import that downloads it, without "
-        f"--skip-download or --skip-extract. If HCAD has not posted its {year} parcels yet, that "
-        "loads its current file, whose year is not confirmed either."
-    )
-
-
-#: What a 2026 import stores first when it uses a building and a parcels file of unrecorded year.
-UNRECORDED_2026 = [buildings_warning(2026), parcels_warning(2026)]
-
-
-class UnrecordedYearTestCase(DefaultImportYearTestCase):
-    maxDiff = None
-
-    def place_buildings(self, year: int) -> None:
-        self.place("Real_building_land.zip", buildings_zip(year))
-
-    def run_command(self, *arguments: str) -> ImportOperation:
-        self.call(*arguments)
-        return self.last_operation()
-
-    def year_warnings(self, operation: ImportOperation) -> list[str]:
-        return [text for text in operation.warnings if "the year of this file" in text]
-
-    def assert_year_warnings(self, operation: ImportOperation, *expected: str) -> None:
-        self.assertEqual(self.year_warnings(operation), list(expected))
-
-    def assert_printed(self, *warnings: str) -> None:
-        """The last command printed each warning once, before its last line."""
-        for text in warnings:
-            self.assertEqual(self.lines.count(f"  - {text}"), 1, self.lines)
-            self.assertLess(self.lines.index(f"  - {text}"), len(self.lines) - 1)
-
-    def parcels_unconfirmed(self, operation: ImportOperation) -> bool:
-        (file,) = [
-            file for file in operation.evidence["validation"]["files"] if file["schema"] == "gis"
-        ]
-        return file.get("source_year_unconfirmed", False)
 
 
 class PlacedFileTests(UnrecordedYearTestCase):

@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -19,38 +18,30 @@ from unittest.mock import patch
 import geopandas as gpd
 from shapely.geometry import Point
 
-from counties.common.candidate_lifecycle import apply
 from counties.common.import_recovery import ReplayRejected
-from counties.common.import_review import captured_binding, review_candidate
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.harris.etl_pipeline.candidate import source_roots
 from counties.harris.etl_pipeline.tests.test_harris_import import extracted
 from counties.harris.etl_pipeline.tests.test_import_publication import publish_baseline
-from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
-from counties.harris.readiness import published_year
-from counties.harris.tests.test_default_import_year import (
+from counties.harris.models import ExtraFeature
+from counties.harris.tests.hcad_imports import (
     ACCOUNT,
     AREAS,
+    BUILDING_RUN,
     BUILDINGS,
+    GIS_RUN,
+    KEPT,
     OWNERS,
     PARCELS,
-    UNDATED_PARCELS,
+    PLACES,
     VALUES,
+    MixedYearTestCase,
     building_files,
     buildings_zip,
     owners_zip,
+    parcel_layer,
     zipped,
 )
-from counties.harris.tests.test_load_gis_data import parcel_layer
-from counties.harris.tests.test_unrecorded_source_year import (
-    BUILDING_RUN,
-    GIS_RUN,
-    KEPT,
-    UnrecordedYearTestCase,
-)
-
-#: The parcel's longitude in each year's layer.
-PLACES = {2026: -95.437, 2027: -95.122}
 
 
 def no_single_year(name: str) -> str:
@@ -79,92 +70,6 @@ def dated_parcels(year: int) -> bytes:
             crs="EPSG:2278",
         ).to_file(Path(folder) / "ParcelsCity.shp")
         return zipped({path.name: path.read_bytes() for path in sorted(Path(folder).iterdir())})
-
-
-class MixedYearTestCase(UnrecordedYearTestCase):
-    def post_year(self, year: int) -> None:
-        super().post_year(year)
-        parcels = zipped(parcel_layer(PLACES[year], "ParcelsCity.shp"))
-        self.site[self.url(year, PARCELS)] = self.site[UNDATED_PARCELS] = parcels
-
-    def publish_files(self, *command: str) -> ImportOperation:
-        operation = self.run_command(*command)
-        self.assertEqual((operation.status, operation.errors), ("published", []))
-        return operation
-
-    def publish_without_parcels(self) -> ImportOperation:
-        """Publish property values and buildings alone, which takes a review (#360).
-
-        The home has no coordinates afterwards.
-        """
-        operation = self.run_task(scope="property-and-building")
-        self.assertEqual((operation.status, operation.errors), ("awaiting_review", []))
-        candidate = operation.candidate
-        self.assertEqual(
-            candidate.evidence["coverage"]["review_reasons"],
-            ["comparable: unexplained loss exceeds 1%"],
-        )
-        review_candidate(
-            candidate,
-            user=self.operator,
-            reason="Publish without the parcels",
-            decision="approved",
-            expected_binding=captured_binding(candidate),
-        )
-        candidate.refresh_from_db()
-        self.apply(operation)
-        self.assertIsNone(PropertyRecord.objects.get().longitude)
-        return operation
-
-    def restore(self, operation: ImportOperation) -> ImportOperation:
-        """Recover ``operation``'s publication; its candidate is ready to apply."""
-        published = self.published()
-        recovery = self.recover(operation)
-        self.assertEqual((recovery.status, recovery.errors), ("prepared", []))
-        self.assert_year_warnings(recovery)
-        self.assertEqual(self.published(), published)
-        self.assertEqual(
-            {str(recovery.pk) in source["path"] for source in recovery.candidate.sources}, {True}
-        )
-        return recovery
-
-    def apply(self, recovery: ImportOperation) -> None:
-        self.assertEqual(
-            apply(recovery.candidate, user=self.operator, reason="Restore").status, "published"
-        )
-
-    def edit_records(
-        self, operation: ImportOperation, edit: Callable[[dict[str, Any]], None]
-    ) -> None:
-        """Change what the publication's candidate records about its files."""
-        candidate = ImportCandidate.objects.get(operation=operation)
-        for record in candidate.sources:
-            edit(record)
-        candidate.save(update_fields=["sources"])
-
-    def assert_refused(self, operation: ImportOperation, error: str) -> ImportOperation:
-        """Recover ``operation``'s publication; it fails with ``error`` alone, changing no row."""
-        published = self.published()
-        with self.assertRaises(ReplayRejected):
-            self.recover(operation)
-        recovery = self.last_operation()
-        self.assertEqual((recovery.origin, recovery.status), ("admin_recovery", "failed"))
-        self.assertEqual(recovery.errors, [error])
-        self.assertEqual(self.published(), published)
-        return recovery
-
-    def published(self) -> tuple[int, int, int, float]:
-        """The published year, and the value, living area and longitude of the one home."""
-        home = PropertyRecord.objects.get()
-        area = BuildingDetail.objects.get().heat_area
-        return published_year(), home.value, area, round(float(home.longitude), 3)
-
-    def imported_as(self, operation: ImportOperation) -> dict[str, set[int]]:
-        """The years that the candidate's records give for each source's files."""
-        years: dict[str, set[int]] = {}
-        for source in operation.candidate.sources:
-            years.setdefault(source["source_id"], set()).add(source["requested_year"])
-        return years
 
 
 class MixedYearRecoveryTests(MixedYearTestCase):

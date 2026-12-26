@@ -36,12 +36,12 @@ from counties.common.models import CountyWriter, ImportCandidate, ImportOperatio
 from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_settings
 from counties.harris.models import BuildingDetail, PropertyRecord
 from counties.harris.tasks_new import check_hcad_sources
-from counties.harris.tests.test_assessment_history_years import HcadSite
-from counties.harris.tests.test_default_import_year import (
+from counties.harris.tests.hcad_imports import (
     BUILDINGS,
     OWNERS,
     VALUES,
     DefaultImportYearTestCase,
+    HcadSite,
     owners_zip,
 )
 

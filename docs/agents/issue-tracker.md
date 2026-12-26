@@ -32,17 +32,19 @@ gh pr list --state open --search "<n> in:body"
 git branch -a --list "*<n>*"
 ```
 
-If either finds a branch or pull request, ask the user before starting. When you start, create a
-worktree with a branch named `issue-<n>-<topic>` from `origin/main`
+If either finds a branch or pull request, ask the user before starting. Do the same when an open issue
+blocks this one (`gh api repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by`). When you start,
+create a worktree with a branch named `issue-<n>-<topic>` from `origin/main`
 ([Creating a worktree](../guides/WORKTREES.md#creating-a-worktree)), and edit and commit only there:
 the main checkout can be production. When a skill says to commit to the current branch, commit to
 that `issue-<n>-<topic>` branch. Then assign the issue (`gh issue edit <n> --add-assignee @me`) and
 comment the branch name on it, so the next agent finds the work from the issue.
 
 `scripts/ticket claim <n>... <topic>` does these steps from the worktree on. It takes only open,
-unassigned `ready-for-agent` issues that no `issue-` branch names, alone or with others. Several issues
-share one branch, `issue-<n>-<n>-<topic>`. When someone is assigned, ask the
-user before starting, as for an existing branch. For any other issue that you are to build, do the
+unassigned `ready-for-agent` issues that no `issue-` branch names, alone or with others, and that no other
+open issue blocks. Several issues share one branch, `issue-<n>-<n>-<topic>`. When someone is assigned or
+an open issue blocks it, ask the user before starting, as for an existing branch. For any other issue that
+you are to build, do the
 steps by hand, and go on with step 2 of [Building an issue](building-an-issue.md).
 
 ## After your pull request merges
@@ -65,8 +67,29 @@ is `yes`, triage them as [External pull requests](triage-labels.md#external-pull
 
 ## When a skill says "publish to the issue tracker"
 
-Create a GitHub issue. Before you write a ticket that an agent will implement, read
+Create a GitHub issue. If an agent will implement it, first read
 [Writing a ticket](writing-a-ticket.md): it lists what the ticket must carry.
+
+## When you triage
+
+Before you write an agent brief, read [Writing a ticket](writing-a-ticket.md). A brief is a ticket: the
+agent that builds it has nothing else.
+
+- **An order:** when an issue must wait for another one, add GitHub's dependency before you label it
+  `ready-for-agent`, as [Wayfinding](wayfinding.md) shows under "Blocking". `scripts/ticket claim` reads the
+  dependency, not the brief's text.
+- **What the brief leaves out:** give each fault that you reproduced or read and that the brief puts out of
+  scope [a place of its own](#faults-that-a-change-leaves).
+
+## Faults that a change leaves
+
+A fault that is named only in a closed issue or a merged pull request is lost. So before that issue closes,
+each fault that a brief, a build or a review found and left is in one of two places:
+
+- **An issue**, labelled `needs-triage`, with how it was found: reproduced, or from reading only. Search the
+  open and closed issues first.
+- **`.out-of-scope/`**, when the user decides against fixing it. The file gives the reason, as the one there
+  does.
 
 ## Wayfinding operations
 

@@ -17,14 +17,8 @@ from counties.common.models import ImportCandidate, ImportOperation
 from counties.common.tax_models import AssessmentHistory
 from counties.harris.etl_pipeline.completeness import CompletenessFailure, CompletenessReport
 from counties.harris.models import BuildingDetail
+from counties.harris.tests.hcad_imports import AREAS, BUILDINGS, OWNERS, buildings_zip, zipped
 from counties.harris.tests.test_assessment_history_sources import REAL_ZIP, real_account_text
-from counties.harris.tests.test_default_import_year import (
-    AREAS,
-    BUILDINGS,
-    OWNERS,
-    buildings_zip,
-    zipped,
-)
 from counties.harris.tests.test_newest_copy_cleanup import BUILDINGS_ONLY, FULL, NewestCopyCase
 
 START = re.compile(r"  The next import starts from the (folder of import (\S+):|.* itself)")
