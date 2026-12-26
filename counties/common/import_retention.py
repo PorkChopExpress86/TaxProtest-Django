@@ -6,6 +6,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from django.db import connection
+from django.db.models import Q
 from django.utils import timezone
 
 from counties.common.candidate_staging import drop_candidate_schema
@@ -18,7 +19,7 @@ from counties.common.import_states import (
     CandidateState,
     OperationStatus,
 )
-from counties.common.import_writers import fenced_write
+from counties.common.import_writers import fenced_write, operation_is_alive
 from counties.common.models import ImportAuditEntry, ImportCandidate, ImportOperation
 
 # A candidate in one of these states waits for an operator.
@@ -28,6 +29,9 @@ _WAITING_STATES = (
     CandidateState.APPROVED,
     CandidateState.BLOCKED,
 )
+
+# A candidate in one of these states has the date since when nobody needs its files.
+_RETIRED_AFTER_PREPARATION = (CandidateState.SUPERSEDED, CandidateState.REJECTED)
 
 
 def source_availability(sources):
@@ -218,10 +222,15 @@ def cleanup_sources(county, *, actor, reason, origin="command"):
             stale = [
                 finished
                 for finished in ImportOperation.objects.filter(
-                    county=county, finished_at__lte=now - timedelta(days=90)
+                    # An import whose worker died after it had saved its candidate records no
+                    # end. When its candidate was retired counts instead, which is checked below.
+                    Q(finished_at__lte=now - timedelta(days=90))
+                    | Q(finished_at__isnull=True, candidate__state__in=_RETIRED_AFTER_PREPARATION),
+                    county=county,
                 ).exclude(status=OperationStatus.RUNNING)
                 if finished.evidence.get("working_sources")
                 and _owns_no_retained_candidate(finished, owned, now)
+                and (finished.finished_at is not None or not operation_is_alive(finished.pk))
             ]
         # Only one that still has something to remove gets an audit entry.
         eligible = [

@@ -590,8 +590,8 @@ its folders goes in the first cleanup at least 90 days after it ended, except:
   own. An import that supplies nothing to the next one does not count as newer, and neither does one
   whose candidate is not published yet.
 
-**A cleanup removes a folder only if** an import that recorded its end noted it as its working copy, and
-it lies directly in the `.imports/` of the county's download folder or folder of extracted files
+**A cleanup removes a folder only if** an import on record noted it as its working copy, and it lies
+directly in the `.imports/` of the county's download folder or folder of extracted files
 (`cleanup_sources` in `counties/common/import_retention.py`). Under a folder that no cleanup will ever
 remove, `show_import_sources` says so. While an import still holds the county writer, that line can be
 missing and appear later. It is also missing under a folder that stays only because a recorded source
