@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Focused behavior checks for the verify skill's verify.sh: `up` runs the image scripts/dc names for
-# the checkout's image inputs, never the tag docker-compose.yml gives every checkout. Runs with Bash
-# and fake docker and curl executables; it never contacts a Docker daemon.
+# the checkout's image inputs, never the tag docker-compose.yml gives every checkout, and each
+# checkout's instance gets a port of its own. Runs with Bash and fake docker and curl executables; it
+# never contacts a Docker daemon.
 
 set -euo pipefail
 
@@ -24,32 +25,45 @@ export SHARED_IMAGE
 
 # The fake docker keeps the images it built in FAKE_STATE/images, one per line, and appends every
 # build to FAKE_STATE/builds. Like Compose, `build` builds the service's image and `up` builds one that
-# is missing, then records in FAKE_STATE/up the image it runs. The fake server answers once an `up` ran.
+# is missing, then records in FAKE_STATE/up the image it runs and in FAKE_STATE/ports/<project> its
+# port. `up` fails for a port of another project, or one in FAKE_STATE/allocated. The fake server answers
+# on the port of each project, and on the ones in FAKE_STATE/answering.
 mkdir -p "$TEST_ROOT/bin"
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 image="${TAXPROTEST_DEV_IMAGE:-$SHARED_IMAGE}"
+project=""
+[ "$1 ${2:-}" != "compose -p" ] || project="$FAKE_STATE/ports/$3"
 case " $* " in
     " image inspect "*) grep -qxF -- "$3" "$FAKE_STATE/images" ;;
     *" build "*) echo "$image" | tee -a "$FAKE_STATE/images" >>"$FAKE_STATE/builds" ;;
-    *" ps "*) [ ! -e "$FAKE_STATE/up" ] || echo 0123456789abcdef ;;
+    *" ps "*) [ ! -e "$project" ] || echo 0123456789abcdef ;;
+    *" port "*) [ -e "$project" ] && echo "127.0.0.1:$(cat "$project")" ;;
     *" up "*)
         if ! grep -qxF -- "$image" "$FAKE_STATE/images"; then
             echo "$image" | tee -a "$FAKE_STATE/images" >>"$FAKE_STATE/builds"
         fi
+        if [ -e "$FAKE_STATE/broken" ]; then echo "no space left on device" >&2; exit 1; fi
+        rm -f "$project"
+        if grep -qxsF -- "$VERIFY_PORT" "$FAKE_STATE/allocated" "$FAKE_STATE"/ports/*; then
+            echo "Bind for 127.0.0.1:$VERIFY_PORT failed: port is already allocated" >&2
+            exit 1
+        fi
+        echo "$VERIFY_PORT" >"$project"
         echo "$image" >"$FAKE_STATE/up"
         ;;
-    *" down "*) rm -f "$FAKE_STATE/up" ;;
+    *" down "*) rm -f "$FAKE_STATE/up" "$project" ;;
 esac
 FAKE
 cat >"$TEST_ROOT/bin/curl" <<'FAKE'
 #!/usr/bin/env bash
-if [ -e "$FAKE_STATE/up" ]; then printf 200; else printf 000; fi
+port="${!#}" port="${port#http://127.0.0.1:}" port="${port%%/*}"
+if grep -qxsF -- "$port" "$FAKE_STATE/answering" "$FAKE_STATE"/ports/*; then printf 200; else printf 000; fi
 FAKE
 chmod +x "$TEST_ROOT/bin/docker" "$TEST_ROOT/bin/curl"
 
 export FAKE_STATE="$TEST_ROOT/state"
-mkdir -p "$FAKE_STATE"
+mkdir -p "$FAKE_STATE/ports"
 
 # Make a checkout at $1 with the image inputs scripts/dc names the image for.
 make_checkout() {
@@ -65,7 +79,7 @@ verify() {
     local checkout="$1"
     shift
     : >"$FAKE_STATE/builds"
-    PATH="$TEST_ROOT/bin:$PATH" bash "$checkout/.claude/skills/verify/scripts/verify.sh" "$@" >/dev/null ||
+    PATH="$TEST_ROOT/bin:$PATH" bash "$checkout/.claude/skills/verify/scripts/verify.sh" "$@" >"$TEST_ROOT/output" 2>&1 ||
         fail "verify.sh $* failed"
     built="$(cat "$FAKE_STATE/builds")"
 }
@@ -107,5 +121,45 @@ verify "$third" up
 [ "$built" = "custom:tag" ] || fail "TAXPROTEST_DEV_IMAGE did not name the image; up built '$built'"
 verify "$third" up
 [ -z "$built" ] || fail "a second up rebuilt the image TAXPROTEST_DEV_IMAGE names"
+
+verify "$third" down
+unset TAXPROTEST_DEV_IMAGE
+
+# Each checkout's instance gets a free port, and every later command finds it without being told.
+expect_url() {
+    verify "$1" url
+    [ "$(cat "$TEST_ROOT/output")" = "http://127.0.0.1:$2" ] || fail "$3: $(cat "$TEST_ROOT/output")"
+}
+verify "$first" up
+grep -qxF "READY http://127.0.0.1:18020" "$TEST_ROOT/output" || fail "the first instance is not on 18020"
+echo 18021 >"$FAKE_STATE/answering"  # another server
+echo 18022 >"$FAKE_STATE/allocated"  # an instance that has the port and does not answer yet
+verify "$second" up
+grep -qxF "READY http://127.0.0.1:18023" "$TEST_ROOT/output" ||
+    fail "the second instance took no free port: $(cat "$TEST_ROOT/output")"
+expect_url "$second" 18023 "url does not name the second instance"
+expect_url "$first" 18020 "url does not name the first instance"
+verify "$first" down
+verify "$second" up
+expect_url "$second" 18023 "a second up moved the instance"
+verify "$second" down
+
+# A port that the caller names is taken or refused, never replaced.
+refused() {
+    if PATH="$TEST_ROOT/bin:$PATH" bash "$first/.claude/skills/verify/scripts/verify.sh" up \
+        >"$TEST_ROOT/output" 2>&1; then fail "up went on: $1"; fi
+    grep -qF -- "$1" "$TEST_ROOT/output" || fail "expected '$1', got: $(cat "$TEST_ROOT/output")"
+    [ ! -e "$FAKE_STATE/up" ] || fail "up started an instance: $1"
+}
+VERIFY_PORT=18021 refused "Port 18021 already answers"
+VERIFY_PORT=18022 refused "port is already allocated"
+VERIFY_PORT=18050 verify "$first" up
+expect_url "$first" 18050 "url does not name the port that was asked for"
+verify "$first" down
+
+# Another failure of Compose is shown, and no other port is tried.
+touch "$FAKE_STATE/broken"
+refused "no space left on device"
+[ "$(grep -c "no space left" "$TEST_ROOT/output")" = 1 ] || fail "up tried again after another failure"
 
 echo "verify.sh checks passed"
