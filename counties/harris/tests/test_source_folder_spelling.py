@@ -107,7 +107,7 @@ class SourceFolderSpellingTests(DefaultImportYearTestCase):
         self.assertNotIn("reused_from", self.last_operation().evidence)
 
     def assert_an_import_through_a_link_to_another_folder_is_passed_over(self, *command: str):
-        """Run ``command`` through a link to another folder, then at the parent of the source ones."""
+        """Run ``command`` through a link to another folder, then make it lead to ``self.root``."""
         self.publish_over_an_older_zip()
         other = self.root / "other"
         (other / "downloads").mkdir(parents=True)
