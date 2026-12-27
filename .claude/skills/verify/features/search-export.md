@@ -1,9 +1,9 @@
 # Search export
 
 After a search, the user clicks "Export All Results to CSV" and downloads the matching rows
-of every page, up to 50,000 (`EXPORT_CSV_MAX_ROWS`). Above that the page says that the export will be
-cut. For a search that the export refuses as too broad, the page says what an export needs in place of the
-link.
+of every page, up to 50,000 (`EXPORT_CSV_MAX_ROWS`). Above that, for a search that the export accepts,
+the page says that the export will be cut. A search that the export refuses as too broad has no link: in
+its place, the page says what an export needs.
 
 ## Sub-features
 
@@ -13,8 +13,9 @@ link.
   "Export First 50,000 Results to CSV", and a line below it gives the total and suggests a narrower
   search. A search that `export-guard` refuses gets neither. The CSV itself says nothing.
 - `export-guard`: an export without meaningful criteria returns 400 with an explanation. The results of
-  such a search have no export link. In its place the page says "To export these results, enter a whole
-  5-digit ZIP code, or at least 3 characters, not counting spaces, in one of the other search fields."
+  such a search have no export link. In its place the page says "To export, narrow the search: enter a
+  whole 5-digit ZIP code, or at least 3 characters, not counting spaces, in one of the other search
+  fields."
 
 ## How to get to it (user POV)
 

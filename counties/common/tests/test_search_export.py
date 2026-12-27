@@ -34,7 +34,7 @@ SEARCHES = (
 
 #: What the page says in place of the export link, for a search that the export refuses.
 REFUSED = (
-    "To export these results, enter a whole 5-digit ZIP code, or at least 3 characters, not "
+    "To export, narrow the search: enter a whole 5-digit ZIP code, or at least 3 characters, not "
     "counting spaces, in one of the other search fields."
 )
 #: Each county's URL name prefix, its adapter, its owner field and the ZIP code of its homes.
@@ -141,7 +141,7 @@ class SearchExportTests(TestCase):
     def _assert_accepted(self, prefix, search):
         links, text = self._links_and_text(prefix, search)
         self.assertEqual(links, ["Export All Results to CSV"])
-        self.assertNotIn("To export these results", text)
+        self.assertNotIn("To export, narrow the search", text)
         self.assertTrue(self._export(prefix, search))
 
     def _keys_on_pages(self, prefix, search):
@@ -237,6 +237,7 @@ class SearchExportTests(TestCase):
 
     def test_a_county_without_a_search_export_shows_no_link_and_no_sentence(self):
         create_homes(1)
+        reverse("export_csv")  # Loads the URLs, which leave out the route of a county without one.
         for prefix, adapter, owner, zip_code in COUNTIES:
             profile = dataclasses.replace(adapter.profile, supports_search_export=False)
             for search in ({"zip_code": zip_code}, {owner: "OW"}):
@@ -247,7 +248,9 @@ class SearchExportTests(TestCase):
                     links, text = self._links_and_text(prefix, search)
                     self.assertIn("Showing page 1 of 1", text)
                     self.assertEqual(links, [])
-                    self.assertNotIn("To export these results", text)
+                    # A link without an address would not be among the links.
+                    self.assertNotIn("Results to CSV", text)
+                    self.assertNotIn("To export, narrow the search", text)
 
     def test_a_refused_search_runs_the_queries_of_an_accepted_one(self):
         create_homes(5)
