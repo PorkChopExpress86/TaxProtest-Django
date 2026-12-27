@@ -277,7 +277,7 @@ _RECOVERY_REQUIRED_ADVICE = (
 
 
 class WriterConflict(CommandError):
-    """The county is taken. A command that it ends prints the text alone and exits 1."""
+    """The county is taken. A command that it ends prints one line, not a traceback, and exits 1."""
 
     def __init__(self, county: str, operation_id: UUID | None, *, uncertain: bool = False):
         self.operation_id = operation_id
