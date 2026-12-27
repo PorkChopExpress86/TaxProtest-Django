@@ -17,7 +17,6 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.management.base import CommandError
 from django.db import connection, connections
-from django.http import HttpResponse
 from django.test import TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -348,7 +347,7 @@ class WriterRecoveryLinkTests(TransactionTestCase):
         self.addCleanup(self.worker.close)
         self.client.force_login(get_user_model().objects.create_superuser("op", password="test"))
 
-    def page(self, operation: ImportOperation) -> HttpResponse:
+    def page(self, operation: ImportOperation) -> Any:
         return self.client.get(reverse("admin:data_importoperation_change", args=[operation.pk]))
 
     def test_only_the_operation_that_holds_a_stopped_writer_has_the_link(self):
