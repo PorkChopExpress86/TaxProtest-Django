@@ -182,7 +182,7 @@
               <div class="text-sm text-gray-600">
                 Showing page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }} ({{ page_obj.paginator.count }} total results)
               </div>
-              {% if export_url %}
+              {% if export_url and export_is_accepted %}
               <a href="{{ export_url }}?{{ base_query }}"
                  class="inline-flex items-center px-4 py-2 rounded-lg border border-green-600 bg-green-600 text-white text-sm font-medium hover:bg-green-700 transition-colors">
                 <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -190,6 +190,10 @@
                 </svg>
                 Export {% if export_is_cut %}First {{ export_limit|intcomma }}{% else %}All{% endif %} Results to CSV
               </a>
+              {% elif export_url %}
+              <p class="text-sm text-gray-600 sm:max-w-md sm:text-right">
+                To export, narrow the search: enter a whole 5-digit ZIP code, or at least {{ export_min_text_length }} characters, not counting spaces, in one of the other search fields.
+              </p>
               {% endif %}
             </div>
             {% if export_url and export_is_cut %}

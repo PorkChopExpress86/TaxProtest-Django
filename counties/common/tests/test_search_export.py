@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import dataclasses
 import io
 from unittest.mock import patch
 
@@ -21,13 +22,25 @@ from counties.brazos.models import (
     PropertyLand,
     SnapshotOutcome,
 )
-from counties.common import views
+from counties.common import exports, views
+from counties.harris.adapter import HarrisAdapter
 from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 
 #: Each county's URL name prefix, its key column's label and the search that finds its rows.
 SEARCHES = (
     ("", "Account Number", {"zip_code": "77433", "sort": "owner_name", "dir": "desc"}),
     ("brazos_", "Prop ID", {"zip_code": "77845", "sort": "owner_name", "dir": "desc"}),
+)
+
+#: What the page says in place of the export link, for a search that the export refuses.
+REFUSED = (
+    "To export, narrow the search: enter a whole 5-digit ZIP code, or at least 3 characters, not "
+    "counting spaces, in one of the other search fields."
+)
+#: Each county's URL name prefix, its adapter, its owner field and the ZIP code of its homes.
+COUNTIES = (
+    ("", HarrisAdapter, "last_name", "77433"),
+    ("brazos_", BrazosAdapter, "owner_name", "77845"),
 )
 
 
@@ -105,13 +118,31 @@ class SearchExportTests(TestCase):
         self.assertEqual(response.status_code, 200)
         return list(csv.DictReader(io.StringIO(response.content.decode())))
 
-    def _page(self, prefix, search):
-        """The search page's export link and its whole text, spaces collapsed."""
+    def _links_and_text(self, prefix, search):
+        """The texts of the search page's export links and of the whole page, spaces collapsed."""
         response = self.client.get(reverse(f"{prefix}index"), search)
         self.assertEqual(response.status_code, 200)
         page = BeautifulSoup(response.content, "html.parser")
-        (link,) = page.find_all("a", href=lambda href: "export/" in (href or ""))
-        return " ".join(link.text.split()), " ".join(page.text.split())
+        links = page.find_all("a", href=lambda href: "export/" in (href or ""))
+        return [" ".join(link.text.split()) for link in links], " ".join(page.text.split())
+
+    def _page(self, prefix, search):
+        """The search page's one export link and its whole text, spaces collapsed."""
+        (link,), text = self._links_and_text(prefix, search)
+        return link, text
+
+    def _assert_refused(self, prefix, search):
+        links, text = self._links_and_text(prefix, search)
+        self.assertIn("Showing page 1 of 1", text)
+        self.assertEqual(links, [])
+        self.assertIn(REFUSED, text)
+        self.assertEqual(self.client.get(reverse(f"{prefix}export_csv"), search).status_code, 400)
+
+    def _assert_accepted(self, prefix, search):
+        links, text = self._links_and_text(prefix, search)
+        self.assertEqual(links, ["Export All Results to CSV"])
+        self.assertNotIn("To export, narrow the search", text)
+        self.assertTrue(self._export(prefix, search))
 
     def _keys_on_pages(self, prefix, search):
         """Every result's key, in the order the search's pages show them."""
@@ -173,13 +204,64 @@ class SearchExportTests(TestCase):
             for prefix, text_filter in (("", "last_name"), ("brazos_", "owner_name")):
                 with self.subTest(county=prefix):
                     refused = {text_filter: "OW"}
-                    button, text = self._page(prefix, refused)
+                    self._assert_refused(prefix, refused)
 
-                    response = self.client.get(reverse(f"{prefix}export_csv"), refused)
-                    self.assertEqual(response.status_code, 400)
+                    _links, text = self._links_and_text(prefix, refused)
                     self.assertIn("5 total results", text)
-                    self.assertEqual(button, "Export All Results to CSV")
                     self.assertNotIn("an export holds only", text)
+
+    def test_a_refused_search_says_what_an_export_needs_until_it_is_added(self):
+        create_homes(2)
+        for prefix, _adapter, owner, zip_code in COUNTIES:
+            # "R 0" has 3 characters with its space.
+            for refused in ({owner: "OW"}, {owner: "R 0"}, {"zip_code": zip_code[:3]}):
+                with self.subTest(county=prefix, search=refused):
+                    self._assert_refused(prefix, refused)
+                    self._assert_accepted(prefix, {**refused, "zip_code": zip_code})
+                    self._assert_accepted(prefix, {**refused, "address": "xport"})
+
+    def test_the_page_and_the_export_name_the_same_least_number_of_characters(self):
+        create_homes(1)
+        with (
+            patch.object(exports, "EXPORT_MIN_TEXT_FILTER_LENGTH", 4),
+            patch.object(views, "EXPORT_MIN_TEXT_FILTER_LENGTH", 4),
+        ):
+            for prefix, _adapter, owner, _zip_code in COUNTIES:
+                with self.subTest(county=prefix):
+                    _links, text = self._links_and_text(prefix, {owner: "OWN"})
+                    self.assertIn("at least 4 characters, not counting spaces", text)
+                    response = self.client.get(reverse(f"{prefix}export_csv"), {owner: "OWN"})
+                    self.assertContains(
+                        response, "at least 4 non-space characters", status_code=400
+                    )
+
+    def test_a_county_without_a_search_export_shows_no_link_and_no_sentence(self):
+        create_homes(1)
+        reverse("export_csv")  # Loads the URLs, which leave out the route of a county without one.
+        for prefix, adapter, owner, zip_code in COUNTIES:
+            profile = dataclasses.replace(adapter.profile, supports_search_export=False)
+            for search in ({"zip_code": zip_code}, {owner: "OW"}):
+                with (
+                    self.subTest(county=prefix, search=search),
+                    patch.object(adapter, "profile", profile),
+                ):
+                    links, text = self._links_and_text(prefix, search)
+                    self.assertIn("Showing page 1 of 1", text)
+                    self.assertEqual(links, [])
+                    # A link without an address would not be among the links.
+                    self.assertNotIn("Results to CSV", text)
+                    self.assertNotIn("To export, narrow the search", text)
+
+    def test_a_refused_search_runs_the_queries_of_an_accepted_one(self):
+        create_homes(5)
+        for prefix, _adapter, owner, _zip_code in COUNTIES:
+            with self.subTest(county=prefix):
+                counts = []
+                for search in ({owner: "OWNER"}, {owner: "OW"}):
+                    with CaptureQueriesContext(connection) as captured:
+                        self._links_and_text(prefix, search)
+                    counts.append(len(captured))
+                self.assertEqual(counts[0], counts[1])
 
     def test_the_rows_of_an_export_come_from_the_search_queryset(self):
         """An adapter may read what its search query adds to a record, on the page and here."""

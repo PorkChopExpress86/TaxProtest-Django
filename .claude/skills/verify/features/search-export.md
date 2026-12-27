@@ -1,8 +1,9 @@
 # Search export
 
 After a search, the user clicks "Export All Results to CSV" and downloads the matching rows
-of every page, up to 50,000 (`EXPORT_CSV_MAX_ROWS`). Above that the page says that the export will be
-cut, unless export refuses the search as too broad to be meaningful.
+of every page, up to 50,000 (`EXPORT_CSV_MAX_ROWS`). Above that, for a search that the export accepts,
+the page says that the export will be cut. A search that the export refuses as too broad has no link: in
+its place, the page says what an export needs.
 
 ## Sub-features
 
@@ -10,16 +11,18 @@ cut, unless export refuses the search as too broad to be meaningful.
   per result, up to 50,000, in the order of the page.
 - `export-limit`: above 50,000 results, for a search that the export accepts, the button reads
   "Export First 50,000 Results to CSV", and a line below it gives the total and suggests a narrower
-  search. A search that `export-guard` refuses keeps "Export All Results to CSV" and gets no line
-  (#485). The CSV itself says nothing.
-- `export-guard`: an export without meaningful criteria returns 400 with an explanation.
+  search. A search that `export-guard` refuses gets neither. The CSV itself says nothing.
+- `export-guard`: an export without meaningful criteria returns 400 with an explanation. The results of
+  such a search have no export link. In its place the page says "To export, narrow the search: enter a
+  whole 5-digit ZIP code, or at least 3 characters, not counting spaces, in one of the other search
+  fields."
 
 ## How to get to it (user POV)
 
 - Run a search (see [property search](./property-search.md)). Below the results table, click
   `Export All Results to CSV`.
-- The link appears only when there are results. Its text can change above 50,000 results
-  (`export-limit`).
+- The link appears only when there are results and the search is one that the export accepts
+  (`export-guard`). Its text can change above 50,000 results (`export-limit`).
 
 ## Driving it with Playwright MCP
 
@@ -56,7 +59,9 @@ Preconditions:
   file." The CSV has 50,000 data rows. `verify.sh down` removes the copies.
 - **Guard.** `curl -s -w '%{http_code}' http://127.0.0.1:18020/brazos/export/` returns `400`
   with body "Export requires meaningful search criteria: a 5-digit ZIP code or at least 3
-  non-space characters in a text filter."
+  non-space characters in a text filter." A Brazos search for Owner Name `Ow` finds the 9 homes of
+  `Owner`, shows the sentence of `export-guard` in place of the link, and
+  `/brazos/export/?owner_name=Ow` returns `400` too.
 
 ## Gotchas
 
@@ -65,4 +70,5 @@ Preconditions:
 - Playwright MCP does not save downloads to a path you choose. Read the link URL from the
   snapshot and fetch it with curl; that is the same request the click makes.
 - The export is wired per county by `CountyProfile.supports_search_export`. If a county turns it
-  off, its `export/` route disappears (404), and the link should disappear too.
+  off, its `export/` route disappears (404), and the page should show neither the link nor the sentence that
+  can stand in its place.
