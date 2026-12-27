@@ -16,8 +16,8 @@ it. `scripts/ticket` does the mechanical steps; its header lists them.
    Once the branch is pushed, open the pull request with `gh pr create`. Its body has `Closes #<n>` for
    each issue, then the sections "Summary", "Evidence" and "Merge Danger" (what a fault would reach, and
    whether a revert undoes it). Add `--attach '<file>#<what it shows>'` for each screenshot that the brief
-   asks for. The repository is public, so attach only pictures of a `verify` instance, whose homes are made
-   up; those of the live site and its admin pages can show real owners, and stay on the host.
+   asks for. The repository is public, so attach only pictures of a `verify` instance that holds only
+   made-up homes; those of the live site and its admin pages can show real owners, and stay on the host.
 5. **Merge and confirm**, when the user has approved merging: `scripts/ticket land <pr> <worktree>`, in
    the background. It pushes, merges and confirms, and starts over when `main` moved meanwhile. When the
    branch changes stored import evidence, do not use `land`. Run the `check_running_imports` command from
