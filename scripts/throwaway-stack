@@ -112,7 +112,8 @@ networks:
   default: {internal: true}
 YML
   # It asks Compose for a running database, and can change its password.
-  (use_copy && python3 scripts/env_setup.py >/dev/null)
+  local output
+  output="$(use_copy && python3 scripts/env_setup.py)" || stop "$output"
   printf '\nUID=%s\nGID=%s\n' "$(id -u)" "$(id -g)" >>"$tree/.env"
   (enter)
   echo "$tree"
