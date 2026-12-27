@@ -76,8 +76,9 @@ Before you write an agent brief, read [Writing a ticket](writing-a-ticket.md). A
 agent that builds it has nothing else.
 
 - **Which code:** `git fetch`, then read and run `origin/main` in a detached worktree. The main checkout
-  can be behind it. Remove the worktree with `git worktree remove` when you are done: `scripts/worktree-done`
-  refuses a detached one.
+  can be behind it. When you are done, first run `verify.sh down` and `scripts/throwaway-stack remove` there
+  for whichever of the two you started, then `git worktree remove`, which does not check for them.
+  `scripts/worktree-done` refuses a detached worktree.
 - **A claim "from reading only":** reproduce it through the path that the user takes, such as a real task
   or page, and not by calling a library's helper. Calling Celery's helpers seemed to confirm #461, and a
   real worker disproved it. The `verify` skill runs the pages with a real Celery worker, and
