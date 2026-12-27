@@ -2,13 +2,15 @@
 
 A user picks a county, fills in at least one field of the search form, and gets a paginated,
 sortable table of matching residential properties. Each row has a "Similar" link to that
-property's comparables.
+property's comparables ("Find" on screens under 640 px wide). A Brazos row that is not
+comparable-ready has no such link.
 
 ## Sub-features
 
 - `search-submit`: submitting the form shows "Search Results" and "Found N matching properties".
 - `search-eligibility`: Harris shows only residential, data-ready records.
-- `search-sort`: column header links re-sort the table (Owner ascending is the default).
+- `search-sort`: column header links re-sort the table (the default is the first sortable
+  column, ascending: Owner for Harris, Prop ID for Brazos).
 - `search-county-switch`: the "Harris County" / "Brazos County" nav links switch the whole page.
 - `search-empty`: a query that matches nothing shows "No properties found".
 

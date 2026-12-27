@@ -1,12 +1,12 @@
 # Search export
 
-After a search, the user clicks "Export All Results to CSV" and downloads every matching row,
-not just the visible page. Export refuses searches too broad to be meaningful.
+After a search, the user clicks "Export All Results to CSV" and downloads the matching rows
+of every page, up to 1,000 (`EXPORT_CSV_MAX_ROWS`). Export refuses searches too broad to be meaningful.
 
 ## Sub-features
 
 - `export-csv`: the export link carries the current search and returns `text/csv` with one row
-  per result.
+  per result, up to 1,000.
 - `export-guard`: an export without meaningful criteria returns 400 with an explanation.
 
 ## How to get to it (user POV)
@@ -38,6 +38,8 @@ Preconditions:
 
 ## Gotchas
 
+- Nothing in the CSV or on the page says that an export was cut at 1,000 rows. The 9-row seed cannot
+  show the limit.
 - Playwright MCP does not save downloads to a path you choose. Read the link URL from the
   snapshot and fetch it with curl; that is the same request the click makes.
 - The export is wired per county by `CountyProfile.supports_search_export`. If a county turns it

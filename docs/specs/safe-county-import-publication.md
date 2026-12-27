@@ -1,3 +1,7 @@
+> **Written before the work it describes.** The policies still apply, but "currently" and "existing"
+> below mean the state before that work, not today's code. For current behavior, read
+> [CONTEXT.md](../../CONTEXT.md), the [ADRs](../adr/) and [DATABASE.md](../guides/DATABASE.md).
+
 ## Problem Statement
 
 Operators importing Harris or Brazos property data cannot currently rely on one

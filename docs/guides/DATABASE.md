@@ -14,11 +14,9 @@ Comprehensive guide to database management, multi-county schemas, data imports, 
 - [4. Import Workflows](#4-import-workflows)
   - [Harris County Production Path](#harris-county-production-path)
   - [Brazos County Production Path](#brazos-county-production-path)
-  - [Tax Impact & Assessment History Ingestion](#tax-impact--assessment-history-ingestion)
 - [5. ETL Pipeline Architecture](#5-etl-pipeline-architecture)
-  - [Streaming Row Reader](#streaming-row-reader)
+  - [Row translation](#row-translation)
   - [Translated-row persistence](#translated-row-persistence)
-  - [GIS Centroid Loader](#gis-centroid-loader)
   - [Extra Feature Detail Ingestion](#extra-feature-detail-ingestion)
 - [6. Scheduled Background Imports (Celery Beat)](#6-scheduled-background-imports-celery-beat)
 - [7. Verification & Diagnostic Commands](#7-verification--diagnostic-commands)
@@ -65,14 +63,19 @@ Database tables use the `data_` prefix (app label `data`):
 #### `BuildingDetail` (`data_buildingdetail`)
 - `property` (`ForeignKey(PropertyRecord)`): Associated property.
 - `account_number`, `building_number`: Compound identifier.
-- `building_type`, `building_style`, `building_class`.
+- `building_type`, `building_style`, `building_class`: empty, see below.
 - `quality_code`: Ranked rating (`X`, `A`, `B`, `C`, `D`, `E`, `F`).
-- `condition_code`: Physical condition code.
-- `year_built`, `year_remodeled`, `effective_year`.
+- `condition_code`: Physical condition code; empty, see below.
+- `year_built`, `year_remodeled`, `effective_year` (empty, see below).
 - `heat_area`: Heated living area (sq ft).
-- `bedrooms`, `bathrooms`, `half_baths`, `fireplaces`.
+- `bedrooms`, `bathrooms`, `half_baths`, `fireplaces` (empty, see below).
 - `is_active` (`BooleanField`): Active record flag.
 - `import_date`, `import_batch_id`: Import metadata.
+
+The importer looks for the type, style, class, condition, effective-year, stories and fireplace columns
+under names that HCAD's current `building_res.txt` does not have, so these fields are empty for every
+building (checked December 2026). The similarity factors that need them are therefore unavailable for
+Harris, and age uses the remodel or build year.
 
 #### `ExtraFeature` (`data_extrafeature`)
 - `property` (`ForeignKey(PropertyRecord)`).
@@ -152,8 +155,9 @@ docker compose exec web python manage.py import_all_data
 # 2. Strict dataset validation check
 docker compose exec web python manage.py validate_data
 
-# 3. Optional reconciliation check for legacy databases
-docker compose exec web python manage.py reconcile_property_data --apply
+# 3. Optional, for legacy databases only: preview the cleanup, which changes nothing.
+#    With --apply it deletes the non-residential and incomplete rows.
+docker compose exec web python manage.py reconcile_property_data
 ```
 
 `import_all_data` publishes at once when its candidate qualifies. Any other candidate is held for
@@ -259,8 +263,8 @@ docker compose exec web python manage.py import_building_data
 
 # Ingest tax jurisdictions and exemption rates from the downloaded Real_jur_exempt.zip.
 # An extracted Real_jur_exempt folder is used only when that archive is absent;
-# --path <folder> loads any other folder.
-docker compose exec web python manage.py import_hcad_jur_exempt --tax-year 2025
+# --path <folder> loads any other folder. --tax-year must be the year of the files.
+docker compose exec web python manage.py import_hcad_jur_exempt --tax-year <year of the zip>
 
 # Ingest multi-year historical assessment data
 docker compose exec web python manage.py import_assessment_history
@@ -310,6 +314,9 @@ the url that this command prints:
 ```bash
 docker compose exec web python manage.py etl_pipeline download --source "Real Jur Exempt" --year 2026
 ```
+
+When it logs that the file is `unchanged`, it prints no url. Move the zip out of the download folder and
+run the command again to see it.
 
 Then load the tax rows:
 
@@ -463,9 +470,14 @@ docker compose exec web python manage.py refresh_brazos_annual
 # 2. Ingest current tax unit rates
 docker compose exec web python manage.py import_brazos_tax_rates
 
-# 3. Ingest multi-year certified assessment history (2021-2025)
-docker compose exec web python manage.py import_brazos_assessment_history --start-year 2021 --end-year 2025
+# 3. Ingest multi-year certified assessment history: by default the five years up to the newest that
+#    BCAD offers. --start-year and --end-year choose others.
+docker compose exec web python manage.py import_brazos_assessment_history
 ```
+
+The first import of the county is always held for review. Approve and apply it
+([Data imports](../../README.md#data-imports)) before command 3, which until then fails with
+"No PropertyAccount rows exist to scope the import to".
 
 `validate_brazos_against_source` compares 50 properties with BCAD's 2025 values, and checks nothing
 when only another year is loaded.
@@ -500,9 +512,9 @@ Source Files (.txt / .gdb)
           │
           ▼
 ┌──────────────────┐
-│  row_reader.py   │  Single source of truth for column mappings,
-└─────────┬────────┘  type coercion, and residential filters.
-          │ (RowResult stream)
+│    hcad_fast     │  Rust crate: column mappings, type coercion, and
+└─────────┬────────┘  residential filters. Also validates the sources.
+          │ (COPY byte stream)
           ▼
 ┌──────────────────┐
 │ persistence.py   │  One Property / Building / Extra Feature contract;
@@ -513,6 +525,12 @@ Source Files (.txt / .gdb)
 │  readiness.py    │  Computes and indexes PropertyRecord.is_data_ready
 └──────────────────┘
 ```
+
+### Row translation
+On PostgreSQL, which production uses, the rows come from `crates/hcad_fast/`. `row_reader.py` holds the same
+mappings in Python and translates rows only on another database. Change a mapping in both
+([ADR-0026](../adr/0026-harris-etl-rust-pyo3-boundary.md),
+[ADR-0028](../adr/0028-harris-translator-is-single-authority-on-source-cells.md)).
 
 ### Translated-row persistence
 - Callers submit one immutable request naming the Property, Building, or Extra Feature dataset and either Replace or Add Missing intent.
@@ -697,6 +715,9 @@ step 2 then fails, and the county stays without coordinates.
    docker compose exec web python manage.py enrich_brazos_coordinates --year <published year> \
      --source-year <year of the zip> --skip-download --apply --minimum-match-rate <0 to 1>
    ```
+
+   `load_brazos_gis` ends with a candidate that is `awaiting_review`: approve and apply it in Django
+   admin. Until then the county stays without coordinates. `enrich_brazos_coordinates` writes at once.
 
 If the folder also has certified zips of other years, which a history import downloaded, run
 `import_brazos_assessment_history` with `--force` for these years at the end.

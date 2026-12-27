@@ -208,7 +208,7 @@ reach its date before the next weekly run, so run one that uses dates that way b
 A test that looks up an internet host, as `requests` and `urllib` do, fails, even where the code
 under test hides the error. Fake the request.
 
-CI is the only Linux run. Behaviour that depends on the filesystem, such as
+For a developer on Windows, GitHub's runs are the only Linux ones. Behaviour that depends on the filesystem, such as
 directory-listing order, can pass on Windows and fail there.
 
 ## Reviewing a branch

@@ -71,8 +71,9 @@ change import results.
 
 ### Database Design
 - Standard PostgreSQL (no PostGIS extension required).
-- Coordinates stored as `FloatField` / `DECIMAL(9, 6)` on `PropertyRecord` and `PropertyAccount`.
-- Spatial bounding-box queries use indexed `(latitude, longitude)` composite indexes.
+- Coordinates stored as `DecimalField(max_digits=10, decimal_places=7)` on `PropertyRecord` and `PropertyAccount`.
+- Harris bounding-box queries use a composite `(latitude, longitude)` index that covers residential,
+  data-ready rows with coordinates. Brazos has no index on coordinates.
 
 ---
 
@@ -115,10 +116,15 @@ is enough. Unless it failed, put the zip back and import again.
 
 ### Brazos County GIS
 
+The annual refresh loads the certified property data and the parcel shapefile together:
+
 ```bash
-# Ingest Brazos parcel shapefile
-docker compose exec web python manage.py load_brazos_gis
+docker compose exec web python manage.py refresh_brazos_annual
 ```
+
+`load_brazos_gis` loads the shapefile alone. It is for recovery only, and refuses to run unless the
+published snapshot is Partial, that is, was loaded without GIS data
+([DATABASE.md](DATABASE.md#brazos-county-production-path)).
 
 ---
 

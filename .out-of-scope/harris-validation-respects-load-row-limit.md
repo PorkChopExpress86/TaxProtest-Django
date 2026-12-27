@@ -39,8 +39,8 @@ validation vouches for would need its own design, not a truncated read.
 
 - A check that validation's files and counts equal what the staged load loaded
   applies to unlimited loads only.
-- The raw layout inspection's separate numeric rules are a different question
-  and are tracked on their own.
+- The raw layout inspection and its separate numeric rules are gone: validation
+  uses the translator's own rules (ADR-0028).
 
 ## Prior requests
 

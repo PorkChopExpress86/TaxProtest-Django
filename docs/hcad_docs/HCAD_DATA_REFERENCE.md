@@ -34,8 +34,8 @@ Data files are distributed by HCAD as self-extracting ZIP archives:
 
 ### `real_acct.txt` (Property Accounts)
 - `acct`: 13-digit HCAD account number (Primary Key).
-- `str_num`, `str`, `str_sfx`, `site_addr_1`, `site_addr_2`, `site_addr_3`, `zip`: Site address fields.
-- `owner_name`: Owner name.
+- `str_num`, `str`, `str_sfx`, `site_addr_1`, `site_addr_2`, `site_addr_3`: Site address fields; `site_addr_2` is the city and `site_addr_3` the ZIP code.
+- `mailto`: Owner name.
 - `tot_mkt_val`, `tot_appr_val`, `assessed_val`: Valuation figures.
 - `bld_ar`, `land_ar`: Total building and land areas in square feet.
 - `state_class`: State property classification code (e.g. `A1` single family residential).
@@ -43,10 +43,10 @@ Data files are distributed by HCAD as self-extracting ZIP archives:
 ### `building_res.txt` (Residential Buildings)
 - `acct`: Account number.
 - `bld_num`: Building sequence number.
-- `imprv_type`, `building_style_code`, `bld_cl`: Type, style, and classification codes.
-- `quality_cd`: Construction quality (`X`, `A`, `B`, `C`, `D`, `E`, `F`).
-- `condition_cd`: Physical condition rating.
-- `date_erected`, `yr_remodel`, `eff_yr`: Year built, remodel year, and effective year.
+- `impr_tp`, `impr_mdl_cd`: Improvement type and model codes.
+- `structure`, `structure_dscr`: Structure code and its description.
+- `qa_cd`: Construction quality (`X`, `A`, `B`, `C`, `D`, `E`, `F`); `dscr` is its description (`Superior` to `Poor`).
+- `date_erected`, `yr_remodel`, `eff`: Year built, remodel year, and effective year.
 - `heat_ar`: Heated living area (sq ft).
 
 ### `fixtures.txt` (Room Counts & Fixtures)
