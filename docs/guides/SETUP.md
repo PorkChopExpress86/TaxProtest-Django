@@ -25,6 +25,10 @@ that import has ended. Follow it with `docker compose logs -f web`. That first i
 review, so search finds no homes until a superuser approves and applies it: see
 [Data imports](../../README.md#data-imports).
 
+If the first import fails, the site starts without Harris homes, and `docker compose logs web` shows the
+reason. The next start of `web` tries again, and nothing does before that: see
+[Import Issues](#import-issues).
+
 To set up a server, see [First-time deployment](DEPLOYMENT.md#5-first-time-deployment) instead.
 
 
@@ -122,6 +126,9 @@ Services will start on:
 - **PostgreSQL:** 127.0.0.1:6385
 - **Redis:** 127.0.0.1:6379
 
+PostgreSQL and Redis are there soon. On an empty database this start also begins the first Harris
+import, and Django answers only once that import has ended: see [Quick Start](#quick-start).
+
 ### 4. Wait for the Migrations and Create a Superuser
 
 The containers run the database migrations as they start, so only wait for them. This check changes
@@ -139,11 +146,14 @@ docker compose exec web python manage.py createsuperuser
 
 ### 5. Verify Installation
 
-Visit http://localhost:8020 - you should see the property search page.
+Once the first import has ended, visit http://localhost:8020 - you should see the property search page.
+Until then the site does not answer, which is expected on a first start. Search finds no homes until the
+import is approved and applied: see [Initial Data Import](#initial-data-import).
 
 > [!TIP]
 > **Alternative: Automated Setup**
-> For development, you can run `./scripts/setup.sh` from the project root instead of steps 2 to 4 and the Data Import section.
+> For development, you can run `./scripts/setup.sh` from the project root instead of steps 2 to 4.
+> Both ways start the same import, and both leave its [review](#initial-data-import) to you.
 > To set up a server, see [First-time deployment](DEPLOYMENT.md#5-first-time-deployment).
 
 
@@ -306,27 +316,60 @@ services:
 
 ## Initial Data Import
 
-### Step 1: Run the Full Residential-Ready Import
+On a new install, `web` starts the first Harris import by itself, as [Quick Start](#quick-start) says. So
+wait for it, publish it, and then validate it.
+
+### Step 1: Wait for the Automatic Import
 
 ```bash
-docker compose exec web python manage.py import_all_data
+docker compose logs -f web
 ```
 
-This runs the current authoritative ETL flow and now fails hard if building or GIS completeness is not achieved.
+The import has ended when the log says `Starting web server...`. The lines before that say how it ended.
+If it failed, see [Import Issues](#import-issues).
 
-### Step 2: Validate the Imported Dataset
+### Step 2: Approve and Apply the Import
+
+The `worker` container must be running, because it carries out both actions. Log in to Django admin at
+http://localhost:8020/admin/ as a superuser
+([step 4](#4-wait-for-the-migrations-and-create-a-superuser) creates one), and open the import's candidate
+under "Import candidates":
+
+1. **Approve it** under "Review coverage". This publishes nothing yet.
+2. **Then apply it** under "Apply qualified candidate". This publishes it, and search finds the homes.
+
+Each action runs as an import operation of its own. How it ended shows there, under "Imports" in Django
+admin: wait until the approval has ended before you apply. An import that ended `blocked` cannot be
+applied: treat it as one that failed.
+
+### Step 3: Validate the Published Dataset
 
 ```bash
 docker compose exec web python manage.py validate_data
 ```
 
-Validation enforces the residential-only, data-ready contract:
+This checks published rows only, so before the import is applied it fails with "PropertyRecord table is
+empty". Validation enforces the residential-only, data-ready contract:
 - residential properties only
 - active residential building records present
 - bedroom and bathroom counts populated
 - GIS coordinate coverage within tolerance (a house without coordinates stays searchable)
 
-### Step 3: Clean Up Older Mixed/Incomplete Rows (If Needed)
+### Later Full Imports
+
+```bash
+docker compose exec web python manage.py import_all_data
+```
+
+This is not a step of a new install. Before the first import is applied it only makes a second candidate,
+and only one of the two can be published. The one exception is a first import that failed: then this
+command tries again without a restart.
+
+The command is refused while another Harris import runs. A later import is published at once only when its
+candidate qualifies; otherwise it is held for review, as the first one is. Which year it loads is under
+[Which year an import loads](DATABASE.md#which-year-an-import-loads-harris).
+
+### Clean Up Older Mixed/Incomplete Rows (Older Databases Only)
 
 ```bash
 # Preview cleanup
@@ -336,18 +379,18 @@ docker compose exec web python manage.py reconcile_property_data
 docker compose exec web python manage.py reconcile_property_data --apply
 ```
 
-Use this when upgrading an older database that may still contain non-residential rows or residential records missing building, room-count, or GIS data.
+A new install does not need this. Use it when upgrading an older database that may still contain non-residential rows or residential records missing building, room-count, or GIS data.
 
 ### Import Progress Monitoring
 
 ```bash
-# Watch import progress
+# Watch the automatic import
 docker compose logs -f web
 
-# Check worker logs for Celery tasks
+# Watch imports that Celery runs
 docker compose logs -f worker
 
-# Check database counts
+# Count the published rows
 docker compose exec web python manage.py shell -c "
 from counties.harris.models import PropertyRecord, BuildingDetail, ExtraFeature
 print(f'Properties: {PropertyRecord.objects.count():,}')
@@ -355,6 +398,9 @@ print(f'Buildings: {BuildingDetail.objects.count():,}')
 print(f'Features: {ExtraFeature.objects.count():,}')
 "
 ```
+
+The counts show the result of an import, not its progress: they stay as they are until a candidate is
+published. The logs do not show how a review or an apply ended: see "Imports" in Django admin.
 
 ## Production Deployment
 
@@ -448,6 +494,9 @@ docker compose build --no-cache
 docker compose up
 ```
 
+After `down -v`, the next start imports the Harris data again, and that import must be approved and
+applied again: see [Quick Start](#quick-start).
+
 **Permission denied:**
 ```bash
 # Add user to docker group
@@ -489,7 +538,10 @@ site answers only once that import has ended.
 
 **Import fails with errors:**
 ```bash
-# Check worker logs
+# The automatic import of a first start reports here
+docker compose logs web
+
+# Imports that Celery runs report here
 docker compose logs worker
 
 # Check disk space
@@ -497,10 +549,24 @@ df -h
 
 # Verify downloaded files
 ls -lh counties/harris/var/downloads/
-
-# Re-run import
-docker compose exec web python manage.py import_building_data
 ```
+
+After a first import that failed, the site runs without Harris homes. Once the cause is gone, try again in
+one of two ways, then approve and apply the import as [Initial Data Import](#initial-data-import) says:
+
+```bash
+# Start web again, which imports again. The site answers once that import has ended.
+docker compose restart web
+
+# Or import while the site runs
+docker compose exec web python manage.py import_all_data
+```
+
+If HCAD has not posted the year's files yet, see
+[Which year an import loads](DATABASE.md#which-year-an-import-loads-harris).
+
+For a later full import that failed, run `import_all_data` again. `import_building_data` loads buildings
+only, and no property values.
 
 ### Performance Issues
 
@@ -554,4 +620,4 @@ ports:
 
 ---
 
-**Setup complete! 🎉** Visit http://localhost:8020 to start using the application.
+**Setup complete! 🎉** Once the first import has ended, visit http://localhost:8020. Search finds homes after you [approve and apply](#initial-data-import) that import.
