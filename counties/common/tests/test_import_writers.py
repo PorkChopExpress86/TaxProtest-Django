@@ -35,6 +35,7 @@ from counties.common.import_states import CandidateState, LegacyOperationStatus,
 from counties.common.import_writers import (
     FencedWriter,
     WriterConflict,
+    county_writer,
     fenced_write,
     read_only_source_root,
     reused_source,
@@ -44,6 +45,7 @@ from counties.common.import_writers import (
 )
 from counties.common.models import CountyWriter, ImportCandidate, ImportOperation
 from counties.common.tests.fake_county import FAKE_COUNTY, registered_fake_county
+from counties.common.tests.test_blocked_candidate_atomicity import WorkerSession
 from counties.harris.etl_pipeline import (
     HarrisAcquisitionMode,
     HarrisApply,
@@ -262,6 +264,74 @@ class ImportWriterTests(TransactionTestCase):
             self.assertIs(retried.status, HarrisImportStatus.BLOCKED)
             self.assertFalse(retried.wrote_data)
             self.assertNotEqual(retried.operation_id, owner)
+
+
+class WriterConflictAdviceTests(TransactionTestCase):
+    """Each refusal says what to do, and doing it gets the next import in."""
+
+    def refusal(self, operation: ImportOperation) -> str:
+        with self.assertRaises(WriterConflict) as rejected, county_writer(operation):
+            self.fail("The county was not refused")
+        return str(rejected.exception)
+
+    def test_a_running_import_says_to_wait_and_the_county_is_free_once_it_ends(self):
+        running = ImportOperation.objects.create(county="harris", intent="annual")
+        refused = ImportOperation.objects.create(county="harris", intent="annual")
+        held, release = Event(), Event()
+        failures = []
+
+        def run():
+            try:
+                with county_writer(running):
+                    held.set()
+                    if not release.wait(15):
+                        raise TimeoutError("Test did not release writer")
+            except Exception as exc:
+                failures.append(exc)
+            finally:
+                connections.close_all()
+
+        worker = Thread(target=run)
+        worker.start()
+        try:
+            self.assertTrue(held.wait(15), "First import never held the county")
+            self.assertEqual(
+                self.refusal(refused),
+                f"harris: Active writer: {running.pk}; competing import rejected. Another "
+                "import, or other work on this county's data, is running, so this one did not "
+                "start. Wait until it ends, then try again.",
+            )
+        finally:
+            release.set()
+            worker.join(20)
+        self.assertEqual(failures, [])
+        with county_writer(refused):
+            pass
+
+    def test_a_stopped_worker_says_to_recover_the_writer_and_that_frees_the_county(self):
+        stopped = ImportOperation.objects.create(county="harris", intent="annual")
+        refused = ImportOperation.objects.create(county="harris", intent="annual")
+        worker = WorkerSession()
+        self.addCleanup(worker.close)
+        worker.hold_county_writer(stopped)
+        worker.terminate()
+
+        advice = (
+            f"harris: Recovery required: {stopped.pk}; competing import rejected. This one did "
+            "not start. Try again first. If it is refused again with the same id, that "
+            "operation's worker has stopped: open that operation in Django admin, recover the "
+            "county writer, then try again."
+        )
+        self.assertEqual(self.refusal(refused), advice)
+        self.assertEqual(self.refusal(refused), advice)
+
+        self.client.force_login(get_user_model().objects.create_superuser("op", password="test"))
+        opened = self.client.get(reverse("admin:data_importoperation_change", args=[stopped.pk]))
+        recover = reverse("admin:data_importoperation_recover_writer", args=[stopped.pk])
+        self.assertContains(opened, recover)
+        self.assertEqual(self.client.post(recover, {"reason": "Worker stopped"}).status_code, 302)
+        with county_writer(refused):
+            pass
 
 
 class InterruptedDigestTests(TransactionTestCase):

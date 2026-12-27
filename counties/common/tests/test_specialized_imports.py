@@ -1,6 +1,8 @@
 """Specialized command seams share ownership without sharing source semantics."""
 
+import contextlib
 import hashlib
+import io
 import tempfile
 import zipfile
 from decimal import Decimal
@@ -8,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.core.management import call_command
+from django.core.management import call_command, get_commands, load_command_class
 from django.db import DatabaseError, connection
 from django.test import TransactionTestCase
 from django.urls import reverse
@@ -22,6 +24,7 @@ from counties.brazos.tests.test_import_brazos_tax_rates import FIXTURE_HTML, _mo
 from counties.common.import_writers import WriterConflict
 from counties.common.models import CountyWriter, ImportOperation
 from counties.common.tax_models import AssessmentHistory, TaxUnitRate
+from counties.common.tests.test_blocked_candidate_atomicity import WorkerSession
 from counties.harris.assessment_history import SourceYearError
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
 from counties.harris.tests.test_import_hcad_jur_exempt import (
@@ -158,6 +161,33 @@ class SpecializedImportTests(TransactionTestCase):
                     ):
                         call_command(command, **options)
                     self.assertEqual(rejected.exception.operation_id, owner.pk)
+
+    def test_a_command_refused_by_a_running_import_prints_the_refusal_and_no_traceback(self):
+        for county, command, arguments in (
+            ("harris", "import_hcad_jur_exempt", ["--tax-year", "2026"]),
+            ("brazos", "import_brazos_tax_rates", ["--year", "2026"]),
+        ):
+            with self.subTest(command=command):
+                running = ImportOperation.objects.create(county=county, intent="annual")
+                worker = WorkerSession()
+                self.addCleanup(worker.close)
+                worker.hold_county_writer(running)
+                printed = io.StringIO()
+                with (
+                    patch("requests.get", return_value=_mock_response(FIXTURE_HTML)),
+                    contextlib.redirect_stderr(printed),
+                    self.assertRaises(SystemExit) as exited,
+                ):
+                    load_command_class(get_commands()[command], command).run_from_argv(
+                        ["manage.py", command, *arguments]
+                    )
+                self.assertEqual(exited.exception.code, 1)
+                self.assertEqual(
+                    printed.getvalue(),
+                    f"WriterConflict: {county}: Active writer: {running.pk}; competing import "
+                    "rejected. Another import, or other work on this county's data, is running, "
+                    "so this one did not start. Wait until it ends, then try again.\n",
+                )
 
     def test_tax_command_records_actual_source_and_target_year_and_preserves_harris(self):
         owner = ImportOperation.objects.create(county="harris", intent="interrupted import")
