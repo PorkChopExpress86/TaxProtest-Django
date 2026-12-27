@@ -21,8 +21,8 @@
 # mount (the Dockerfile, the lock files requirements/runtime.txt and requirements/dev.txt, and
 # the Rust workspace, whose compiled hcad_fast wheel lands in site-packages). A checkout
 # whose inputs have no image yet builds one, so a crate change never runs against another
-# checkout's stale wheel and never rebuilds an image other checkouts use. Set
-# TAXPROTEST_DEV_IMAGE to override.
+# checkout's stale wheel and never rebuilds an image other checkouts use. The build can take a
+# few minutes, and prints its log only when it fails. Set TAXPROTEST_DEV_IMAGE to override.
 #
 # Every command runs against the development Postgres, never the main stack's: on the
 # deployment host that stack is production (#260). docker-compose.dc.yml gives it a
@@ -118,7 +118,12 @@ fi
 export TAXPROTEST_DEV_IMAGE
 if ! docker image inspect "$TAXPROTEST_DEV_IMAGE" >/dev/null 2>&1; then
   echo "scripts/dc: building $TAXPROTEST_DEV_IMAGE for this checkout's image inputs" >&2
-  docker compose -p taxprotest-dc "${compose_files[@]}" build taxprotest-dev >&2
+  # Not --progress quiet: when a RUN step fails, that leaves out what the step printed.
+  build_output="$(docker compose -p taxprotest-dc "${compose_files[@]}" build taxprotest-dev 2>&1)" || {
+    status=$?
+    printf '%s\n' "$build_output" >&2
+    exit "$status"
+  }
 fi
 if [ "${1:-}" = "image" ] && [ "$#" -eq 1 ]; then
   echo "$TAXPROTEST_DEV_IMAGE"

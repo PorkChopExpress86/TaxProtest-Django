@@ -30,14 +30,16 @@ mkdir -p "$TEST_ROOT/bin"
 # The fake docker prints the pytest database name, logs every call with the image
 # and Postgres password scripts/dc exported to FAKE_LOG, and reports an image present unless
 # FAKE_NO_IMAGE is set. It reports FAKE_POSTGRES_HASH as the hash of the postgres definition,
-# and fails to start postgres when FAKE_POSTGRES_DOWN is set. A run exits with FAKE_RUN_EXIT,
-# or lasts FAKE_RUN_SECONDS.
+# and fails to start postgres when FAKE_POSTGRES_DOWN is set. A build prints a line on stdout and
+# one on stderr, and exits with FAKE_BUILD_EXIT. A run exits with FAKE_RUN_EXIT, or lasts
+# FAKE_RUN_SECONDS.
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 echo "image=${TAXPROTEST_DEV_IMAGE:-} password=${POSTGRES_PASSWORD:-} $*" >>"${FAKE_LOG:-/dev/null}"
 case " $* " in
     *" config --hash postgres "*) echo "postgres ${FAKE_POSTGRES_HASH:-0123456789abcdef}"; exit ;;
     *" up "*) [ -z "${FAKE_POSTGRES_DOWN:-}" ] || { echo "postgres is unhealthy" >&2; exit 7; } ;;
+    *" build "*) echo "build step"; echo "build error" >&2; exit "${FAKE_BUILD_EXIT:-0}" ;;
 esac
 if [ "${1:-}" = "image" ] && [ "${2:-}" = "inspect" ]; then
     [ -z "${FAKE_NO_IMAGE:-}" ]
@@ -163,6 +165,28 @@ grep -q " compose -p taxprotest-dc .* build taxprotest-dev" "$build_log" ||
 : >"$build_log"
 FAKE_LOG="$build_log" PATH="$TEST_ROOT/bin:$PATH" bash "$image_checkout/scripts/dc" ruff check . >/dev/null
 if grep -q " build " "$build_log"; then fail "a present dev image was rebuilt"; fi
+
+# A build that succeeds leaves only the line that announces it, so the end of the output is the
+# command's own.
+: >"$build_log"
+build_shown="$(FAKE_NO_IMAGE=1 FAKE_LOG="$build_log" PATH="$TEST_ROOT/bin:$PATH" \
+    bash "$image_checkout/scripts/dc" ruff check . 2>&1)"
+[ "$build_shown" = "scripts/dc: building $locked_image for this checkout's image inputs" ] ||
+    fail "a build that succeeded showed: $build_shown"
+grep -q " run .* ruff check \.$" "$build_log" || fail "the command did not run after the build"
+
+# A build that fails shows its whole output on stderr, passes on its exit code and starts nothing.
+: >"$build_log"
+status=0
+FAKE_NO_IMAGE=1 FAKE_BUILD_EXIT=17 FAKE_LOG="$build_log" PATH="$TEST_ROOT/bin:$PATH" \
+    bash "$image_checkout/scripts/dc" ruff check . >"$TEST_ROOT/build.out" 2>"$TEST_ROOT/build.err" ||
+    status=$?
+[ "$status" -eq 17 ] || fail "a build that exited 17 gave $status"
+for line in "build step" "build error"; do
+    grep -qx "$line" "$TEST_ROOT/build.err" || fail "a build that failed did not show '$line' on stderr"
+done
+[ ! -s "$TEST_ROOT/build.out" ] || fail "a build that failed wrote to stdout"
+if grep -qE " (up|run) " "$build_log"; then fail "a build that failed started a container"; fi
 
 # image prints the name every other command runs with, builds it when missing, and starts nothing.
 : >"$build_log"
