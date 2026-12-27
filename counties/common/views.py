@@ -7,7 +7,7 @@ neutral records, and does all analysis and presentation here.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import nullcontext
 from functools import wraps
 from typing import Any
@@ -32,6 +32,7 @@ from counties.common.analysis import (
 from counties.common.contracts import Comp, CountyAdapter, Subject
 from counties.common.exports import (
     EXPORT_CSV_MAX_ROWS,
+    EXPORT_CSV_PART_ROWS,
     ExportDocument,
     has_meaningful_export_filter,
     render_protest_csv,
@@ -159,6 +160,11 @@ def index(request, *, adapter: CountyAdapter):
         "results": results,
         "columns": profile.search_columns,
         "page_obj": page_obj,
+        "export_limit": EXPORT_CSV_MAX_ROWS,
+        # A search that the export refuses gets no file at all, so nothing is said about a cut one.
+        "export_is_cut": page_obj is not None
+        and page_obj.paginator.count > EXPORT_CSV_MAX_ROWS
+        and has_meaningful_export_filter(profile, params),
         "base_query": page_query.urlencode(),
         "sort_query": sort_query_params.urlencode(),
         "form_values": params,
@@ -171,6 +177,20 @@ def index(request, *, adapter: CountyAdapter):
     }
     context.update(adapter.search_context(params))
     return render(request, "counties/index.html", context)
+
+
+def _export_rows(adapter: CountyAdapter, params: Mapping[str, str]) -> Iterator[dict[str, Any]]:
+    """The first ``EXPORT_CSV_MAX_ROWS`` search rows in the page's order, read in parts.
+
+    All records with their buildings and features at once take hundreds of megabytes. One query
+    fixes the keys and their order: a query per part could repeat or skip records that sort alike.
+    """
+    queryset = adapter.search_queryset(params)
+    keys = list(queryset.values_list("pk", flat=True)[:EXPORT_CSV_MAX_ROWS])
+    for start in range(0, len(keys), EXPORT_CSV_PART_ROWS):
+        part = keys[start : start + EXPORT_CSV_PART_ROWS]
+        records = queryset.order_by().in_bulk(part)
+        yield from adapter.search_rows([records[key] for key in part])
 
 
 def export_csv(request, *, adapter: CountyAdapter):
@@ -186,10 +206,7 @@ def export_csv(request, *, adapter: CountyAdapter):
             "3 non-space characters in a text filter."
         )
 
-    queryset = adapter.search_queryset(params)
-    records = list(queryset[:EXPORT_CSV_MAX_ROWS])
-    rows = adapter.search_rows(records)
-    return render_search_csv(profile.csv_columns, rows).to_response()
+    return render_search_csv(profile.csv_columns, _export_rows(adapter, params)).to_response()
 
 
 # --------------------------------------------------------------------------- comparables

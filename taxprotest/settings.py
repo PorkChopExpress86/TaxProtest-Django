@@ -210,10 +210,13 @@ if _force_secure_cookies:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
 
-# Optional security flags controlled by environment (safe to enable when the reverse proxy
-# terminates TLS)
+# Optional security flags controlled by environment. When a reverse proxy terminates TLS, also set
+# ENABLE_SECURE_PROXY_SSL_HEADER and let the proxy send X-Forwarded-Proto. Without both, every page
+# redirects forever.
 if _env_bool("ENABLE_SECURE_SETTINGS", default=False):
     SECURE_SSL_REDIRECT = True
+    # scripts/deploy.sh asks for this page inside the container, over plain HTTP.
+    SECURE_REDIRECT_EXEMPT = [r"^readiness/$"]
     # A conservative default for HSTS when enabling: 1 week. Increase to 31536000 after testing.
     SECURE_HSTS_SECONDS = int(os.environ.get("SECURE_HSTS_SECONDS", "604800"))
     SECURE_HSTS_INCLUDE_SUBDOMAINS = _env_bool("SECURE_HSTS_INCLUDE_SUBDOMAINS", default=False)

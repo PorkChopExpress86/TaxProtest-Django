@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import stat
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from django.test import SimpleTestCase
 
@@ -224,3 +226,212 @@ class EnvSetupTests(SimpleTestCase):
             self._write(directory, ".env.example", EXAMPLE)
             with self.assertRaises(SystemExit):
                 self._run(directory, FakeCompose(), "--rotate", "REDIS_PASSWORD")
+
+
+STUB_CONFIG = '{"name": "stack", "volumes": {"pgdata": {"name": "stack_pgdata"}}}'
+# Answers as Docker Compose 5.8 does, for the stack that the STUB_ variables describe.
+STUB_DOCKER = r"""#!/bin/sh
+echo "$*" >>"$STUB_DIR/calls"
+fail() { echo "$1" >&2; exit 1; }
+[ -z "${STUB_ERROR:-}" ] || case " $* " in
+    *" $STUB_ERROR_AT "*) fail "$(echo "$STUB_ERROR" | sed "s|ENV_FILE|$3|")" ;;
+esac
+case "$*" in
+    "volume ls "*)
+        case "$*" in *label=*) [ -n "${STUB_LABELS:-}" ] || exit 0 ;; esac
+        printf 'other-stack_pgdata\n%s\n' "${STUB_VOLUME:-}"
+        exit ;;
+esac
+env_file="$3"
+[ -f "$env_file" ] || fail "couldn't find env file: $env_file"
+case "$*" in
+    *docker-compose.yml*) ;;
+    *docker-compose.prod.yml*) fail 'service "redis" has no image: invalid compose project' ;;
+esac
+grep -q '^POSTGRES_PASSWORD=.' "$env_file" || fail "POSTGRES_PASSWORD is missing a value"
+case "$*" in
+    *" config "*)
+        case "$*" in
+            *--no-env-resolution*) ;;
+            *) [ -f "$STUB_DIR/.env" ] || fail "env file $STUB_DIR/.env not found" ;;
+        esac
+        echo 'STUB_CONFIG' ;;
+    *" ps "*" --services"*) printf '%s\n' ${STUB_RUNNING:-} ;;
+    *" ps "*postgres*) case " ${STUB_RUNNING:-} " in *" postgres "*) echo 0123 ;; esac ;;
+    *" exec "*) cat >>"$STUB_DIR/sql" ;;
+    *" up "*) cp "$env_file" "$STUB_DIR/env-of-up" ;;
+    *) fail "unexpected: $*" ;;
+esac
+""".replace("STUB_CONFIG", STUB_CONFIG)
+OLD_ENV = "DJANGO_SECRET_KEY=old-key\nPOSTGRES_PASSWORD=old-pw\n"
+
+
+class DockerComposeTests(SimpleTestCase):
+    """The script with its real DockerCompose, against a stub docker command."""
+
+    def setUp(self) -> None:
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        self.env_path = self.directory / ".env"
+        (self.directory / ".env.example").write_text(EXAMPLE)
+        stub = self.directory / "bin" / "docker"
+        stub.parent.mkdir()
+        stub.write_text(STUB_DOCKER)
+        stub.chmod(0o755)
+
+    def _run(self, *args: str, **stub: str) -> tuple[int, str]:
+        out = StringIO()
+        environment = {
+            "PATH": f"{self.directory / 'bin'}:{os.environ['PATH']}",
+            "STUB_DIR": str(self.directory),
+            **stub,
+        }
+        with mock.patch.dict(os.environ, environment):
+            code = env_setup.main(
+                [
+                    "--env-file",
+                    str(self.env_path),
+                    "--example",
+                    str(self.directory / ".env.example"),
+                    *args,
+                ],
+                out=out,
+            )
+        self.assertEqual(list(self.directory.glob(".env.*.tmp")), [])
+        return code, out.getvalue()
+
+    def _assert_refused(self, code: int) -> None:
+        self.assertEqual(code, 1)
+        self.assertEqual(self.env_path.read_text(), OLD_ENV)
+        self.assertFalse((self.directory / "sql").exists())
+
+    def test_compose_files_that_compose_rejects_leave_env_unchanged(self) -> None:
+        self.env_path.write_text(OLD_ENV)
+        for key in env_setup.GENERATED_KEYS:
+            with self.subTest(key=key):
+                code, output = self._run("-f", "docker-compose.prod.yml", "--rotate", key)
+                self._assert_refused(code)
+                self.assertIn("invalid compose project", output)
+                self.assertIn(".env is unchanged", output)
+
+    def test_a_missing_env_is_not_created_while_the_database_has_data(self) -> None:
+        for running in ("", "postgres web"):
+            with self.subTest(running=running):
+                code, output = self._run(STUB_VOLUME="stack_pgdata", STUB_RUNNING=running)
+                self.assertEqual(code, 1)
+                self.assertFalse(self.env_path.exists())
+                self.assertFalse((self.directory / "sql").exists())
+                self.assertIn("stack_pgdata", output)
+                self.assertIn("Put the old .env back", output)
+                self.assertIn(".env was not created", output)
+
+    def test_a_volume_without_compose_labels_counts_as_data(self) -> None:
+        self.env_path.write_text(OLD_ENV)
+        code, output = self._run("--rotate", STUB_VOLUME="stack_pgdata")
+        self._assert_refused(code)
+        self.assertIn("docker compose up -d postgres", output)
+
+    def test_a_blank_password_is_not_filled_while_the_database_is_offline(self) -> None:
+        self.env_path.write_text("DJANGO_SECRET_KEY=old-key\nPOSTGRES_PASSWORD=\n")
+        code, output = self._run(STUB_VOLUME="stack_pgdata")
+        self.assertEqual(code, 1)
+        self.assertIn("POSTGRES_PASSWORD=\n", self.env_path.read_text())
+        # Compose does not start Postgres while the password is blank.
+        self.assertIn("set POSTGRES_PASSWORD=change-me in .env", output)
+
+    def test_an_existing_volume_is_not_said_to_hold_data(self) -> None:
+        # It is empty when `docker volume create` has just made it, and Postgres then takes a while.
+        for text in (None, "POSTGRES_PASSWORD=\n", EXAMPLE):
+            with self.subTest(text=text):
+                if text is not None:
+                    self.env_path.write_text(text)
+                code, output = self._run(STUB_VOLUME="stack_pgdata")
+                self.assertEqual(code, 1)
+                self.assertNotIn("already has data", output)
+                self.assertIn("already exists", output)
+                self.assertEqual("there never was one" in output, text is None)
+                self.assertIn("`docker compose up -d postgres --wait`", output)
+
+    def test_a_docker_that_cannot_answer_leaves_env_unchanged(self) -> None:
+        self.env_path.write_text(OLD_ENV)
+        for at in ("volume ls", "config", "--services", "-q postgres"):
+            with self.subTest(at=at):
+                code, output = self._run("--rotate", STUB_ERROR="no daemon", STUB_ERROR_AT=at)
+                self._assert_refused(code)
+                self.assertIn("no daemon", output)
+                self.assertIn(".env is unchanged", output)
+
+    def test_an_unreadable_service_list_stops_before_the_role_changes(self) -> None:
+        self.env_path.write_text(OLD_ENV)
+        code, _ = self._run(
+            "--rotate", STUB_RUNNING="postgres", STUB_ERROR="no daemon", STUB_ERROR_AT="--services"
+        )
+        self._assert_refused(code)
+
+    def test_a_configuration_without_the_volume_leaves_env_unchanged(self) -> None:
+        self.env_path.write_text(OLD_ENV)
+        stub = self.directory / "bin" / "docker"
+        for answer in ('{"name": "stack"}', "no JSON"):
+            with self.subTest(answer=answer):
+                stub.write_text(STUB_DOCKER.replace(STUB_CONFIG, answer))
+                code, output = self._run("--rotate")
+                self._assert_refused(code)
+                self.assertIn("pgdata", output)
+
+    def test_a_missing_docker_command_creates_nothing(self) -> None:
+        code, output = self._run(PATH=str(self.directory))
+        self.assertEqual(code, 1)
+        self.assertFalse(self.env_path.exists())
+        self.assertIn("docker is not installed", output)
+        self.assertIn(".env was not created", output)
+
+    def test_errors_of_compose_are_shown_without_values_of_env(self) -> None:
+        self.env_path.write_text(OLD_ENV)
+        # As Compose 5.8 writes them for a quote that is not closed, for a value with
+        # "${KEY:?old-key}" and for a "$" in a password.
+        unclosed = "failed to read ENV_FILE: line 4: unterminated quoted value \"old-key's"
+        single = "failed to read ENV_FILE: line 4: unterminated quoted value 'old-key"
+        required = "failed to read ENV_FILE: required variable KEY is missing a value: old-key"
+        dollar = 'level=warning msg="The \\"old-key\\" variable is not set."\nno such service'
+        unclosed_shown = f"{self.env_path}: line 4: unterminated"
+        for error, shown in (
+            (unclosed, unclosed_shown),
+            (single, unclosed_shown),
+            (required, f"{self.env_path}: required variable"),
+            (dollar, "no such service"),
+        ):
+            with self.subTest(error=error):
+                code, output = self._run(
+                    "--rotate", "POSTGRES_PASSWORD", STUB_ERROR=error, STUB_ERROR_AT="ps"
+                )
+                self._assert_refused(code)
+                self.assertIn(shown, output)
+                self.assertNotIn("old-key", output)
+
+    def test_a_new_install_gets_its_env(self) -> None:
+        for text in (None, "POSTGRES_PASSWORD=\n", "POSTGRES_PASSWORD=change-me\n"):
+            with self.subTest(text=text):
+                self.env_path.unlink(missing_ok=True)
+                if text is not None:
+                    self.env_path.write_text(text)
+                code, output = self._run()
+                values = env_setup.parse_values(self.env_path.read_text())
+                self.assertEqual(code, 0, output)
+                for key in env_setup.GENERATED_KEYS:
+                    self.assertGreaterEqual(len(values[key]), 40)
+                    self.assertNotIn(values[key], output)
+
+    def test_rotation_reaches_the_running_database_and_services(self) -> None:
+        self.env_path.write_text(OLD_ENV)
+        code, output = self._run(
+            "--rotate", STUB_VOLUME="stack_pgdata", STUB_RUNNING="postgres redis web worker"
+        )
+        password = env_setup.parse_values(self.env_path.read_text())["POSTGRES_PASSWORD"]
+        self.assertEqual(code, 0, output)
+        self.assertNotEqual(password, "old-pw")
+        self.assertIn(f"PASSWORD '{password}'", (self.directory / "sql").read_text())
+        calls = (self.directory / "calls").read_text()
+        self.assertIn(f"--env-file {self.env_path} up -d --no-deps web worker\n", calls)
+        self.assertNotIn(password, calls + output)
+        self.assertEqual((self.directory / "env-of-up").read_text(), self.env_path.read_text())
