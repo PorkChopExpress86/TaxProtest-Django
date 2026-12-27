@@ -35,3 +35,8 @@ without violating repository architecture boundaries or bloating execution envir
 3. **Deployment readiness verification**: Deployments must verify migration currency,
    database schema accessibility across all county tables, and Celery beat schedule bindings
    both as a management check command and as a post-deploy verification step.
+
+   **Amended 2026-12-26 (#477):** the check does not cover every county table. It verifies that a
+   fixed list of core tables exists, `CORE_TABLES` in `check_deployment_readiness`: users, the main
+   property table of each county, import operations and import candidates. The list stays fixed until
+   a third county exists (ADR-0022). The check also verifies that the static files are collected.
