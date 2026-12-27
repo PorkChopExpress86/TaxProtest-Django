@@ -18,22 +18,23 @@ generated secrets have none of these characters, and `.env.example` has no such 
 The harm is small. On 2026-12-27, with made-up values and Compose 5.8.1, on throwaway stacks with a real
 Postgres unless a line says otherwise:
 
-- A rotation with `POSTGRES_USER="a\"b"` or `POSTGRES_USER=${NOTE}x` stops, because the role `a\` or
-  `${NOTE}x` does not exist, and leaves `.env` as it was.
-- So does a rotation of a password over several lines, because Compose cannot read the new file. The
-  script asks Compose about that file before it changes anything.
-- A line `POSTGRES_USER=other` in a value over several lines, after the real `POSTGRES_USER`, makes a
-  rotation act on the role `other`. Without such a role it stops too. With one, that role gets the new
-  password, the script reports success, and the services can no longer log in. This is accepted, because
-  it needs both such a value and a second role of that name.
+- When the script misreads `POSTGRES_USER`, in any way in the table, a rotation acts on the role with the
+  misread name. Without such a role it stops and leaves `.env` as it was. With one that can log in, that
+  role gets the new password, the script reports success, and the services can no longer log in. This is
+  accepted, because it needs both such a value and a second role of that name. (For `"a\"b"`, only the
+  case without such a role was tried.)
+- A rotation of a password over several lines usually stops, because Compose cannot read the new file, and
+  the script asks Compose about that file before it changes anything. When each later line of the old
+  password looks like `KEY=value`, the rotation goes through (from reading the code). The database and
+  `.env` then agree, and those lines stay in `.env`.
 - A line `POSTGRES_PASSWORD=change-me` inside another value gets a new password, and so does the real
   one (tried with a fake stack). The database and `.env` still agree, but nobody asked for the change.
 
 Reading these values means copying Compose's rules for quotes, escapes and `$` into a script that has
 only the standard library.
 
-What would change this decision: a real `.env` that needs such a value, or another case in which the
-script reports success and the services can then not log in. #514 had one, a password with a character
+What would change this decision: a real `.env` that needs such a value, or another case, without
+such a second role, in which the script reports success and the services can then not log in. #514 had one, a password with a character
 like U+2028 inside it, and that one is fixed.
 
 ## Prior requests
