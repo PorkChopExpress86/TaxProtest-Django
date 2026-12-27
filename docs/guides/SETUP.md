@@ -94,9 +94,8 @@ python3 scripts/env_setup.py --rotate POSTGRES_PASSWORD   # just one
 python3 scripts/env_setup.py -f docker-compose.yml -f docker-compose.prod.yml --rotate
 ```
 
-Never pass `docker-compose.prod.yml` alone. Compose rejects it without the base file, and the script takes
-that error to mean that Postgres is not running: it writes the new password to `.env` but does not change
-the database role's.
+Never pass `docker-compose.prod.yml` alone: Compose rejects it without the base file. The script then
+prints Compose's error and stops, with `.env` and the database unchanged.
 
 Postgres reads `POSTGRES_PASSWORD` only when it creates the `pgdata` volume, so rotation
 first changes the database role's password (the `postgres` service must be running) and
@@ -104,6 +103,9 @@ leaves `.env` unchanged if that fails. It then recreates the running app service
 use the new values. A new `DJANGO_SECRET_KEY` signs everyone out. Pass `--no-restart` to
 print the recreate command instead. The Django admin password is stored in the database:
 change it with `docker compose exec web python manage.py changepassword <username>`.
+
+If `.env` is missing but the `pgdata` volume exists, the script creates no `.env`, because a new password
+would not match the database's. It then says how to go on.
 
 **Required `.env` variables** (Compose refuses to start without `POSTGRES_PASSWORD`; without
 `DJANGO_SECRET_KEY` it only warns, and the containers stop with an error):
