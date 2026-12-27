@@ -83,12 +83,13 @@ _Avoid_: GIS refresh, annual refresh, current-year snapshot
 
 **Coordinate enrichment outcome**:
 The observed result of one Coordinate enrichment request: analyzed, applied,
-no-op, or rejected with its measured evidence.
+or rejected with its measured evidence.
 _Avoid_: Annual refresh status, GIS stage metric, silent dry run
 
 **Coordinate enrichment audit**:
-A durable county-owned record of one completed Coordinate enrichment analysis,
-including safe coverage evidence, outcome, and any resulting update count.
+A durable county-owned record of one applied Coordinate enrichment, including
+safe coverage evidence and the update count. An analysis or a rejection leaves
+its evidence on the Import operation only.
 _Avoid_: source archive, coordinate cache, command log
 
 ## Shared protest analysis
@@ -392,6 +393,6 @@ _Avoid_: full production download test, manual smoke run, mock-only test
 
 **Deployment readiness verification**:
 The automated pre- and post-deployment validation of unapplied database migrations,
-database connectivity across all registered county tables, and Celery beat task schedule
-bindings before or after applying a deployment plan.
+database connectivity, the presence of a fixed list of core tables, Celery beat task
+schedule bindings, and collected static files before or after applying a deployment plan.
 _Avoid_: container ping, basic SELECT 1, manual deploy check

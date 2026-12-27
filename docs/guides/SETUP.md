@@ -90,8 +90,13 @@ To replace the generated secrets, for example after one leaks:
 ```bash
 python3 scripts/env_setup.py --rotate                     # both
 python3 scripts/env_setup.py --rotate POSTGRES_PASSWORD   # just one
-python3 scripts/env_setup.py -f docker-compose.prod.yml --rotate   # production stack
+# Production stack: always name both files
+python3 scripts/env_setup.py -f docker-compose.yml -f docker-compose.prod.yml --rotate
 ```
+
+Never pass `docker-compose.prod.yml` alone. Compose rejects it without the base file, and the script takes
+that error to mean that Postgres is not running: it writes the new password to `.env` but does not change
+the database role's.
 
 Postgres reads `POSTGRES_PASSWORD` only when it creates the `pgdata` volume, so rotation
 first changes the database role's password (the `postgres` service must be running) and
@@ -100,7 +105,8 @@ use the new values. A new `DJANGO_SECRET_KEY` signs everyone out. Pass `--no-res
 print the recreate command instead. The Django admin password is stored in the database:
 change it with `docker compose exec web python manage.py changepassword <username>`.
 
-**Required `.env` variables** (Compose refuses to start if either is unset):
+**Required `.env` variables** (Compose refuses to start without `POSTGRES_PASSWORD`; without
+`DJANGO_SECRET_KEY` it only warns, and the containers stop with an error):
 ```bash
 DJANGO_SECRET_KEY=<your-generated-key-here>
 POSTGRES_PASSWORD=<set-a-strong-postgres-password>
@@ -301,7 +307,7 @@ docker compose ps
 
 ### Resource Limits
 
-Edit `docker-compose.yml` to adjust resource limits:
+`docker-compose.yml` sets no resource limits. To add them:
 
 ```yaml
 services:
@@ -381,7 +387,7 @@ docker compose exec web python manage.py reconcile_property_data
 docker compose exec web python manage.py reconcile_property_data --apply
 ```
 
-A new install does not need this. Use it when upgrading an older database that may still contain non-residential rows or residential records missing building, room-count, or GIS data.
+A new install does not need this. Use it when upgrading an older database that may still contain non-residential rows or residential records missing building or room-count data. `--apply` deletes those rows. Missing GIS data does not make a row incomplete.
 
 ### Import Progress Monitoring
 
@@ -410,7 +416,7 @@ published. The logs do not show how a review or an apply ended: see "Imports" in
 
 - [ ] Set `DEBUG=False` in `.env`
 - [ ] Generate strong `DJANGO_SECRET_KEY`
-- [ ] Configure `ALLOWED_HOSTS` properly
+- [ ] Configure `ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS` properly
 - [ ] Use HTTPS (configure nginx/reverse proxy)
 - [ ] Set up proper database backups
 - [ ] Use strong PostgreSQL password
@@ -421,17 +427,23 @@ published. The logs do not show how a review or an apply ended: see "Imports" in
 
 ### Production Settings
 
-```python
-# In production settings:
-DEBUG = False
-ALLOWED_HOSTS = ['yourdomain.com', 'www.yourdomain.com']
-SECURE_SSL_REDIRECT = True
-SESSION_COOKIE_SECURE = True
-CSRF_COOKIE_SECURE = True
-SECURE_HSTS_SECONDS = 31536000
-SECURE_HSTS_INCLUDE_SUBDOMAINS = True
-SECURE_HSTS_PRELOAD = True
+There is no separate production settings file: `taxprotest/settings.py` reads these from `.env`.
+
+```bash
+DEBUG=0
+ALLOWED_HOSTS=yourdomain.com,www.yourdomain.com
+CSRF_TRUSTED_ORIGINS=https://yourdomain.com,https://www.yourdomain.com
+USE_X_FORWARDED_HOST=1
+ENABLE_SECURE_PROXY_SSL_HEADER=1
+FORCE_SECURE_COOKIES=1
+
+# Optional: redirect HTTP to HTTPS and send HSTS headers. HSTS lasts one week unless you set
+# SECURE_HSTS_SECONDS; raise it once HTTPS works.
+ENABLE_SECURE_SETTINGS=1
 ```
+
+See [Reverse Proxy & Domain Configuration](DEPLOYMENT.md#8-reverse-proxy--domain-configuration) for the
+headers that the proxy must send.
 
 ### Nginx Configuration Example
 
@@ -455,6 +467,7 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
     }
     
     location /static/ {
@@ -474,7 +487,7 @@ docker compose exec postgres pg_dump -U taxprotest taxprotest > backup_$(date +%
 # Restore database
 docker compose exec -T postgres psql -U taxprotest taxprotest < backup_20251016.sql
 
-# Automated daily backups (crontab)
+# Automated daily backups (crontab). Create the backups/ folder first.
 0 3 * * * cd /path/to/project && docker compose exec postgres pg_dump -U taxprotest taxprotest > backups/backup_$(date +\%Y\%m\%d).sql
 ```
 
@@ -549,8 +562,8 @@ docker compose logs worker
 # Check disk space
 df -h
 
-# Verify downloaded files
-ls -lh counties/harris/var/downloads/
+# Verify downloaded files. Each import downloads into its own folder under .imports/
+ls -lhR counties/harris/var/downloads/.imports/
 ```
 
 After a first import that failed, the site runs without Harris homes. Once the cause is gone, try again in
@@ -581,14 +594,12 @@ only, and no property values.
 ### Performance Issues
 
 **Web server slow:**
-- Check database queries in Django Debug Toolbar
 - Add database indexes if needed
-- Increase pagination size
 - Check for missing data imports
 
 **Worker memory issues:**
 ```yaml
-# Increase worker memory in docker-compose.yml
+# Set a worker memory limit in docker-compose.yml
 worker:
   mem_limit: 4g
 ```
@@ -626,7 +637,7 @@ ports:
 - Check [GIS.md](GIS.md) for location/mapping issues
 - View logs: `docker compose logs -f`
 - Check Django admin: http://localhost:8020/admin/
-- Review HCAD documentation in `counties/harris/var/extracted/Code_description_*/`
+- Review the HCAD documentation in [docs/hcad_docs](../hcad_docs/HCAD_DATA_REFERENCE.md)
 
 ---
 

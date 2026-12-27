@@ -7,7 +7,7 @@ can widen or narrow the search with radius, minimum score and result-count setti
 ## Sub-features
 
 - `comps-ranking`: comparables are sorted by match score, best first, with ties broken by
-  account key.
+  distance, then value per square foot, then account key.
 - `comps-exclusion`: candidates that are too small, out of radius, below the minimum score, or
   ineligible never appear.
 - `comps-settings`: "Search Radius", "Min Match Score" and "Max Results" with "Update Search"

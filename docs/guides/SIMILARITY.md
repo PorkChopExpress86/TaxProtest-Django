@@ -162,8 +162,8 @@ needs its own approved change.
   distance score, at their residential weights.
 - **Harris living-area window.** Only Harris pre-filters candidates to 50%-150% of the subject's
   heated area.
-- **Two Harris primary-building rules.** The subject uses the first active building the database
-  returns; candidates use the last active building loaded for the account.
+- **Harris primary building.** The subject and the candidates both use the account's active building
+  with the lowest id.
 - **Eligibility filtering after truncation.** The Brazos comparables lookup in
   `counties/brazos/adapter.py` drops peers that are not comparable-ready or not in the subject's
   comparison mode after the search has already truncated to `max_results`, so it can return fewer

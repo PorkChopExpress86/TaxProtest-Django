@@ -149,19 +149,24 @@ docker compose exec web python manage.py createsuperuser
    that delivers it. The Action starts from the fetched target module for the
    same reason, including during this rollout's bootstrap.
 5. Classifies the pair as one of:
-    - **FULL** — any change to `docker-compose*.yml`, `Dockerfile`,
+    - **FULL** — any change to `docker-compose.yml`, `docker-compose.prod.yml`, `Dockerfile`,
       anything in `requirements/`, `taxprotest/settings.py`, Django migrations,
       `counties/harris/models.py`, `counties/brazos/models.py`, templates, or static
       files. All current ETL and parser changes also select FULL because the
       long-lived processes can import them.
-    - **SKIP** — only docs, comments, `.github/`, tests, developer tooling
+    - **SKIP** — only docs, `.github/`, tests, developer tooling
       (such as `scripts/dc` and the `Makefile`), or repo housekeeping files
-      changed. No container restart.
+      changed. No container restart. Only paths count, not contents: a change to
+      nothing but a comment in a runtime file is **FULL**, and so is a Markdown file
+      under a FULL path such as `crates/`.
 6. For **FULL**, runs `docker compose up -d --build`, waits for the web
-   process to return success from `/readiness/`, then prunes dangling images.
+   process to return success from `/readiness/`, runs `check_deployment_readiness`
+   in it (core tables, unapplied migrations, Celery beat tasks and static files),
+   then prunes dangling images.
 7. Writes the target revision to the marker only after **FULL** passes
-   readiness or **SKIP** completes. A build or readiness failure leaves the
-   prior marker in place for safe recovery on the next run.
+   both readiness checks or **SKIP** completes. A build or readiness failure leaves
+   the prior marker in place for safe recovery on the next run. After a readiness
+   failure the new containers are already running.
 
 Migrations and `collectstatic` are intentionally **not** run here;
 `scripts/entrypoint.sh` runs both when the web container starts. The image also

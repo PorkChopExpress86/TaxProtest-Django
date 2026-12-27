@@ -25,14 +25,14 @@ Do not assume host Python tooling is installed. Use `scripts/dc` for linting and
 ## Standard Validation Commands
 
 ```bash
-# Code formatting and linting
-pre-commit run --all-files
+# Code formatting
+scripts/dc fmt
 
-# Type checking
-mypy
+# Lint, format, type and migration checks
+scripts/dc check
 
-# Full Django test suite
-scripts/dc pytest -q
+# Full test suite: push the branch and wait for its CI run
+scripts/ci-wait
 
 # Targeted county test suites
 scripts/dc pytest counties/harris/tests -q

@@ -10,6 +10,7 @@ changes. This requires more acquisition and validation work than source
 discovery, but gives operators evidence tied to the intended inputs; it does not
 prove that later database publication will succeed.
 
-Implementation is pending: Harris preview runs source validation and writes no data,
-while the Brazos property-import dry run currently omits full CAD preflight.
-Neither behavior alone establishes this complete preview contract.
+Implementation status, December 2026: Harris preview runs source validation and
+writes no data. The Brazos property-import dry run retains the selected CAD files
+and runs the full CAD preflight on them, and inspects the GIS source when the
+request includes it.
