@@ -45,7 +45,7 @@ Data files are distributed by HCAD as self-extracting ZIP archives:
 - `bld_num`: Building sequence number.
 - `impr_tp`, `impr_mdl_cd`: Improvement type and model codes.
 - `structure`, `structure_dscr`: Structure code and its description.
-- `qa_cd`: Construction quality; `dscr` is its description (`X`, `A`, `B`, `C`, `D`, `E`, `F`).
+- `qa_cd`: Construction quality (`X`, `A`, `B`, `C`, `D`, `E`, `F`); `dscr` is its description (`Superior` to `Poor`).
 - `date_erected`, `yr_remodel`, `eff`: Year built, remodel year, and effective year.
 - `heat_ar`: Heated living area (sq ft).
 

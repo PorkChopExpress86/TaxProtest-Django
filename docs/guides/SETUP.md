@@ -431,16 +431,17 @@ There is no separate production settings file: `taxprotest/settings.py` reads th
 
 ```bash
 DEBUG=0
-ALLOWED_HOSTS=yourdomain.com,www.yourdomain.com
+# Keep 127.0.0.1: the readiness check in scripts/deploy.sh requests that host.
+ALLOWED_HOSTS=yourdomain.com,www.yourdomain.com,localhost,127.0.0.1
 CSRF_TRUSTED_ORIGINS=https://yourdomain.com,https://www.yourdomain.com
 USE_X_FORWARDED_HOST=1
 ENABLE_SECURE_PROXY_SSL_HEADER=1
 FORCE_SECURE_COOKIES=1
-
-# Optional: redirect HTTP to HTTPS and send HSTS headers. HSTS lasts one week unless you set
-# SECURE_HSTS_SECONDS; raise it once HTTPS works.
-ENABLE_SECURE_SETTINGS=1
 ```
+
+Let the proxy redirect HTTP to HTTPS, as the Nginx example below does, and send any HSTS header. Do not
+set `ENABLE_SECURE_SETTINGS=1`: it also redirects the plain-HTTP readiness check in `scripts/deploy.sh`,
+so a full deploy fails.
 
 See [Reverse Proxy & Domain Configuration](DEPLOYMENT.md#8-reverse-proxy--domain-configuration) for the
 headers that the proxy must send.
