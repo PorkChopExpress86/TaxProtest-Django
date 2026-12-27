@@ -161,6 +161,10 @@ def index(request, *, adapter: CountyAdapter):
         "columns": profile.search_columns,
         "page_obj": page_obj,
         "export_limit": EXPORT_CSV_MAX_ROWS,
+        # A search that the export refuses gets no file at all, so nothing is said about a cut one.
+        "export_is_cut": page_obj is not None
+        and page_obj.paginator.count > EXPORT_CSV_MAX_ROWS
+        and has_meaningful_export_filter(profile, params),
         "base_query": page_query.urlencode(),
         "sort_query": sort_query_params.urlencode(),
         "form_values": params,
@@ -185,7 +189,7 @@ def _export_rows(adapter: CountyAdapter, params: Mapping[str, str]) -> Iterator[
     keys = list(queryset.values_list("pk", flat=True)[:EXPORT_CSV_MAX_ROWS])
     for start in range(0, len(keys), EXPORT_CSV_PART_ROWS):
         part = keys[start : start + EXPORT_CSV_PART_ROWS]
-        records = queryset.model.objects.in_bulk(part)
+        records = queryset.order_by().in_bulk(part)
         yield from adapter.search_rows([records[key] for key in part])
 
 

@@ -13,6 +13,7 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from counties.brazos.adapter import BrazosAdapter
 from counties.brazos.models import (
     BrazosPropertySnapshot,
     PropertyAccount,
@@ -165,6 +166,33 @@ class SearchExportTests(TestCase):
                     self.assertEqual(button, "Export First 4 Results to CSV")
                     self.assertIn("5 properties match, but an export holds only 4.", text)
                     self.assertIn("Narrow the search to get a complete file.", text)
+
+    def test_a_search_that_the_export_refuses_is_offered_no_cut_file(self):
+        create_homes(5)
+        with patch.object(views, "EXPORT_CSV_MAX_ROWS", 4):
+            for prefix, text_filter in (("", "last_name"), ("brazos_", "owner_name")):
+                with self.subTest(county=prefix):
+                    refused = {text_filter: "OW"}
+                    button, text = self._page(prefix, refused)
+
+                    response = self.client.get(reverse(f"{prefix}export_csv"), refused)
+                    self.assertEqual(response.status_code, 400)
+                    self.assertIn("5 total results", text)
+                    self.assertEqual(button, "Export All Results to CSV")
+                    self.assertNotIn("an export holds only", text)
+
+    def test_the_rows_of_an_export_come_from_the_search_queryset(self):
+        """An adapter may read what its search query adds to a record, on the page and here."""
+        create_homes(1)
+        prefix, _key_label, search = SEARCHES[1]
+        with patch.object(
+            BrazosAdapter, "search_rows", autospec=True, side_effect=BrazosAdapter.search_rows
+        ) as search_rows:
+            self._page(prefix, search)
+            self._export(prefix, search)
+
+        page, export = (call.args[1][0] for call in search_rows.call_args_list)
+        self.assertEqual(page.__dict__.keys(), export.__dict__.keys())
 
     def test_at_the_limit_the_file_is_whole_and_the_page_shows_no_notice(self):
         create_homes(5)

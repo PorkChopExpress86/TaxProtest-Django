@@ -286,7 +286,7 @@ class CountyAdapter(ABC):
 
     @abstractmethod
     def search_rows(self, records: Sequence[Any]) -> list[dict[str, Any]]:
-        """Turn one page of ``search_queryset`` records into template rows.
+        """Turn ``search_queryset`` records, a page or a part of an export, into template rows.
 
         Each row's keys must cover ``profile.search_columns``. Rows may also
         carry ``similar_url`` and ``protest_url``; omit or set to ``None`` when
