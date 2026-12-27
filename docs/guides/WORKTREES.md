@@ -90,8 +90,8 @@ scripts/throwaway-stack answer 'docker compose exec worker python manage.py crea
 scripts/throwaway-stack remove
 ```
 
-The third command waits for the migrations. `worker` stays up, while `web` restarts until an import
-succeeds.
+The third command waits for the migrations. `web` serves pages once its automatic import has ended,
+whether it worked or failed.
 
 The edited guide is in the copy that `create` prints: after another edit, copy the file there again. For an
 import, put small synthetic source files under the copy's `counties/harris/var/extracted`.

@@ -81,8 +81,9 @@ class Command(BaseCommand):
                         "Candidate and import again"
                     )
                 elif out_of_date(pending):
-                    # Importing here instead would keep the site down until the import ends, and
-                    # after a failed one. An approved candidate cannot even be rejected.
+                    # Importing here instead would keep the site down until the import ends, at
+                    # each start until one is published. An approved candidate cannot even be
+                    # rejected.
                     next_step = (
                         "This Candidate is out of date and cannot be published. Run "
                         "import_all_data to load the missing data"
