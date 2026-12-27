@@ -440,9 +440,12 @@ ENABLE_SECURE_PROXY_SSL_HEADER=1
 FORCE_SECURE_COOKIES=1
 ```
 
-Let the proxy redirect HTTP to HTTPS, as the Nginx example below does, and send any HSTS header. Do not
-set `ENABLE_SECURE_SETTINGS=1`: it also redirects the plain-HTTP readiness check in `scripts/deploy.sh`,
-so a full deploy fails.
+Let the proxy redirect HTTP to HTTPS, as the Nginx example below does, and send any HSTS header. Or set
+`ENABLE_SECURE_SETTINGS=1`: the app then redirects HTTP to HTTPS itself, except for the readiness check of
+`scripts/deploy.sh`, and sends HSTS headers. Browsers remember those for a week, or for
+`SECURE_HSTS_SECONDS`, and use only HTTPS for the site until then. The proxy must then send
+`X-Forwarded-Proto`, and `ENABLE_SECURE_PROXY_SSL_HEADER=1` must be set: without both, every page redirects
+forever.
 
 See [Reverse Proxy & Domain Configuration](DEPLOYMENT.md#8-reverse-proxy--domain-configuration) for the
 headers that the proxy must send.
