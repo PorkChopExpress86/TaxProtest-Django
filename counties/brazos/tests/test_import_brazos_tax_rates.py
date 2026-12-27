@@ -180,6 +180,17 @@ class ImportBrazosTaxRatesTests(TestCase):
             with self.assertRaises(CommandError):
                 call_command("import_brazos_tax_rates")
 
+    def test_raises_when_no_row_names_a_unit(self):
+        html = FIXTURE_HTML.replace(" – ", " ")
+        with (
+            patch(
+                "counties.brazos.management.commands.import_brazos_tax_rates.requests.get",
+                return_value=_mock_response(html),
+            ),
+            self.assertRaisesMessage(CommandError, "No jurisdiction rows parsed"),
+        ):
+            call_command("import_brazos_tax_rates")
+
     def test_raises_when_year_undetectable_and_not_provided(self):
         html = FIXTURE_HTML.replace("2025 TAX RATES", "TAX RATES")
         with patch(
@@ -242,6 +253,8 @@ class RateNotAdoptedYetTests(TestCase):
         self.assertIn(self.WARNING, output)
         self.assertEqual(operation.warnings, [self.WARNING])
         self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertEqual(operation.evidence["rows_parsed"], 2)
+        self.assertEqual(operation.evidence["rows_upserted"], 1)
 
     def test_a_later_page_with_0_removes_only_the_rate_of_that_unit_and_year(self):
         for county, year, code in (
