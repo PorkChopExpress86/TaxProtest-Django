@@ -402,7 +402,8 @@ print(f'Features: {ExtraFeature.objects.count():,}')
 ```
 
 The counts show the result of an import, not its progress: they stay as they are until a candidate is
-published. The logs do not show how a review or an apply ended: see "Imports" in Django admin.
+published. The `worker` log shows that a review or an apply ended or failed. "Imports" in Django admin has
+its stored result, warnings and errors.
 
 ## Production Deployment
 
@@ -567,10 +568,11 @@ docker compose exec web python manage.py import_all_data
 If an import, an approval or an apply is refused with `Recovery required`, and again with the same id when
 you try again, or the `web` log says `Recover the county writer`, an import operation stopped without
 releasing the county writer. It was killed, for example, or `web` was stopped, or the database restarted.
-The message has the id of that operation, in the `web` log as part of the link. As a superuser, open the
-operation with that id under "Imports" in Django admin and choose "Recover county writer". Go by the id,
-because what was refused is listed there too. Then try again. If the stopped import left a candidate that is
-`awaiting_review`, approve and apply that one instead of importing again.
+The message has the id of that operation, in the `web` log as part of the recovery link. As a superuser,
+open the operation with that id under "Imports" in Django admin and choose "Recover county writer". Go by
+the id, because what was refused is listed there too, but only that operation has the link. Then try again.
+If the stopped import left a candidate that is `awaiting_review`, approve and apply that one instead of
+importing again.
 
 If HCAD has not posted the year's files yet, see
 [Which year an import loads](DATABASE.md#which-year-an-import-loads-harris).
