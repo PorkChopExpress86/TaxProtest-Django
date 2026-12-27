@@ -168,7 +168,8 @@ docker compose exec web python manage.py createsuperuser
 6. For **FULL**, runs `docker compose up -d --build`, waits for the web
    process to return success from `/readiness/`, runs `check_deployment_readiness`
    in it (core tables, unapplied migrations, Celery beat tasks and static files),
-   then prunes dangling images.
+   then removes dangling images, and development images that are older than 7 days and that no
+   container uses. When only that clean-up fails, the deploy warns and succeeds.
 7. Writes the target revision to the marker only after **FULL** passes
    both readiness checks or **SKIP** completes. A build or readiness failure leaves
    the prior marker in place for safe recovery on the next run. After a readiness

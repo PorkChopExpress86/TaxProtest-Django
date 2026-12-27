@@ -150,6 +150,9 @@ fi
 if [[ " $* " == *" exec "* ]]; then
     exit "${FAKE_READINESS_STATUS:-0}"
 fi
+if [[ "$*" == "image prune "* && -e "${FAKE_GIT_STATE:?}/prune-fails" ]]; then
+    exit 1
+fi
 exit 0
 EOF
     chmod +x "$CASE_BIN/docker"
@@ -178,6 +181,7 @@ test_missing_state_forces_full_rebuild() {
     assert_file_contains "$CASE_LOG" "compose -f docker-compose.yml -f docker-compose.prod.yml exec -T web python -c from urllib.request import urlopen; response = urlopen(\"http://127.0.0.1:8000/readiness/\", timeout=5); raise SystemExit(0 if response.status == 200 else 1)"
     assert_file_contains "$CASE_LOG" "compose -f docker-compose.yml -f docker-compose.prod.yml exec -T web python manage.py check_deployment_readiness"
     assert_file_contains "$CASE_LOG" "image prune -f"
+    assert_file_contains "$CASE_LOG" "image prune -af --filter label=com.docker.compose.service=taxprotest-dev --filter until=168h"
     assert_file_contains "$CASE_PROJECT/.deploy-state/last-complete-revision" "$TARGET_REVISION"
 }
 
@@ -190,6 +194,17 @@ test_docs_only_change_skips_rebuild_and_advances_state() {
 
     assert_file_does_not_contain "$CASE_LOG" " up -d --build"
     assert_file_does_not_contain "$CASE_LOG" " exec -T web "
+    assert_file_does_not_contain "$CASE_LOG" "prune"
+    assert_file_contains "$CASE_PROJECT/.deploy-state/last-complete-revision" "$TARGET_REVISION"
+}
+
+test_a_failed_clean_up_does_not_fail_a_deploy() {
+    prepare_case "failed-clean-up" "templates/base.html"
+    touch "$CASE_STATE/prune-fails"
+    run_deploy 2> "$CASE_STATE/errors" || fail "a failed clean-up failed the deploy"
+
+    assert_file_contains_text "$CASE_STATE/errors" "could not remove dangling images"
+    assert_file_contains_text "$CASE_STATE/errors" "could not remove old development images"
     assert_file_contains "$CASE_PROJECT/.deploy-state/last-complete-revision" "$TARGET_REVISION"
 }
 
@@ -252,6 +267,8 @@ test_readiness_failure_keeps_prior_state() {
 
     assert_file_contains "$CASE_PROJECT/.deploy-state/last-complete-revision" "$SOURCE_REVISION"
     assert_file_contains "$CASE_LOG" "compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build"
+    # The image that ran before is then dangling, and is the way back.
+    assert_file_does_not_contain "$CASE_LOG" "prune"
 }
 
 test_workflow_runs_the_target_revision_deployment_module() {
@@ -421,6 +438,7 @@ test_a_check_that_cannot_answer_does_not_stop_the_deploy() {
 
 test_missing_state_forces_full_rebuild
 test_docs_only_change_skips_rebuild_and_advances_state
+test_a_failed_clean_up_does_not_fail_a_deploy
 test_former_partial_path_now_forces_full_rebuild
 test_failed_diff_forces_full_rebuild
 test_runtime_file_moved_to_a_skippable_path_forces_full_rebuild
