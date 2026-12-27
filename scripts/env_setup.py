@@ -64,19 +64,22 @@ def _is_placeholder(value: str | None) -> bool:
 
 
 def apply_values(text: str, updates: dict[str, str]) -> str:
-    """Replace each updated key in place and append the ones .env does not have yet."""
-    remaining = dict(updates)
+    """Replace each updated key on every line that sets it, because Compose takes the last one, and
+    append the ones .env does not have yet.
+    """
+    missing = dict(updates)
     lines = []
     for line in text.splitlines(keepends=True):
         match = _LINE.match(line.strip())
-        if match and match["key"] in remaining:
+        if match and match["key"] in updates:
             ending = "\n" if line.endswith("\n") else ""
-            line = f"{match['key']}={remaining.pop(match['key'])}{ending}"
+            line = f"{match['key']}={updates[match['key']]}{ending}"
+            missing.pop(match["key"], None)
         lines.append(line)
-    if remaining:
+    if missing:
         if lines and not lines[-1].endswith("\n"):
             lines.append("\n")
-        lines.extend(f"{key}={value}\n" for key, value in remaining.items())
+        lines.extend(f"{key}={value}\n" for key, value in missing.items())
     return "".join(lines)
 
 
@@ -176,10 +179,15 @@ class DockerCompose:
         self._run("up", "-d", "--no-deps", *services)
 
 
+def _first_wrong_line(error: UnicodeDecodeError) -> int:
+    """The line, counted from 1, of the byte that is not UTF-8."""
+    return len(error.object[: error.start + 1].splitlines())
+
+
 def _write_private(path: Path, text: str) -> Path:
     """Write text beside path with mode 0600 and return the temporary file."""
     descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    with os.fdopen(descriptor, "w") as handle:
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         handle.write(text)
     os.chmod(name, 0o600)
     return Path(name)
@@ -217,10 +225,31 @@ def main(
     )
     args = parser.parse_args(argv)
     env_path: Path = args.env_file
-    compose_command = "docker compose" + "".join(f" -f {name}" for name in args.compose_file)
+    compose_files = "".join(f" -f {name}" for name in args.compose_file)
+    compose_command = f"docker compose{compose_files}"
 
     created = not env_path.exists()
-    text = args.example.read_text() if created else env_path.read_text()
+    unwritten = f"{env_path.name} {'was not created' if created else 'is unchanged'}."
+    source: Path = args.example if created else env_path
+    try:
+        # Drops a byte order mark, which would hide the first key.
+        text = source.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as exc:
+        # Without the line's text, which can be a secret.
+        advice = (
+            f"{source.name} is not valid UTF-8, first on line {_first_wrong_line(exc)}. "
+            "Save the file as UTF-8 and run this again. "
+        )
+        if not created:
+            advice += (
+                "If the wrong character is in the value of POSTGRES_PASSWORD and the database "
+                "already exists, saving the file changes the password that Compose reads, but not "
+                "the one in the database. Then also run "
+                f"`python3 scripts/env_setup.py{compose_files} --rotate POSTGRES_PASSWORD` while "
+                "the database runs. "
+            )
+        print(f"{advice}{unwritten}", file=out)
+        return 1
     values = parse_values(text)
     rotating = set(GENERATED_KEYS if args.rotate == [] else args.rotate or ())
     updates = {
@@ -235,7 +264,6 @@ def main(
         print(f"{env_path.name} is set up; nothing to generate.", file=out)
         return 0
 
-    unwritten = f"{env_path.name} {'was not created' if created else 'is unchanged'}."
     temporary = _write_private(env_path, apply_values(text, updates))
     # Compose needs a password to answer, and .env may not have one yet.
     stack = compose or DockerCompose(args.compose_file, temporary)
