@@ -1,4 +1,4 @@
-"""The search export's row limit, and what the search page says about it, in every county."""
+"""The search export's row limit and order, and what the search page says about it."""
 
 from __future__ import annotations
 
@@ -109,6 +109,30 @@ def create_homes(count):
         PropertyExtraFeature(prop_id=account.prop_id, tax_year=2025, feature_type="POOL")
         for account in accounts
     )
+
+
+def create_equal_harris_homes(count):
+    """``count`` homes alike in every column that a search sorts by, as the units of one building.
+
+    They are stored in descending order of account number. Returns the numbers in ascending order.
+    """
+    accounts = [f"U{index:06d}" for index in range(count)]
+    PropertyRecord.objects.bulk_create(
+        PropertyRecord(
+            is_residential=True,
+            is_data_ready=True,
+            address="1 Tower St",
+            zipcode="77057",
+            owner_name="TOWER LP",
+            account_number=account,
+            street_number="1",
+            street_name="Tower St",
+            assessed_value=100000,
+            building_area=900,
+        )
+        for account in reversed(accounts)
+    )
+    return accounts
 
 
 class SearchExportTests(TestCase):
@@ -331,3 +355,23 @@ class SearchExportTests(TestCase):
                 per_part = queries(prefix, search, 4, 2) - one_part
                 self.assertGreater(per_part, 0)
                 self.assertEqual(queries(prefix, search, 6, 2), one_part + 2 * per_part)
+
+    def test_equal_harris_homes_are_on_the_pages_once_and_by_account_number(self):
+        # PostgreSQL may return rows that tie in another order for each page, and so lose some.
+        accounts = create_equal_harris_homes(401)
+        sort_keys = [c.sort_key for c in HarrisAdapter.profile.search_columns if c.sort_key]
+        self.assertGreater(len(sort_keys), 1)
+        for sort_key in sort_keys:
+            for direction in ("asc", "desc"):
+                with self.subTest(sort=sort_key, direction=direction):
+                    search = {"zip_code": "77057", "sort": sort_key, "dir": direction}
+                    self.assertEqual(self._keys_on_pages("", search), accounts)
+
+    def test_equal_harris_homes_are_exported_in_the_order_of_the_pages(self):
+        # With no more than 400 of them, the order in which they are stored can hide the fault.
+        create_equal_harris_homes(401)
+        for direction in ("asc", "desc"):
+            with self.subTest(direction=direction):
+                search = {"zip_code": "77057", "sort": "zipcode", "dir": direction}
+                exported = [row["Account Number"] for row in self._export("", search)]
+                self.assertEqual(exported, self._keys_on_pages("", search))

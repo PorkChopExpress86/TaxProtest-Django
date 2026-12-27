@@ -66,4 +66,6 @@ def build_property_search_queryset(params: dict[str, str]) -> QuerySet:
     primary = SORT_MAP.get(sort, "zipcode")
     prefix = "-" if direction == "desc" else ""
 
-    return qs.order_by(f"{prefix}{primary}", "street_number", "street_name")
+    # The account number is unique. Without it, homes that tie, as the units of one building do, can
+    # change places from page to page.
+    return qs.order_by(f"{prefix}{primary}", "street_number", "street_name", "account_number")
