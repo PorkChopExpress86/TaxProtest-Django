@@ -75,6 +75,11 @@ Create a GitHub issue. If an agent will implement it, first read
 Before you write an agent brief, read [Writing a ticket](writing-a-ticket.md). A brief is a ticket: the
 agent that builds it has nothing else.
 
+- **Which code:** `git fetch`, then read and run `origin/main` in a detached worktree. The main checkout
+  can be behind it.
+- **A claim "from reading only":** reproduce it through the path that the user takes, such as a real task
+  or page, and not by calling a library's helper. Calling Celery's helpers seemed to confirm #461, and a
+  real worker disproved it.
 - **An order:** when an issue must wait for another one, add GitHub's dependency before you label it
   `ready-for-agent`, as [Wayfinding](wayfinding.md) shows under "Blocking". `scripts/ticket claim` reads the
   dependency, not the brief's text.
@@ -88,8 +93,8 @@ each fault that a brief, a build or a review found and left is in one of two pla
 
 - **An issue**, labelled `needs-triage`, with how it was found: reproduced, or from reading only. Search the
   open and closed issues first.
-- **`.out-of-scope/`**, when the user decides against fixing it. The file gives the reason, as the one there
-  does.
+- **`.out-of-scope/`**, when the user decides against fixing it. The file gives the reason, as the others
+  there do.
 
 ## Wayfinding operations
 
