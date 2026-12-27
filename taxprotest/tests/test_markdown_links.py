@@ -7,8 +7,9 @@ Not looked at: links to other sites, headings underlined with ``===`` or ``---``
 file that is not Markdown, such as ``settings.py#L10``, and the files under ``docs/archive/``, which
 describe code that is gone.
 
-The development container has no ``git``, so the scan walks the checkout and leaves out the folders in
-``IGNORED_NAMES`` and ``IGNORED_PATHS``. It reads any other folder, also one that Git ignores.
+The development container has no ``git``, so the scan walks the checkout and leaves out the
+folders in ``IGNORED_NAMES`` and ``IGNORED_PATHS``. It reads any other folder, also one that Git
+ignores.
 """
 
 import os
