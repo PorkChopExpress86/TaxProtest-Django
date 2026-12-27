@@ -35,7 +35,10 @@ gh issue list --state open --search "<n> in:body,comments"
 
 If you find a branch or pull request, ask the user before starting. Do the same when an open issue
 blocks this one (`gh api repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by`). Read the other open
-issues that the last command finds, as described below for `claim`. When you start,
+issues that `gh issue list` finds, with their comments: one can ask to be built together with yours. When it
+does, is `ready-for-agent` and is free, build them on one branch, `issue-<n>-<n>-<topic>`.
+
+When you start,
 create a worktree with a branch named `issue-<n>-<topic>` from `origin/main`
 ([Creating a worktree](../guides/WORKTREES.md#creating-a-worktree)), and edit and commit only there:
 the main checkout can be production. When a skill says to commit to the current branch, commit to
