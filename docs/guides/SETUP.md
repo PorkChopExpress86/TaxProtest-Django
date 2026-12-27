@@ -105,7 +105,7 @@ print the recreate command instead. The Django admin password is stored in the d
 change it with `docker compose exec web python manage.py changepassword <username>`.
 
 If `.env` is missing but the `pgdata` volume exists, the script creates no `.env`, because a new password
-would not match the database's. It then says how to go on.
+might not match the database's. It then says how to go on.
 
 **Required `.env` variables** (Compose refuses to start without `POSTGRES_PASSWORD`; without
 `DJANGO_SECRET_KEY` it only warns, and the containers stop with an error):

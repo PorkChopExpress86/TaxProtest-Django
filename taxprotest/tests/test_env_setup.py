@@ -340,6 +340,19 @@ class DockerComposeTests(SimpleTestCase):
         # Compose does not start Postgres while the password is blank.
         self.assertIn("set POSTGRES_PASSWORD=change-me in .env", output)
 
+    def test_an_existing_volume_is_not_said_to_hold_data(self) -> None:
+        # It is empty when `docker volume create` has just made it, and Postgres then takes a while.
+        for text in (None, "POSTGRES_PASSWORD=\n", EXAMPLE):
+            with self.subTest(text=text):
+                if text is not None:
+                    self.env_path.write_text(text)
+                code, output = self._run(STUB_VOLUME="stack_pgdata")
+                self.assertEqual(code, 1)
+                self.assertNotIn("already has data", output)
+                self.assertIn("already exists", output)
+                self.assertEqual("there never was one" in output, text is None)
+                self.assertIn("`docker compose up -d postgres --wait`", output)
+
     def test_a_docker_that_cannot_answer_leaves_env_unchanged(self) -> None:
         self.env_path.write_text(OLD_ENV)
         for at in ("volume ls", "config", "--services", "-q postgres"):
@@ -375,11 +388,19 @@ class DockerComposeTests(SimpleTestCase):
 
     def test_errors_of_compose_are_shown_without_values_of_env(self) -> None:
         self.env_path.write_text(OLD_ENV)
-        # As Compose 5.8 writes them for a quote that is not closed and for a "$" in a password.
+        # As Compose 5.8 writes them for a quote that is not closed, for a value with
+        # "${KEY:?old-key}" and for a "$" in a password.
         unclosed = 'failed to read ENV_FILE: line 4: unterminated quoted value "old-key'
+        single = "failed to read ENV_FILE: line 4: unterminated quoted value 'old-key"
+        required = "failed to read ENV_FILE: required variable KEY is missing a value: old-key"
         dollar = 'level=warning msg="The \\"old-key\\" variable is not set."\nno such service'
         unclosed_shown = f"{self.env_path}: line 4: unterminated"
-        for error, shown in ((unclosed, unclosed_shown), (dollar, "no such service")):
+        for error, shown in (
+            (unclosed, unclosed_shown),
+            (single, unclosed_shown),
+            (required, f"{self.env_path}: required variable"),
+            (dollar, "no such service"),
+        ):
             with self.subTest(error=error):
                 code, output = self._run(
                     "--rotate", "POSTGRES_PASSWORD", STUB_ERROR=error, STUB_ERROR_AT="ps"

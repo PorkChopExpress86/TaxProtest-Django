@@ -11,12 +11,12 @@ Safe to run at any time. Setup leaves real values alone and only fills keys that
 missing, blank or still a ``change-me`` placeholder. Every other line of .env is kept as it
 is, and the file is written with mode 0600. Secret values are never printed.
 
-Postgres reads POSTGRES_PASSWORD only when it first creates its data volume, so a new
-password is set on the database role (ALTER ROLE) before .env is written, and .env is left
-unchanged if that fails. It is also left as it is when the database has data but does not run,
-and when Docker or Compose cannot tell. Running app services are then recreated so they pick up
-the new values. This runs on the host with only the standard library: it has to work before
-docker compose can start, because compose refuses to start without POSTGRES_PASSWORD.
+Postgres reads POSTGRES_PASSWORD only when it first creates its data volume, so a new password
+is set on the database role (ALTER ROLE) before .env is written, and .env is left unchanged if
+that fails. It is also left as it is when the database volume exists but the database does not
+run, and when Docker or Compose cannot tell. Running app services are then recreated so they
+pick up the new values. This runs on the host with only the standard library: it has to work
+before docker compose can start, because compose refuses to start without POSTGRES_PASSWORD.
 """
 
 from __future__ import annotations
@@ -99,7 +99,8 @@ def _without_secrets(message: str) -> str:
     part of a value after a "$".
     """
     lines = [line for line in message.splitlines() if "level=warning" not in line]
-    return re.sub(r'(failed to read [^"]*)".*', r"\1(hidden)", "\n".join(lines), flags=re.DOTALL)
+    quoted = r"""(failed to read .*?(?:required variable |(?=["']))).*"""
+    return re.sub(quoted, r"\1(hidden)", "\n".join(lines), flags=re.DOTALL)
 
 
 class DockerCompose:
@@ -249,19 +250,21 @@ def main(
                     updates["POSTGRES_PASSWORD"],
                 )
             elif stack.postgres_volume_exists():
-                start = f"`{compose_command} up -d postgres`"
+                start = f"`{compose_command} up -d postgres --wait`"
                 if created:
                     advice = (
-                        f"The database already has data, in the volume {stack.postgres_volume()}, "
-                        f"and its password was in {env_path.name}, which is missing. Put the old "
-                        f"{env_path.name} back. If it is lost, copy {args.example.name} to "
-                        f"{env_path.name}, set everything but the secrets as it was, start the "
-                        f"database with {start} and run this again to give it a new password."
+                        f"The database volume {stack.postgres_volume()} already exists, but "
+                        f"{env_path.name} is missing. If the database was used before, its "
+                        f"password was in the old {env_path.name}. Put the old {env_path.name} "
+                        f"back. If it is lost or there never was one, copy {args.example.name} to "
+                        f"{env_path.name}, set everything but the secrets (as it was, if the "
+                        f"database was used), start the database with {start} and run this again "
+                        "to give it a new password."
                     )
                 else:
                     advice = (
-                        "The database already has data, so its password can only be changed "
-                        "while it runs. "
+                        "The database volume already exists and may hold data, so the password is "
+                        "only changed while the database runs. "
                     )
                     if not values.get("POSTGRES_PASSWORD"):
                         advice += (
