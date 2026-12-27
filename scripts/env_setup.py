@@ -23,6 +23,7 @@ start without POSTGRES_PASSWORD.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
@@ -58,7 +59,8 @@ def generate_secret() -> str:
 def _value(written: str) -> str:
     """The value that Compose reads from what follows the separator, without quotes and comment.
 
-    Escapes, "$" and values over several lines are not handled. A quote that is not closed on its
+    Escapes, "$" and values over several lines are not handled, by decision
+    (.out-of-scope/env-values-read-otherwise-than-compose.md). A quote that is not closed on its
     line stays in the value, so setup leaves that line alone.
     """
     quoted = _QUOTED.match(written)
@@ -68,9 +70,16 @@ def _value(written: str) -> str:
     return written.partition(" #")[0].rstrip()
 
 
+def _lines(text: str) -> list[str]:
+    """The lines with their ends. Unlike str.splitlines(), which also splits at a form feed or
+    U+2028, only a line feed ends a line, as in Compose.
+    """
+    return list(io.StringIO(text))
+
+
 def parse_values(text: str) -> dict[str, str]:
     values = {}
-    for line in text.splitlines():
+    for line in _lines(text):
         match = _LINE.match(line.strip())
         if match:
             values[match["key"]] = _value(match["value"])
@@ -87,7 +96,7 @@ def apply_values(text: str, updates: dict[str, str]) -> str:
     """
     missing = dict(updates)
     lines = []
-    for line in text.splitlines(keepends=True):
+    for line in _lines(text):
         match = _LINE.match(line.strip())
         if match and match["key"] in updates:
             ending = "\n" if line.endswith("\n") else ""
