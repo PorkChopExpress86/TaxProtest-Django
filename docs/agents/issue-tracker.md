@@ -30,9 +30,10 @@ Then look for work already started on it:
 git fetch origin
 gh pr list --state open --search "<n> in:body"
 git branch -a --list "*<n>*"
+gh issue list --state open --search "<n> in:body,comments"
 ```
 
-If either finds a branch or pull request, ask the user before starting. Do the same when an open issue
+If either of the first two finds a branch or pull request, ask the user before starting. Do the same when an open issue
 blocks this one (`gh api repos/{owner}/{repo}/issues/<n>/dependencies/blocked_by`). When you start,
 create a worktree with a branch named `issue-<n>-<topic>` from `origin/main`
 ([Creating a worktree](../guides/WORKTREES.md#creating-a-worktree)), and edit and commit only there:
@@ -46,6 +47,11 @@ open issue blocks. Several issues share one branch, `issue-<n>-<n>-<topic>`. Whe
 an open issue blocks it, ask the user before starting, as for an existing branch. For any other issue that
 you are to build, do the steps by hand, and go on with step 2 of
 [Building an issue](building-an-issue.md).
+
+`claim` prints each open issue that mentions yours. Read them, with their comments, before you build: one can
+ask to be built together with yours, and yours need not say so. When it does, is `ready-for-agent` and is
+free, undo the claim from the main checkout with `scripts/worktree-done <name>` and, for each issue that you
+claimed, `gh issue edit <n> --remove-assignee @me`. Then claim them all in one call.
 
 ## After your pull request merges
 
@@ -86,6 +92,8 @@ agent that builds it has nothing else.
 - **An order:** when an issue must wait for another one, add GitHub's dependency before you label it
   `ready-for-agent`, as [Wayfinding](wayfinding.md) shows under "Blocking". `scripts/ticket claim` reads the
   dependency, not the brief's text.
+- **Built together:** when a brief asks for issues to be built on one branch, comment that on each of them.
+  The agent that claims one of them starts from that one.
 - **What the brief leaves out:** give each fault that you reproduced or read and that the brief puts out of
   scope [a place of its own](#faults-that-a-change-leaves).
 
