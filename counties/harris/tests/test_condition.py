@@ -17,6 +17,7 @@ from django.urls import reverse
 
 from counties.common.models import ImportOperation
 from counties.harris.etl_pipeline import HarrisImportResult, source_reading
+from counties.harris.etl_pipeline.fixtures_aggregator import FixturesAggregator
 from counties.harris.etl_pipeline.source_reading import HcadDataset, read_hcad_source
 from counties.harris.models import BuildingDetail
 from counties.harris.similarity import CONDITION_RANK, find_similar_properties
@@ -203,6 +204,21 @@ class ImportedConditionTests(ConditionTestCase):
         self.assertEqual(
             sorted(CONDITION_RANK, key=CONDITION_RANK.__getitem__, reverse=True),
             [word.upper() for word in words],
+        )
+
+    def test_an_unreadable_file_of_conditions_fails_the_import_and_is_named(self):
+        load = FixturesAggregator.load_fixtures_file
+
+        def load_a_folder(aggregator, path, conditions=None):
+            return load(aggregator, path, conditions and conditions.parent)
+
+        with patch.object(FixturesAggregator, "load_fixtures_file", load_a_folder):
+            result = self.import_files(source_files())
+
+        self.assertFalse(result.wrote_data)
+        (error,) = [text for text in result.errors if "not loaded" in text]
+        self.assertRegex(
+            error, r"^Real Building Land: fixtures.txt not loaded: .*Real_building_land"
         )
 
     def test_an_import_without_any_condition_ends_as_before_with_a_warning(self):

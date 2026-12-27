@@ -273,7 +273,9 @@ def validate_harris_sources(
             try:
                 table = source_reading.room_counts().table
             except OSError as exc:
-                result.errors.append(f"{fixtures_files[0].name}: unreadable source: {exc}")
+                # Either file can be the unreadable one; the error names the file of conditions.
+                name = f"{source_reading.source.name}: {fixtures_files[0].name}"
+                result.errors.append(f"{name} not loaded: {exc}")
                 fixtures_by_source[source_id] = hcad_fast.FixturesTable.empty()
             else:
                 fixtures_by_source[source_id] = table

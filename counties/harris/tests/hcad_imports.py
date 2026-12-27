@@ -20,8 +20,8 @@ a published one names the year of the file it came from. What the files of a tes
   other extracted files of that source. If the import also has the source's zip, it fails unless
   the zip holds the same file. That zip can be one in the download folder, one that an earlier
   import kept, as ``publish`` does, or without ``KEPT`` the one that the import downloads.
-- A building source has one ``fixtures.txt``. A second one, in a folder below it too, fails the
-  import.
+- A building source has one ``fixtures.txt`` and at most one ``structural_elem1.txt``. A second one
+  of either, in a folder below it too, fails the import.
 - Where there is an ``extra_features_detail*.txt``, ``extra_features.txt`` is not read.
 """
 

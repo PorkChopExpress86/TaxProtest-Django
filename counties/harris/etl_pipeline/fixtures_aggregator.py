@@ -3,8 +3,8 @@ Fixtures aggregator for bedroom and bathroom counts, story heights and condition
 
 Delegates streaming ``fixtures.txt`` and ``structural_elem1.txt`` parsing and
 aggregation to the mandatory ``hcad_fast`` Rust PyO3 extension (ADR-0026). There is
-no silent Python fallback; the pure-Python reference oracle lives under
-``tests/fixtures_oracle.py``.
+no silent Python fallback; the pure-Python reference oracle for ``fixtures.txt``
+lives under ``tests/fixtures_oracle.py``.
 """
 
 from __future__ import annotations
@@ -90,8 +90,9 @@ class FixturesAggregator:
             table = hcad_fast.load_fixtures_file(
                 str(file_path), str(structural_elements) if structural_elements else None
             )
-        except FileNotFoundError:
-            logger.warning(f"Fixtures file not found: {file_path}")
+        except FileNotFoundError as exc:
+            # Either file can be the missing one; the error names the file of conditions.
+            logger.warning(f"Fixtures not loaded from {file_path}: {exc}")
             return
 
         if table.missing_required_columns:
