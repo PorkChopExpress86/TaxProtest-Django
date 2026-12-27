@@ -93,7 +93,12 @@ class BrazosPropertySnapshot(models.Model):
 
 
 class CoordinateEnrichmentOutcome(models.TextChoices):
-    """The durable result of one guarded coordinate-enrichment analysis."""
+    """The result that a coordinate-enrichment audit row stores.
+
+    Only an applied enrichment writes a row, always as ``APPLIED``. An analysis or a rejection
+    leaves its evidence on the import operation. The other values stay because removing them needs a
+    migration.
+    """
 
     ANALYZED = "analyzed", "Analyzed"
     APPLIED = "applied", "Applied"
@@ -110,7 +115,10 @@ class CoordinateCleanupState(models.TextChoices):
 
 
 class CoordinateEnrichmentAudit(models.Model):
-    """Safe, append-only evidence for one coordinate-enrichment analysis."""
+    """Safe, append-only evidence for one applied coordinate enrichment.
+
+    An analysis or a rejection writes no row: its evidence is on the import operation.
+    """
 
     snapshot = models.ForeignKey(
         BrazosPropertySnapshot,

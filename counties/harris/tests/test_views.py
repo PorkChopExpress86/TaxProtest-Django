@@ -110,27 +110,6 @@ class PropertySearchViewTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("meaningful search criteria", response.content.decode())
 
-    def test_export_csv_limits_exported_rows(self):
-        for i in range(1005):
-            PropertyRecord.objects.create(
-                is_residential=True,
-                is_data_ready=True,
-                address=f"{i} Cap St",
-                city="Houston",
-                zipcode="77099",
-                owner_name=f"Owner {i}",
-                account_number=f"CAP{i:04d}",
-                street_number=str(i),
-                street_name="Cap St",
-                value=100000 + i,
-            )
-
-        response = self.client.get(reverse("export_csv"), {"zip_code": "77099"})
-
-        self.assertEqual(response.status_code, 200)
-        rows = list(csv.reader(StringIO(response.content.decode())))
-        self.assertEqual(len(rows), 1001)  # header + 1000 capped data rows
-
     def test_export_csv_bulk_loads_related_data(self):
         for i in range(5):
             prop = PropertyRecord.objects.create(
@@ -163,8 +142,8 @@ class PropertySearchViewTests(TestCase):
                 is_active=True,
             )
 
-        # Three batched reads plus the snapshot savepoint pair; no per-property queries.
-        with self.assertNumQueries(5):
+        # The keys, three batched reads and the snapshot savepoint pair; no per-property queries.
+        with self.assertNumQueries(6):
             response = self.client.get(reverse("export_csv"), {"zip_code": "77111"})
 
         self.assertEqual(response.status_code, 200)

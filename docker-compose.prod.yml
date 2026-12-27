@@ -53,8 +53,8 @@ services:
     # NOTE: these MERGE with the base file's `.:/app`, so production still runs
     # code from the host checkout rather than from the baked image. Add
     # `volumes: !override` here to make the image the sole source of code --
-    # but see scripts/deploy.sh first, whose PARTIAL/SKIP tiers assume a plain
-    # `git pull` changes what the containers run.
+    # but see scripts/deploy.sh first: a SKIP deploy only updates the checkout,
+    # and running containers read the new files because of this mount.
     volumes:
       - ./counties/harris/var:/app/counties/harris/var
       - ./counties/brazos/var:/app/counties/brazos/var

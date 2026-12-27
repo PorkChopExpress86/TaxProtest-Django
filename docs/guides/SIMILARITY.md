@@ -96,6 +96,9 @@ so it folds Harris's quality and condition weights into one 16-point quality com
 Feature overlap is the number of shared codes divided by the number of distinct codes on either
 side; it is unavailable when neither side has any.
 
+The Harris primary building is the account's active building with the lowest id, for the subject and
+the candidates alike (ADR-0021, amended by #477).
+
 The Brazos primary improvement is the first residential (`improvement_type='R'`) improvement, by
 `imp_id`, that has a characteristics row, else the first residential improvement.
 `primary_improvement` is the public helper for it. Brazos readiness keeps its own
@@ -162,8 +165,6 @@ needs its own approved change.
   distance score, at their residential weights.
 - **Harris living-area window.** Only Harris pre-filters candidates to 50%-150% of the subject's
   heated area.
-- **Harris primary building.** The subject and the candidates both use the account's active building
-  with the lowest id.
 - **Eligibility filtering after truncation.** The Brazos comparables lookup in
   `counties/brazos/adapter.py` drops peers that are not comparable-ready or not in the subject's
   comparison mode after the search has already truncated to `max_results`, so it can return fewer
