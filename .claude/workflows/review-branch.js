@@ -3,11 +3,13 @@ export const meta = {
   description: 'Review a branch for standards, spec and correctness, then try to refute each finding',
   whenToUse: 'Before opening or merging a pull request, or when asked to review a branch',
   phases: [
-    { title: 'Review', detail: 'one reviewer for standards, one for spec, one or more for correctness; with textOnly, one for the text, and one for spec in a first review' },
+    { title: 'Review', detail: 'one reviewer for standards, one for spec, one or more for correctness; with textOnly, one for the text, and one for spec in a first review; when code changed after all, the rest of the full review follows' },
     { title: 'Verify', detail: 'one skeptic per reviewer that found something' },
   ],
 }
 
+// scripts/tests/test_review_branch.mjs runs this with stubs in place of the agents.
+//
 // Arguments:
 //   worktree     full path of a worktree on the branch under review (required)
 //   base         what the branch is compared with; default origin/main
@@ -18,7 +20,8 @@ export const meta = {
 //                read and the hard cases to try; default one reviewer for the whole diff
 //   textOnly     true when the commits change only comments, docstrings or documents. A follow-up review,
 //                with base set to the last reviewed commit, then has one reviewer in place of the three
-//                axes. A first review, with the default base, has that one and the spec reviewer
+//                axes. A first review, with the default base, has that one and the spec reviewer. When the
+//                text reviewer finds that code changed after all, the full review follows in the same run
 //   notes        choices made on purpose, and checks that already passed
 const input = typeof args === 'string' ? JSON.parse(args) : args || {}
 const { worktree, base = 'origin/main', issues = [], spec = '', correctness = [], textOnly = false, notes = '' } = input
@@ -45,7 +48,9 @@ ${notes && `Notes from the author, which are claims to check and not facts:\n${n
 
 Rules:
 - Change nothing in ${worktree} or in any other checkout, and nothing on GitHub. The taxprotest-*
-  containers are production: leave them alone, and run no plain docker compose command.
+  containers are production: leave them alone, and run no plain docker compose command. To see what Compose
+  reads, you may run docker compose -p <own name> --env-file <file> -f <file> config on made-up files in your
+  own directory: it starts nothing.
 - To run or change code, first make a copy of your own. Other agents share your scratchpad, so make a new
   directory for all your files, and delete that directory and nothing else when you are done:
   copy=$(mktemp -d <scratchpad>/review-XXXXXX) && git -C ${worktree} archive HEAD | tar -x -C $copy
@@ -87,6 +92,15 @@ const FINDINGS = {
     checked: { type: 'string', description: 'what you checked and found right, in a few sentences' },
   },
   required: ['findings', 'existing_bugs', 'checked'],
+}
+
+const TEXT_FINDINGS = {
+  ...FINDINGS,
+  properties: {
+    ...FINDINGS.properties,
+    codeChanged: { type: 'boolean', description: 'whether any code, test or configuration changed' },
+  },
+  required: [...FINDINGS.required, 'codeChanged'],
 }
 
 const VERDICTS = {
@@ -141,9 +155,10 @@ test that will start failing on some date.`
 const TEXT_BRIEF = `
 The commits under review should change only comments, docstrings and documents. First confirm that: for each
 changed Python file, compare ast.dump of the parsed code at the merge base (git -C ${worktree} merge-base ${base}
-HEAD) and at HEAD, with docstrings removed. If any code, test or configuration changed, report that as one blocking finding, "needs a full review", and stop.
-Then check each changed sentence, and each neighbouring one that it now affects, against the code: list the
-states that it covers, for imports every OperationStatus and CandidateState in counties/common/import_states.py
+HEAD) and at HEAD, with docstrings removed. If any code, test or configuration changed, set codeChanged to
+true, name what changed in checked, report no findings, and stop: a full review then follows.
+Otherwise set codeChanged to false, and check each changed sentence, and each neighbouring one that it now
+affects, against the code: list the states that it covers, for imports every OperationStatus and CandidateState in counties/common/import_states.py
 and a recovery before and after it is applied, and report a state in which the sentence is untrue, or its
 advice fails when you follow it. Report all such states at once, so that one fix can cover them. A sentence
 that leaves a case out is a finding only when that makes it untrue or misleads the reader into harm.
@@ -153,7 +168,8 @@ the _Avoid_ lines of CONTEXT.md.`
 const focuses = correctness.length ? correctness : ['']
 const firstReview = base === 'origin/main'
 const specReviewer = { key: 'spec', brief: SPEC_BRIEF }
-const REVIEWERS = textOnly ? [{ key: 'text', brief: TEXT_BRIEF }, ...(firstReview ? [specReviewer] : [])] : [
+const textReviewer = { key: 'text', brief: TEXT_BRIEF, schema: TEXT_FINDINGS }
+const FULL_REVIEW = [
   { key: 'standards', brief: STANDARDS_BRIEF },
   specReviewer,
   ...focuses.map((focus, index) => ({
@@ -161,17 +177,18 @@ const REVIEWERS = textOnly ? [{ key: 'text', brief: TEXT_BRIEF }, ...(firstRevie
     brief: correctnessBrief(focus),
   })),
 ]
+const TEXT_REVIEW = firstReview ? [textReviewer, specReviewer] : [textReviewer]
 
-return await pipeline(
-  REVIEWERS,
+const reviewWith = reviewers => pipeline(
+  reviewers,
   reviewer =>
-    agent(COMMON + reviewer.brief, { label: `review:${reviewer.key}`, phase: 'Review', schema: FINDINGS })
+    agent(COMMON + reviewer.brief, { label: `review:${reviewer.key}`, phase: 'Review', schema: reviewer.schema || FINDINGS })
       .catch(error => ({ failed: error.message })),
   async (review, { key }) => {
     if (!review || review.failed) {
       return { axis: key, error: `not reviewed: ${review ? review.failed : 'the reviewer returned nothing'}` }
     }
-    if (!review.findings.length) return { axis: key, ...review, verdicts: [] }
+    if (review.codeChanged || !review.findings.length) return { axis: key, ...review, verdicts: [] }
     const checked = await agent(
       `${COMMON}
 Another reviewer (axis: ${key}) reported the findings below. Try to refute each one. Read the code and the
@@ -186,3 +203,9 @@ ${JSON.stringify(review.findings, null, 1)}`,
     return { axis: key, ...review, verdicts: checked ? checked.verdicts : 'none: the skeptic failed' }
   },
 )
+
+if (!textOnly) return await reviewWith(FULL_REVIEW)
+const results = await reviewWith(TEXT_REVIEW)
+if (!results.some(entry => entry && entry.codeChanged)) return results
+log('Code changed after all, so the full review was started.')
+return [...results, ...(await reviewWith(FULL_REVIEW.filter(reviewer => !TEXT_REVIEW.includes(reviewer))))]
