@@ -4,6 +4,7 @@ import io
 import tempfile
 from dataclasses import replace
 from datetime import timedelta
+from html import escape
 from pathlib import Path
 from unittest.mock import patch
 
@@ -26,6 +27,7 @@ from counties.brazos.property_import import (
 from counties.brazos.tests.test_property_coverage import write_pacs
 from counties.common.models import ImportAuditEntry, ImportCandidate, ImportOperation
 from counties.common.tests.fake_county import FAKE_COUNTY, registered_fake_county
+from counties.common.tests.test_blocked_candidate_atomicity import WorkerSession
 
 
 class SourceRetentionTests(TransactionTestCase):
@@ -314,6 +316,29 @@ class SourceRetentionTests(TransactionTestCase):
                 kind="coverage_review", result="rejected"
             ).exists()
         )
+
+    def test_admin_cleanup_refused_by_a_running_import_shows_the_refusal_on_the_form(self):
+        running = ImportOperation.objects.create(county="brazos", intent="annual")
+        worker = WorkerSession()
+        self.addCleanup(worker.close)
+        worker.hold_county_writer(running)
+
+        response = self.client.post(
+            reverse("admin:data_importoperation_cleanup_sources", args=[running.pk]),
+            {"reason": "Expired rejected input"},
+        )
+
+        refusal = (
+            f"brazos: Active writer: {running.pk}; competing import rejected. Another import, "
+            "or other work on this county's data, is running, so this one did not start. Wait "
+            "until it ends, then try again."
+        )
+        self.assertContains(response, f'<ul class="errorlist nonfield"><li>{escape(refusal)}')
+        refused = ImportOperation.objects.get(intent="source_cleanup")
+        self.assertEqual(
+            (refused.status, refused.origin, refused.errors), ("failed", "admin", [refusal])
+        )
+        self.assertFalse(ImportAuditEntry.objects.exists())
 
 
 class RegisteredCountyRetentionTests(TransactionTestCase):

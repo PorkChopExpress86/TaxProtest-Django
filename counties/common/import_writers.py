@@ -11,6 +11,7 @@ from time import sleep
 from typing import NamedTuple
 from uuid import UUID
 
+from django.core.management.base import CommandError
 from django.db import DatabaseError, Error, OperationalError, connection, transaction
 from django.utils import timezone
 
@@ -260,12 +261,30 @@ def warn_of_newer_version(archive: Path) -> str | None:
     return None
 
 
-class WriterConflict(RuntimeError):
+# The text also reaches Celery results, stored errors and Django admin, so it names no command.
+_ACTIVE_WRITER_ADVICE = (
+    "Another import, or other work on this county's data, is running, so this one did not start. "
+    "Wait until it ends, then try again."
+)
+
+# An import that is starting or ending also reads as this state for a moment, and recovery is
+# then rejected. So trying again comes before recovering.
+_RECOVERY_REQUIRED_ADVICE = (
+    "This one did not start. Try again first. If it is refused again with the same id, that "
+    "operation's worker has stopped: open that operation in Django admin, recover the county "
+    "writer, then try again."
+)
+
+
+class WriterConflict(CommandError):
+    """The county is taken. A command that it ends prints the text alone and exits 1."""
+
     def __init__(self, county: str, operation_id: UUID | None, *, uncertain: bool = False):
         self.operation_id = operation_id
         self.uncertain = uncertain
         state = "Recovery required" if uncertain else "Active writer"
-        super().__init__(f"{county}: {state}: {operation_id}; competing import rejected")
+        advice = _RECOVERY_REQUIRED_ADVICE if uncertain else _ACTIVE_WRITER_ADVICE
+        super().__init__(f"{county}: {state}: {operation_id}; competing import rejected. {advice}")
 
 
 def writer_status(county: str) -> str:
