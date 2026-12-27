@@ -8,6 +8,8 @@ export const meta = {
   ],
 }
 
+// scripts/tests/test_review_branch.mjs runs this with stubs in place of the agents.
+//
 // Arguments:
 //   worktree     full path of a worktree on the branch under review (required)
 //   base         what the branch is compared with; default origin/main
