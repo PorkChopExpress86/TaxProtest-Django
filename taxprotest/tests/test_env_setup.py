@@ -5,6 +5,8 @@ from __future__ import annotations
 import importlib.util
 import os
 import stat
+import subprocess
+import sys
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -227,6 +229,99 @@ class EnvSetupTests(SimpleTestCase):
             with self.assertRaises(SystemExit):
                 self._run(directory, FakeCompose(), "--rotate", "REDIS_PASSWORD")
 
+    def _refuse(self, name: str, content: bytes, *args: str) -> str:
+        """The message for a file that is not UTF-8, after checking that nothing changed."""
+        compose = FakeCompose(postgres_running=True, postgres_volume=True, app_services=("web",))
+        with TemporaryDirectory() as directory:
+            files = {".env.example": EXAMPLE.encode(), name: content}
+            for file_name, file_content in files.items():
+                (Path(directory) / file_name).write_bytes(file_content)
+            code, output = self._run(directory, compose, *args)
+            left = {path.name: path.read_bytes() for path in Path(directory).iterdir()}
+
+        self.assertEqual(code, 1)
+        self.assertEqual(left, files)
+        self.assertEqual(compose.role_passwords, [])
+        self.assertEqual(compose.recreated, [])
+        return output
+
+    def test_a_file_that_is_not_utf8_is_named_with_its_first_wrong_line(self) -> None:
+        latin1 = "DJANGO_SECRET_KEY=kept\n# caf\u00e9\nPOSTGRES_PASSWORD=kept\n# \u00e9\n".encode(
+            "latin-1"
+        )
+        for case, content, line in (
+            ("comment", latin1, 2),
+            ("Windows line ends", latin1.replace(b"\n", b"\r\n"), 2),
+            ("UTF-8 mark before it", b"\xef\xbb\xbf" + latin1, 2),
+            ("UTF-16", OLD_ENV.encode("utf-16"), 1),
+        ):
+            for args in ((), ("--rotate",)):
+                with self.subTest(case=case, args=args):
+                    output = self._refuse(".env", content, *args)
+                    self.assertIn(f".env is not valid UTF-8, first on line {line}.", output)
+                    self.assertIn("Save the file as UTF-8 and run this again", output)
+                    self.assertIn(".env is unchanged.", output)
+
+    def test_a_password_that_is_not_utf8_is_not_shown(self) -> None:
+        content = b"DJANGO_SECRET_KEY=kept\nPOSTGRES_PASSWORD=before\xe9after\n"
+        files = ("-f", "docker-compose.yml", "-f", "docker-compose.prod.yml")
+        output = self._refuse(".env", content, *files)
+
+        self.assertIn("first on line 2.", output)
+        for part in ("before", "after", "\u00e9", "\ufffd", "e9"):
+            self.assertNotIn(part, output.lower())
+        # Saving the file changes the password that Compose reads, but not the database's.
+        self.assertIn(
+            "`python3 scripts/env_setup.py -f docker-compose.yml -f docker-compose.prod.yml "
+            "--rotate POSTGRES_PASSWORD`",
+            output,
+        )
+        # Services that cannot read the file keep restarting, and a rotation leaves those out.
+        self.assertIn(
+            "`docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`", output
+        )
+
+    def test_an_example_that_is_not_utf8_creates_nothing(self) -> None:
+        output = self._refuse(".env.example", EXAMPLE.encode() + b"# caf\xe9\n")
+
+        self.assertIn(".env.example is not valid UTF-8, first on line 7.", output)
+        self.assertIn(".env was not created.", output)
+        self.assertNotIn("--rotate", output)
+
+    def test_a_complete_env_with_a_byte_order_mark_stays_as_it_is(self) -> None:
+        for ending in (b"\n", b"\r\n"):
+            with self.subTest(ending=ending), TemporaryDirectory() as directory:
+                original = ending.join(
+                    [b"\xef\xbb\xbfPOSTGRES_PASSWORD=kept", b"DJANGO_SECRET_KEY=kept", b""]
+                )
+                env_path = Path(directory) / ".env"
+                env_path.write_bytes(original)
+                compose = FakeCompose(postgres_running=True, postgres_volume=True)
+                code, _ = self._run(directory, compose)
+
+                self.assertEqual(code, 0)
+                self.assertEqual(env_path.read_bytes(), original)
+                self.assertEqual(compose.role_passwords, [])
+
+    def test_rotation_replaces_every_line_of_a_repeated_key(self) -> None:
+        # Compose takes the last one. An earlier version left such a file after a byte order mark.
+        for mark in (b"", b"\xef\xbb\xbf"):
+            with self.subTest(mark=mark), TemporaryDirectory() as directory:
+                env_path = Path(directory) / ".env"
+                env_path.write_bytes(
+                    mark + b"POSTGRES_PASSWORD=first\r\nDJANGO_SECRET_KEY=kept\r\n"
+                    b"POSTGRES_PASSWORD=last\r\n"
+                )
+                compose = FakeCompose(postgres_running=True, postgres_volume=True)
+                code, _ = self._run(directory, compose, "--rotate", "POSTGRES_PASSWORD")
+
+                self.assertEqual(code, 0)
+                ((_, _, password),) = compose.role_passwords
+                line = f"POSTGRES_PASSWORD={password}\n"
+                self.assertEqual(
+                    env_path.read_bytes().decode(), f"{line}DJANGO_SECRET_KEY=kept\n{line}"
+                )
+
 
 STUB_CONFIG = '{"name": "stack", "volumes": {"pgdata": {"name": "stack_pgdata"}}}'
 # Answers as Docker Compose 5.8 does, for the stack that the STUB_ variables describe.
@@ -435,3 +530,24 @@ class DockerComposeTests(SimpleTestCase):
         self.assertIn(f"--env-file {self.env_path} up -d --no-deps web worker\n", calls)
         self.assertNotIn(password, calls + output)
         self.assertEqual((self.directory / "env-of-up").read_text(), self.env_path.read_text())
+
+    def test_a_locale_that_is_not_utf8_keeps_the_text_of_env(self) -> None:
+        self.env_path.write_text("# caf\u00e9\n" + OLD_ENV, encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, _SCRIPT, "--env-file", self.env_path, "--rotate"],
+            env={
+                "PATH": f"{self.directory / 'bin'}:{os.environ['PATH']}",
+                "STUB_DIR": str(self.directory),
+                "LC_ALL": "C",
+                "PYTHONUTF8": "0",
+                "PYTHONCOERCECLOCALE": "0",
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = self.env_path.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("# caf\u00e9\nDJANGO_SECRET_KEY="))
+        self.assertNotIn("old-", text)
