@@ -696,7 +696,7 @@ def _run_benchmark(
                 conflict_fields = sum(len(v) for v in agg.conflicting_fields.values())
                 fx_summary = {
                     "total_fixture_records": agg.total_fixture_records,
-                    "room_records_found": agg.room_records_found,
+                    "records_used": agg.records_used,
                     "conflict_buildings": len(agg.conflicting_fields),
                     "conflict_fields": conflict_fields,
                     **stats,

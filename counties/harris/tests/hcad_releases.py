@@ -51,9 +51,9 @@ class Release:
         value, area, feature, longitude = self.rows
         features = f"acct\tbld_num\tcd\n{ACCOUNT}\t1\t"
         buildings = {
-            "building_res.txt": f"acct\tbld_num\theat_ar\n{ACCOUNT}\t1\t{area}\n",
+            "building_res.txt": f"acct\tbld_num\timpr_tp\theat_ar\n{ACCOUNT}\t1\t1001\t{area}\n",
             "fixtures.txt": "acct\tbld_num\ttype\tunits\n"
-            f"{ACCOUNT}\t1\tRMB\t{self.number}\n{ACCOUNT}\t1\tRMF\t2\n",
+            f"{ACCOUNT}\t1\tRMB\t{self.number}\n{ACCOUNT}\t1\tRMF\t2\n{ACCOUNT}\t1\tSTY\t1\n",
             "extra_features.txt": f"{features}{feature}\n",
         }
         if self.detailed:
