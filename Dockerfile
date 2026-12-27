@@ -19,10 +19,11 @@ RUN apt-get update \
 COPY Cargo.toml Cargo.lock /build/
 COPY crates /build/crates
 
+# No cache mount for /build/target: every build on the host would share it, and Cargo goes by file
+# times, so it could take another checkout's compiled library for this one's (#479).
 ENV CARGO_TARGET_DIR=/build/target
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
-    --mount=type=cache,target=/build/target \
     maturin build --release --locked --manifest-path crates/hcad_fast/Cargo.toml --out /wheels
 
 # Stage 2: what the development and production images share: Python 3.14 slim, the system
