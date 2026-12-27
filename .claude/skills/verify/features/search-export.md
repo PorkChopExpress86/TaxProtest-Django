@@ -2,21 +2,24 @@
 
 After a search, the user clicks "Export All Results to CSV" and downloads the matching rows
 of every page, up to 50,000 (`EXPORT_CSV_MAX_ROWS`). Above that the page says that the export will be
-cut. Export refuses searches too broad to be meaningful.
+cut, unless export refuses the search as too broad to be meaningful.
 
 ## Sub-features
 
 - `export-csv`: the export link carries the current search and returns `text/csv` with one row
   per result, up to 50,000, in the order of the page.
-- `export-limit`: above 50,000 results the button reads "Export First 50,000 Results to CSV", and a
-  line below it gives the total and suggests a narrower search. The CSV itself says nothing.
+- `export-limit`: above 50,000 results, for a search that the export accepts, the button reads
+  "Export First 50,000 Results to CSV", and a line below it gives the total and suggests a narrower
+  search. A search that `export-guard` refuses keeps "Export All Results to CSV" and gets no line
+  (#485). The CSV itself says nothing.
 - `export-guard`: an export without meaningful criteria returns 400 with an explanation.
 
 ## How to get to it (user POV)
 
 - Run a search (see [property search](./property-search.md)). Below the results table, click
   `Export All Results to CSV`.
-- The link appears only when there are results. Its text changes above 50,000 results.
+- The link appears only when there are results. Its text can change above 50,000 results
+  (`export-limit`).
 
 ## Driving it with Playwright MCP
 
