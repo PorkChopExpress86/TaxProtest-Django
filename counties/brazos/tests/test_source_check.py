@@ -66,13 +66,18 @@ ANOTHER_BLOCKED = (
 )
 NEWER_YEAR = (
     "BCAD has posted property data for 2027. The published data is for 2026. Load it with: "
-    "python manage.py refresh_brazos_annual --year 2027. It publishes at once unless it is held "
-    "for review."
+    "python manage.py refresh_brazos_annual --year 2027 --force. It publishes at once unless it is "
+    "held for review."
 )
 HALF_A_YEAR = (
     "BCAD has posted the 2027 certified export, but its newest GIS archive is for 2026. The "
     "published data is for 2026. refresh_brazos_annual cannot load 2027 until its GIS archive is "
     "there too."
+)
+YEARS_APART = (
+    "BCAD has posted the 2027 certified export, but its newest GIS archive is for 2028. The "
+    "published data is for 2026. refresh_brazos_annual cannot load 2027, and cannot load 2028 "
+    "until its certified export is there too."
 )
 
 
@@ -344,6 +349,30 @@ class NewerYearTests(SourceCheckTestCase):
         self.assertEqual(self.longitude(YEAR + 1), NEWER_LONGITUDE)
         self.assertEqual(self.check().warnings, [])
 
+    def test_the_named_command_replaces_an_export_that_a_history_import_kept(self):
+        years = ("--start-year", str(YEAR + 1), "--end-year", str(YEAR + 1))
+        self.offer(CAD, YEAR + 1, certified_archive(YEAR + 1, OLDER_VALUE) + b"older")
+        with self.bcad.online():
+            self.run_command("import_brazos_assessment_history", *years, download=True)
+        self.assertTrue(self.bcad.downloaded)
+        self.offer(CAD, YEAR + 1, certified_archive(YEAR + 1, NEWER_VALUE), posted=POSTED_AGAIN)
+        self.offer(GIS, YEAR + 1, self.parcels(newer=True))
+
+        self.follow(self.check().warnings[0])
+
+        account = PropertyAccount.objects.get(prop_id=PROP_ID, tax_year=YEAR + 1)
+        self.assertEqual(account.assessed_value, NEWER_VALUE)
+        self.assertEqual(self.check().warnings, [])
+
+    def test_a_newer_year_between_the_published_one_and_the_newest_gis_archive(self):
+        self.offer(GIS, YEAR + 2, self.parcels(newer=True))
+
+        self.assertEqual(self.check().warnings, [YEARS_APART])
+
+        for year, reason in ((YEAR + 1, "source year 2028"), (YEAR + 2, "archive for 2028")):
+            with self.bcad.online(), self.assertRaisesMessage(CommandError, reason):
+                self.run_command("refresh_brazos_annual", "--year", str(year), download=True)
+
     def test_a_newer_year_leaves_out_another_file_for_the_published_one(self):
         self.offer(GIS, YEAR + 1, self.parcels(newer=True))
         self.date(self.offered[CAD, YEAR][0], POSTED_AGAIN)
@@ -546,6 +575,32 @@ class CheckBesideImportsTests(SourceCheckTestCase):
     def setUp(self):
         super().setUp()
         self.publish_offered()
+
+    def test_a_candidate_that_is_not_published_does_not_end_the_warning(self):
+        content = certified_archive(YEAR, NEWER_VALUE)
+        self.offer(CAD, YEAR, content, posted=POSTED_AGAIN)
+        kept = self.downloads / "held.zip"
+        kept.write_bytes(content)
+        ImportCandidate.objects.create(
+            county="brazos",
+            operation=ImportOperation.objects.create(county="brazos", intent="annual"),
+            state="awaiting_review",
+            storage_schema="held",
+            sources=[{"path": str(kept), "stage": CAD, "sha256": "0" * 64}],
+        )
+
+        self.assertEqual(
+            self.check().warnings, [ANOTHER.format(files="certified export", dated="2026-12-20")]
+        )
+
+    def test_a_file_that_bcad_redirects_is_followed(self):
+        for stage in (CAD, GIS):
+            (url,) = self.offered[stage, YEAR]
+            listed = url.replace("file", "listed")
+            self.bcad.heads[listed] = (301, {"Location": url})
+            self.list_links(stage, YEAR, [listed])
+
+        self.assertEqual(self.check().warnings, [])
 
     def test_a_slow_answer_does_not_hold_the_county(self):
         sent = []

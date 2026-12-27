@@ -615,7 +615,10 @@ compare a GIS archive when the published dataset was loaded without one.
 
 1. Run the command. It publishes at once, unless its candidate is held for review: then approve and apply
    it in Django admin.
-2. After a newer year, load its tax rates with `import_brazos_tax_rates`.
+2. After a newer year, load its tax rates with `import_brazos_tax_rates`, without `--year`. It stores them
+   under the year in the heading of BCAD's rates page, which its last line names. If that is an earlier year,
+   BCAD has not posted the new rates yet: run it again later. Until the rates of the loaded year are there,
+   reports show no tax totals.
 3. Load the assessment history of the loaded year:
 
    ```bash

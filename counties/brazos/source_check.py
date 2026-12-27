@@ -114,11 +114,16 @@ def _find_warnings() -> list[str]:
         warnings.append(_another_file(published, found, gis_year, sure=not failures))
 
     newest = max((year for year in exports or () if year is not None), default=published)
-    if gis_year and newest > max(published, gis_year):
+    if gis_year and newest > published and newest != gis_year:
+        missing = (
+            f"refresh_brazos_annual cannot load {newest} until its GIS archive is there too."
+            if newest > gis_year
+            else f"refresh_brazos_annual cannot load {newest}, and cannot load {gis_year} until "
+            "its certified export is there too."
+        )
         warnings.append(
             f"BCAD has posted the {newest} certified export, but its newest GIS archive is for "
-            f"{gis_year}. The published data is for {published}. refresh_brazos_annual cannot load "
-            f"{newest} until its GIS archive is there too."
+            f"{gis_year}. The published data is for {published}. {missing}"
         )
     return [*warnings, *failures]
 
@@ -146,13 +151,14 @@ def _another_file(year: int, found: list[_Another], gis_year: int | None, *, sur
             f"{warning} refresh_brazos_annual cannot load it now, because BCAD's newest GIS "
             f"archive is for {gis_year}."
         )
-    return f"{warning} {_load_with(year, ' --force')}" if sure else warning
+    return f"{warning} {_load_with(year)}" if sure else warning
 
 
-def _load_with(year: int, flags: str = "") -> str:
+def _load_with(year: int) -> str:
+    # --force, because an earlier import, also a history import, can have kept an older zip.
     return (
-        f"Load it with: python manage.py refresh_brazos_annual --year {year}{flags}. It publishes "
-        "at once unless it is held for review."
+        f"Load it with: python manage.py refresh_brazos_annual --year {year} --force. It "
+        "publishes at once unless it is held for review."
     )
 
 
