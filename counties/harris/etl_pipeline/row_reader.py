@@ -25,7 +25,7 @@ RowValue: TypeAlias = str | int | float | bool | None
 
 
 class FixtureLookup(Protocol):
-    """The fixture-derived counts needed while translating building rows."""
+    """The fixture-derived values needed while translating building rows."""
 
     def get_bedroom_count(self, account_number: str, building_number: int) -> int: ...
 
@@ -91,7 +91,7 @@ REAL_ACCT_SOURCES: dict[str, list[str]] = {
 BUILDING_RES_SOURCES: dict[str, list[str]] = {
     "account_number": ["acct"],
     "building_number": ["bld_num"],
-    "building_type": ["imprv_type"],
+    "building_type": ["impr_tp"],
     "building_style": ["building_style_code"],
     "building_class": ["bldg_class"],
     "quality_code": ["qa_cd"],
@@ -102,7 +102,6 @@ BUILDING_RES_SOURCES: dict[str, list[str]] = {
     "heat_area": ["heat_ar"],
     "base_area": ["base_ar"],
     "gross_area": ["gross_ar"],
-    "stories": ["sty"],
     "foundation_type": ["foundation"],
     "exterior_wall": ["exterior_wall"],
     "roof_cover": ["roof_cover"],
@@ -378,8 +377,8 @@ def iter_building_rows(
     """Yield RowResults for BuildingDetail rows from building_res.txt.
 
     ``account_map`` maps account numbers to PropertyRecord ids (residential
-    only). ``fixtures_aggregator`` supplies bedroom/bathroom counts pre-loaded
-    from fixtures.txt. Rows whose account is not in ``account_map`` are
+    only). ``fixtures_aggregator`` supplies bedroom/bathroom counts and
+    story heights pre-loaded from fixtures.txt. Rows whose account is not in ``account_map`` are
     yielded with ``invalid=True``.
     """
     reader, fh = _open_text(filepath)
@@ -447,7 +446,7 @@ def iter_building_rows(
                 coerce_decimal(get(row, "heat_area")),
                 coerce_decimal(get(row, "base_area")),
                 coerce_decimal(get(row, "gross_area")),
-                coerce_decimal(get(row, "stories")),
+                fixtures["stories"] if fixtures["stories"] > 0 else None,
                 coerce_str(get(row, "foundation_type"), 10),
                 coerce_str(get(row, "exterior_wall"), 10),
                 coerce_str(get(row, "roof_cover"), 10),

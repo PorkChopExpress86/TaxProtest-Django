@@ -132,11 +132,14 @@ class HarrisCandidateContract(CandidateContract):
 
     def prepare(self, root):
         self.enterContext(self.settings(**_runtime_settings(root)))
-        result = run_harris_import(harris_request(root, prepare=True))
+        result = run_harris_import(self.request(root))
         return ImportCandidate.objects.get(pk=result.candidate_id)
 
+    def request(self, root):
+        return harris_request(root, prepare=True)
+
     def candidate_load(self, operation):
-        return harris_candidate_load(harris_request(self.root, prepare=True), operation)
+        return harris_candidate_load(self.request(self.root), operation)
 
     def write_candidate_rows(self, *, ready):
         for number in range(4):
