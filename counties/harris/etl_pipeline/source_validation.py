@@ -343,7 +343,7 @@ def validate_harris_sources(
                 "path": str(path),
                 "schema": "fixtures",
                 "records": table.total_fixture_records,
-                "loaded": table.room_records_found,
+                "loaded": table.records_used,
                 "invalid": table.invalid,
                 "skipped": table.skipped,
                 "observed_source_years": [],

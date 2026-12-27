@@ -473,27 +473,27 @@ class HarrisValidatedPreviewTests(TestCase):
     def test_translator_lossless_and_header_problems_fail_validation(self):
         cases = (
             (
-                "acct\tbld_num\tbed_rm\tdate_erected\tsty\nP100\t\t3\t1985\t1\n",
+                "acct\tbld_num\tbed_rm\tdate_erected\nP100\t\t3\t1985\n",
                 "building_res.txt:2: building_number is blank",
             ),
             (
-                "acct\tbld_num\tbed_rm\tdate_erected\tsty\nP100\t1\t3.7\t1985\t1\n",
+                "acct\tbld_num\tbed_rm\tdate_erected\nP100\t1\t3.7\t1985\n",
                 "building_res.txt:2: bedrooms is not an integer",
             ),
             (
-                "acct\tbld_num\tbed_rm\tdate_erected\tsty\nP100\t1\t3\t1,985\t1\n",
+                "acct\tbld_num\tbed_rm\tdate_erected\nP100\t1\t3\t1,985\n",
                 "building_res.txt:2: invalid numeric year_built",
             ),
             (
-                "acct\tbld_num \tbed_rm\tdate_erected\tsty\nP100\t1\t3\t1985\t1\n",
+                "acct\tbld_num \tbed_rm\tdate_erected\nP100\t1\t3\t1985\n",
                 "building_res.txt:1: invalid layout; missing building_number",
             ),
-            (
-                "acct\tbld_num\tbed_rm\tdate_erected\tsty\nP100\t1\t3\t1985\t100\n",
-                "building_res.txt:2: stories does not fit the column",
-            ),
         )
-        for text, expected in cases:
+        fixtures = "acct\tbld_num\ttype\tunits\nP100\t1\tRMB\t3\nP100\t1\tSTY\t100\n"
+        for name, text, expected in (
+            *(("building_res.txt", *case) for case in cases),
+            ("fixtures.txt", fixtures, "fixtures.txt:3: units does not fit the column"),
+        ):
             with (
                 self.subTest(expected=expected),
                 tempfile.TemporaryDirectory() as root,
@@ -501,7 +501,7 @@ class HarrisValidatedPreviewTests(TestCase):
             ):
                 _write_property_source(root)
                 building_source = _write_building_sources(root, "P100")
-                building_source.write_text(text, encoding="latin-1")
+                (building_source.parent / name).write_text(text, encoding="latin-1")
                 result = run_harris_import(
                     replace(
                         self.request(),

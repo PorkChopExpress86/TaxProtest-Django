@@ -148,13 +148,17 @@ class HistoryCheckTestCase(TransactionTestCase):
             ),
             (
                 buildings / "building_res.txt",
-                "acct\tbld_num\theat_ar",
-                [f"{key}\t1\t1800" for key in keys],
+                "acct\tbld_num\timpr_tp\theat_ar",
+                [f"{key}\t1\t1001\t1800" for key in keys],
             ),
             (
                 buildings / "fixtures.txt",
                 "acct\tbld_num\ttype\tunits",
-                [f"{key}\t1\t{fixture}" for key in keys for fixture in ("RMB\t3", "RMF\t2")],
+                [
+                    f"{key}\t1\t{fixture}"
+                    for key in keys
+                    for fixture in ("RMB\t3", "RMF\t2", "STY\t1")
+                ],
             ),
             (
                 buildings / "extra_features.txt",

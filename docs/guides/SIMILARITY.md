@@ -89,8 +89,8 @@ so it folds Harris's quality and condition weights into one 16-point quality com
 | Quality | `BuildingDetail.quality_code`, ranked `X=7, A=6, B=5, C=4, D=3, E=2, F=1` | first digit of `PropertyAccount.class_code` |
 | Condition | `BuildingDetail.condition_code` | - |
 | Age | first of `effective_year`, `year_remodeled`, `year_built` | primary improvement `year_built`, else `PropertyAccount.year_built` |
-| Stories | `BuildingDetail.stories` | 2 when the primary improvement has a `SECOND FLOOR` detail row, else 1 |
-| Building character | first comparable of `building_style`, `building_type`, `building_class` | first comparable of `exterior_wall`, `construction_style`, `foundation` |
+| Stories | `BuildingDetail.stories`, from the `STY` rows of `fixtures.txt` | 2 when the primary improvement has a `SECOND FLOOR` detail row, else 1 |
+| Building character | first comparable of `building_style`, `building_type`, `building_class`; only the type has data, from `impr_tp` in `building_res.txt` | first comparable of `exterior_wall`, `construction_style`, `foundation` |
 | Features | active `ExtraFeature.feature_code` | `PropertyExtraFeature.feature_type` |
 
 Feature overlap is the number of shared codes divided by the number of distinct codes on either
