@@ -18,12 +18,14 @@ class FakeBcad:
 
     ``links`` holds each page's links as text and address, ``files`` the content of each address.
     ``heads`` replaces the answer to HEAD of an address: an error to raise, or a status and headers.
+    ``pages`` replaces the answer of a page: an error to raise, or a status.
     """
 
     def __init__(self) -> None:
         self.links: dict[str, list[tuple[str, str]]] = {BCAD_PORTAL_URL: [], GIS_PORTAL_URL: []}
         self.files: dict[str, bytes] = {}
         self.heads: dict[str, Exception | tuple[int, dict[str, str]]] = {}
+        self.pages: dict[str, Exception | int] = {}
         self.requests: list[tuple[str, str]] = []
 
     @property
@@ -45,6 +47,11 @@ class FakeBcad:
         self.requests.append((method, url))
         if timeout is None:
             raise AssertionError(f"{method} {url} has no timeout")
+        if url in self.pages:
+            page = self.pages[url]
+            if isinstance(page, Exception):
+                raise page
+            return self._response(request, page, b"")
         if url in self.links:
             links = (f'<a href="{address}">{text}</a>' for text, address in self.links[url])
             return self._response(request, 200, "\n".join(links).encode())

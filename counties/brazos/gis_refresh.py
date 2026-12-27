@@ -74,6 +74,7 @@ import shutil
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin
 
 import requests
 from bs4 import BeautifulSoup
@@ -164,6 +165,33 @@ def _clean_int(value: Any) -> int | None:
         return None
 
 
+def newest_gis_archive(page: str, page_url: str) -> tuple[str, int]:
+    """Return (absolute_url, year) for the newest certified shapefile archive BCAD's page lists.
+
+    Raises ``CommandError`` when the page lists none.
+    """
+    candidates: list[tuple[int, str]] = []
+    for anchor in BeautifulSoup(page, "lxml").find_all("a", href=True):
+        href = str(anchor["href"])
+        text = anchor.get_text(" ", strip=True)
+        if not ZIP_RE.search(href) or not CERTIFIED_LINK_RE.search(text):
+            continue
+        year_match = YEAR_RE.search(text) or YEAR_RE.search(href)
+        if not year_match:
+            continue
+        candidates.append((int(year_match.group(0)), href))
+
+    if not candidates:
+        raise CommandError(
+            f"No 'Certified Shapefiles Download' .zip link found at {page_url}. "
+            "The portal layout may have changed."
+        )
+
+    candidates.sort(key=lambda pair: pair[0])
+    year, href = candidates[-1]
+    return urljoin(page_url, href), year
+
+
 class GisRefreshStage:
     """Prepare, persist, and clean up the GIS source for one Brazos year."""
 
@@ -189,27 +217,7 @@ class GisRefreshStage:
         except requests.RequestException as exc:
             raise CommandError(f"Failed to fetch BCAD GIS portal: {exc}") from exc
 
-        soup = BeautifulSoup(response.text, "lxml")
-        candidates: list[tuple[int, str]] = []
-        for anchor in soup.find_all("a", href=True):
-            href = anchor["href"]
-            text = anchor.get_text(" ", strip=True)
-            if not ZIP_RE.search(href) or not CERTIFIED_LINK_RE.search(text):
-                continue
-            year_match = YEAR_RE.search(text) or YEAR_RE.search(href)
-            if not year_match:
-                continue
-            candidates.append((int(year_match.group(0)), href))
-
-        if not candidates:
-            raise CommandError(
-                f"No 'Certified Shapefiles Download' .zip link found at {portal_url}. "
-                "The portal layout may have changed."
-            )
-
-        candidates.sort(key=lambda pair: pair[0])
-        year, href = candidates[-1]
-        absolute_url = requests.compat.urljoin(portal_url, href)
+        absolute_url, year = newest_gis_archive(response.text, portal_url)
         self.stdout.write(f"Latest GIS archive: {absolute_url} (year={year})")
         return absolute_url, year
 

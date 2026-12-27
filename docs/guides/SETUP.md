@@ -227,6 +227,16 @@ app.conf.beat_schedule = {
         ),
         'options': {'expires': 3600 * 24},
     },
+    # Weekly check for other BCAD files than the published ones; it warns in the same way
+    'check-bcad-sources-weekly': {
+        'task': 'counties.brazos.tasks.check_bcad_sources',
+        'schedule': crontab(
+            day_of_week='monday',
+            hour=6,
+            minute=0,
+        ),
+        'options': {'expires': 3600 * 24},
+    },
     # Monthly removal of old import files, one entry for each county
     'clean-up-harris-import-sources-monthly': {
         'task': 'counties.common.tasks.cleanup_import_sources',
