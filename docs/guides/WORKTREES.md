@@ -11,7 +11,7 @@ Run every dev-container command through the checkout's own wrapper:
 scripts/dc pytest counties/brazos/tests -q
 scripts/dc fmt     # ruff --fix, then black; it fails and lists the long lines black cannot wrap
 scripts/dc check   # ruff, black --check, mypy, makemigrations --check in one container
-scripts/dc guards  # the source-text guard tests, after a deletion, move, or rename, or a change to a candidate-lifecycle file
+scripts/dc guards  # the source-text guard tests, after a deletion, move, or rename (also of a Markdown file or heading), or a change to a candidate-lifecycle file
 ```
 
 `docker-compose.yml` fixes its container names, so a second checkout cannot start its own

@@ -13,6 +13,7 @@ Comprehensive guide to database management, multi-county schemas, data imports, 
 - [3. Data Sources](#3-data-sources)
 - [4. Import Workflows](#4-import-workflows)
   - [Harris County Production Path](#harris-county-production-path)
+    - [Individual Stage Commands (Harris)](#individual-stage-commands-harris)
   - [Brazos County Production Path](#brazos-county-production-path)
 - [5. ETL Pipeline Architecture](#5-etl-pipeline-architecture)
   - [Row translation](#row-translation)
