@@ -80,7 +80,8 @@ that HCAD's current `building_res.txt` does not have, so these fields are empty 
 age uses the remodel or build year.
 
 An import that loads buildings, and whose load stage has no error, stores a warning when none of them
-has stories, or none has a building type: HCAD may then have moved the field.
+has stories, or none has a building type: HCAD may then have moved the field. The condition is in
+`_HarrisImportExecution.run` in [`orchestrator.py`](../../counties/harris/etl_pipeline/orchestrator.py).
 
 #### `ExtraFeature` (`data_extrafeature`)
 - `property` (`ForeignKey(PropertyRecord)`).
