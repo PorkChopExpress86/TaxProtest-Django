@@ -28,6 +28,7 @@ echo "gh $*" >>"$LOG"
 case "$1 $2" in
     "issue view") if [ "$3" = "${FAKE_TAKEN:-}" ]; then echo "OPEN 1 true"; else echo "${FAKE_ISSUE:-OPEN 0 true}"; fi ;;
     "pr view") [ "${FAKE_NO_COMMIT:-}" != offline ] || exit 1; case "$*" in *"--json mergeCommit "*) [ "${FAKE_NO_COMMIT:-}" != error ] || exit 1; [ -z "${FAKE_NO_COMMIT:-}" ] && echo abc || echo ;; *) echo "${FAKE_PR:-MERGED abc}" ;; esac ;;
+    "issue list") [ -z "${FAKE_LIST_DOWN:-}" ] || { echo "gh: no answer" >&2; exit 1; }; jq -r "${!#}" <<<"${FAKE_OPEN:-[]}" ;;
     "pr merge") exit "${FAKE_MERGE:-0}" ;;
     "api "*) [ -z "${FAKE_API_DOWN:-}" ] || exit 1; jq -r "${!#}" <<<"${FAKE_BLOCKERS:-[]}" ;;
 esac
@@ -144,6 +145,30 @@ done
 for issue in 11 12; do
     expect_stop "issue $issue already has a branch" claim "$issue" other
 done
+
+# claim: the open issues that mention a claimed one are printed, and stop nothing. jq answers here, and gh
+# has Go's regular expressions, which know no lookahead: try a changed pattern with the real gh.
+OPEN='[
+  {"number": 30, "title": "in the body", "body": "Build it with #40, first", "comments": []},
+  {"number": 31, "title": "in a comment", "body": "", "comments": [{"body": "x"}, {"body": "Brief\nafter #40"}]},
+  {"number": 32, "title": "as a link", "body": "https://github.com/o/r/issues/40", "comments": []},
+  {"number": 33, "title": "another number", "body": "#401 and https://github.com/o/r/issues/401", "comments": []},
+  {"number": 34, "title": "the other issue", "body": "see #41.", "comments": []},
+  {"number": 40, "title": "itself", "body": "#40 goes with #41", "comments": []},
+  {"number": 41, "title": "claimed with it", "body": "#41 goes with #40", "comments": []}]'
+FAKE_LIST_DOWN=1 expect_stop "gh: no answer" claim 40 41 mentioned
+if grep -qE "gh issue (edit|comment)" "$LOG"; then fail "a claim that could not read the issues wrote to GitHub"; fi
+[ -z "$(git -C "$MAIN" branch --list "issue-40-*")" ] || fail "a claim that could not read the issues made a branch"
+[ ! -e "$MAIN/.claude/worktrees/issue-40-41-mentioned" ] || fail "a claim that could not read the issues made a worktree"
+FAKE_OPEN="$OPEN" run claim 40 41 mentioned || fail "a mention stopped the claim: $(cat "$TEST_ROOT/output")"
+[ "$(grep "^open issue" "$TEST_ROOT/output")" = "open issue that mentions 40: 30 in the body
+open issue that mentions 40: 31 in a comment
+open issue that mentions 40: 32 as a link
+open issue that mentions 41: 34 the other issue" ] || fail "the wrong issues are listed: $(cat "$TEST_ROOT/output")"
+[ "$(tail -n 1 "$TEST_ROOT/output")" = "$MAIN/.claude/worktrees/issue-40-41-mentioned" ] ||
+    fail "the worktree is not the last line: $(cat "$TEST_ROOT/output")"
+# Without a limit, gh leaves out all but the newest 30.
+grep -q "gh issue list --state open --limit 1000 " "$LOG" || fail "claim does not read all open issues"
 
 # push: refuses uncommitted files, merges main in, and stops at a conflict before it pushes.
 echo mine >"$W/file"
