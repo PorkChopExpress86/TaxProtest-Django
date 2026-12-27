@@ -7,8 +7,8 @@ Not looked at: links to other sites, headings underlined with ``===`` or ``---``
 file that is not Markdown, such as ``settings.py#L10``, and the files under ``docs/archive/``, which
 describe code that is gone.
 
-The development container has no ``git``, so the scan walks the checkout and leaves out what Git
-ignores.
+The development container has no ``git``, so the scan walks the checkout and leaves out the folders in
+``IGNORED_NAMES`` and ``IGNORED_PATHS``. It reads any other folder, also one that Git ignores.
 """
 
 import os
@@ -37,14 +37,15 @@ IGNORED_NAMES = frozenset(
         "var",
     }
 )
-#: Folders that are left out by their path from the root, because a worktree's root lies in one.
+#: Folders that are left out by their path from the root: other checkouts, and documents about code
+#: that is gone.
 IGNORED_PATHS = frozenset({".claude/worktrees", "docs/archive"})
 
-FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
+FENCE = re.compile(r"\s*(`{3,}(?=[^`]*$)|~{3,})(.*)")
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)((?:(?!\n\s*\n).)+?)(?<!`)\1(?!`)", re.DOTALL)
 HEADING = re.compile(r" {0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$", re.MULTILINE)
 LINK = re.compile(r"""\]\(\s*<?([^)\s>]+)>?(?:\s+["'][^)]*)?\)""")
-LINK_DEFINITION = re.compile(r"^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)", re.MULTILINE)
+LINK_DEFINITION = re.compile(r"^ {0,3}\[(?!\^)[^\]]+\]:\s*<?([^\s>]+)", re.MULTILINE)
 OTHER_SITE = re.compile(r"[a-z][a-z0-9+.-]*:|//", re.IGNORECASE)
 
 
@@ -168,7 +169,7 @@ class DeadLinkTests(TestCase):
             "# Twice\n## Twice\n## Twice\n## Tax & History\n## The `cap_status` *file*: [why](x)\n",
         )
         self.write("docs/a file.py", "")
-        self.write("docs/archive/x", "")
+        self.write("docs/x", "")
         for link in (
             "docs",
             "docs/",
@@ -184,10 +185,25 @@ class DeadLinkTests(TestCase):
             "mailto:someone@example.com",
         ):
             with self.subTest(link):
-                self.write("docs/x", "")
                 self.write("here.md", f'# Here\n[text]({link})\n[text]({link} "Title")\n')
 
                 self.assertEqual(dead_links(self.root), [])
+
+    def test_a_link_from_the_root_is_accepted_in_a_subfolder(self):
+        self.write("docs/other.md", "")
+        self.write("docs/guides/here.md", "[text](/docs/other.md)\n")
+
+        self.assertEqual(dead_links(self.root), [])
+
+    def test_a_footnote_is_not_a_link(self):
+        self.write("here.md", "Text[^1]\n\n[^1]: See the county site.\n")
+
+        self.assertEqual(dead_links(self.root), [])
+
+    def test_a_line_that_starts_with_a_code_span_opens_no_fence(self):
+        self.write("here.md", "```code``` is no fence\n\n## Later\n[a](#later) [b](missing.md)\n")
+
+        self.assertEqual(dead_links(self.root), ["here.md: missing.md"])
 
     def test_code_holds_neither_links_nor_headings(self):
         for text in (
