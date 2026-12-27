@@ -18,12 +18,18 @@ fail() {
     exit 1
 }
 
-# The fake docker answers `compose config` with FAKE_CONFIG, or with an isolated stack, or through the
+# The fake docker answers env_setup.py's `compose config` with the project's volume, or fails with
+# FAKE_SETUP_ERROR. It answers any other `compose config` with FAKE_CONFIG, or with an isolated stack, or through the
 # real Compose when FAKE_CONFIG is "real". `ps` answers FAKE_CONTAINERS and `volume ls` FAKE_VOLUMES. It logs every other call with the project and files that Compose would use.
 mkdir -p "$TEST_ROOT/bin"
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 case " $* " in
+    *" --env-file "*" config "*)
+        [ -z "${FAKE_SETUP_ERROR:-}" ] || { echo "$FAKE_SETUP_ERROR" >&2; exit 1; }
+        echo "$* | ${COMPOSE_PROJECT_NAME:-} |" >>"$DOCKER_LOG"
+        echo '{"volumes": {"pgdata": {"name": "'"${COMPOSE_PROJECT_NAME:-}"'_pgdata"}}}'
+        ;;
     *" config "*)
         [[ "$*" = *"--profile * config"* ]] || { echo "config leaves out services in profiles" >&2; exit 1; }
         [ "${FAKE_CONFIG:-}" != real ] || exec "$REAL_DOCKER" "$@"
@@ -33,7 +39,6 @@ case " $* " in
         FAKE_CONFIG="${FAKE_CONFIG//PROJECT/$COMPOSE_PROJECT_NAME}"
         echo "${FAKE_CONFIG//TREE/$PWD}"
         ;;
-    " volume ls "*"volume=pgdata "*) echo "$* | ${COMPOSE_PROJECT_NAME:-} |" >>"$DOCKER_LOG" ;;
     " volume ls "*) printf '%s' "${FAKE_VOLUMES:-}" ;;
     " ps "*) printf '%s' "${FAKE_CONTAINERS:-}" ;;
     *) echo "$* | ${COMPOSE_PROJECT_NAME:-} | ${COMPOSE_FILE:-} | ${POSTGRES_PASSWORD:-} | ${TAXPROTEST_DEV_IMAGE:-}" >>"$DOCKER_LOG" ;;
@@ -71,6 +76,9 @@ refused "run: scripts/throwaway-stack create" run true
 FAKE_CONTAINERS=0123 refused "run: scripts/throwaway-stack remove" create
 FAKE_VOLUMES=pgdata refused "run: scripts/throwaway-stack remove" create
 [ ! -e "$directory" ] || fail "a refused create left a copy"
+FAKE_SETUP_ERROR="no answer from Compose" refused "no answer from Compose" create
+stack remove || fail "remove failed after a create that did not end"
+: >"$DOCKER_LOG"
 
 # create: the working files, with settings of its own
 COMPOSE_PROJECT_NAME=taxprotest-django stack create || fail "create failed"
@@ -82,6 +90,7 @@ if grep -q live-secret "$tree/.env"; then fail "the copy has the checkout's .env
 [ "$(stat -c %a "$directory")" = 700 ] || fail "others can read the copy"
 grep -qx "UID=$(id -u)" "$tree/.env" || fail "the copy's containers would run as another user"
 # env_setup.py asks for a running database, which must never be the live one.
+[ -s "$DOCKER_LOG" ] || fail "create did not ask Compose about the database"
 if grep -v "| $project |" "$DOCKER_LOG"; then fail "create asked about another project"; fi
 if grep -E " (up|run|start|exec) " "$DOCKER_LOG"; then fail "create started something"; fi
 refused "exists; run: scripts/throwaway-stack remove" create

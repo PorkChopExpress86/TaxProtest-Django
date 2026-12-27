@@ -8,8 +8,10 @@ import_hcad_jur_exempt.
 
 TaxUnitRate is shared with Harris (wayfinder ticket #9): counties.common.tax_impact
 .calculate_tax_impact() is reused verbatim across counties once its three
-backing tables carry a matching county's rows. Upserts here are always keyed
-with county="brazos" so they never collide with Harris's rows in the same
+backing tables carry a matching county's rows. A unit that BCAD publishes with
+rate 0 has not adopted its rate yet: it gets no row, and loses the one of the
+same year (ADR-0019). Writes and deletes here are always keyed with
+county="brazos" so they never collide with Harris's rows in the same
 table, even if a tax_unit_code happens to match (e.g. a short code like "C1"
 existing in both counties' data independently).
 
@@ -127,6 +129,7 @@ class Command(BaseCommand):
             )
 
         parsed: list[tuple[str, str, str]] = []
+        not_adopted: dict[str, str] = {}  # names by code
         skipped = 0
         for row in rows[2:]:
             cells = [c.get_text(strip=True) for c in row.find_all(["th", "td"])]
@@ -155,7 +158,12 @@ class Command(BaseCommand):
                 raise CommandError(
                     f"Out-of-range tax rate {cells[3]!r} for {match.group('code').strip()}"
                 )
-            parsed.append((match.group("code").strip(), match.group("name").strip(), str(fraction)))
+            code, name = match.group("code").strip(), match.group("name").strip()
+            if fraction:
+                parsed.append((code, name, str(fraction)))
+            else:
+                # Published until the unit adopts its rate, and stored as no rate (ADR-0019).
+                not_adopted[code] = name
 
         if skipped:
             operation.warnings.append(f"Skipped {skipped} source rows")
@@ -164,9 +172,14 @@ class Command(BaseCommand):
                     f"Skipped {skipped} row(s) that didn't match the expected shape."
                 )
             )
-        if not parsed:
+        if not parsed and not not_adopted:
             raise CommandError("No jurisdiction rows parsed; the page layout may have changed.")
-        operation.evidence.update(rows_parsed=len(parsed), rows_skipped=skipped)
+        operation.evidence.update(rows_parsed=len(parsed) + len(not_adopted), rows_skipped=skipped)
+        if not_adopted:
+            units = ", ".join(f"{code} ({name})" for code, name in not_adopted.items())
+            warning = f"No adopted {target_year} rate yet (published as 0) for: {units}"
+            operation.warnings.append(warning)
+            self.stdout.write(self.style.WARNING(warning))
 
         if dry_run:
             for code, name, rate_text in parsed:
@@ -175,6 +188,9 @@ class Command(BaseCommand):
 
         upserted = 0
         with fenced_write():
+            TaxUnitRate.objects.filter(
+                county="brazos", tax_year=target_year, tax_unit_code__in=not_adopted
+            ).delete()
             for code, name, rate_text in parsed:
                 TaxUnitRate.objects.update_or_create(
                     tax_year=target_year,
