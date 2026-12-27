@@ -14,8 +14,9 @@ it. `scripts/ticket` does the mechanical steps; its header lists them.
    [where it is found again](issue-tracker.md#faults-that-a-change-leaves), because the merge closes the
    issue. Then `scripts/ticket push <worktree>`. When it stops at a conflict, review the resolution too.
    Once the branch is pushed, open the pull request with `gh pr create`. Its body has `Closes #<n>` for
-   each issue, then the sections "Summary", "Evidence" and "Merge Danger" (what a fault would reach, and
-   whether a revert undoes it). Add `--attach '<file>#<what it shows>'` for each screenshot that the brief
+   each issue, then the sections of the skill `mattpocock-skills:pr`, whose `GLOSSARY.md` is `CONTEXT.md`
+   here. Where you do not have that skill, write "Summary", "Evidence" (before and after) and "Merge Danger"
+   (what a fault would reach, and whether a revert undoes it). Add `--attach '<file>#<what it shows>'` for each screenshot that the brief
    asks for. The repository is public, so attach only pictures of a `verify` instance that holds only
    made-up homes; those of the live site and its admin pages can show real owners, and stay on the host.
 5. **Merge and confirm**, when the user has approved merging: run this in the background:
