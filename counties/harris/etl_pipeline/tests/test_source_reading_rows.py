@@ -19,7 +19,7 @@ from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSour
 REAL_ACCOUNT_OWNER = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(HcadSourceId.REAL_ACCOUNT_OWNER)
 REAL_BUILDING_LAND = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(HcadSourceId.REAL_BUILDING_LAND)
 
-BUILDING_HEADER = "acct\tbld_num\timprv_type\theat_ar\n"
+BUILDING_HEADER = "acct\tbld_num\timpr_tp\theat_ar\n"
 FIXTURES_HEADER = "acct\tbld_num\ttype\ttype_dscr\tunits\n"
 
 

@@ -69,20 +69,20 @@ def stage(year: str, value: str, area: str, *sources: str) -> None:
         )
     if "building" in sources:
         buildings = [
-            (account, "1", "A", "2005", area if account == SUBJECT else OTHERS_AREA)
+            (account, "1", "1001", "A", "2005", area if account == SUBJECT else OTHERS_AREA)
             for account, *_ in homes
         ]
         rooms = [
             (account, "1", room, count)
             for account, *_ in homes
-            for room, count in (("RMB", "4"), ("RMF", "2"))
+            for room, count in (("RMB", "4"), ("RMF", "2"), ("STY", "2"))
         ]
         features = [(account, "1", "GAR") for account, *_ in homes]
         write_zip(
             HcadSourceId.REAL_BUILDING_LAND,
             {
                 "building_res.txt": table(
-                    ("acct", "bld_num", "qa_cd", "date_erected", "heat_ar"), *buildings
+                    ("acct", "bld_num", "impr_tp", "qa_cd", "date_erected", "heat_ar"), *buildings
                 ),
                 "fixtures.txt": table(("acct", "bld_num", "type", "units"), *rooms),
                 "extra_features.txt": table(("acct", "bld_num", "cd"), *features),
