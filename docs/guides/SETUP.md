@@ -26,8 +26,8 @@ review, so search finds no homes until a superuser approves and applies it: see
 [Data imports](../../README.md#data-imports).
 
 If the first import fails, the site starts without Harris homes, and `docker compose logs web` shows the
-reason. The next start of `web` tries again, unless the import was killed or interrupted, and nothing does
-before that: see [Import Issues](#import-issues).
+reason. The next start of `web` tries again, unless the county writer must be recovered first, and nothing
+does before that: see [Import Issues](#import-issues).
 
 To set up a server, see [First-time deployment](DEPLOYMENT.md#5-first-time-deployment) instead.
 
@@ -564,11 +564,13 @@ docker compose restart web
 docker compose exec web python manage.py import_all_data
 ```
 
-If the import was killed (exit code 137 in the `web` log), or `web` was stopped while it ran, both ways are
-refused at first. The message of `import_all_data` says `Recovery required` and gives the id of the stopped
-import; the `web` log says `Recover the county writer` and has that id in its link. As a superuser, open the
-import with that id under "Imports" in Django admin, choose "Recover county writer", and then try again. Go by
-the id, because each refused `import_all_data` is listed there too.
+If an import, an approval or an apply is refused with `Recovery required`, and again with the same id when
+you try again, or the `web` log says `Recover the county writer`, an import operation stopped without
+releasing the county writer. It was killed, for example, or `web` was stopped, or the database restarted.
+The message has the id of that operation, in the `web` log as part of the link. As a superuser, open the
+operation with that id under "Imports" in Django admin and choose "Recover county writer". Go by the id,
+because what was refused is listed there too. Then try again. If the stopped import left a candidate that is
+`awaiting_review`, approve and apply that one instead of importing again.
 
 If HCAD has not posted the year's files yet, see
 [Which year an import loads](DATABASE.md#which-year-an-import-loads-harris).
