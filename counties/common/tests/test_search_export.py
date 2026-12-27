@@ -276,6 +276,24 @@ class SearchExportTests(TestCase):
                     self.assertNotIn("Results to CSV", text)
                     self.assertNotIn("To export, narrow the search", text)
 
+    def test_a_posted_search_gives_the_page_without_results_or_their_links(self):
+        """Every link is built from the address, so a search from elsewhere would not match them."""
+        create_homes(3)
+        with patch.object(views, "RESULTS_PER_PAGE", 1):
+            for prefix, _key_label, search in SEARCHES:
+                url = reverse(f"{prefix}index")
+                # On page 2, a search has an export link, sort links and both page links.
+                sent = {**search, "page": "2"}
+                for method, results in (("get", 1), ("post", 0)):
+                    with self.subTest(county=prefix, method=method):
+                        response = getattr(self.client, method)(url, sent)
+                        self.assertEqual(response.status_code, 200)
+                        self.assertEqual(len(response.context["results"]), results)
+                        page = BeautifulSoup(response.content, "html.parser")
+                        links = [link["href"] for link in page.find_all("a", href=True)]
+                        for part in ("export/", "sort=", "page=1", "page=3"):
+                            self.assertEqual(any(part in link for link in links), results > 0, part)
+
     def test_a_refused_search_runs_the_queries_of_an_accepted_one(self):
         create_homes(5)
         for prefix, _adapter, owner, _zip_code in COUNTIES:
