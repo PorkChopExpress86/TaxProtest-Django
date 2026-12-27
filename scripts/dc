@@ -11,8 +11,9 @@
 #
 # ``fmt`` runs ruff --fix and black in one container, and fails when a long line is left; ``check``
 # runs ruff, black --check, mypy, and makemigrations --check --dry-run in one container; ``guards``
-# runs the source-text guard tests, which a deletion, move, or rename can break far from the edited
-# module, and a change to a candidate-lifecycle file until its hash is recorded again;
+# runs the source-text guard tests, which a deletion, move, or rename (also of a Markdown file or
+# heading) can break far from the edited file, and a change to a candidate-lifecycle file until its hash
+# is recorded again;
 # ``rust-check`` runs rustfmt, clippy, and cargo test on the host when Cargo is
 # installed; ``image`` prints the dev image's name, building it first when it is missing.
 #
@@ -62,6 +63,7 @@ guard_tests=(
   counties/common/tests/test_shared_code_boundaries.py
   counties/common/tests/test_similarity_boundary.py
   counties/common/tests/test_lifecycle_record.py
+  taxprotest/tests/test_markdown_links.py
   taxprotest/tests/test_no_orphan_functions.py
 )
 case "${1:-}" in
