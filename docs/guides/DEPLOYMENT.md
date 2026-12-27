@@ -154,14 +154,17 @@ docker compose exec web python manage.py createsuperuser
       `counties/harris/models.py`, `counties/brazos/models.py`, templates, or static
       files. All current ETL and parser changes also select FULL because the
       long-lived processes can import them.
-    - **SKIP** — only docs, `.github/`, tests in `counties/<county>/tests/`
-      (including `counties/common/tests/`) or `scripts/tests/`, developer tooling
-      (such as `scripts/dc` and the `Makefile`), `LICENSE` or
-      `.pre-commit-config.yaml` changed. No container restart. Other tests
-      (`counties/harris/etl_pipeline/tests/`, `taxprotest/tests/`, the root
-      `conftest.py`) and the root `.env.example` and `.gitignore` are **FULL**. Only paths count, not contents: a change to
-      nothing but a comment in a runtime file is **FULL**, and so is a Markdown file
-      under a FULL path such as `crates/`.
+    - **SKIP** — every changed path matches `SKIP_PATTERNS` in `scripts/deploy.sh`
+      and none matches `FULL_PATTERNS`. No container restart. `SKIP_PATTERNS` covers
+      docs, `.github/`, `.claude/`, `.agents/`, tests in `counties/<county>/tests/`
+      (including `counties/common/tests/`) or `scripts/tests/`, `LICENSE`,
+      `.pre-commit-config.yaml`, the `var/` directories, and the developer tooling it
+      names (such as `scripts/dc` and the `Makefile`). Any other path is **FULL**,
+      including other tests (`counties/harris/etl_pipeline/tests/`,
+      `taxprotest/tests/`, the root `conftest.py`) and root configuration such as
+      `pytest.ini`, `mypy.ini`, `pyproject.toml`, `.env.example` and `.gitignore`.
+      Only paths count, not contents: a change to nothing but a comment in a runtime
+      file is **FULL**, and so is a Markdown file under a FULL path such as `crates/`.
 6. For **FULL**, runs `docker compose up -d --build`, waits for the web
    process to return success from `/readiness/`, runs `check_deployment_readiness`
    in it (core tables, unapplied migrations, Celery beat tasks and static files),
