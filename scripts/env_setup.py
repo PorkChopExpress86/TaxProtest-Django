@@ -246,7 +246,8 @@ def main(
                 "already exists, saving the file changes the password that Compose reads, but not "
                 "the one in the database. Then also run "
                 f"`python3 scripts/env_setup.py{compose_files} --rotate POSTGRES_PASSWORD` while "
-                "the database runs. "
+                f"the database runs, and then `{compose_command} up -d`, because a service that "
+                "keeps restarting does not get the new password otherwise. "
             )
         print(f"{advice}{unwritten}", file=out)
         return 1

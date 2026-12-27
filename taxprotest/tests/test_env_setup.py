@@ -276,6 +276,10 @@ class EnvSetupTests(SimpleTestCase):
             "--rotate POSTGRES_PASSWORD`",
             output,
         )
+        # Services that cannot read the file keep restarting, and a rotation leaves those out.
+        self.assertIn(
+            "`docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`", output
+        )
 
     def test_an_example_that_is_not_utf8_creates_nothing(self) -> None:
         output = self._refuse(".env.example", EXAMPLE.encode() + b"# caf\xe9\n")
