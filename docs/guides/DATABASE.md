@@ -208,6 +208,10 @@ docker compose exec web python manage.py etl_pipeline run --year 2026
 docker compose exec -e ETL_DATA_YEAR=2026 web python manage.py import_all_data
 ```
 
+On a new install in January, the import that `web` starts by itself fails for the same reason, and the
+site starts without Harris homes. The last command above, with the year before, loads them. That import
+is then held for review ([Review before publishing](#review-before-publishing-harris)).
+
 Do not leave `ETL_DATA_YEAR` in `.env`: next year's imports would still ask for the old year. It does
 not change a building or GIS import once a year is published. To load another year's buildings or
 parcels on purpose, name both:

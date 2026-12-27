@@ -15,11 +15,10 @@
 # leave out commands with `docker compose -p` or `-f`, or with a container's name, as in
 # `docker exec taxprotest-web`, which on the deployment host is the live site.
 #
-# The containers cannot reach the internet, and no port is published. With an empty database and no source
-# files in the copy, `web` never serves a page: its HCAD download fails and it restarts again and again,
-# which also ends a command run in it. Run commands in `worker`. To ask the site, start it there with
-# `docker compose exec -d worker gunicorn taxprotest.wsgi --bind 127.0.0.1:8000`. The first start builds
-# the images, from this checkout and never under the live stack's names.
+# The containers cannot reach the internet, and no port is published. With an empty database, `web` first
+# imports the source files in the copy, or fails to download any. It serves pages once that has ended: ask
+# the site from inside, at http://127.0.0.1:8000 in `web`. The first start builds the images, from this
+# checkout and never under the live stack's names.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
