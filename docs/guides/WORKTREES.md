@@ -115,7 +115,8 @@ new branch tracks `main`, and a bare `git push` aims at it. Push a new branch wi
 
 Then move your session into it, so that every later command and edit starts there and not in the
 main checkout, which can be production. In Claude Code, call `EnterWorktree` with `path` set to the
-worktree's full path. Call `ExitWorktree` with `action: "keep"` before you remove it.
+worktree's full path. Call `ExitWorktree` with `action: "keep"` before you remove it:
+`scripts/worktree-done` refuses while a shell is in the worktree.
 
 ## After the merge
 
@@ -127,8 +128,8 @@ scripts/worktree-done <name>
 ```
 
 It changes nothing when a commit of the branch, here or on GitHub, is not in `origin/main`, when the
-worktree holds uncommitted or ignored files, or when it has a verify instance or a throwaway stack, and
-says which.
+worktree holds uncommitted or ignored files, when it has a verify instance or a throwaway stack, or when a
+process works in it, and says which. A session or terminal that was started in the worktree must end first.
 For ignored files you do not need, add `--discard-ignored`, which deletes them.
 Do not delete the branch by hand instead: `git branch -d` also deletes an unmerged branch once it has
 been pushed.

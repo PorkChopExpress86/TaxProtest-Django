@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # Behavior checks for scripts/worktree-done. Runs with Bash, real git repositories in a temporary
-# directory, a git wrapper that can fail a fetch, and fake docker and sleep; it never contacts GitHub
-# or a Docker daemon.
+# directory, wrappers around git and ps that can fail a fetch and end a process, and fake docker and
+# sleep; it never contacts GitHub or a Docker daemon.
 set -euo pipefail
 
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/worktree-done"
 TEST_ROOT="$(cd "$(mktemp -d)" && pwd -P)"
-trap 'rm -rf "$TEST_ROOT"' EXIT
+copy=""     # a directory that a test makes in the real /tmp
+waiting=()  # processes that a test started
+clean_up() {
+    [ "${#waiting[@]}" -eq 0 ] || kill "${waiting[@]}" 2>/dev/null || true
+    rm -rf "$TEST_ROOT" ${copy:+"$copy"}
+}
+trap clean_up EXIT
 
 fail() {
     echo "FAIL: $*" >&2
@@ -42,6 +48,15 @@ if [ "$1" = fetch ] && [ -n "${FAKE_COLLISION:-}" ] && [ ! -e "$COLLIDED" ]; the
 fi
 exec "$REAL_GIT" "$@"
 FAKE
+# FAKE_PS is a command that ps runs first, once the script has found the processes.
+export REAL_PS
+REAL_PS="$(command -v ps)"
+cat >"$TEST_ROOT/bin/ps" <<'FAKE'
+#!/usr/bin/env bash
+eval "${FAKE_PS:-}"
+exec "$REAL_PS" "$@"
+FAKE
+REAL_SLEEP="$(command -v sleep)"
 printf '#!/usr/bin/env bash\n' >"$TEST_ROOT/bin/sleep"
 chmod +x "$TEST_ROOT"/bin/*
 export PATH="$TEST_ROOT/bin:$PATH"
@@ -156,7 +171,6 @@ FAKE_DOCKER="exit 1" expect_refused Serving "could not ask Docker for a verify i
 make_worktree Stackless
 merge Stackless
 copy="/tmp/$(stack_project Stackless)-$(id -u)"
-trap 'rm -rf "$TEST_ROOT" "$copy"' EXIT
 mkdir "$copy"
 expect_refused Stackless "throwaway stack"
 rmdir "$copy"
@@ -210,6 +224,127 @@ git -C "$MAIN" worktree add --quiet "$TEST_ROOT/wt/on-main" main 2>/dev/null
 if run on-main; then fail "a worktree on main was accepted"; fi
 grep -qF "is on main" "$TEST_ROOT/output" || fail "on-main: $(cat "$TEST_ROOT/output")"
 has_pushed main || fail "origin/main was deleted"
+
+# Set pid to a process that waits in directory $1. It ends by itself if nothing ends it.
+work_in() {
+    # A real command, so that its command line can be looked for.
+    (cd "$1" && exec "$REAL_SLEEP" 60) >/dev/null 2>&1 &
+    pid=$!
+    waiting+=("$pid")
+    wait_until "a process works in $1" works_in "$pid" "$(cd "$1" && pwd -P)"
+}
+works_in() { [ "$(readlink "/proc/$1/cwd")" = "$2" ] && [[ "$(tr '\0' ' ' <"/proc/$1/cmdline")" = "$REAL_SLEEP "* ]]; }
+wait_until() { # $1 is true, which the command in the other arguments tells
+    local what="$1" try
+    shift
+    for try in {1..200}; do
+        if "$@" 2>/dev/null; then return; fi
+        "$REAL_SLEEP" 0.05
+    done
+    fail "waited too long until $what"
+}
+end() {
+    kill "$1"
+    wait "$1" 2>/dev/null || true
+}
+# The last run was refused because of process $1, and lists it.
+expect_listed() {
+    grep -qE "^ *$1 " "$TEST_ROOT/output" || fail "process $1 is not listed: $(cat "$TEST_ROOT/output")"
+}
+
+make_worktree busy
+merge busy
+work_in "$TEST_ROOT/wt/busy"
+expect_refused busy "processes above work in"
+grep -qF "$pid  $("$REAL_PS" -o lstart= -p "$pid")  $REAL_SLEEP 60" "$TEST_ROOT/output" ||
+    fail "busy: no line with the id, start and command line: $(cat "$TEST_ROOT/output")"
+grep -qF "ps -ww -o args= -p <id>" "$TEST_ROOT/output" || fail "busy: no command that shows a whole command line"
+if grep -q "find:" "$TEST_ROOT/output"; then fail "busy: the errors of find are shown"; fi
+has_pushed busy || fail "busy: the refused run removed the pushed branch"
+expect_refused busy "processes above work in" --discard-ignored
+expect_listed "$pid"
+end "$pid"
+expect_removed busy
+if grep -q "find:" "$TEST_ROOT/output"; then fail "busy: the errors of find are shown"; fi
+
+make_worktree busy-below
+merge busy-below
+# Git does not list an empty folder, so the worktree counts as clean.
+mkdir -p "$TEST_ROOT/wt/busy-below/docs/guides"
+work_in "$TEST_ROOT/wt/busy-below/docs/guides"
+expect_refused busy-below "processes above work in"
+expect_listed "$pid"
+has_pushed busy-below || fail "busy-below: the refused run removed the pushed branch"
+end "$pid"
+expect_removed busy-below
+
+make_worktree linked
+merge linked
+ln -s "$TEST_ROOT/wt/linked" "$TEST_ROOT/link"
+work_in "$TEST_ROOT/link"
+expect_refused linked "processes above work in"
+expect_listed "$pid"
+has_pushed linked || fail "linked: the refused run removed the pushed branch"
+end "$pid"
+expect_removed linked
+
+# The shell that calls the script is in the worktree, and goes on after the refusal.
+make_worktree calling
+merge calling
+bash -c '
+    cd "$1/wt/calling"
+    if "$1/main/scripts/worktree-done" calling >"$1/output" 2>&1; then exit 3; fi
+    echo $$ >"$1/caller"
+    pwd -P >"$1/directory" || exit 4
+    cd "$1/main" && scripts/worktree-done calling >"$1/output-after" 2>&1
+' caller "$TEST_ROOT" || fail "calling: exit $?: $(cat "$TEST_ROOT/output" "$TEST_ROOT/output-after")"
+expect_listed "$(cat "$TEST_ROOT/caller")"
+[ "$(cat "$TEST_ROOT/directory")" = "$TEST_ROOT/wt/calling" ] || fail "calling: the shell lost its directory"
+if has_worktree calling || has_local calling || has_pushed calling; then fail "calling remains"; fi
+
+# The shell stays in the worktree while its command works in the main checkout.
+make_worktree around
+merge around
+bash -c 'cd "$1/wt/around"; (cd "$1/main" && echo "$BASHPID" >"$1/command" && exec "$2" 60); :' \
+    around "$TEST_ROOT" "$REAL_SLEEP" >/dev/null 2>&1 &
+shell=$!
+waiting+=("$shell")
+wait_until "the command runs" test -s "$TEST_ROOT/command"
+command="$(cat "$TEST_ROOT/command")"
+waiting+=("$command")
+expect_refused around "processes above work in"
+expect_listed "$shell"
+kill "$command"
+wait "$shell" 2>/dev/null || true
+expect_removed around
+
+# A process in a directory whose name only starts with the worktree's.
+make_worktree near
+make_worktree near-two
+merge near
+work_in "$TEST_ROOT/wt/near-two"
+expect_removed near
+end "$pid"
+
+# Git accepts this name for a directory and not for a branch.
+odd="$TEST_ROOT/wt/odd [x]"
+git -C "$MAIN" worktree add --quiet --no-track "$odd" -b odd origin/main 2>/dev/null
+mkdir "$odd/below"
+for directory in "$odd" "$odd/below"; do
+    work_in "$directory"
+    if run "odd [x]"; then fail "odd [x] was removed while a process works in $directory"; fi
+    expect_listed "$pid"
+    [ -d "$odd" ] && has_local odd || fail "odd [x]: the refused run removed something"
+    end "$pid"
+done
+run "odd [x]" || fail "odd [x]: $(cat "$TEST_ROOT/output")"
+if [ -d "$odd" ] || has_local odd; then fail "odd [x] remains"; fi
+
+# The process ends after the script found it and before its command line is read.
+make_worktree ending
+merge ending
+work_in "$TEST_ROOT/wt/ending"
+FAKE_PS="kill $pid; while readlink /proc/$pid/cwd; do :; done >/dev/null" expect_removed ending
 
 status=0
 run || status=$?
