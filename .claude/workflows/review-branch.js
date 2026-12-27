@@ -54,6 +54,12 @@ Rules:
   mypy, so run focused tests only.
 - ${worktree}/scripts/mutants.py breaks the code one way at a time and says which breakages the tests catch.
   Run it from there, not from your copy: it works on copies of its own. Its docstring has the format.
+- Reproduce behaviour through the URL, command or task that the user runs. A helper called on its own lacks
+  the transaction, the lock and the checks around it, so what it does there counts only when you name the
+  caller that reaches that state. For something that another session changes meanwhile, use a
+  TransactionTestCase and a second database connection: a TestCase holds a transaction open, so a page gets
+  no snapshot in it. This holds for all that you report: findings, existing_bugs, and a skeptic's evidence
+  and fix. In existing_bugs, say which ones you only read.
 - Report only what the change adds or makes worse. Put a bug that was there before in existing_bugs.
 - An empty list is a good answer. Leave out style opinions and restatements of the code.
 `

@@ -18,8 +18,10 @@ it. `scripts/ticket` does the mechanical steps; its header lists them.
    whether a revert undoes it). Add `--attach '<file>#<what it shows>'` for each screenshot that the brief
    asks for. The repository is public, so attach only pictures of a `verify` instance that holds only
    made-up homes; those of the live site and its admin pages can show real owners, and stay on the host.
-5. **Merge and confirm**, when the user has approved merging: `scripts/ticket land <pr> <worktree>`, in
-   the background. It pushes, merges and confirms, and starts over when `main` moved meanwhile. When the
+5. **Merge and confirm**, when the user has approved merging: run this in the background:
+   `cd <main checkout> && scripts/ticket land <pr> <worktree>`. Without the `cd`, the shell around it stays
+   in the worktree that it was started in, which cannot be removed until `land` ends. `land` pushes, merges
+   and confirms, and starts over when `main` moved meanwhile. When the
    branch changes stored import evidence, do not use `land`. Run the `check_running_imports` command from
    `AGENTS.md`, "Delivery". Only when it lists no `awaiting_review` or `approved` candidate of that county
    (ADR-0024), run `scripts/ticket merge`, then `scripts/ticket confirm` with the merge commit it prints.

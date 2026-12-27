@@ -5,10 +5,13 @@
 #   scripts/worktree-done <name> --discard-ignored    # also delete the ignored files it lists
 #
 # Changes nothing unless every commit of the branch, here and on origin, is in origin/main, the
-# worktree has no uncommitted or ignored files, and it has no verify instance or throwaway stack.
+# worktree has no uncommitted or ignored files, it has no verify instance or throwaway stack, and no
+# process has its working directory in it, not even the shell that calls this script.
 # `git branch -d` is no such check: it deletes an unmerged branch once that branch has been pushed.
 #
-# It cannot tell whose worktree it is: remove only your own.
+# It cannot tell whose worktree it is: remove only your own. It does not see a process whose working
+# directory it may not read, such as another user's or a container's, or one that enters after the check.
+# Where /proc does not show working directories, as on macOS, it does not look for processes at all.
 set -euo pipefail
 
 usage() {
@@ -93,6 +96,33 @@ stack="$(docker ps -aq --filter "label=com.docker.compose.project=$stack_project
   refuse "could not ask Docker for a throwaway stack"
 [ -z "$stack" ] && [ ! -e "/tmp/$stack_project-$(id -u)" ] ||
   refuse "it has a throwaway stack; run its scripts/throwaway-stack remove"
+
+# The last check, because the fetch and the questions to Docker take time.
+busy=""
+while IFS=$'\t' read -r entry directory; do
+  [[ "$directory" = "$path" || "$directory" = "$path"/* ]] || continue
+  pid="${entry//[!0-9]/}"
+  details="$(ps -ww -o lstart= -o args= -p "$pid" 2>/dev/null)" || true
+  # It can have ended meanwhile.
+  [ -e "$entry" ] || continue
+  # `ps` puts one space between the start, which is 24 characters long, and the command line.
+  busy+="$pid  ${details:0:24}  ${details:25:100}"$'\n'
+done < <(find /proc/[0-9]*/cwd -maxdepth 0 -printf '%p\t%l\n' 2>/dev/null)
+if [ -n "$busy" ]; then
+  cat >&2 <<ADVICE
+${busy}
+Each line has a process id, its start and the start of its command line. To see all of a command line:
+  ps -ww -o args= -p <id>
+- Your own shell: go to the main checkout, $main
+  (in Claude Code, ExitWorktree with action: "keep" if you entered with EnterWorktree).
+- Your own command: wait for it, or end it.
+- A process that is not yours: tell the user, and leave it alone.
+- A session or terminal that was started in the worktree cannot leave it: end it, and remove the worktree
+  from somewhere else.
+Then run this script again.
+ADVICE
+  refuse "the processes above work in $worktree"
+fi
 
 git worktree remove "$worktree"
 git branch --quiet -D "$branch"

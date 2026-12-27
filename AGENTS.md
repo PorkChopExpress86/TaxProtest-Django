@@ -22,7 +22,7 @@ report surface.
   comment of `.claude/workflows/review-branch.js` lists its arguments. Where you cannot run workflows,
   give the file's standards, spec and correctness briefs to separate reviewers, or only its text brief
   to one when nothing but text changed since the last review, and its text and spec briefs to two when
-  the whole branch changes only text.
+  the whole branch changes only text. Give the rules in the file's `COMMON` with each brief.
 - Writing code: read `CODING_STANDARDS.md` first; the review checks the branch against it.
 - Building an issue: `docs/agents/building-an-issue.md`, from the claim to the deploy. Reading,
   triaging or filing one: `docs/agents/issue-tracker.md`; labels: `docs/agents/triage-labels.md`.
