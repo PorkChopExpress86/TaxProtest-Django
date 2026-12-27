@@ -15,6 +15,7 @@ from counties.common.tests.lost_session import (
     LostSessionAssertions,
     session_ends_before,
 )
+from counties.harris.etl_pipeline.tests.test_import_publication import add_stories_and_type
 
 
 def digests(candidate):
@@ -106,7 +107,10 @@ class RecoveryContract:
 
 
 class HarrisRecoveryContractTests(RecoveryContract, HarrisCandidateContract, LostSessionAssertions):
-    pass
+    def request(self, root):
+        request = super().request(root)
+        add_stories_and_type(root)
+        return request
 
 
 class BrazosRecoveryContractTests(RecoveryContract, BrazosCandidateContract, LostSessionAssertions):

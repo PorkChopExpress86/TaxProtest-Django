@@ -102,7 +102,7 @@ class HarrisSourcePipeline:
         Source validation has normally read them already; the reading reads them only once.
         """
         if self.logger:
-            self.logger.info("Pre-loading fixtures for bedroom/bathroom data...")
+            self.logger.info("Pre-loading fixtures for bedroom/bathroom/stories data...")
 
         building_sources = [
             source
@@ -126,7 +126,8 @@ class HarrisSourcePipeline:
                 self.logger.info(
                     f"Fixtures loaded: {stats['total_buildings']:,} buildings, "
                     f"{stats['with_bedrooms']:,} with bedrooms, "
-                    f"{stats['with_bathrooms']:,} with bathrooms"
+                    f"{stats['with_bathrooms']:,} with bathrooms, "
+                    f"{stats['with_stories']:,} with stories"
                 )
 
     def _build_payload(

@@ -183,10 +183,15 @@ class HcadFastRowsParityTests(SimpleTestCase):
             b"P1\t1\tRMB\t3.00\n"
             b"P1\t1\tRMF\t2.00\n"
             b"P1\t1\tRMH\t1.00\n"
+            b"P1\t1\tSTY\t1.50\n"
             # P2: conflicting bedrooms (falls back to bed_rm), clean baths (fixtures wins)
             b"P2\t1\tRMB\t3.00\n"
             b"P2\t1\tRMB\t4.00\n"
             b"P2\t1\tRMF\t1.00\n"
+            # P2: conflicting stories are unknown; P3: zero stories are unknown
+            b"P2\t1\tSTY\t1.00\n"
+            b"P2\t1\tSTY\t2.00\n"
+            b"P3\t2\tSTY\t0.00\n"
             # P3: conflicting half bath (bathroom_count()=0 -> falls back to full_bath/half_bath,
             # half_baths reset to 0 -> falls back to building_res half_bath!)
             b"P3\t2\tRMF\t2.00\n"
@@ -196,7 +201,7 @@ class HcadFastRowsParityTests(SimpleTestCase):
             b"CAF\xc9\t1\tRMB\t2.00\n"
         )
         building_payload = (
-            b"acct\tbld_num\timprv_type\tdate_erected\tyr_remodel\teff_yr\t"
+            b"acct\tbld_num\timpr_tp\tdate_erected\tyr_remodel\teff_yr\t"
             b"heat_ar\tbase_ar\tgross_ar\tsty\tbed_rm\tfull_bath\thalf_bath\tfireplace\n"
             b"P1\t1\t1001\t1995.0\t\t2000\t$1,800\t1600\t2000\t1.5\t9\t9\t9\t1\n"
             b"P2\t1\t1001\t1980\t2010\t1995\t1500\t1500\t1500\t1\t5\t9\t2\t0\n"
@@ -208,6 +213,14 @@ class HcadFastRowsParityTests(SimpleTestCase):
             b"\t\t\t\t\t\t\t\t\t\t\t\t\t\n"
             b"SHORT\t1\t2\n"
         )
+        # The leftover sty column is not read.
+        expected = {
+            "P1": ("1001", 1.5),
+            "P2": ("1001", None),
+            "P3": ("1001", None),
+            "P4": ("1001", None),
+            "CAFÉ": ("1001", None),
+        }
         account_map = {"P1": 10, "P2": 20, "P3": 30, "P4": 40, "CAFÉ": 50}
         metadata = (
             "2026-12-20T12:00:00+00:00",
@@ -223,6 +236,11 @@ class HcadFastRowsParityTests(SimpleTestCase):
             fx = FixturesAggregator()
             fx.load_fixtures_file(fx_path)
 
+            rows = [
+                row.as_dict()
+                for row in iter_building_rows(bld_path, account_map, fx)
+                if row.is_loadable
+            ]
             py_bytes, py_loaded, py_invalid, py_skipped = _python_copy_bytes(
                 iter_building_rows(bld_path, account_map, fx), metadata
             )
@@ -236,6 +254,10 @@ class HcadFastRowsParityTests(SimpleTestCase):
 
         self.assertEqual(
             (stream.candidates, stream.invalid, stream.skipped), (py_loaded, py_invalid, py_skipped)
+        )
+        self.assertEqual(
+            {row["account_number"]: (row["building_type"], row["stories"]) for row in rows},
+            expected,
         )
         self.assertEqual(py_loaded, 5)
         self.assertEqual(py_invalid, 2)

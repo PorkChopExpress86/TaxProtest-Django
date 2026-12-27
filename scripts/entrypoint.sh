@@ -51,14 +51,16 @@ if [ "$SKIP_DATA_DOWNLOAD" = "1" ]; then
     python manage.py check_and_import_data || warn_import_failed $?
 elif [ -n "$BAKED_STAMP" ] && [ "$BAKED_STAMP" != "$SYNCED_STAMP" ]; then
     echo "Fresh build detected (stamp: $BAKED_STAMP) — syncing to $HCAD_DOWNLOAD_DIR..."
-    mkdir -p "$HCAD_DOWNLOAD_DIR"
-    if cp -a "$BAKED_DIR/." "$HCAD_DOWNLOAD_DIR/"; then
+    if mkdir -p "$HCAD_DOWNLOAD_DIR" && cp -a "$BAKED_DIR/." "$HCAD_DOWNLOAD_DIR/"; then
         echo "Extracting + importing data (full overwrite of existing database records)..."
         # --skip-download only: the baked archives are already synced above, but
         # they still need extracting at runtime (the build-time extract is shadowed
         # by the var volume mount, so it is not reused here).
         if python manage.py import_all_data --skip-download --skip-contract-validation; then
-            echo "$BAKED_STAMP" > "$HCAD_DOWNLOAD_DIR/.synced_stamp"
+            if ! echo "$BAKED_STAMP" > "$HCAD_DOWNLOAD_DIR/.synced_stamp"; then
+                echo "WARNING: The import worked, but its stamp could not be written to $HCAD_DOWNLOAD_DIR/.synced_stamp."
+                echo "WARNING: The next start of web will import again, and so will each later one until an import can write that file."
+            fi
         else
             warn_import_failed $?  # without the stamp, the next start tries again
         fi
@@ -68,7 +70,7 @@ elif [ -n "$BAKED_STAMP" ] && [ "$BAKED_STAMP" != "$SYNCED_STAMP" ]; then
         python manage.py check_and_import_data || warn_import_failed $?
     fi
 else
-    # Same build as last start, or SKIP_DATA_DOWNLOAD=1 — only import if DB is empty.
+    # Same build as last start, or none — only import if DB is empty.
     echo "Checking data..."
     python manage.py check_and_import_data || warn_import_failed $?
 fi

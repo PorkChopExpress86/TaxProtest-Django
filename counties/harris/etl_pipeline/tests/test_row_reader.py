@@ -22,7 +22,7 @@ class _EmptyFixtures:
         return 0.0
 
     def get_fixtures(self, account_number: str, building_number: int) -> dict[str, float]:
-        return {"bedrooms": 0.0, "full_baths": 0.0, "half_baths": 0.0}
+        return {"bedrooms": 0.0, "full_baths": 0.0, "half_baths": 0.0, "stories": 0.0}
 
 
 class RowReaderTests(SimpleTestCase):

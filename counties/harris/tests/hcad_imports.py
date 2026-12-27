@@ -142,10 +142,10 @@ def owners_zip(year: int, *accounts: str) -> bytes:
 def building_files(year: int, account: str = ACCOUNT, *others: str) -> dict[str, str]:
     accounts = (account, *others)
     return {
-        "building_res.txt": "acct\tbld_num\theat_ar\n"
-        + "".join(f"{key}\t1\t{AREAS[year]}\n" for key in accounts),
+        "building_res.txt": "acct\tbld_num\timpr_tp\theat_ar\n"
+        + "".join(f"{key}\t1\t1001\t{AREAS[year]}\n" for key in accounts),
         "fixtures.txt": "acct\tbld_num\ttype\tunits\n"
-        + "".join(f"{key}\t1\tRMB\t3\n{key}\t1\tRMF\t2\n" for key in accounts),
+        + "".join(f"{key}\t1\tRMB\t3\n{key}\t1\tRMF\t2\n{key}\t1\tSTY\t1\n" for key in accounts),
         "extra_features.txt": "acct\tbld_num\tcd\n"
         + "".join(f"{key}\t1\tGAR\n" for key in accounts),
     }
