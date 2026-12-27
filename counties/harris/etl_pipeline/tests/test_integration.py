@@ -293,7 +293,7 @@ class TestEndToEndPipeline(TestCase):
 
             # Create building_res.txt
             building_data = (
-                "acct\tbld_num\timprv_type\tdate_erected\theat_ar\n"
+                "acct\tbld_num\timpr_tp\tdate_erected\theat_ar\n"
                 "1234567890123\t1\tA1\t2000\t2500\n"
                 "1234567890124\t1\tA2\t2010\t1800\n"
             )
@@ -407,7 +407,7 @@ class TestPersistenceIntegration(TestCase):
 
         path = Path(self.tmpdir) / "building_res.txt"
         path.write_text(
-            "acct\tbld_num\timprv_type\tqa_cd\tcndtn_cd\n"
+            "acct\tbld_num\timpr_tp\tqa_cd\tcndtn_cd\n"
             "RESB001\t1\tA1\tC\tAV\n"
             "NONRESB001\t1\tA1\tC\tAV\n",
             encoding="latin-1",

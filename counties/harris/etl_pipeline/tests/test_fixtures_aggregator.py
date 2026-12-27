@@ -34,7 +34,7 @@ def _assert_parity(
     extra_keys: list[tuple[str, int]] | None = None,
 ) -> None:
     test.assertEqual(actual.total_fixture_records, oracle.total_fixture_records)
-    test.assertEqual(actual.room_records_found, oracle.room_records_found)
+    test.assertEqual(actual.records_used, oracle.records_used)
     test.assertEqual(actual.fixtures_cache, oracle.fixtures_cache)
     test.assertEqual(actual.fixture_fields, oracle.fixture_fields)
     test.assertEqual(actual.conflicting_fields, oracle.conflicting_fields)
@@ -55,7 +55,7 @@ def _assert_parity(
         actual_fx = actual.get_fixtures(acct, bnum)
         oracle_fx = oracle.get_fixtures(acct, bnum)
         test.assertEqual(actual_fx, oracle_fx, msg=f"fixtures mismatch for {(acct, bnum)!r}")
-        for field in ("bedrooms", "full_baths", "half_baths"):
+        for field in ("bedrooms", "full_baths", "half_baths", "stories"):
             test.assertEqual(
                 math.copysign(1.0, actual_fx[field]),
                 math.copysign(1.0, oracle_fx[field]),
@@ -176,7 +176,7 @@ class RustFixturesParityTests(SimpleTestCase):
         )
         actual = self._assert_bytes_parity(payload)
         self.assertEqual(actual.total_fixture_records, 5)
-        self.assertEqual(actual.room_records_found, 4)
+        self.assertEqual(actual.records_used, 4)
 
     def test_quotes_are_literal_under_quote_none(self) -> None:
         payload = (
@@ -248,7 +248,7 @@ class RustFixturesParityTests(SimpleTestCase):
             with self.subTest(header=missing_header):
                 actual = self._assert_bytes_parity(missing_header)
                 self.assertEqual(actual.total_fixture_records, 0)
-                self.assertEqual(actual.room_records_found, 0)
+                self.assertEqual(actual.records_used, 0)
 
     def test_wrong_column_counts_and_conflicts_including_all_conflicting_building(self) -> None:
         payload = (
@@ -310,4 +310,4 @@ class RustFixturesParityTests(SimpleTestCase):
             self.assertEqual(aggregator.get_bedroom_count("P1", 1), 0)
             self.assertEqual(aggregator.get_bathroom_count("P2", 2), 2.0)
             self.assertEqual(aggregator.total_fixture_records, 1)
-            self.assertEqual(aggregator.room_records_found, 1)
+            self.assertEqual(aggregator.records_used, 1)

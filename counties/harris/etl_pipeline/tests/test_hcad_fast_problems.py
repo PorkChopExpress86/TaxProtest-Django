@@ -55,8 +55,8 @@ class ValidateDatasetProblemsTests(SimpleTestCase):
         self.assertEqual((summary.loaded, summary.invalid, summary.skipped), (3, 0, 1))
 
     def test_building_files_report_problems_per_file(self) -> None:
-        first = self._write("building_res.txt", "acct\tbld_num\tsty\nP1\t1\t2\nP1\t0\t100\n")
-        second = self._write("building_res_2.txt", "acct\tbld_num \tsty\nP1\t2\t1\n")
+        first = self._write("building_res.txt", "acct\tbld_num\theat_ar\nP1\t1\t2\nP1\t0\t1e8\n")
+        second = self._write("building_res_2.txt", "acct\tbld_num \theat_ar\nP1\t2\t1\n")
 
         summary = hcad_fast.validate_dataset(
             "building_res",
@@ -70,7 +70,7 @@ class ValidateDatasetProblemsTests(SimpleTestCase):
             summary.files[0].problems,
             [
                 (3, "building_number", "building_number out of range"),
-                (3, "stories", "stories does not fit the column"),
+                (3, "heat_area", "heat_area does not fit the column"),
             ],
         )
         self.assertEqual(
@@ -95,9 +95,26 @@ class ValidateDatasetProblemsTests(SimpleTestCase):
             {"invalid numeric units": 1, "invalid numeric bld_num": 1},
         )
         self.assertEqual(
-            (table.total_fixture_records, table.room_records_found, table.invalid, table.skipped),
+            (table.total_fixture_records, table.records_used, table.invalid, table.skipped),
             (3, 1, 2, 0),
         )
+
+    def test_fixtures_table_reports_story_heights_it_cannot_store(self) -> None:
+        path = self._write(
+            "fixtures.txt",
+            "acct\tbld_num\ttype\tunits\n" "P1\t1\tSTY\t100\nP2\t1\tSTY\t1,5\nP3\t1\tSTY\t1.5\n",
+        )
+
+        table = hcad_fast.load_fixtures_file(path)
+
+        self.assertEqual(
+            table.problems,
+            [
+                (2, "units", "units does not fit the column"),
+                (3, "units", "invalid numeric units"),
+            ],
+        )
+        self.assertEqual(table.get_fixtures("P3", 1)["stories"], 1.5)
 
     def test_expected_year_and_row_shape_counters(self) -> None:
         path = self._write(

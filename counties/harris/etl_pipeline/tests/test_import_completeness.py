@@ -45,11 +45,11 @@ def write_sources_with_a_quality_gap_within_band(root):
         "acct\tstate_class\ttot_appr_val\nP100\tA1\t250000\nP200\tA1\t260000\n"
     )
     (buildings / "building_res.txt").write_text(
-        "acct\tbld_num\tqa_cd\theat_ar\nP100\t1\tC\t1800\nP200\t1\t\t1900\n"
+        "acct\tbld_num\timpr_tp\tqa_cd\theat_ar\nP100\t1\t1001\tC\t1800\nP200\t1\t1001\t\t1900\n"
     )
     (buildings / "fixtures.txt").write_text(
         "acct\tbld_num\ttype\tunits\n"
-        "P100\t1\tRMB\t3\nP100\t1\tRMF\t2\nP200\t1\tRMB\t3\nP200\t1\tRMF\t2\n"
+        "P100\t1\tRMB\t3\nP100\t1\tRMF\t2\nP100\t1\tSTY\t1\nP200\t1\tRMB\t3\nP200\t1\tRMF\t2\n"
     )
     (buildings / "extra_features.txt").write_text("acct\tbld_num\tcd\nP100\t1\tGAR\n")
     gpd.GeoDataFrame(
@@ -73,11 +73,11 @@ def write_sources_with_a_coordinate_gap(root):
         "acct\tstate_class\ttot_appr_val\nP100\tA1\t250000\nP200\tA1\t260000\n"
     )
     (buildings / "building_res.txt").write_text(
-        "acct\tbld_num\tqa_cd\theat_ar\nP100\t1\tC\t1800\nP200\t1\tC\t1900\n"
+        "acct\tbld_num\timpr_tp\tqa_cd\theat_ar\nP100\t1\t1001\tC\t1800\nP200\t1\t1001\tC\t1900\n"
     )
     (buildings / "fixtures.txt").write_text(
         "acct\tbld_num\ttype\tunits\n"
-        "P100\t1\tRMB\t3\nP100\t1\tRMF\t2\nP200\t1\tRMB\t3\nP200\t1\tRMF\t2\n"
+        "P100\t1\tRMB\t3\nP100\t1\tRMF\t2\nP100\t1\tSTY\t1\nP200\t1\tRMB\t3\nP200\t1\tRMF\t2\n"
     )
     (buildings / "extra_features.txt").write_text("acct\tbld_num\tcd\nP100\t1\tGAR\n")
     gpd.GeoDataFrame(
@@ -90,10 +90,10 @@ def write_building_sources_without_rooms_for_one_of_two(root):
     buildings = extracted(root, HcadSourceId.REAL_BUILDING_LAND)
     buildings.mkdir(parents=True, exist_ok=True)
     (buildings / "building_res.txt").write_text(
-        "acct\tbld_num\tqa_cd\theat_ar\nP100\t1\tC\t1800\nP200\t1\tC\t1900\n"
+        "acct\tbld_num\timpr_tp\tqa_cd\theat_ar\nP100\t1\t1001\tC\t1800\nP200\t1\t1001\tC\t1900\n"
     )
     (buildings / "fixtures.txt").write_text(
-        "acct\tbld_num\ttype\tunits\nP100\t1\tRMB\t3\nP100\t1\tRMF\t2\n"
+        "acct\tbld_num\ttype\tunits\nP100\t1\tRMB\t3\nP100\t1\tRMF\t2\nP100\t1\tSTY\t1\n"
     )
     (buildings / "extra_features.txt").write_text("acct\tbld_num\tcd\nP100\t1\tGAR\n")
 
@@ -127,11 +127,15 @@ def write_sources_for_accounts(root, count, *, without_building=()):
         + "".join(f"{account}\tA1\t250000\n" for account in accounts)
     )
     (buildings / "building_res.txt").write_text(
-        "acct\tbld_num\tqa_cd\theat_ar\n" + "".join(f"{account}\t1\tC\t1800\n" for account in built)
+        "acct\tbld_num\timpr_tp\tqa_cd\theat_ar\n"
+        + "".join(f"{account}\t1\t1001\tC\t1800\n" for account in built)
     )
     (buildings / "fixtures.txt").write_text(
         "acct\tbld_num\ttype\tunits\n"
-        + "".join(f"{account}\t1\tRMB\t3\n{account}\t1\tRMF\t2\n" for account in built)
+        + "".join(
+            f"{account}\t1\tRMB\t3\n{account}\t1\tRMF\t2\n{account}\t1\tSTY\t1\n"
+            for account in built
+        )
     )
     (buildings / "extra_features.txt").write_text(f"acct\tbld_num\tcd\n{built[0]}\t1\tGAR\n")
     gpd.GeoDataFrame(

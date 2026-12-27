@@ -74,7 +74,7 @@ class NestedArchiveTests(TestCase):
                 HcadSourceId.REAL_BUILDING_LAND,
                 {
                     "2026/building_res.txt": (
-                        "acct\tbld_num\timprv_type\theat_ar\tbed_rm\tfull_bath\thalf_bath\n"
+                        "acct\tbld_num\timpr_tp\theat_ar\tbed_rm\tfull_bath\thalf_bath\n"
                         "N100\t1\t1001\t1800\t9\t9\t9\n"
                     ),
                     "2026/fixtures.txt": (

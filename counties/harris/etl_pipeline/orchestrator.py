@@ -12,6 +12,7 @@ from typing import Any, Protocol
 from uuid import UUID
 
 from django.db import DatabaseError
+from django.db.models import Q
 
 from counties.common.candidate_lifecycle import (
     Applied,
@@ -427,6 +428,8 @@ class _HarrisImportExecution:
         apply = self.request.load
         if wrote_data:
             assert isinstance(apply, HarrisApply)
+            if HarrisImportStage.BUILDING in plan.stages:
+                self._warn_of_empty_building_fields()
             if apply.refresh_readiness:
                 try:
                     self._refresh_readiness_once()
@@ -555,6 +558,24 @@ class _HarrisImportExecution:
         self.logger.info("Refreshing property readiness once after load stage")
         with fenced_write():
             refresh_property_readiness()
+
+    def _warn_of_empty_building_fields(self) -> None:
+        """Warn of each building field that HCAD fills for its homes and no loaded building has."""
+        for empty, warning in (
+            (
+                Q(stories=None),
+                "No building of this import has stories. HCAD may have changed where it puts "
+                "them: they are read from the STY rows of fixtures.txt.",
+            ),
+            (
+                Q(building_type=""),
+                "No building of this import has a building type. HCAD may have changed where it "
+                "puts it: it is read from the impr_tp column of building_res.txt.",
+            ),
+        ):
+            if not BuildingDetail.objects.exclude(empty).exists():
+                self.warnings.append(warning)
+                self.logger.warning(warning)
 
     def _judge_completeness(self, plan: HarrisImportPlan, strict: bool) -> bool:
         """Judge the loaded data with the Harris completeness check for this plan."""

@@ -77,7 +77,7 @@ def _write_building_sources(root: str, account: str) -> Path:
     source_dir.mkdir(parents=True, exist_ok=True)
     building_source = source_dir / "building_res.txt"
     building_source.write_text(
-        "acct\tbld_num\timprv_type\theat_ar\n" f"{account}\t1\tA1\t1800\n",
+        "acct\tbld_num\timpr_tp\theat_ar\n" f"{account}\t1\tA1\t1800\n",
         encoding="latin-1",
     )
     (source_dir / "fixtures.txt").write_text(

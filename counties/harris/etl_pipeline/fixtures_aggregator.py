@@ -1,5 +1,5 @@
 """
-Fixtures aggregator for bedroom and bathroom counts.
+Fixtures aggregator for bedroom and bathroom counts and story heights.
 
 Delegates streaming ``fixtures.txt`` parsing and aggregation to the mandatory
 ``hcad_fast`` Rust PyO3 extension (ADR-0026). There is no silent Python fallback;
@@ -22,10 +22,12 @@ class FixturesAggregator:
     BEDROOM_CODE = "RMB"  # Room: Bedroom
     FULL_BATH_CODE = "RMF"  # Room: Full Bath
     HALF_BATH_CODE = "RMH"  # Room: Half Bath
-    ROOM_CODES = {
+    STORIES_CODE = "STY"  # Story Height Index
+    FIELD_CODES = {
         BEDROOM_CODE: "bedrooms",
         FULL_BATH_CODE: "full_baths",
         HALF_BATH_CODE: "half_baths",
+        STORIES_CODE: "stories",
     }
 
     def __init__(self) -> None:
@@ -49,8 +51,8 @@ class FixturesAggregator:
         return self._table.total_fixture_records
 
     @property
-    def room_records_found(self) -> int:
-        return self._table.room_records_found
+    def records_used(self) -> int:
+        return self._table.records_used
 
     @property
     def building_count(self) -> int:
@@ -98,14 +100,14 @@ class FixturesAggregator:
             return
 
         if table.missing_required_columns:
-            logger.warning("Fixtures file has no usable room-count columns: %s", file_path)
+            logger.warning("Fixtures file has no usable columns: %s", file_path)
             return
 
         self._table = table
         logger.info(
             f"Loaded fixtures for {table.building_count:,} buildings "
             f"from {table.total_fixture_records:,} lines "
-            f"({table.room_records_found:,} bedroom/bathroom records)"
+            f"({table.records_used:,} bedroom/bathroom/stories records)"
         )
 
     def get_fixtures(self, account_number: str, building_number: int) -> dict[str, float]:
