@@ -391,6 +391,13 @@ class NewerYearTests(SourceCheckTestCase):
         with self.bcad.online(), self.assertRaisesMessage(CommandError, "source year 2026"):
             self.run_command("refresh_brazos_annual", "--year", str(YEAR + 1), download=True)
 
+    def test_the_export_alone_while_the_gis_page_cannot_be_read(self):
+        self.bcad.pages = {GIS_PORTAL_URL: 503}
+
+        (warning,) = self.check().warnings
+
+        self.assertTrue(warning.startswith("BCAD's GIS page could not be checked: "), warning)
+
 
 class PartialDatasetTests(SourceCheckTestCase):
     """A dataset that load_brazos_cad published has no GIS archive."""
