@@ -43,6 +43,15 @@ class GisCoordinateEvidence:
     distinct_source_ids: int
     duplicate_source_ids: int
     invalid_coordinate_records: int
+    #: The identifiers that more than one parcel row has, in order. ``coordinates`` has the last
+    #: row's place for such a property: ``unambiguous_coordinates`` leaves it out.
+    repeated_source_ids: tuple[str, ...] = ()
+
+    @property
+    def unambiguous_coordinates(self) -> dict[str, Coordinate]:
+        """The coordinates of the properties that have exactly one parcel row."""
+        repeated = set(self.repeated_source_ids)
+        return {key: place for key, place in self.coordinates.items() if key not in repeated}
 
 
 def interpret_gis_coordinates(frame: Any) -> GisCoordinateEvidence:
@@ -92,11 +101,13 @@ def interpret_gis_coordinates(frame: Any) -> GisCoordinateEvidence:
         coordinates[prop_id] = (latitude, longitude)
 
     counts = Counter(normalized_ids)
+    repeated = tuple(sorted(key for key, count in counts.items() if count > 1))
     return GisCoordinateEvidence(
         coordinates=MappingProxyType(coordinates),
         source_records=len(frame),
         usable_coordinate_records=len(coordinates),
         distinct_source_ids=len(counts),
-        duplicate_source_ids=sum(1 for count in counts.values() if count > 1),
+        duplicate_source_ids=len(repeated),
         invalid_coordinate_records=invalid_coordinate_records,
+        repeated_source_ids=repeated,
     )

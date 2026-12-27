@@ -58,6 +58,10 @@ Pipeline:
      PropertyAccount.prop_id's 12-char zero-padded string convention, and
      bulk_update matching PropertyAccount rows for --year.
 
+A property with several parcel rows gets no coordinates, because nothing says which
+parcel is meant, and a parcel row with PROP_ID 0 belongs to no property and is
+skipped. ``inspect_gis`` stores a warning about each (#500).
+
 """
 
 from __future__ import annotations
@@ -105,6 +109,9 @@ GIS_PORTAL_URL = "https://brazoscad.org/tax-information/gis/"
 # Shapefiles Download" or "Brazos County Map Book Download" -- both real
 # links on the same page that aren't parcel-boundary data for a specific year.
 CERTIFIED_LINK_RE = re.compile(r"certified\s+shapefiles", re.IGNORECASE)
+
+#: How many properties a stored warning names, before it only counts them.
+NAMED_PROPERTIES = 100
 
 PROPERTY_FIELDS_UPDATED = (
     "situs_address",
@@ -257,7 +264,7 @@ class GisRefreshStage:
         self.stdout.write(f"Reading {shapefile_path} ...")
         gdf = gpd.read_file(shapefile_path)
         self.stdout.write(f"Loaded {len(gdf)} parcel features (CRS={gdf.crs})")
-        coordinate_evidence = interpret_gis_coordinates(gdf)
+        coordinates_by_id = interpret_gis_coordinates(gdf).unambiguous_coordinates
 
         updates: dict[str, dict] = {}
         for row in gdf.itertuples(index=False):
@@ -267,8 +274,7 @@ class GisRefreshStage:
             prop_id = normalize_prop_id(raw_prop_id)
             if prop_id is None:
                 continue
-            coordinates = coordinate_evidence.coordinates.get(prop_id)
-            latitude, longitude = coordinates if coordinates is not None else (None, None)
+            latitude, longitude = coordinates_by_id.get(prop_id, (None, None))
 
             situs_address = _join_address(
                 getattr(row, "situs_num", None),
@@ -311,7 +317,10 @@ class GisRefreshStage:
                 "year_built": yr_built,
                 "class_code": _clean_str(getattr(row, "class_cd", None)),
             }
-            if source_year is not None and latitude is not None and longitude is not None:
+            if latitude is None:
+                # The row can still name the source of the coordinates that this replaces.
+                fields.update(coordinate_source="", coordinate_source_year=None)
+            elif source_year is not None:
                 fields["coordinate_source"] = "bcad-certified-gis"
                 fields["coordinate_source_year"] = source_year
             updates[prop_id] = fields
@@ -464,7 +473,11 @@ class GisRefreshStage:
 
     def inspect(self, preparation: StagePreparation, operation: ImportOperation) -> StageResult:
         """Inspect and record evidence for prepared GIS inputs without persisting."""
-        return inspect_gis(operation, preparation)
+        already_stored = len(operation.warnings)
+        result = inspect_gis(operation, preparation)
+        for warning in operation.warnings[already_stored:]:
+            self.stdout.write(self.style.WARNING(warning))
+        return result
 
     def persist(self, preparation: StagePreparation) -> StageResult:
         """Enrich the target year's CAD rows inside the caller's transaction."""
@@ -505,6 +518,17 @@ def shapefile_files(shapefile_path: Path) -> list[Path]:
     return sorted(path for path in beside if path.is_file())
 
 
+def _split_parcels_warning(prop_ids: tuple[str, ...]) -> str:
+    """Name the properties that have several parcels, up to a number that can be read."""
+    count = len(prop_ids)
+    affected = "1 property, which gets" if count == 1 else f"{count} properties, which get"
+    named = ", ".join(prop_ids[:NAMED_PROPERTIES])
+    others = f" and {count - NAMED_PROPERTIES} more" if count > NAMED_PROPERTIES else ""
+    return (
+        f"BCAD's parcel layer has several parcels for {affected} no coordinates: {named}{others}."
+    )
+
+
 def inspect_gis(operation: ImportOperation, preparation: StagePreparation) -> StageResult:
     """Retain the selected parcel layer and record its inspection without persisting."""
     import geopandas as gpd
@@ -518,16 +542,19 @@ def inspect_gis(operation: ImportOperation, preparation: StagePreparation) -> St
         evidence = interpret_gis_coordinates(frame)
     except Exception as exc:
         raise CommandError(f"Unusable requested GIS: {exc}") from exc
-    if not evidence.usable_coordinate_records:
+    coordinates = evidence.unambiguous_coordinates
+    if not coordinates:
         raise CommandError("Unusable requested GIS: no usable parcel coordinates.")
-    if evidence.duplicate_source_ids:
-        raise CommandError("Conflicting or repeated canonical GIS property keys.")
-    for latitude, longitude in evidence.coordinates.values():
+    for latitude, longitude in coordinates.values():
         if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
             raise CommandError("Unusable requested GIS: coordinates outside geographic bounds.")
+    unowned = 0
     for raw in frame["PROP_ID"]:
         try:
             numeric = Decimal(str(raw))
+            if numeric == 0:
+                unowned += 1
+                continue
             if (
                 not numeric.is_finite()
                 or numeric <= 0
@@ -537,11 +564,16 @@ def inspect_gis(operation: ImportOperation, preparation: StagePreparation) -> St
                 raise InvalidOperation
         except InvalidOperation as exc:
             raise CommandError("Invalid canonical GIS property key.") from exc
+    if evidence.repeated_source_ids:
+        operation.warnings.append(_split_parcels_warning(evidence.repeated_source_ids))
+    if unowned:
+        parcels = "1 parcel" if unowned == 1 else f"{unowned} parcels"
+        operation.warnings.append(f"Skipped {parcels} of BCAD's parcel layer whose PROP_ID is 0.")
     return StageResult(
         name="gis",
         metrics={
             "source_records": evidence.source_records,
-            "usable_coordinate_records": evidence.usable_coordinate_records,
+            "usable_coordinate_records": len(coordinates),
             "invalid_coordinate_records": evidence.invalid_coordinate_records,
         },
     )

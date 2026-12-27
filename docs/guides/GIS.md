@@ -122,6 +122,12 @@ The annual refresh loads the certified property data and the parcel shapefile to
 docker compose exec web python manage.py refresh_brazos_annual
 ```
 
+BCAD draws some properties as several parcels, such as an apartment complex on two tracts. Such a property
+is loaded without coordinates, because nothing says which parcel is meant, so it has no comparables and no
+report. A parcel with `PROP_ID` 0 belongs to no property and is skipped. The import stores a warning about
+each, which names the first 100 of these properties, in the Warnings column of Imports in Django admin.
+`enrich_brazos_coordinates` refuses a file in which a property has several parcels.
+
 `load_brazos_gis` loads the shapefile alone. It is for recovery only, and refuses to run unless the
 published snapshot is Partial, that is, was loaded without GIS data
 ([DATABASE.md](DATABASE.md#brazos-county-production-path)).

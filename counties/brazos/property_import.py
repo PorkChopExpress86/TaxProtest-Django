@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from django.core.management.base import CommandError
 
 from counties.brazos.cad_refresh import CadRefreshStage, inspect_cad
-from counties.brazos.gis_refresh import GisRefreshStage, inspect_gis
+from counties.brazos.gis_refresh import GisRefreshStage
 from counties.brazos.models import (
     BrazosPropertySnapshot,
     PropertyAccount,
@@ -384,7 +384,7 @@ class BrazosPropertyImport:
                 self._required_gis(),
                 replace(options, tax_year=target_year, source_year=target_year),
             )
-            gis = inspect_gis(operation, preparation)
+            gis = self._required_gis().inspect(preparation, operation)
             self._validate_source_year(target_year, preparation, "GIS")
         operation.evidence["validation"]["valid"] = True
         operation.evidence["capabilities"] = (
