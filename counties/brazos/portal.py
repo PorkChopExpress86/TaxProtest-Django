@@ -12,10 +12,11 @@ open a zip through it (#326).
 
 ``certified_export_links`` says which links of BCAD's certified-data page are
 certified exports, so that load_brazos_cad, refresh_brazos_annual and
-import_brazos_assessment_history agree on which file holds a year. The CAD stage
-and the history import still request the page separately, because their tests
-patch ``requests.get`` in each module; only this choice of links is shared. The
-GIS stage scrapes another page, by a rule of its own (``CERTIFIED_LINK_RE`` in
+import_brazos_assessment_history agree on which file holds a year, and the BCAD
+source check with them. The CAD stage and the history import still request the
+page separately, because their tests patch ``requests.get`` in each module; only
+this choice of links is shared. The
+GIS stage scrapes another page, by a rule of its own (``newest_gis_archive`` in
 ``gis_refresh``).
 
 ``resolve_timestamped_file`` is also shared: locating the real, timestamp-

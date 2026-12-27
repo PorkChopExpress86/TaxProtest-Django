@@ -567,6 +567,7 @@ Configured in [`taxprotest/celery.py`](../../taxprotest/celery.py):
 | `download-and-import-building-data-monthly` | 2nd Tuesday of month @ 2:00 AM Central | `run_etl_pipeline(scope="building-only", strict=True)` |
 | `download-and-import-gis-data-annually` | January 15th @ 3:00 AM Central | `run_etl_pipeline(scope="gis-only", strict=True)` |
 | `check-hcad-sources-weekly` | Every Monday @ 6:00 AM Central | `check_hcad_sources()`, which loads nothing |
+| `check-bcad-sources-weekly` | Every Monday @ 6:00 AM Central | `check_bcad_sources()`, which loads nothing |
 | `clean-up-harris-import-sources-monthly` | 1st of month @ 4:00 AM Central | `cleanup_import_sources(county="harris")`, which deletes [old import files](#old-import-files) |
 | `clean-up-brazos-import-sources-monthly` | 1st of month @ 4:00 AM Central | `cleanup_import_sources(county="brazos")`, the same for Brazos |
 
@@ -598,6 +599,32 @@ To load what a warning names, run each step yourself:
    check in between, are under [Individual Stage Commands](#individual-stage-commands-harris).
 
 After a new year is published, reports show no tax totals until that year's adopted rates are loaded.
+
+### When BCAD posts other Brazos files
+
+No schedule loads Brazos data either. `check_bcad_sources` compares the certified export and the GIS
+archive that BCAD offers for the published year with the zips that were published. It also looks for a
+newer year. The result is an Import operation with the intent `source_check`, in Imports in Django admin.
+Its Warnings column says what BCAD has posted, or why the check could not tell. A warning comes back every
+week for as long as it is true.
+
+Another size or a later date is all the check sees, so the other file can hold the same values. It does not
+compare a GIS archive when the published dataset was loaded without one.
+
+**What to do** when a warning names a command:
+
+1. Run the command. It publishes at once, unless its candidate is held for review: then approve and apply
+   it in Django admin.
+2. After a newer year, load its tax rates with `import_brazos_tax_rates`.
+3. Load the assessment history of the loaded year:
+
+   ```bash
+   docker compose exec web python manage.py import_brazos_assessment_history --start-year <year> --end-year <year>
+   ```
+
+**When a warning says that `refresh_brazos_annual` cannot load a file:** the command needs both files of one
+year, and it takes only BCAD's newest GIS archive. That archive can come long after the certified export: the
+one for 2025 is dated May 2026.
 
 ### Old import files
 

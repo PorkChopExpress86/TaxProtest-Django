@@ -71,6 +71,17 @@ app.conf.beat_schedule = {
             "expires": 3600 * 24,  # Task expires after 24 hours if not executed
         },
     },
+    "check-bcad-sources-weekly": {
+        "task": "counties.brazos.tasks.check_bcad_sources",
+        "schedule": crontab(
+            day_of_week="monday",  # Monday
+            hour=6,  # 6 AM
+            minute=0,  # At the top of the hour
+        ),
+        "options": {
+            "expires": 3600 * 24,  # Task expires after 24 hours if not executed
+        },
+    },
     "clean-up-harris-import-sources-monthly": {
         "task": "counties.common.tasks.cleanup_import_sources",
         "kwargs": {

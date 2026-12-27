@@ -1,0 +1,615 @@
+"""The weekly BCAD source check warns the operator and loads nothing (#509).
+
+Each case runs the scheduled task and reads what it stored. The published dataset comes from the
+real import commands, and ``FakeBcad`` answers the requests. The warnings are written out here as
+literals from the ticket.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import tempfile
+import zipfile
+from datetime import UTC, datetime
+from email.utils import format_datetime
+from html import unescape
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
+
+import requests
+from celery.schedules import crontab
+from django.contrib.auth import get_user_model
+from django.core.management import CommandError, call_command
+from django.db import connection
+from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils.html import strip_tags
+
+from counties.brazos.gis_refresh import GIS_PORTAL_URL
+from counties.brazos.models import BrazosPropertySnapshot, PropertyAccount
+from counties.brazos.parsers.pacs import ENTITY_INFO_DESCRIPTION
+from counties.brazos.portal import BCAD_PORTAL_URL
+from counties.brazos.tasks import check_bcad_sources
+from counties.brazos.tests.fake_bcad import FakeBcad
+from counties.brazos.tests.test_bcad_archives import (
+    NEWER_LONGITUDE,
+    NEWER_PARCELS,
+    NEWER_VALUE,
+    OLDER_PARCELS,
+    OLDER_VALUE,
+    PROP_ID,
+    YEAR,
+    BcadArchiveTestCase,
+)
+from counties.brazos.tests.test_import_brazos_assessment_history import _entity_info_line
+from counties.brazos.tests.test_property_import import _stage_complete_pacs_export
+from counties.common.import_writers import WriterConflict
+from counties.common.models import CountyWriter, ImportCandidate, ImportOperation
+
+CAD, GIS = "cad", "gis"
+POSTED = datetime(2026, 8, 11, 20, tzinfo=UTC)
+#: When the published archives were kept: after BCAD posted them.
+KEPT = datetime(2026, 9, 30, 12, tzinfo=UTC)
+#: Already 21 December in UTC, but still the 20th in Texas.
+POSTED_AGAIN = datetime(2026, 12, 21, 4, tzinfo=UTC)
+
+ANOTHER = (
+    "BCAD has posted another 2026 {files}, dated {dated}. Load it with: python manage.py "
+    "refresh_brazos_annual --year 2026 --force. It publishes at once unless it is held for review."
+)
+ANOTHER_BLOCKED = (
+    "BCAD has posted another 2026 certified export, dated 2026-12-20. refresh_brazos_annual "
+    "cannot load it now, because BCAD's newest GIS archive is for {gis_year}."
+)
+NEWER_YEAR = (
+    "BCAD has posted property data for 2027. The published data is for 2026. Load it with: "
+    "python manage.py refresh_brazos_annual --year 2027. It publishes at once unless it is held "
+    "for review."
+)
+HALF_A_YEAR = (
+    "BCAD has posted the 2027 certified export, but its newest GIS archive is for 2026. The "
+    "published data is for 2026. refresh_brazos_annual cannot load 2027 until its GIS archive is "
+    "there too."
+)
+
+
+def certified_archive(year: int, assessed: int) -> bytes:
+    """A complete certified export of ``year`` with one property."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        _stage_complete_pacs_export(root, year)
+        export = root / "extracted" / str(year)
+        info = export / "APPRAISAL_INFO.TXT"
+        row = info.read_text().rstrip("\n")
+        info.write_text(row[:608] + "Candidate owner" + row[623:] + "\n")
+        value = f"{assessed:015d}"
+        (export / ENTITY_INFO_DESCRIPTION.filename).write_text(
+            _entity_info_line(
+                PROP_ID,
+                f"0{year}",
+                "G1",
+                assessed_raw=value,
+                market_raw=value,
+                appraised_raw=value,
+            )
+            + "\n"
+        )
+        with zipfile.ZipFile(root / "export.zip", "w") as archive:
+            for source in export.iterdir():
+                archive.write(source, source.name)
+        return (root / "export.zip").read_bytes()
+
+
+class SourceCheckTestCase(BcadArchiveTestCase):
+    """BCAD's site with one certified export and one GIS archive for 2026."""
+
+    maxDiff = None
+
+    def setUp(self):
+        super().setUp()
+        self.bcad = FakeBcad()
+        self.offered: dict[tuple[str, int], list[str]] = {}
+        self.offer(CAD, YEAR, certified_archive(YEAR, OLDER_VALUE))
+        self.offer(GIS, YEAR, self.parcels())
+
+    def parcels(self, *, newer: bool = False) -> bytes:
+        self.stage_gis(NEWER_PARCELS if newer else OLDER_PARCELS, newer=newer)
+        content = self.gis_archive.read_bytes()
+        self.gis_archive.unlink()
+        return content
+
+    def offer(
+        self,
+        stage: str,
+        year: int,
+        content: bytes,
+        *,
+        posted: datetime = POSTED,
+        address: str = "file",
+    ) -> str:
+        """Put ``content`` on BCAD's site as the one archive of ``stage`` for ``year``."""
+        url = f"https://brazoscad.org/{stage}-{year}-{address}.zip"
+        self.bcad.files[url] = content
+        self.date(url, posted)
+        self.list_links(stage, year, [url])
+        return url
+
+    def date(self, url: str, posted: datetime) -> None:
+        self.bcad.heads[url] = (
+            200,
+            {
+                "Content-Length": str(len(self.bcad.files[url])),
+                "Last-Modified": format_datetime(posted, usegmt=True),
+            },
+        )
+
+    def list_links(self, stage: str, year: int, urls: list[str]) -> None:
+        self.offered[stage, year] = urls
+        for page, kind, text in (
+            (BCAD_PORTAL_URL, CAD, "Download {} Certified Data"),
+            (GIS_PORTAL_URL, GIS, "{} Certified Shapefiles Download"),
+        ):
+            self.bcad.links[page] = [
+                (text.format(linked), url)
+                for (listed, linked), listed_urls in self.offered.items()
+                if listed == kind
+                for url in listed_urls
+            ]
+
+    def publish_offered(self, command: str = "refresh_brazos_annual", *flags: str) -> None:
+        """Publish what BCAD offers, and date the kept archives after BCAD's."""
+        with self.bcad.online():
+            candidate = self.publish(command, *flags, download=True)
+        for source in candidate.sources:
+            if source["path"].endswith(".zip"):
+                os.utime(source["path"], (KEPT.timestamp(), KEPT.timestamp()))
+
+    def follow(self, warning: str) -> None:
+        """Run the command that ``warning`` names, as it is written there."""
+        (command,) = re.findall(r"python manage\.py (.+?)\. ", warning)
+        with self.bcad.online():
+            self.run_command(*command.split(), download=True)
+        self.assertEqual(ImportCandidate.objects.latest("created_at").state, "published")
+
+    def untouched(self) -> dict[str, object]:
+        """Everything the check must leave as it is."""
+        return {
+            "candidates": list(ImportCandidate.objects.order_by("pk").values()),
+            "properties": list(PropertyAccount.objects.order_by("pk").values()),
+            "files": {
+                str(path): (path.stat().st_size, path.stat().st_mtime)
+                for path in sorted(self.root.rglob("*"))
+            },
+        }
+
+    def check(self) -> ImportOperation:
+        """Run the scheduled task and return the operation it recorded."""
+        before, operations = self.untouched(), ImportOperation.objects.count()
+        with self.bcad.online():
+            result = check_bcad_sources.apply(throw=True).get()
+
+        self.assertEqual(self.untouched(), before)
+        self.assertEqual(self.bcad.downloaded, [])
+        self.assertEqual(ImportOperation.objects.count(), operations + 1)
+        operation = ImportOperation.objects.get(pk=result["operation_id"])
+        self.assertEqual(
+            (operation.county, operation.intent, operation.origin),
+            ("brazos", "source_check", "celery"),
+        )
+        self.assertEqual(
+            operation.status, "completed_with_warnings" if operation.warnings else "completed"
+        )
+        self.assertEqual(
+            (result["status"], result["warnings"]), (operation.status, operation.warnings)
+        )
+        self.assertEqual(operation.errors, [])
+        return operation
+
+
+class NothingNewTests(SourceCheckTestCase):
+    def test_the_published_files_are_still_the_ones_offered(self):
+        self.publish_offered()
+
+        self.assertEqual(self.check().warnings, [])
+        self.assertCountEqual(
+            self.bcad.requests,
+            [
+                ("GET", BCAD_PORTAL_URL),
+                ("GET", GIS_PORTAL_URL),
+                ("HEAD", self.offered[CAD, YEAR][0]),
+                ("HEAD", self.offered[GIS, YEAR][0]),
+            ],
+        )
+
+    def test_without_a_published_dataset_nothing_is_asked(self):
+        self.assertEqual(self.check().warnings, [])
+        self.assertEqual(self.bcad.requests, [])
+
+
+class AnotherFileTests(SourceCheckTestCase):
+    """BCAD offers another file for the published year."""
+
+    def setUp(self):
+        super().setUp()
+        self.publish_offered()
+
+    def test_a_later_date_alone_counts(self):
+        for stage, files in ((CAD, "certified export"), (GIS, "GIS archive")):
+            with self.subTest(stage):
+                (url,) = self.offered[stage, YEAR]
+                self.date(url, POSTED_AGAIN)
+
+                self.assertEqual(
+                    self.check().warnings, [ANOTHER.format(files=files, dated="2026-12-20")]
+                )
+
+                self.date(url, POSTED)
+
+    def test_another_size_alone_counts(self):
+        for stage, files in ((CAD, "certified export"), (GIS, "GIS archive")):
+            with self.subTest(stage):
+                (url,) = self.offered[stage, YEAR]
+                published = self.bcad.files[url]
+                self.bcad.files[url] = published + b"!"
+                self.date(url, datetime(2026, 7, 1, 15, tzinfo=UTC))
+
+                self.assertEqual(
+                    self.check().warnings, [ANOTHER.format(files=files, dated="2026-07-01")]
+                )
+
+                self.bcad.files[url] = published
+                self.date(url, POSTED)
+
+    def test_two_other_files_share_a_warning_with_the_later_date(self):
+        self.date(self.offered[CAD, YEAR][0], POSTED_AGAIN)
+        self.date(self.offered[GIS, YEAR][0], datetime(2026, 11, 3, 15, tzinfo=UTC))
+
+        self.assertEqual(
+            self.check().warnings,
+            [ANOTHER.format(files="certified export and GIS archive", dated="2026-12-20")],
+        )
+
+    def test_a_second_of_difference_is_not_another_file(self):
+        (url,) = self.offered[CAD, YEAR]
+        self.date(url, KEPT.replace(second=1))
+        self.assertEqual(self.check().warnings, [])
+
+        self.date(url, KEPT.replace(second=2))
+        self.assertEqual(
+            self.check().warnings, [ANOTHER.format(files="certified export", dated="2026-09-30")]
+        )
+
+    def test_a_new_address_alone_does_not_count(self):
+        for stage in (CAD, GIS):
+            self.offer(stage, YEAR, self.bcad.files[self.offered[stage, YEAR][0]], address="moved")
+
+        self.assertEqual(self.check().warnings, [])
+
+    def test_the_warning_is_in_the_admin_list_and_the_worker_log_each_week(self):
+        self.date(self.offered[CAD, YEAR][0], POSTED_AGAIN)
+        expected = ANOTHER.format(files="certified export", dated="2026-12-20")
+
+        with self.assertLogs("counties.brazos.source_check", level="WARNING") as logs:
+            self.check()
+
+        self.assertEqual([record.getMessage() for record in logs.records], [expected])
+        self.client.force_login(
+            get_user_model().objects.create_superuser("operator", password="test")
+        )
+        page = self.client.get(reverse("admin:data_importoperation_changelist")).content.decode()
+        listed = re.findall(r'<td class="field-stored_warnings">(.*?)</td>', page)
+        self.assertIn(expected, [unescape(strip_tags(cell)) for cell in listed])
+
+        self.assertEqual(self.check().warnings, [expected], "It is repeated until it is loaded.")
+
+    def test_following_the_warning_loads_the_files_and_ends_it(self):
+        self.offer(CAD, YEAR, certified_archive(YEAR, NEWER_VALUE), posted=POSTED_AGAIN)
+        self.offer(GIS, YEAR, self.parcels(newer=True), posted=POSTED_AGAIN)
+        (warning,) = self.check().warnings
+
+        self.follow(warning)
+
+        account = PropertyAccount.objects.get(prop_id=PROP_ID, tax_year=YEAR)
+        self.assertEqual(account.assessed_value, NEWER_VALUE)
+        self.assertEqual(self.longitude(YEAR), NEWER_LONGITUDE)
+        self.assertEqual(self.check().warnings, [])
+
+    def test_no_command_is_named_while_the_newest_gis_archive_is_of_another_year(self):
+        self.offer(CAD, YEAR, certified_archive(YEAR, NEWER_VALUE), posted=POSTED_AGAIN)
+        self.offer(GIS, YEAR + 1, self.parcels(newer=True))
+
+        self.assertEqual(self.check().warnings, [ANOTHER_BLOCKED.format(gis_year=2027)])
+
+        with self.bcad.online(), self.assertRaisesMessage(CommandError, "source year 2027"):
+            self.run_command("refresh_brazos_annual", "--year", str(YEAR), "--force", download=True)
+
+
+class NewerYearTests(SourceCheckTestCase):
+    def setUp(self):
+        super().setUp()
+        self.publish_offered()
+        self.offer(CAD, YEAR + 1, certified_archive(YEAR + 1, NEWER_VALUE))
+
+    def test_following_the_warning_loads_the_newer_year_and_ends_it(self):
+        self.offer(GIS, YEAR + 1, self.parcels(newer=True))
+        (warning,) = self.check().warnings
+        self.assertEqual(warning, NEWER_YEAR)
+
+        self.follow(warning)
+
+        self.assertEqual(BrazosPropertySnapshot.objects.get(is_active=True).tax_year, YEAR + 1)
+        self.assertEqual(self.longitude(YEAR + 1), NEWER_LONGITUDE)
+        self.assertEqual(self.check().warnings, [])
+
+    def test_a_newer_year_leaves_out_another_file_for_the_published_one(self):
+        self.offer(GIS, YEAR + 1, self.parcels(newer=True))
+        self.date(self.offered[CAD, YEAR][0], POSTED_AGAIN)
+
+        self.assertEqual(self.check().warnings, [NEWER_YEAR])
+
+    def test_the_export_alone_means_waiting(self):
+        self.assertEqual(self.check().warnings, [HALF_A_YEAR])
+
+        self.date(self.offered[CAD, YEAR][0], POSTED_AGAIN)
+        self.assertEqual(
+            self.check().warnings,
+            [ANOTHER.format(files="certified export", dated="2026-12-20"), HALF_A_YEAR],
+        )
+
+        with self.bcad.online(), self.assertRaisesMessage(CommandError, "source year 2026"):
+            self.run_command("refresh_brazos_annual", "--year", str(YEAR + 1), download=True)
+
+
+class PartialDatasetTests(SourceCheckTestCase):
+    """A dataset that load_brazos_cad published has no GIS archive."""
+
+    def setUp(self):
+        super().setUp()
+        self.publish_offered("load_brazos_cad")
+
+    def test_the_missing_gis_archive_is_not_compared(self):
+        self.date(self.offered[GIS, YEAR][0], POSTED_AGAIN)
+
+        self.assertEqual(self.check().warnings, [])
+
+    def test_another_export_is_reported(self):
+        self.date(self.offered[CAD, YEAR][0], POSTED_AGAIN)
+
+        self.assertEqual(
+            self.check().warnings, [ANOTHER.format(files="certified export", dated="2026-12-20")]
+        )
+
+        self.list_links(GIS, YEAR, [])
+        self.offer(GIS, YEAR - 1, self.parcels())
+        self.assertEqual(self.check().warnings, [ANOTHER_BLOCKED.format(gis_year=2025)])
+
+
+class OpenQuestionTests(SourceCheckTestCase):
+    """What the check cannot find out is a warning, and does not stop the other questions."""
+
+    def setUp(self):
+        super().setUp()
+        self.publish_offered()
+        (self.cad_url,), (self.gis_url,) = self.offered[CAD, YEAR], self.offered[GIS, YEAR]
+
+    def candidate(self) -> ImportCandidate:
+        return ImportCandidate.objects.get(county="brazos", state="published")
+
+    def kept(self, stage: str) -> Path:
+        (path,) = [
+            Path(source["path"])
+            for source in self.candidate().sources
+            if source["stage"] == stage and source["path"].endswith(".zip")
+        ]
+        return path
+
+    def assert_one_warning(self, start: str, *parts: str) -> None:
+        (warning,) = self.check().warnings
+        self.assertTrue(warning.startswith(start), warning)
+        for part in parts:
+            self.assertIn(part, warning)
+
+    def test_an_answer_that_says_nothing_about_a_file(self):
+        dated = {"Content-Length": "5", "Last-Modified": format_datetime(POSTED, usegmt=True)}
+        for url, file in (
+            (self.cad_url, "2026 certified export"),
+            (self.gis_url, "2026 GIS archive"),
+        ):
+            for answer, reason in (
+                (requests.ReadTimeout("Read timed out"), "Read timed out"),
+                (requests.ConnectionError("Connection refused"), "Connection refused"),
+                ((500, dated), "500"),
+                ((404, dated), "404"),
+                ((200, {"Last-Modified": dated["Last-Modified"]}), "Content-Length"),
+                ((200, {**dated, "Content-Length": "0"}), "Content-Length"),
+                ((200, {**dated, "Content-Length": "many"}), "Content-Length"),
+                ((200, {"Content-Length": "5"}), "Last-Modified"),
+                ((200, {**dated, "Last-Modified": "yesterday"}), "Last-Modified"),
+            ):
+                with self.subTest(file=file, answer=answer):
+                    self.bcad.heads[url] = answer
+
+                    self.assert_one_warning(f"BCAD's {file} could not be checked: ", reason)
+
+            self.date(url, POSTED)
+
+    def test_a_page_that_cannot_be_read_leaves_the_answers_of_the_other(self):
+        for page, name, url, files in (
+            (BCAD_PORTAL_URL, "certified data page", self.gis_url, "GIS archive"),
+            (GIS_PORTAL_URL, "GIS page", self.cad_url, "certified export"),
+        ):
+            for answer, reason in (
+                (requests.ReadTimeout("Read timed out"), "Read timed out"),
+                (503, "503"),
+                ([("Export layout", "/layout.zip")], "The portal layout may have changed."),
+            ):
+                with self.subTest(page=name, answer=answer):
+                    links = self.bcad.links[page]
+                    self.bcad.pages = {page: answer} if not isinstance(answer, list) else {}
+                    self.bcad.links[page] = answer if isinstance(answer, list) else links
+                    self.assert_one_warning(f"BCAD's {name} could not be checked: ", reason)
+
+                    # The refresh reads both pages, so its command is not named.
+                    self.date(url, POSTED_AGAIN)
+                    found, unchecked = self.check().warnings
+                    self.assertEqual(
+                        found, f"BCAD has posted another 2026 {files}, dated 2026-12-20."
+                    )
+                    self.assertTrue(unchecked.startswith(f"BCAD's {name} could not be checked: "))
+
+                    self.date(url, POSTED)
+                    self.bcad.pages, self.bcad.links[page] = {}, links
+
+    def test_both_pages_failing_are_two_warnings(self):
+        self.bcad.pages = {BCAD_PORTAL_URL: 500, GIS_PORTAL_URL: 502}
+
+        first, second = self.check().warnings
+
+        self.assertIn("certified data page could not be checked: ", first)
+        self.assertIn("GIS page could not be checked: ", second)
+
+    def test_no_command_is_named_while_the_other_file_is_unknown(self):
+        self.date(self.gis_url, POSTED_AGAIN)
+        self.bcad.heads[self.cad_url] = (500, {})
+
+        found, unchecked = self.check().warnings
+
+        self.assertEqual(found, "BCAD has posted another 2026 GIS archive, dated 2026-12-20.")
+        self.assertIn("2026 certified export could not be checked: ", unchecked)
+
+    def test_the_published_years_export_is_not_listed_or_listed_twice(self):
+        self.offer(CAD, YEAR - 1, certified_archive(YEAR - 1, OLDER_VALUE))
+        self.list_links(CAD, YEAR, [])
+        self.assert_one_warning("BCAD's 2026 certified export could not be checked: ", "lists no")
+
+        second = self.cad_url.replace("file", "second")
+        self.list_links(CAD, YEAR, [self.cad_url, second])
+        self.assert_one_warning(
+            "BCAD's 2026 certified export could not be checked: ", self.cad_url, second
+        )
+
+    def test_a_newer_year_with_two_exports_cannot_be_loaded(self):
+        self.offer(GIS, YEAR + 1, self.parcels(newer=True))
+        urls = [f"https://brazoscad.org/{name}.zip" for name in ("one", "two")]
+        self.list_links(CAD, YEAR + 1, urls)
+
+        self.assert_one_warning("BCAD's 2027 certified export could not be checked: ", *urls)
+
+    def test_an_export_without_a_year_is_not_a_newer_one(self):
+        self.bcad.links[BCAD_PORTAL_URL].append(("Certified Data", "/certified.zip"))
+
+        self.assertEqual(self.check().warnings, [])
+
+    def test_a_kept_archive_that_cannot_be_compared(self):
+        for stage, file in ((CAD, "2026 certified export"), (GIS, "2026 GIS archive")):
+            with self.subTest(stage, state="gone from disk"):
+                kept = self.kept(stage)
+                moved = kept.rename(kept.with_suffix(".moved"))
+                self.assert_one_warning(
+                    f"BCAD's {file} could not be compared with the published one: ", str(kept)
+                )
+                self.assertNotIn(("HEAD", self.offered[stage, YEAR][0]), self.bcad.requests)
+                moved.rename(kept)
+
+            with self.subTest(stage, state="not recorded"):
+                candidate = self.candidate()
+                recorded = candidate.sources
+                candidate.sources = [
+                    source for source in recorded if source["path"] != str(self.kept(stage))
+                ]
+                candidate.save()
+                self.assert_one_warning(
+                    f"BCAD's {file} could not be compared with the published one: ", "recorded"
+                )
+                candidate.sources = recorded
+                candidate.save()
+
+    def test_the_first_of_two_kept_archives_is_compared(self):
+        candidate = self.candidate()
+        inherited = self.downloads / "inherited.zip"
+        inherited.write_bytes(b"an older export")
+        candidate.sources.append({"path": str(inherited), "stage": CAD, "sha256": "0" * 64})
+        candidate.save()
+        self.assertEqual(self.check().warnings, [])
+
+        candidate.sources.insert(0, candidate.sources.pop())
+        candidate.save()
+        self.assertEqual(
+            self.check().warnings, [ANOTHER.format(files="certified export", dated="2026-08-11")]
+        )
+
+
+class CheckBesideImportsTests(SourceCheckTestCase):
+    def setUp(self):
+        super().setUp()
+        self.publish_offered()
+
+    def test_a_slow_answer_does_not_hold_the_county(self):
+        sent = []
+        request = requests.Session.request
+
+        def watched(session, method, url, **options):
+            held = CountyWriter.objects.filter(county="brazos", operation__isnull=False).exists()
+            sent.append((options["timeout"] <= 30, held))
+            return request(session, method, url, **options)
+
+        with patch.object(requests.Session, "request", watched):
+            self.check()
+
+        self.assertEqual(sent, [(True, False)] * 4)
+
+    def test_the_large_evidence_of_the_published_candidate_is_not_read(self):
+        with self.bcad.online(), CaptureQueriesContext(connection) as queries:
+            check_bcad_sources.apply(throw=True)
+
+        read = " ".join(query["sql"] for query in queries)
+        self.assertIn('"data_importcandidate"."sources"', read)
+        self.assertNotIn('"data_importcandidate"."evidence"', read)
+
+    def test_a_running_import_refuses_the_check(self):
+        running = ImportOperation.objects.create(county="brazos", intent="annual")
+        CountyWriter.objects.update_or_create(county="brazos", defaults={"operation": running})
+        self.date(self.offered[CAD, YEAR][0], POSTED_AGAIN)
+        before = self.untouched()
+
+        with self.bcad.online(), self.assertRaises(WriterConflict):
+            check_bcad_sources.apply(throw=True)
+
+        refused = ImportOperation.objects.get(intent="source_check")
+        self.assertEqual(refused.status, "failed")
+        self.assertIn("competing import rejected", str(refused.errors))
+        self.assertEqual(self.untouched(), before)
+        running.refresh_from_db()
+        self.assertEqual((running.status, running.finished_at), ("running", None))
+
+    def test_the_next_import_starts_from_the_same_files_as_without_the_check(self):
+        published = ImportCandidate.objects.get(state="published").operation
+        self.check()
+
+        self.publish("refresh_brazos_annual")
+
+        operation = ImportOperation.objects.filter(intent="annual").latest("started_at")
+        self.assertNotEqual(operation, published)
+        self.assertEqual(set(operation.evidence["reused_from"].values()), {str(published.pk)})
+
+
+class ScheduleTests(TestCase):
+    def test_beat_runs_the_check_every_monday_morning(self):
+        from taxprotest.celery import app
+
+        (entry,) = [
+            entry
+            for entry in app.conf.beat_schedule.values()
+            if entry["task"] == "counties.brazos.tasks.check_bcad_sources"
+        ]
+
+        self.assertEqual(entry["schedule"], crontab(day_of_week="monday", hour=6, minute=0))
+        self.assertEqual(app.conf.timezone, "America/Chicago")
+        self.assertGreater(entry["options"]["expires"], 0)
+        self.assertEqual(check_bcad_sources.name, entry["task"])
+        output = StringIO()
+        call_command("check_deployment_readiness", stdout=output)
+        self.assertIn("[OK] Celery beat schedule verified", output.getvalue())

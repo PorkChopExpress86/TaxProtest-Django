@@ -73,6 +73,12 @@ CAD rebuild followed by GIS enrichment, available only after both persistence
 stages commit.
 _Avoid_: CAD load, GIS load, partial refresh
 
+**BCAD source check**:
+A scheduled comparison of the certified export and GIS archive that BCAD offers
+with the published ones. It warns the operator when BCAD offers another file, or
+one of a newer year, and loads nothing.
+_Avoid_: refresh, import, source validation
+
 **Coordinate enrichment**:
 A non-annual update that adds only parcel coordinates to an existing CAD year
 from an earlier BCAD certified GIS release, retaining the actual source year.
