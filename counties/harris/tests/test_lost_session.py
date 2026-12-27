@@ -4,8 +4,8 @@ An older zip lies in the download folder, and HCAD posts a newer one. The import
 session downloads the newer one. An operator then recovers the writer and imports again with
 ``--skip-download``.
 
-``LostFirstImportTests`` instead follows the start-up check's advice after a first import whose candidate
-waits for review (#464).
+``LostFirstImportTests`` instead follows the start-up check's advice after a first import whose
+candidate waits for review (#464).
 """
 
 from __future__ import annotations
