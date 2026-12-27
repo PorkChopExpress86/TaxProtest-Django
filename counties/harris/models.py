@@ -80,7 +80,7 @@ class BuildingDetail(models.Model):
 
     # Building identification
     building_number = models.IntegerField(null=True, blank=True)
-    building_type = models.CharField(max_length=10, blank=True)  # A1, A2, A3, A4, etc.
+    building_type = models.CharField(max_length=10, blank=True)  # HCAD impr_tp: 1001, 1002, etc.
     building_style = models.CharField(max_length=10, blank=True)
     building_class = models.CharField(max_length=10, blank=True)
 

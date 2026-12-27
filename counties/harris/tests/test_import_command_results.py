@@ -24,7 +24,10 @@ from counties.harris.etl_pipeline.tests.test_harris_import import (
     _runtime_settings,
     _write_property_source,
 )
-from counties.harris.etl_pipeline.tests.test_import_publication import harris_request
+from counties.harris.etl_pipeline.tests.test_import_publication import (
+    add_stories_and_type,
+    harris_request,
+)
 from counties.harris.models import BuildingDetail, PropertyRecord
 from counties.harris.tasks_new import run_etl_pipeline
 from counties.harris.tests.hcad_imports import UNRECORDED_2026, buildings_warning
@@ -73,6 +76,7 @@ class HarrisImportResultTestCase(TransactionTestCase):
 
     def write_full_sources(self):
         harris_request(self.root)
+        add_stories_and_type(self.root)
 
     def write_property_source(self):
         _write_property_source(self.root)

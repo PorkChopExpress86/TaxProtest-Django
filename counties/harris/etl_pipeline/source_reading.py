@@ -188,11 +188,11 @@ class SourceReading(_DatasetFiles):
         return (self,)
 
     def room_counts(self) -> FixturesAggregator:
-        """This source's room counts, read from its room-count member on the first call only.
+        """This source's room counts and story heights, read on the first call only.
 
-        A source with no room-count member has none. Of several room-count files, the
-        last in path order gives the counts, as the room-count reader replaces its counts
-        on every file.
+        They come from its room-count member; a source without one has none. Of several
+        room-count files, the last in path order gives the counts, as the room-count reader
+        replaces its counts on every file.
         """
         return self._room_counts
 

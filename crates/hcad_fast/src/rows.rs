@@ -164,10 +164,10 @@ const REAL_ACCT_ALIAS_GROUPS: [AliasGroup; 13] = [
     ("land_area", &[b"land_ar"]),                          // 12
 ];
 
-const BUILDING_ALIAS_GROUPS: [AliasGroup; 22] = [
+const BUILDING_ALIAS_GROUPS: [AliasGroup; 21] = [
     ("account_number", &[b"acct"]),                // 0
     ("building_number", &[b"bld_num"]),            // 1
-    ("building_type", &[b"imprv_type"]),           // 2
+    ("building_type", &[b"impr_tp"]),              // 2
     ("building_style", &[b"building_style_code"]), // 3
     ("building_class", &[b"bldg_class"]),          // 4
     ("quality_code", &[b"qa_cd"]),                 // 5
@@ -178,15 +178,14 @@ const BUILDING_ALIAS_GROUPS: [AliasGroup; 22] = [
     ("heat_area", &[b"heat_ar"]),                  // 10
     ("base_area", &[b"base_ar"]),                  // 11
     ("gross_area", &[b"gross_ar"]),                // 12
-    ("stories", &[b"sty"]),                        // 13
-    ("foundation_type", &[b"foundation"]),         // 14
-    ("exterior_wall", &[b"exterior_wall"]),        // 15
-    ("roof_cover", &[b"roof_cover"]),              // 16
-    ("roof_type", &[b"roof_typ"]),                 // 17
-    ("bedrooms", &[b"bed_rm"]),                    // 18
-    ("full_baths", &[b"full_bath"]),               // 19
-    ("half_baths", &[b"half_bath"]),               // 20
-    ("fireplaces", &[b"fireplace"]),               // 21
+    ("foundation_type", &[b"foundation"]),         // 13
+    ("exterior_wall", &[b"exterior_wall"]),        // 14
+    ("roof_cover", &[b"roof_cover"]),              // 15
+    ("roof_type", &[b"roof_typ"]),                 // 16
+    ("bedrooms", &[b"bed_rm"]),                    // 17
+    ("full_baths", &[b"full_bath"]),               // 18
+    ("half_baths", &[b"half_bath"]),               // 19
+    ("fireplaces", &[b"fireplace"]),               // 20
 ];
 
 const EXTRA_FEATURE_ALIAS_GROUPS: [AliasGroup; 12] = [
@@ -491,7 +490,7 @@ pub(crate) const MAX_ACCOUNT_LEN: usize = 20;
 
 /// Smallest magnitude a `Decimal(max_digits, 2)` column cannot store once PostgreSQL rounds
 /// the value to 2 places: `10^(max_digits - 2)` less half a cent.
-const DECIMAL_4_2: f64 = 100.0 - 0.005;
+pub(crate) const DECIMAL_4_2: f64 = 100.0 - 0.005;
 const DECIMAL_10_2: f64 = 1e8 - 0.005;
 const DECIMAL_14_2: f64 = 1e12 - 0.005;
 
@@ -1013,7 +1012,7 @@ fn translate_building_row(
         Some(bedroom_count)
     } else {
         read_int(
-            scratch.splitter.get(line, layout.indices[18]),
+            scratch.splitter.get(line, layout.indices[17]),
             "bedrooms",
             &mut scratch.problems,
         )
@@ -1027,7 +1026,7 @@ fn translate_building_row(
         None
     } else {
         read_int(
-            scratch.splitter.get(line, layout.indices[20]),
+            scratch.splitter.get(line, layout.indices[19]),
             "half_baths",
             &mut scratch.problems,
         )
@@ -1036,7 +1035,7 @@ fn translate_building_row(
         Some(bathroom_count)
     } else {
         let full = read_decimal(
-            scratch.splitter.get(line, layout.indices[19]),
+            scratch.splitter.get(line, layout.indices[18]),
             "full_baths",
             // Only the bathroom total is stored; its fit is checked below.
             f64::INFINITY,
@@ -1156,14 +1155,12 @@ fn translate_building_row(
         out,
     );
     out.push(b'\t');
-    write_opt_f64(
-        read_decimal(
-            scratch.splitter.get(line, layout.indices[13]),
-            "stories",
-            DECIMAL_4_2,
-            &mut scratch.decimal_buf,
-            &mut scratch.problems,
-        ),
+    // The fixtures table reports a height that does not fit; 0 or less is an unknown one, as
+    // for room counts.
+    write_opt_f64(Some(counts.stories).filter(|v| *v > 0.0), out);
+    out.push(b'\t');
+    write_copy_latin1(
+        coerce_str_bytes(scratch.splitter.get(line, layout.indices[13]), Some(10)),
         out,
     );
     out.push(b'\t');
@@ -1182,11 +1179,6 @@ fn translate_building_row(
         out,
     );
     out.push(b'\t');
-    write_copy_latin1(
-        coerce_str_bytes(scratch.splitter.get(line, layout.indices[17]), Some(10)),
-        out,
-    );
-    out.push(b'\t');
     write_opt_i64(bedrooms_val, out);
     out.push(b'\t');
     write_opt_f64(bathrooms_val, out);
@@ -1195,7 +1187,7 @@ fn translate_building_row(
     out.push(b'\t');
     write_opt_i64(
         read_int(
-            scratch.splitter.get(line, layout.indices[21]),
+            scratch.splitter.get(line, layout.indices[20]),
             "fireplaces",
             &mut scratch.problems,
         ),
@@ -2208,7 +2200,7 @@ P1\t1\tRMH\t1.00\n",
             .collect()
     }
 
-    const BUILDING_HEADER: &str = "acct\tbld_num\tdate_erected\tsty\theat_ar";
+    const BUILDING_HEADER: &str = "acct\tbld_num\tdate_erected\tbase_ar\theat_ar";
 
     #[test]
     fn integer_field_accepts_exact_integer_and_rejects_fraction() {
@@ -2323,16 +2315,11 @@ P1\t1\tRMH\t1.00\n",
     }
 
     #[test]
-    fn stories_must_fit_decimal_4_2() {
-        assert!(building_reasons("P1\t1\t\t99.99\t").is_empty());
-        assert_eq!(
-            building_reasons("P1\t1\t\t100\t"),
-            ["stories does not fit the column"]
-        );
+    fn areas_must_fit_decimal_10_2() {
         // PostgreSQL rounds to 2 places before checking the precision.
         assert_eq!(
-            building_reasons("P1\t1\t\t99.995\t"),
-            ["stories does not fit the column"]
+            building_reasons("P1\t1\t\t99999999.995\t"),
+            ["base_area does not fit the column"]
         );
         assert!(building_reasons("P1\t1\t\t\t99999999.99").is_empty());
         assert_eq!(
