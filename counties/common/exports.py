@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import textwrap
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -27,7 +27,10 @@ CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 EXPORT_MIN_TEXT_FILTER_LENGTH = 3
 
 #: Hard ceiling on rows in a search-results export.
-EXPORT_CSV_MAX_ROWS = 1000
+EXPORT_CSV_MAX_ROWS = 50_000
+
+#: Records that a search-results export holds in memory at once, with all that belongs to them.
+EXPORT_CSV_PART_ROWS = 2_000
 
 
 @dataclass(frozen=True)
@@ -71,7 +74,7 @@ def has_meaningful_export_filter(profile: CountyProfile, params: Mapping[str, st
 
 def render_search_csv(
     columns: Sequence[Column],
-    rows: Sequence[Mapping[str, Any]],
+    rows: Iterable[Mapping[str, Any]],
     filename: str = "property_search.csv",
 ) -> ExportDocument:
     """Render search results table to an ExportDocument using the county's column set."""
