@@ -10,6 +10,13 @@ const CLEAN = { ...REVIEW, findings: [] }
 const CHANGED = { ...CLEAN, codeChanged: true }
 const COMPOSE =
   /run no plain docker compose command\.[^-]*docker compose -p <own name> --env-file <file> -f <file> config/
+// A phrase that only the brief of that axis holds.
+const BRIEFS = {
+  standards: 'Your axis is STANDARDS',
+  spec: 'Your axis is SPEC',
+  correctness: 'Your axis is CORRECTNESS',
+  text: 'set codeChanged to',
+}
 const VERDICTS = { verdicts: [{ title: 'a finding', verdict: 'confirmed' }] }
 
 function check(condition, message) {
@@ -45,11 +52,12 @@ async function main() {
 
   // Run it with a stub that answers for each agent by its label; undefined stands for the usual answer.
   async function run(args, answer = () => undefined) {
+    const started = []
     const prompts = {}
     const schemas = {}
     const logged = []
     const agent = async (prompt, { label, schema }) => {
-      check(!(label in prompts), `${label} started twice`)
+      started.push(label)
       prompts[label] = prompt
       schemas[label] = schema
       const given = answer(label)
@@ -57,9 +65,9 @@ async function main() {
     }
     const entries = await workflow({ worktree: '/w', issues: [1], ...args }, agent, pipeline, line => logged.push(line))
     check(entries.every(Boolean), 'an axis is missing from the result')
-    return { prompts, schemas, logged, entries, entry: axis => entries.find(entry => entry.axis === axis) }
+    return { started, prompts, schemas, logged, entries, entry: axis => entries.find(entry => entry.axis === axis) }
   }
-  const agents = ({ prompts }) => Object.keys(prompts).sort()
+  const agents = ({ started }) => started.toSorted()
 
   // The expected rules come from the workflow, so that an edited rule needs no edit here.
   const found = source.match(/\nRules:\n([^`]+)`/)
@@ -86,6 +94,14 @@ async function main() {
     same(agents(result), withSkeptics(...axes).sort(), `${name}: agents`)
     same(result.entries.map(entry => entry.axis), axes, `${name}: axes`)
     checkRules(name, result)
+    for (const axis of axes) {
+      const [review, verify] = [`review:${axis}`, `verify:${axis}`]
+      check(result.prompts[review].includes(BRIEFS[axis.split('-')[0]]), `${name}: ${review} has another axis's brief`)
+      check(result.prompts[review].includes(`diff ${args.base || 'origin/main'}...HEAD`), `${name}: ${review} has the wrong base`)
+      check(result.prompts[verify].includes(REVIEW.findings[0].title), `${name}: ${verify} is not told the finding`)
+      check('verdicts' in result.schemas[verify].properties, `${name}: ${verify} is not asked for verdicts`)
+      same(result.entry(axis).verdicts, VERDICTS.verdicts, `${name}: the verdicts for ${axis}`)
+    }
   }
 
   const { prompts } = await run(two)
@@ -102,7 +118,10 @@ async function main() {
   const text = await run({ textOnly: true })
   check(text.schemas['review:text'].required.includes('codeChanged'), 'the text reviewer need not say whether code changed')
   same(text.schemas['review:text'].properties.codeChanged.type, 'boolean', 'the type of codeChanged')
-  check(text.prompts['review:text'].includes('set codeChanged to'), 'the text reviewer is not told when to set codeChanged')
+  for (const value of ['true', 'false']) {
+    const told = new RegExp(`set codeChanged to\\s+${value}`).test(text.prompts['review:text'])
+    check(told, `the text reviewer is not told when to set codeChanged to ${value}`)
+  }
   check(!('codeChanged' in text.schemas['review:spec'].properties), 'the spec reviewer is asked whether code changed')
 
   // A text review of commits that change code after all goes on as a full review.
@@ -113,7 +132,6 @@ async function main() {
       for (const [correctness, axes] of [[[], ['correctness']], [two.correctness, ['correctness-1', 'correctness-2']]]) {
         const what = `${name} of changed code with ${kind}`
         const result = await run({ textOnly: true, ...base, correctness }, label => (label === 'review:text' ? answer : undefined))
-        // run() refuses an agent that starts twice, such as the spec reviewer.
         same(agents(result), withSkeptics('standards', 'spec', ...axes).concat('review:text').sort(), `${what}: agents`)
         same(result.entries.map(entry => entry.axis).sort(), ['standards', 'spec', 'text', ...axes].sort(), `${what}: axes`)
         same(result.logged.length, 1, `${what}: log lines`)
