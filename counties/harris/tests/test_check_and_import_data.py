@@ -7,6 +7,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import connection
 from django.test import TestCase
 from django.urls import reverse
@@ -60,6 +61,20 @@ class CheckAndImportDataTests(TestCase):
 
                 mocked_import.assert_called_once_with("import_all_data")
                 self.assertIn("Local data files NOT found", output)
+
+    def test_a_failed_import_fails_the_command(self):
+        """The Compose service ``refresh`` runs it and must report the failure."""
+        out = StringIO()
+        with (
+            tempfile.TemporaryDirectory() as extract_dir,
+            self.settings(HCAD_EXTRACT_DIR=extract_dir),
+            patch(COMMAND, side_effect=CommandError("HCAD cannot be reached")),
+            self.assertRaises(SystemExit) as ended,
+        ):
+            call_command("check_and_import_data", stdout=out)
+
+        self.assertEqual(ended.exception.code, 1)
+        self.assertIn("Automatic import failed: HCAD cannot be reached", out.getvalue())
 
     def test_pending_harris_candidate_holds_the_import_and_names_the_next_step(self):
         next_steps = {

@@ -23,7 +23,12 @@ from counties.common.import_review import (
     check_recorded_qualification,
 )
 from counties.common.import_states import CandidateState
-from counties.common.import_writers import RecoveryRejected, recover_writer, writer_status
+from counties.common.import_writers import (
+    RecoveryRejected,
+    WriterConflict,
+    recover_writer,
+    writer_status,
+)
 from counties.common.models import ImportAuditEntry, ImportCandidate, ImportOperation
 
 
@@ -237,14 +242,18 @@ class ImportOperationAdmin(admin.ModelAdmin):
         operation = get_object_or_404(ImportOperation, pk=operation_id)
         form = SourceCleanupForm(request.POST if request.method == "POST" else None)
         if request.method == "POST" and form.is_valid():
-            result = cleanup_sources(
-                operation.county,
-                actor=request.user.get_username(),
-                reason=form.cleaned_data["reason"],
-                origin="admin",
-            )
-            messages.success(request, f"Source cleanup audited: {result.pk}")
-            return redirect("admin:data_importoperation_change", result.pk)
+            try:
+                result = cleanup_sources(
+                    operation.county,
+                    actor=request.user.get_username(),
+                    reason=form.cleaned_data["reason"],
+                    origin="admin",
+                )
+            except WriterConflict as exc:
+                form.add_error(None, str(exc))
+            else:
+                messages.success(request, f"Source cleanup audited: {result.pk}")
+                return redirect("admin:data_importoperation_change", result.pk)
         return TemplateResponse(
             request,
             "admin/imports/cleanup.html",

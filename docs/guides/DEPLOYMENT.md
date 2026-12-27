@@ -103,9 +103,30 @@ ln -s docker-compose.prod.yml docker-compose.override.yml
 # in lower case.
 docker volume create "$(basename "$PWD" | tr '[:upper:]' '[:lower:]')_pgdata"
 
+# The reverse proxy's network, media_proxy, is external too and must exist before the
+# first deploy. The proxy's own stack normally creates it. This creates it otherwise.
+docker network inspect media_proxy > /dev/null 2>&1 || docker network create media_proxy
+
 # Trigger a manual deploy by running the CI workflow on main from the GitHub
 # Actions tab (workflow_dispatch); Deploy follows when it passes. Or push a
 # commit to main.
+```
+
+On an empty database, the first start of `web` imports the Harris data before the site answers. Follow
+it on the server with `docker compose logs -f web`; the import has ended when the log says
+`Starting web server...`. The site then starts even if the import failed: see
+[Import Issues](SETUP.md#import-issues).
+
+The first deploy can therefore time out while the import goes on. That does not stop the import. Once
+the import has ended, run the CI workflow on `main` by hand, as the
+[Troubleshooting](#7-troubleshooting) row on a running import says, so that the deploy is recorded as
+complete.
+
+The first import is held for review, and search finds no homes until it is approved and applied. Create
+a superuser, then approve and apply the import: see [Data imports](../../README.md#data-imports).
+
+```bash
+docker compose exec web python manage.py createsuperuser
 ```
 
 ## 6. What `scripts/deploy.sh` actually does
@@ -161,7 +182,7 @@ under its old path as well as its new one.
 | Workflow fails at `Validate SSH connectivity` | Wrong host/port/key/secret | Re-check secrets; re-test `ssh -i ~/.ssh/github_deploy -p $PORT $USER@$HOST` from a workstation |
 | Checkout is reset during a deploy | The checkout has local commits, tracked edits, or non-linear history | Expected recovery behavior: the deployment module resets tracked Git content to the fetched target. Keep server configuration in ignored files such as `.env`. |
 | First deploy performs a full rebuild | No deployment-complete revision exists yet | Expected bootstrap behavior; successful completion creates `.deploy-state/last-complete-revision`. |
-| Deploy times out waiting for `/readiness/` | The web process, database, or Redis did not become ready | Inspect `docker compose logs web postgres redis`; the prior deployment-complete revision remains recorded, so the next deploy retries safely. |
+| Deploy times out waiting for `/readiness/` | The first import into an empty database is still running ([First-time deployment](#5-first-time-deployment)), or the web process, database, or Redis did not become ready | Inspect `docker compose logs web postgres redis`. If the first import is running, let it end, then run the CI workflow on `main` by hand, as the next row says. The recorded deployment-complete revision stays as it was, so the next deploy retries safely. After a first deploy that failed there is none yet, and the next deploy is a full one again. |
 | Deploy fails with `a running import did not end in time; nothing was changed` | An import ran for longer than the 10 minutes a deploy waits | When the import has ended (`docker compose exec web python manage.py check_running_imports`), run the CI workflow on `main` by hand (`workflow_dispatch`); Deploy follows when it passes. Re-running the failed Deploy run deploys nothing once `main` has moved on. Neither deploys while the newest commit on `main` starts with `[skip deploy]` |
 | First deploy fails with `set -euo pipefail` and a cryptic line | `docker compose` plugin missing on the server | Install Compose v2: `apt install docker-compose-plugin` |
 | Workflow fails instantly (0s) with "This run likely failed because of a workflow file issue" and no job is created | The workflow references a context where it is not allowed — `secrets` in `jobs.<id>.name`, for example. Schema validation happens before any job exists, so there are no step logs to read | Validate the file; keep `secrets.*` to `steps`, `env`, and `with` |
