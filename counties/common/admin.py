@@ -174,7 +174,7 @@ class ImportOperationAdmin(admin.ModelAdmin):
         if (
             obj
             and request.user.has_perm("data.recover_county_writer")
-            and writer_status(obj.county).startswith("Recovery required")
+            and writer_status(obj.county) == f"Recovery required: {obj.pk}"
         ):
             context["recovery_url"] = reverse(
                 "admin:data_importoperation_recover_writer", args=[obj.pk]
