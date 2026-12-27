@@ -168,7 +168,7 @@ open issue that mentions 41: 34 the other issue" ] || fail "the wrong issues are
 [ "$(tail -n 1 "$TEST_ROOT/output")" = "$MAIN/.claude/worktrees/issue-40-41-mentioned" ] ||
     fail "the worktree is not the last line: $(cat "$TEST_ROOT/output")"
 # Without a limit, gh leaves out all but the newest 30.
-grep -q "gh issue list .*--limit 1000 " "$LOG" || fail "claim does not read all open issues"
+grep -q "gh issue list --state open --limit 1000 " "$LOG" || fail "claim does not read all open issues"
 
 # push: refuses uncommitted files, merges main in, and stops at a conflict before it pushes.
 echo mine >"$W/file"
