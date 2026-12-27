@@ -7,6 +7,9 @@ import { readFileSync } from 'node:fs'
 const WORKFLOW = new URL('../../.claude/workflows/review-branch.js', import.meta.url)
 const REVIEW = { findings: [{ title: 'a finding' }], existing_bugs: [], checked: '' }
 const CLEAN = { ...REVIEW, findings: [] }
+const CHANGED = { ...CLEAN, codeChanged: true }
+const COMPOSE =
+  /run no plain docker compose command\.[^-]*docker compose -p <own name> --env-file <file> -f <file> config/
 const VERDICTS = { verdicts: [{ title: 'a finding', verdict: 'confirmed' }] }
 
 function check(condition, message) {
@@ -38,20 +41,23 @@ async function main() {
   const source = readFileSync(WORKFLOW, 'utf8')
   // The workflow is no module: it has a top-level return, and its globals are given to it.
   const AsyncFunction = (async () => {}).constructor
-  const workflow = new AsyncFunction('args', 'agent', 'pipeline', source.replace('export const meta', 'const meta'))
+  const workflow = new AsyncFunction('args', 'agent', 'pipeline', 'log', source.replace('export const meta', 'const meta'))
 
   // Run it with a stub that answers for each agent by its label; undefined stands for the usual answer.
   async function run(args, answer = () => undefined) {
     const prompts = {}
-    const agent = async (prompt, { label }) => {
+    const schemas = {}
+    const logged = []
+    const agent = async (prompt, { label, schema }) => {
       check(!(label in prompts), `${label} started twice`)
       prompts[label] = prompt
+      schemas[label] = schema
       const given = answer(label)
       return given === undefined ? (label.startsWith('review:') ? REVIEW : VERDICTS) : given
     }
-    const entries = await workflow({ worktree: '/w', issues: [1], ...args }, agent, pipeline)
+    const entries = await workflow({ worktree: '/w', issues: [1], ...args }, agent, pipeline, line => logged.push(line))
     check(entries.every(Boolean), 'an axis is missing from the result')
-    return { prompts, entries, entry: axis => entries.find(entry => entry.axis === axis) }
+    return { prompts, schemas, logged, entries, entry: axis => entries.find(entry => entry.axis === axis) }
   }
   const agents = ({ prompts }) => Object.keys(prompts).sort()
 
@@ -63,6 +69,8 @@ async function main() {
   function checkRules(name, { prompts }) {
     for (const [label, prompt] of Object.entries(prompts)) {
       check(prompt.includes(rules), `${name}: the prompt of ${label} lacks the rules in COMMON`)
+      // In fixed text, because the rules are compared with their own source.
+      check(COMPOSE.test(prompt), `${name}: the prompt of ${label} lacks the ban on docker compose with its exception`)
     }
   }
 
@@ -89,6 +97,43 @@ async function main() {
   const clean = await run({}, label => (label === 'review:spec' ? CLEAN : undefined))
   check(!('verify:spec' in clean.prompts), 'a skeptic started without findings')
   same(clean.entry('spec').verdicts, [], 'the verdicts without findings')
+
+  // Only the text reviewer can say that code changed, and it has to say whether it did.
+  const text = await run({ textOnly: true })
+  check(text.schemas['review:text'].required.includes('codeChanged'), 'the text reviewer need not say whether code changed')
+  same(text.schemas['review:text'].properties.codeChanged.type, 'boolean', 'the type of codeChanged')
+  check(text.prompts['review:text'].includes('set codeChanged to'), 'the text reviewer is not told when to set codeChanged')
+  check(!('codeChanged' in text.schemas['review:spec'].properties), 'the spec reviewer is asked whether code changed')
+
+  // A text review of commits that change code after all goes on as a full review.
+  for (const base of [{}, { base: 'abc' }]) {
+    const first = !base.base
+    const name = first ? 'a first text review' : 'a text follow-up'
+    for (const [kind, answer] of [['no finding', CHANGED], ['a finding', { ...CHANGED, findings: REVIEW.findings }]]) {
+      for (const [correctness, axes] of [[[], ['correctness']], [two.correctness, ['correctness-1', 'correctness-2']]]) {
+        const what = `${name} of changed code with ${kind}`
+        const result = await run({ textOnly: true, ...base, correctness }, label => (label === 'review:text' ? answer : undefined))
+        // run() refuses an agent that starts twice, such as the spec reviewer.
+        same(agents(result), withSkeptics('standards', 'spec', ...axes).concat('review:text').sort(), `${what}: agents`)
+        same(result.entries.map(entry => entry.axis).sort(), ['standards', 'spec', 'text', ...axes].sort(), `${what}: axes`)
+        same(result.logged.length, 1, `${what}: log lines`)
+        check(/full review/.test(result.logged[0]), `${what}: the log does not name the full review`)
+        checkRules(what, result)
+        if (correctness.length) check(result.prompts['review:correctness-2'].includes(two.correctness[1]), `${what}: a part is lost`)
+      }
+    }
+    const spec = first ? withSkeptics('spec') : []
+    for (const [kind, answer, started] of [
+      ['an ordinary finding', { ...REVIEW, codeChanged: false }, withSkeptics('text')],
+      ['no finding', { ...CLEAN, codeChanged: false }, ['review:text']],
+      ['no answer', null, ['review:text']],
+    ]) {
+      const result = await run({ textOnly: true, ...base }, label => (label === 'review:text' ? answer : undefined))
+      same(agents(result), [...started, ...spec].sort(), `${name} with ${kind}: agents`)
+      same(result.logged, [], `${name} with ${kind}: log`)
+      same(Boolean(result.entry('text').error), answer === null, `${name} with ${kind}: error`)
+    }
+  }
 
   const boom = () => {
     throw new Error('boom')
