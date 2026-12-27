@@ -977,7 +977,7 @@ P1\t1\tRMF\tFull\t2.00\r\n";
                 [(3, "units", "units does not fit the column".to_string())]
             );
         }
-        // Room counts have wider columns of their own; the building row checks them.
+        // The building row checks the room counts against their own columns.
         assert!(fixture_problems("P2\t1\tRMB\t100").is_empty());
     }
 

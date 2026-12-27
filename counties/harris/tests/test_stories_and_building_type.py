@@ -8,7 +8,14 @@ from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from counties.harris.etl_pipeline import HarrisImportResult
+from counties.harris.etl_pipeline import (
+    HarrisFailurePolicy,
+    HarrisImportRequest,
+    HarrisImportResult,
+    HarrisImportStatus,
+    run_harris_import,
+)
+from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
 from counties.harris.etl_pipeline.source_reading import HcadDataset, read_hcad_source
 from counties.harris.models import BuildingDetail
 from counties.harris.similarity import find_similar_properties
@@ -160,6 +167,26 @@ class StoriesAndBuildingTypeTests(DefaultImportYearTestCase):
 
         self.assertTrue(result.success, result.errors)
         self.assertEqual(self.field_warnings(result), [])
+
+    def test_an_import_whose_buildings_fail_to_load_does_not_blame_the_fields(self):
+        publish_baseline(self.accounts, value=VALUES[2026])
+        self.post_year(2026)
+        self.site[self.url(2026, BUILDINGS)] = zipped(
+            source_files(buildings=[("UNKNOWN", 1, "1001")])
+        )
+        for scope in ("full", "building-only"):
+            with self.subTest(scope), self.serving():
+                result = run_harris_import(
+                    HarrisImportRequest(
+                        plan=HarrisImportPlan.from_legacy_scope(scope),
+                        data_year=2026,
+                        failure_policy=HarrisFailurePolicy.BEST_EFFORT,
+                    )
+                )
+
+                self.assertEqual(result.status, HarrisImportStatus.PARTIAL)
+                self.assertIn("no loadable rows", str(result.errors))
+                self.assertEqual(self.field_warnings(result), [])
 
     def field_warnings(self, result: HarrisImportResult) -> list[str]:
         return [text for text in result.warnings if text.startswith("No building of this import")]

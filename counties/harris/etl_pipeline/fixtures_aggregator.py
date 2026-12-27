@@ -19,17 +19,6 @@ logger = logging.getLogger(__name__)
 class FixturesAggregator:
     """Aggregates fixture data for buildings using ``hcad_fast.FixturesTable``."""
 
-    BEDROOM_CODE = "RMB"  # Room: Bedroom
-    FULL_BATH_CODE = "RMF"  # Room: Full Bath
-    HALF_BATH_CODE = "RMH"  # Room: Half Bath
-    STORIES_CODE = "STY"  # Story Height Index
-    FIELD_CODES = {
-        BEDROOM_CODE: "bedrooms",
-        FULL_BATH_CODE: "full_baths",
-        HALF_BATH_CODE: "half_baths",
-        STORIES_CODE: "stories",
-    }
-
     def __init__(self) -> None:
         self._table: hcad_fast.FixturesTable = hcad_fast.FixturesTable.empty()
         self._fixtures_cache: dict[tuple[str, int], dict[str, float]] | None = None

@@ -1155,7 +1155,8 @@ fn translate_building_row(
         out,
     );
     out.push(b'\t');
-    // The fixtures table reports a height that does not fit; 0 is an unknown one.
+    // The fixtures table reports a height that does not fit; 0 or less is an unknown one, as
+    // for room counts.
     write_opt_f64(Some(counts.stories).filter(|v| *v > 0.0), out);
     out.push(b'\t');
     write_copy_latin1(

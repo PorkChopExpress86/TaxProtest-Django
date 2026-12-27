@@ -428,7 +428,7 @@ class _HarrisImportExecution:
         apply = self.request.load
         if wrote_data:
             assert isinstance(apply, HarrisApply)
-            if HarrisImportStage.BUILDING in plan.stages:
+            if load_result.success and HarrisImportStage.BUILDING in plan.stages:
                 self._warn_of_empty_building_fields()
             if apply.refresh_readiness:
                 try:
@@ -560,7 +560,7 @@ class _HarrisImportExecution:
             refresh_property_readiness()
 
     def _warn_of_empty_building_fields(self) -> None:
-        """Warn of each building field that HCAD fills for its homes and no loaded building has."""
+        """Warn when no loaded building has stories, or none has a building type (#472)."""
         for empty, warning in (
             (
                 Q(stories=None),
