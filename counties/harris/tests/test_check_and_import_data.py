@@ -247,6 +247,15 @@ class CheckAndImportDataTests(TestCase):
         )
         self.assertNotIn("Wait for it to finish", output)
 
+    def test_a_dead_preparation_names_its_writer_recovery_once(self):
+        operation, _ = self.preparation()
+        CountyWriter.objects.create(county="harris", operation=operation, backend_pid=None)
+
+        _, output = self.run_check()
+
+        self.assertEqual(output.count("Recover the county writer"), 1)
+        self.assertNotIn("After that:", output)
+
     def test_a_stopped_writer_is_recovered_before_the_step_of_a_waiting_candidate(self):
         """The writer's operation has ended, so nothing is left to reconcile (#464)."""
         out_of_date = (

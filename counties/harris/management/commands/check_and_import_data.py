@@ -84,13 +84,7 @@ class Command(BaseCommand):
                 recovery = stopped and reverse(
                     "admin:data_importoperation_recover_writer", args=[stopped]
                 )
-                if pending.state == CandidateState.PREPARING and recovery:
-                    next_step = (
-                        "Its worker stopped without releasing the county writer. Recover the "
-                        f"county writer in Django admin {recovery}, then restart to block this "
-                        "Candidate and import again"
-                    )
-                elif out_of_date(pending):
+                if out_of_date(pending):
                     # Importing here instead would keep the site down until the import ends, at
                     # each start until one is published. An approved candidate cannot even be
                     # rejected.
@@ -98,7 +92,13 @@ class Command(BaseCommand):
                         "This Candidate is out of date and cannot be published. Run "
                         "import_all_data to load the missing data"
                     )
-                if pending.state != CandidateState.PREPARING and recovery:
+                if recovery and pending.state == CandidateState.PREPARING:
+                    next_step = (
+                        "Its worker stopped without releasing the county writer. Recover the "
+                        f"county writer in Django admin {recovery}, then restart to block this "
+                        "Candidate and import again"
+                    )
+                elif recovery:
                     next_step = (
                         "An import operation stopped without releasing the county writer, so every "
                         "other one is refused. Recover the county writer in Django admin "
