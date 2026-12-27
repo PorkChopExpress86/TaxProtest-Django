@@ -390,7 +390,7 @@ class DockerComposeTests(SimpleTestCase):
         self.env_path.write_text(OLD_ENV)
         # As Compose 5.8 writes them for a quote that is not closed, for a value with
         # "${KEY:?old-key}" and for a "$" in a password.
-        unclosed = 'failed to read ENV_FILE: line 4: unterminated quoted value "old-key'
+        unclosed = "failed to read ENV_FILE: line 4: unterminated quoted value \"old-key's"
         single = "failed to read ENV_FILE: line 4: unterminated quoted value 'old-key"
         required = "failed to read ENV_FILE: required variable KEY is missing a value: old-key"
         dollar = 'level=warning msg="The \\"old-key\\" variable is not set."\nno such service'
