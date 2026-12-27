@@ -46,6 +46,8 @@ def harris_request(root, key="P100", *, prepare=False):
     """Write one-account sources for ``key`` under ``root`` and return a request for them.
 
     It overwrites any source files already there, so write custom sources after calling it.
+    Stored evidence is pinned from these bytes (ADR-0024), so do not change them. They hold no
+    stories and no building type, which an import warns about: see ``add_stories_and_type``.
     """
     import geopandas as gpd
     from shapely.geometry import Point
@@ -56,11 +58,9 @@ def harris_request(root, key="P100", *, prepare=False):
     for directory in (owners, buildings, parcels):
         directory.mkdir(parents=True, exist_ok=True)
     (owners / "real_acct.txt").write_text(f"acct\tstate_class\ttot_appr_val\n{key}\tA1\t250000\n")
-    (buildings / "building_res.txt").write_text(
-        f"acct\tbld_num\timpr_tp\theat_ar\n{key}\t1\t1001\t1800\n"
-    )
+    (buildings / "building_res.txt").write_text(f"acct\tbld_num\theat_ar\n{key}\t1\t1800\n")
     (buildings / "fixtures.txt").write_text(
-        f"acct\tbld_num\ttype\tunits\n{key}\t1\tRMB\t3\n{key}\t1\tRMF\t2\n{key}\t1\tSTY\t1\n"
+        f"acct\tbld_num\ttype\tunits\n{key}\t1\tRMB\t3\n{key}\t1\tRMF\t2\n"
     )
     (buildings / "extra_features.txt").write_text(f"acct\tbld_num\tcd\n{key}\t1\tGAR\n")
     gpd.GeoDataFrame({"ACCT": [key]}, geometry=[Point(3100000, 13800000)], crs="EPSG:2278").to_file(
@@ -73,6 +73,16 @@ def harris_request(root, key="P100", *, prepare=False):
         extraction=HarrisExtractionMode.REUSE_EXTRACTED,
         load=(HarrisPrepare if prepare else HarrisApply)(validate_completeness=False),
     )
+
+
+def add_stories_and_type(root, key="P100"):
+    """Give the building of ``harris_request`` both fields, for a test that reads the warnings."""
+    buildings = extracted(root, HcadSourceId.REAL_BUILDING_LAND)
+    (buildings / "building_res.txt").write_text(
+        f"acct\tbld_num\timpr_tp\theat_ar\n{key}\t1\t1001\t1800\n"
+    )
+    with (buildings / "fixtures.txt").open("a") as fixtures:
+        fixtures.write(f"{key}\t1\tSTY\t1\n")
 
 
 def publish_baseline(accounts=("P100",), *, value=None):
@@ -513,7 +523,7 @@ class HarrisPublicationTests(TransactionTestCase):
                 rooms.write("P200\t1\tRMB\t3\nP200\t1\tRMF\t2\n")
             (buildings / "sub").mkdir()
             (buildings / "sub" / "building_res.txt").write_text(
-                "acct\tbld_num\timpr_tp\theat_ar\nP100\t1\t1001\t1800\nP200\t1\t1001\t1950\n"
+                "acct\tbld_num\theat_ar\nP100\t1\t1800\nP200\t1\t1950\n"
             )
 
             result = run_harris_import(request)
@@ -637,12 +647,6 @@ class FullLoadStagingTests(TransactionTestCase):
             patch("counties.harris.etl_pipeline.persistence.uuid4", return_value=UUID(int=1)),
         ):
             request = harris_request(root, prepare=True)
-            # The rows that the pinned identity was taken from have no type and no stories.
-            buildings = extracted(root, HcadSourceId.REAL_BUILDING_LAND)
-            (buildings / "building_res.txt").write_text("acct\tbld_num\theat_ar\nP100\t1\t1800\n")
-            (buildings / "fixtures.txt").write_text(
-                "acct\tbld_num\ttype\tunits\nP100\t1\tRMB\t3\nP100\t1\tRMF\t2\n"
-            )
             for replaces_published in (False, True):
                 with audited_operation("harris", "full", actor="operator") as operation:
                     load = harris_candidate_load(request, operation)

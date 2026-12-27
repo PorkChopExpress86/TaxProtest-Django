@@ -20,7 +20,10 @@ from counties.harris.etl_pipeline import (
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
 from counties.harris.etl_pipeline.tests.test_completeness import completeness_record
 from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_settings, extracted
-from counties.harris.etl_pipeline.tests.test_import_publication import harris_request
+from counties.harris.etl_pipeline.tests.test_import_publication import (
+    add_stories_and_type,
+    harris_request,
+)
 from counties.harris.models import PropertyRecord
 from counties.harris.source_catalog import HcadSourceId
 from counties.harris.tests.hcad_imports import UNRECORDED_2026
@@ -158,7 +161,9 @@ class HarrisImportCompletenessTests(TransactionTestCase):
         super().tearDown()
 
     def request_judged_for_completeness(self):
-        return replace(harris_request(self.root), load=HarrisApply(validate_completeness=True))
+        request = harris_request(self.root)
+        add_stories_and_type(self.root)
+        return replace(request, load=HarrisApply(validate_completeness=True))
 
     def run_logged(self, request):
         with self.assertLogs(IMPORT_LOG, level=logging.INFO) as logs:
