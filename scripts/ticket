@@ -57,6 +57,11 @@ claim() {
     [ -z "$found" ] || stop "issue $issue already has a branch: $found"
     gh pr list --state open --search "$issue in:body" --json number,title \
       --jq '.[] | "open pull request that mentions it: \(.number) \(.title)"'
+    # Not through GitHub's search, which can miss a new comment. Go's regular expressions know no lookahead.
+    gh issue list --state open --limit 1000 --json number,title,body,comments --jq ".[]
+      | select(.number | IN($(IFS=,; echo "${issues[*]}")) | not)
+      | select([.body, .comments[].body] | join(\"\n\") | test(\"(#|/issues/)$issue([^0-9]|\$)\"))
+      | \"open issue that mentions $issue: \(.number) \(.title)\""
   done
   git worktree add --quiet --no-track ".claude/worktrees/$branch" -b "$branch" origin/main
   for issue in "${issues[@]}"; do
