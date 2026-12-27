@@ -565,9 +565,10 @@ docker compose exec web python manage.py import_all_data
 ```
 
 If the import was killed (exit code 137 in the `web` log), or `web` was stopped while it ran, both ways are
-refused at first: the message says `Recovery required` or `Recover the county writer`, and gives the id of
-the stopped import. As a superuser, open that import under "Imports" in Django admin, choose "Recover county
-writer", and then try again.
+refused at first. The message of `import_all_data` says `Recovery required` and gives the id of the stopped
+import; the `web` log says `Recover the county writer` and has that id in its link. As a superuser, open the
+import with that id under "Imports" in Django admin, choose "Recover county writer", and then try again. Go by
+the id, because each refused `import_all_data` is listed there too.
 
 If HCAD has not posted the year's files yet, see
 [Which year an import loads](DATABASE.md#which-year-an-import-loads-harris).
