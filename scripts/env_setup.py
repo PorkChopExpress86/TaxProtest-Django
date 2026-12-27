@@ -4,17 +4,19 @@
     python3 scripts/env_setup.py                       # create .env, fill missing secrets
     python3 scripts/env_setup.py --rotate              # rotate every generated secret
     python3 scripts/env_setup.py --rotate POSTGRES_PASSWORD
-    python3 scripts/env_setup.py -f docker-compose.prod.yml --rotate
+    # Production stack: always name both files
+    python3 scripts/env_setup.py -f docker-compose.yml -f docker-compose.prod.yml --rotate
 
 Safe to run at any time. Setup leaves real values alone and only fills keys that are
 missing, blank or still a ``change-me`` placeholder. Every other line of .env is kept as it
 is, and the file is written with mode 0600. Secret values are never printed.
 
-Postgres reads POSTGRES_PASSWORD only when it first creates its data volume, so a new
-password is set on the database role (ALTER ROLE) before .env is written, and .env is left
-unchanged if that fails. Running app services are then recreated so they pick up the new
-values. This runs on the host with only the standard library: it has to work before
-docker compose can start, because compose refuses to start without POSTGRES_PASSWORD.
+Postgres reads POSTGRES_PASSWORD only when it first creates its data volume, so a new password
+is set on the database role (ALTER ROLE) before .env is written, and .env is left unchanged if
+that fails. It is also left as it is when the database volume exists but the database does not
+run, and when Docker or Compose cannot tell. Running app services are then recreated so they
+pick up the new values. This runs on the host with only the standard library: it has to work
+before docker compose can start, because compose refuses to start without POSTGRES_PASSWORD.
 """
 
 from __future__ import annotations
@@ -83,6 +85,8 @@ class ComposeStack(Protocol):
 
     def postgres_volume_exists(self) -> bool: ...
 
+    def postgres_volume(self) -> str: ...
+
     def set_role_password(self, user: str, database: str, password: str) -> None: ...
 
     def running_app_services(self) -> tuple[str, ...]: ...
@@ -90,18 +94,30 @@ class ComposeStack(Protocol):
     def recreate(self, services: tuple[str, ...]) -> None: ...
 
 
+def _without_secrets(message: str) -> str:
+    """Drop what Compose quotes from the env file: a value it cannot read, and, in a warning, the
+    part of a value after a "$".
+    """
+    lines = [line for line in message.splitlines() if "level=warning" not in line]
+    quoted = r"""(failed to read .*?(?:required variable |(?=["']))).*"""
+    return re.sub(quoted, r"\1(hidden)", "\n".join(lines), flags=re.DOTALL)
+
+
 class DockerCompose:
     """The project's docker compose stack, driven through the docker CLI."""
 
     def __init__(self, compose_files: Sequence[str], env_file: Path) -> None:
-        self._base = ["docker", "compose", "--env-file", str(env_file)]
+        self._base = ["compose", "--env-file", str(env_file)]
         for compose_file in compose_files:
             self._base += ["-f", compose_file]
 
     def _run(self, *args: str, stdin: str | None = None) -> str:
+        return self._docker(*self._base, *args, stdin=stdin)
+
+    def _docker(self, *args: str, stdin: str | None = None) -> str:
         try:
             result = subprocess.run(
-                [*self._base, *args],
+                ["docker", *args],
                 input=stdin,
                 capture_output=True,
                 text=True,
@@ -111,36 +127,26 @@ class DockerCompose:
         except FileNotFoundError as exc:
             raise ComposeError("docker is not installed") from exc
         if result.returncode != 0:
-            raise ComposeError(result.stderr.strip() or f"docker compose {args[0]} failed")
+            raise ComposeError(
+                _without_secrets(result.stderr).strip()
+                or f"docker {args[0]} failed with exit code {result.returncode}"
+            )
         return result.stdout
 
     def postgres_running(self) -> bool:
+        return bool(self._run("ps", "--status", "running", "-q", "postgres").strip())
+
+    def postgres_volume(self) -> str:
+        # The services read .env itself, which a new install does not have yet.
+        config = self._run("config", "--no-env-resolution", "--format", "json")
         try:
-            return bool(self._run("ps", "--status", "running", "-q", "postgres").strip())
-        except ComposeError:
-            return False
+            return str(json.loads(config)["volumes"]["pgdata"]["name"])
+        except (KeyError, ValueError) as exc:
+            raise ComposeError("Compose's configuration names no pgdata volume") from exc
 
     def postgres_volume_exists(self) -> bool:
-        try:
-            project = json.loads(self._run("config", "--format", "json"))["name"]
-            listed = subprocess.run(
-                [
-                    "docker",
-                    "volume",
-                    "ls",
-                    "-q",
-                    "--filter",
-                    f"label=com.docker.compose.project={project}",
-                    "--filter",
-                    "label=com.docker.compose.volume=pgdata",
-                ],
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-        except (ComposeError, OSError, subprocess.CalledProcessError, KeyError, ValueError):
-            return False
-        return bool(listed.stdout.strip())
+        # By name: a volume made with `docker volume create` has no Compose labels.
+        return self.postgres_volume() in self._docker("volume", "ls", "-q").splitlines()
 
     def set_role_password(self, user: str, database: str, password: str) -> None:
         # The SQL goes in on stdin so the password never appears in a process list.
@@ -161,10 +167,7 @@ class DockerCompose:
         )
 
     def running_app_services(self) -> tuple[str, ...]:
-        try:
-            listed = self._run("ps", "--status", "running", "--services")
-        except ComposeError:
-            return ()
+        listed = self._run("ps", "--status", "running", "--services")
         return tuple(
             service for service in listed.split() if service not in _INFRASTRUCTURE_SERVICES
         )
@@ -214,7 +217,6 @@ def main(
     )
     args = parser.parse_args(argv)
     env_path: Path = args.env_file
-    stack = compose or DockerCompose(args.compose_file, env_path)
     compose_command = "docker compose" + "".join(f" -f {name}" for name in args.compose_file)
 
     created = not env_path.exists()
@@ -233,29 +235,52 @@ def main(
         print(f"{env_path.name} is set up; nothing to generate.", file=out)
         return 0
 
+    unwritten = f"{env_path.name} {'was not created' if created else 'is unchanged'}."
     temporary = _write_private(env_path, apply_values(text, updates))
+    # Compose needs a password to answer, and .env may not have one yet.
+    stack = compose or DockerCompose(args.compose_file, temporary)
     try:
+        # Asked before anything changes, because it can fail.
+        services = stack.running_app_services()
         if "POSTGRES_PASSWORD" in updates:
-            if stack.postgres_running():
+            if not created and stack.postgres_running():
                 stack.set_role_password(
                     values.get("POSTGRES_USER") or "taxprotest",
                     values.get("POSTGRES_DB") or "taxprotest",
                     updates["POSTGRES_PASSWORD"],
                 )
             elif stack.postgres_volume_exists():
-                print(
-                    "The database already has data, so its password can only be changed "
-                    f"while it runs. Start it with `{compose_command} up -d postgres` and run "
-                    "this again. .env is unchanged.",
-                    file=out,
-                )
-                temporary.unlink()
+                start = f"`{compose_command} up -d postgres --wait`"
+                if created:
+                    advice = (
+                        f"The database volume {stack.postgres_volume()} already exists, but "
+                        f"{env_path.name} is missing. If the database was used before, its "
+                        f"password was in the old {env_path.name}. Put the old {env_path.name} "
+                        f"back. If it is lost or there never was one, copy {args.example.name} to "
+                        f"{env_path.name}, set everything but the secrets (as it was, if the "
+                        f"database was used), start the database with {start} and run this again "
+                        "to give it a new password."
+                    )
+                else:
+                    advice = (
+                        "The database volume already exists and may hold data, so the password is "
+                        "only changed while the database runs. "
+                    )
+                    if not values.get("POSTGRES_PASSWORD"):
+                        advice += (
+                            f"First set POSTGRES_PASSWORD=change-me in {env_path.name}, because "
+                            "Compose needs a value. "
+                        )
+                    advice += f"Start it with {start} and run this again."
+                print(f"{advice} {unwritten}", file=out)
                 return 1
         os.replace(temporary, env_path)
     except ComposeError as exc:
-        temporary.unlink()
-        print(f"Could not set the database password: {exc}. .env is unchanged.", file=out)
+        error = str(exc).replace(str(temporary), str(env_path))
+        print(f"Stopped, because Docker gave an error: {error}\n{unwritten}", file=out)
         return 1
+    finally:
+        temporary.unlink(missing_ok=True)
 
     verb = "Created" if created else "Updated"
     print(f"{verb} {env_path.name}: generated {', '.join(updates)}.", file=out)
@@ -264,14 +289,13 @@ def main(
     if "REDIS_PASSWORD" in values:
         print("REDIS_PASSWORD is not used by any service, so it was left alone.", file=out)
 
-    services = stack.running_app_services()
     if services:
         recreate_command = f"{compose_command} up -d --no-deps {' '.join(services)}"
         if args.no_restart:
             print(f"Recreate the running services to use it: {recreate_command}", file=out)
         else:
             try:
-                stack.recreate(services)
+                (compose or DockerCompose(args.compose_file, env_path)).recreate(services)
             except ComposeError as exc:
                 print(f"Could not recreate {', '.join(services)}: {exc}", file=out)
                 print(f"Run: {recreate_command}", file=out)
