@@ -25,6 +25,11 @@ eligibility filtering after truncation, the Harris living-area window and
 half-building rule versus Brazos, and two Harris primary-building rules. Those
 county differences are recorded as unclassified rather than source-justified.
 
+**Amended 2026-12-26 (#477):** the two Harris primary-building rules are no longer a difference.
+Since ff9bb84 the subject and the candidates both use the account's active building with the lowest
+id. That commit was a performance change without the approval asked for above; the decision on #477
+accepts its rule. The other differences in the list stay.
+
 A shared scoring engine driven by per-county factor sets was rejected for now:
 with two counties it would move county grade and condition semantics into common
 code. Revisit it when a third county arrives or a second factor-level divergence
