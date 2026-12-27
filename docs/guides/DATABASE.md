@@ -79,8 +79,8 @@ that HCAD's current `building_res.txt` does not have, so these fields are empty 
 (checked December 2026). The condition factor of similarity is therefore unavailable for Harris, and
 age uses the remodel or build year.
 
-An import that loads buildings stores a warning when none of them has stories, or none has a building
-type: HCAD may then have moved the field.
+An import that loads buildings, and whose load stage has no error, stores a warning when none of them
+has stories, or none has a building type: HCAD may then have moved the field.
 
 #### `ExtraFeature` (`data_extrafeature`)
 - `property` (`ForeignKey(PropertyRecord)`).
