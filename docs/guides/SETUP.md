@@ -26,8 +26,8 @@ review, so search finds no homes until a superuser approves and applies it: see
 [Data imports](../../README.md#data-imports).
 
 If the first import fails, the site starts without Harris homes, and `docker compose logs web` shows the
-reason. The next start of `web` tries again, and nothing does before that: see
-[Import Issues](#import-issues).
+reason. The next start of `web` tries again, unless the import was killed or interrupted, and nothing does
+before that: see [Import Issues](#import-issues).
 
 To set up a server, see [First-time deployment](DEPLOYMENT.md#5-first-time-deployment) instead.
 
@@ -361,12 +361,14 @@ empty". Validation enforces the residential-only, data-ready contract:
 docker compose exec web python manage.py import_all_data
 ```
 
-This is not a step of a new install. Before the first import is applied it only makes a second candidate,
-and only one of the two can be published. The one exception is a first import that failed: then this
-command tries again without a restart.
+This is not a step of a new install. Before the first import is applied, and while its candidate can still
+be published, this only makes a second candidate, and only one of the two can be published. If the first
+import failed, or you rejected its candidate, this command tries again without a restart: see
+[Import Issues](#import-issues).
 
 The command is refused while another Harris import runs. A later import is published at once only when its
-candidate qualifies; otherwise it is held for review, as the first one is. Which year it loads is under
+candidate qualifies. One that ends `awaiting_review` must be approved and applied, as the first one was:
+see [Review before publishing](DATABASE.md#review-before-publishing-harris). Which year it loads is under
 [Which year an import loads](DATABASE.md#which-year-an-import-loads-harris).
 
 ### Clean Up Older Mixed/Incomplete Rows (Older Databases Only)
@@ -561,6 +563,11 @@ docker compose restart web
 # Or import while the site runs
 docker compose exec web python manage.py import_all_data
 ```
+
+If the import was killed (exit code 137 in the `web` log), or `web` was stopped while it ran, both ways are
+refused at first: the message says `Recovery required` or `Recover the county writer`, and gives the id of
+the stopped import. As a superuser, open that import under "Imports" in Django admin, choose "Recover county
+writer", and then try again.
 
 If HCAD has not posted the year's files yet, see
 [Which year an import loads](DATABASE.md#which-year-an-import-loads-harris).
