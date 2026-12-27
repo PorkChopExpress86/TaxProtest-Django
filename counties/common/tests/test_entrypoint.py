@@ -1,4 +1,6 @@
-"""``web`` starts its server also when the automatic Harris import before it fails (#456)."""
+"""``web`` starts its server also when the automatic Harris import before it fails (#456),
+or when the baked files cannot be synced or their stamp cannot be written (#460).
+"""
 
 from __future__ import annotations
 

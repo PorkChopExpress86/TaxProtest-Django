@@ -59,7 +59,7 @@ elif [ -n "$BAKED_STAMP" ] && [ "$BAKED_STAMP" != "$SYNCED_STAMP" ]; then
         if python manage.py import_all_data --skip-download --skip-contract-validation; then
             if ! echo "$BAKED_STAMP" > "$HCAD_DOWNLOAD_DIR/.synced_stamp"; then
                 echo "WARNING: The import worked, but its stamp could not be written to $HCAD_DOWNLOAD_DIR/.synced_stamp."
-                echo "WARNING: The next start of web will import again, until that file can be written."
+                echo "WARNING: The next start of web will import again, and so will each later one until an import can write that file."
             fi
         else
             warn_import_failed $?  # without the stamp, the next start tries again
@@ -70,7 +70,7 @@ elif [ -n "$BAKED_STAMP" ] && [ "$BAKED_STAMP" != "$SYNCED_STAMP" ]; then
         python manage.py check_and_import_data || warn_import_failed $?
     fi
 else
-    # Same build as last start, or SKIP_DATA_DOWNLOAD=1 — only import if DB is empty.
+    # Same build as last start, or none — only import if DB is empty.
     echo "Checking data..."
     python manage.py check_and_import_data || warn_import_failed $?
 fi
