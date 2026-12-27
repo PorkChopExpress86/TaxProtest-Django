@@ -44,6 +44,11 @@ validation gate's cell rules, source-year row check, and per-file row counts:
 6. **One fixtures file per source.** Because `SourceReading._room_counts` keeps
    only the last fixtures file in path order, a source containing more than one
    fixtures file fails validation with `"<source>: more than one fixtures file"`.
+
+   **Amended 2026-12-27 (#478):** `structural_elem1.txt`, which gives each building's condition, is
+   treated the same way: `metrics()` leaves it out, and a source with more than one fails validation.
+   The file is optional and adds a `files[]` entry only when a source has it. Its unusable rows are
+   counted as `invalid` and never fail an import: the condition is then unknown.
 7. **Source-year row check in the same pass.** `validate_dataset` accepts an
    optional `expected_year` and validates `yr`/`tax_year` in the same streaming
    read, avoiding a second full Python pass over the multi-gigabyte extract.
