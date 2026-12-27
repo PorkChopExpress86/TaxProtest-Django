@@ -14,7 +14,13 @@ class ImageContentsTests(SimpleTestCase):
         # Naming folders inside var/ let a new one, with 1 GB of archives, into every image.
         lines = DOCKERIGNORE.read_text(encoding="utf-8").splitlines()
 
-        for folder in ("counties/*/var/", "var/", "taxprotest/var/"):
+        for folder in (
+            "counties/*/var/",
+            "var/",
+            "taxprotest/var/",
+            "downloads/",
+            "data/cad_downloads/",
+        ):
             with self.subTest(folder=folder):
                 self.assertIn(folder, lines)
         # Such a line would bring files back.
