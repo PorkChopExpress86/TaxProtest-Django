@@ -95,9 +95,9 @@ class BrazosPropertySnapshot(models.Model):
 class CoordinateEnrichmentOutcome(models.TextChoices):
     """The result that a coordinate-enrichment audit row stores.
 
-    Only an applied enrichment writes a row, so every row has ``APPLIED``. An analysis or a
-    rejection leaves its evidence on the import operation. The other values stay because removing
-    them needs a migration.
+    Only an applied enrichment writes a row, always as ``APPLIED``. An analysis or a rejection
+    leaves its evidence on the import operation. The other values stay because removing them needs a
+    migration.
     """
 
     ANALYZED = "analyzed", "Analyzed"
