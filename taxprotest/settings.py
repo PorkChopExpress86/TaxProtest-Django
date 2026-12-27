@@ -294,9 +294,10 @@ LOGGING = {
         "handlers": ["console"],
         "level": LOG_LEVEL,
     },
+    # No entry for "celery": a worker or beat clears that logger's handlers as it starts, so with
+    # "propagate": False its lines would reach no log.
     "loggers": {
         "django": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False},
-        "celery": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False},
         "counties": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False},
         "brazos_cad": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False},
         "taxprotest.request": {

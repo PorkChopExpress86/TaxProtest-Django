@@ -14,6 +14,7 @@ from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.core.management.base import CommandError
 from django.db import connection, connections
 from django.test import TransactionTestCase
@@ -332,6 +333,57 @@ class WriterConflictAdviceTests(TransactionTestCase):
         self.assertEqual(self.client.post(recover, {"reason": "Worker stopped"}).status_code, 302)
         with county_writer(refused):
             pass
+
+
+class WriterRecoveryLinkTests(TransactionTestCase):
+    """Only the page of the operation that a recovery can release offers one (#463)."""
+
+    LINK = "Recover county writer"
+
+    def setUp(self):
+        self.holder = ImportOperation.objects.create(county="harris", intent="annual")
+        self.other = ImportOperation.objects.create(county="harris", intent="annual")
+        self.worker = WorkerSession()
+        self.addCleanup(self.worker.close)
+        self.client.force_login(get_user_model().objects.create_superuser("op", password="test"))
+
+    def page(self, operation: ImportOperation) -> Any:
+        return self.client.get(reverse("admin:data_importoperation_change", args=[operation.pk]))
+
+    def test_only_the_operation_that_holds_a_stopped_writer_has_the_link(self):
+        self.worker.hold_county_writer(self.holder)
+        self.worker.terminate()
+
+        for operation in (self.holder, self.other):
+            self.assertContains(self.page(operation), f"Recovery required: {self.holder.pk}")
+        self.assertContains(self.page(self.holder), self.LINK)
+        self.assertNotContains(self.page(self.other), self.LINK)
+
+    def test_an_active_writer_has_no_link(self):
+        self.worker.hold_county_writer(self.holder)
+
+        for operation in (self.holder, self.other):
+            page = self.page(operation)
+            self.assertContains(page, f"Active writer: {self.holder.pk}")
+            self.assertNotContains(page, self.LINK)
+
+    def test_a_free_writer_has_no_link(self):
+        page = self.page(self.holder)
+
+        self.assertContains(page, "Available")
+        self.assertNotContains(page, self.LINK)
+
+    def test_a_user_who_may_not_recover_has_no_link(self):
+        self.worker.hold_county_writer(self.holder)
+        self.worker.terminate()
+        viewer = get_user_model().objects.create_user("viewer", password="test", is_staff=True)
+        viewer.user_permissions.add(Permission.objects.get(codename="view_importoperation"))
+        self.client.force_login(viewer)
+
+        page = self.page(self.holder)
+
+        self.assertContains(page, f"Recovery required: {self.holder.pk}")
+        self.assertNotContains(page, self.LINK)
 
 
 class InterruptedDigestTests(TransactionTestCase):
