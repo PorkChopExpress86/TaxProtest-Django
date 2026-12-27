@@ -7,6 +7,7 @@ session downloads the newer one. An operator then recovers the writer and import
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
 
 from django.urls import reverse
@@ -29,7 +30,9 @@ from counties.harris.tests.hcad_imports import (
     PARCELS,
     DefaultImportYearTestCase,
     buildings_zip,
+    owners_zip,
     parcel_layer,
+    parcels_zip,
     zipped,
 )
 from counties.harris.tests.jur_exempt_sources import (
@@ -48,6 +51,45 @@ class LostHarrisSessionTestCase(DefaultImportYearTestCase, LostSessionAssertions
             self.call(*command)
         self.assertEqual([record.getMessage() for record in logged.records], [WARNING])
         return self.last_operation()
+
+
+class LostFirstImportTests(LostHarrisSessionTestCase):
+    """Nothing is published yet, and the import that ends without its session needs a review."""
+
+    def test_following_the_start_up_check_publishes_the_import(self):
+        self.place("Real_acct_owner.zip", owners_zip(2026))
+        self.place("Real_building_land.zip", buildings_zip(2026))
+        self.place("Parcels.zip", parcels_zip())
+        os.environ["ETL_DATA_YEAR"] = "2026"
+        operation = self.lose_session("import_all_data", "--skip-download")
+        self.assertEqual(operation.status, "awaiting_review")
+        candidate = ImportCandidate.objects.get(operation=operation)
+
+        advice = self.call("check_and_import_data")[-1]
+
+        self.assertEqual(self.last_operation(), operation)  # it started no import
+        recovery = reverse("admin:data_importoperation_recover_writer", args=[operation.pk])
+        page = reverse("admin:data_importcandidate_change", args=[candidate.pk])
+        self.assertIn(f"Recover the county writer in Django admin {recovery} first.", advice)
+        self.assertIn(f"After that: Review it, then apply it in Django admin {page}.", advice)
+
+        self.assertFalse(self.review_and_apply(candidate))
+        self.recover_in_admin(operation)
+        self.assertNotIn("county writer", self.call("check_and_import_data")[-1])
+        self.assertTrue(self.review_and_apply(candidate))
+
+    def review_and_apply(self, candidate: ImportCandidate) -> bool:
+        """Approve and apply ``candidate`` in Django admin. Return whether it was published."""
+        self.client.force_login(self.operator)
+        review = reverse("admin:data_importcandidate_review", args=[candidate.pk])
+        binding = self.client.get(review).context["form"]["binding"].value()
+        for url, form in (
+            (review, {"decision": "approved", "binding": binding}),
+            (reverse("admin:data_importcandidate_apply", args=[candidate.pk]), {}),
+        ):
+            self.client.post(url, {"reason": "First import", **form})
+        candidate.refresh_from_db()
+        return candidate.state == "published"
 
 
 class LostParcelImportTests(LostHarrisSessionTestCase):

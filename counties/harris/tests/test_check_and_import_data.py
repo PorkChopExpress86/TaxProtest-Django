@@ -2,6 +2,7 @@
 
 import tempfile
 from io import StringIO
+from itertools import product
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -201,14 +202,17 @@ class CheckAndImportDataTests(TestCase):
         )
         return operation, candidate
 
-    def test_a_live_preparation_holds_the_import(self):
-        operation, candidate = self.preparation()
+    def hold_writer(self, operation):
         key = registration_for("harris").writer_lock_key
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_backend_pid(), pg_advisory_lock(%s)", [key])
             pid = cursor.fetchone()[0]
         self.addCleanup(lambda: connection.cursor().execute("SELECT pg_advisory_unlock(%s)", [key]))
         CountyWriter.objects.create(county="harris", operation=operation, backend_pid=pid)
+
+    def test_a_live_preparation_holds_the_import(self):
+        operation, candidate = self.preparation()
+        self.hold_writer(operation)
 
         mocked_import, output = self.run_check()
 
@@ -242,3 +246,61 @@ class CheckAndImportDataTests(TestCase):
             output,
         )
         self.assertNotIn("Wait for it to finish", output)
+
+    def test_a_stopped_writer_is_recovered_before_the_step_of_a_waiting_candidate(self):
+        """The writer's operation has ended, so nothing is left to reconcile (#464)."""
+        out_of_date = (
+            "This Candidate is out of date and cannot be published. Run import_all_data to load "
+            "the missing data."
+        )
+        for state, step in (
+            ("awaiting_review", "Review it, then apply it in Django admin {candidate}."),
+            ("approved", "Apply it in Django admin {candidate}."),
+            ("prepared", "Apply it in Django admin {candidate}."),
+        ):
+            for published_since, holds_writer in product((False, True), repeat=2):
+                with self.subTest(state, published=published_since, own_operation=holds_writer):
+                    candidate = self.candidate(state)
+                    if published_since:
+                        self.candidate("published")
+                    holder = (
+                        candidate.operation
+                        if holds_writer
+                        else ImportOperation.objects.create(
+                            county="harris", intent="review", status="succeeded"
+                        )
+                    )
+                    CountyWriter.objects.update_or_create(
+                        county="harris", defaults={"operation": holder, "backend_pid": None}
+                    )
+
+                    mocked_import, output = self.run_check()
+
+                    mocked_import.assert_not_called()
+                    recovery = reverse(
+                        "admin:data_importoperation_recover_writer", args=[holder.pk]
+                    )
+                    link = reverse("admin:data_importcandidate_change", args=[candidate.pk])
+                    following = out_of_date if published_since else step.format(candidate=link)
+                    self.assertIn(f"Harris Candidate {candidate.pk} is {state}", output)
+                    self.assertIn(
+                        f"Recover the county writer in Django admin {recovery} first. "
+                        f"After that: {following}",
+                        output,
+                    )
+                    CountyWriter.objects.all().delete()
+                    ImportCandidate.objects.all().delete()
+
+    def test_an_active_writer_leaves_the_step_of_a_waiting_candidate_as_it_is(self):
+        candidate = self.candidate("awaiting_review")
+        self.hold_writer(candidate.operation)
+
+        mocked_import, output = self.run_check()
+
+        mocked_import.assert_not_called()
+        link = reverse("admin:data_importcandidate_change", args=[candidate.pk])
+        self.assertIn(
+            f"Not starting another import. Review it, then apply it in Django admin {link}.",
+            output,
+        )
+        self.assertNotIn("county writer", output)

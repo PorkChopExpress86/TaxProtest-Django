@@ -1,5 +1,6 @@
 import logging
 from pathlib import Path
+from uuid import UUID
 
 from django.core.management import call_command
 from django.core.management.base import BaseCommand
@@ -8,7 +9,7 @@ from django.urls import reverse
 from counties.common.candidate_ports import out_of_date
 from counties.common.import_audit import reconcile_dead_operations
 from counties.common.import_states import CandidateState
-from counties.common.import_writers import WriterConflict
+from counties.common.import_writers import WriterConflict, ensure_writer_free
 from counties.common.models import ImportCandidate
 from counties.harris.models import BuildingDetail, PropertyRecord
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
@@ -30,6 +31,15 @@ _NEXT_STEP_FOR_PENDING = {
     CandidateState.APPROVED: "Apply it",
     CandidateState.PREPARED: "Apply it",
 }
+
+
+def _operation_to_recover() -> UUID | None:
+    """The operation that holds the county writer although its worker has stopped, if any."""
+    try:
+        ensure_writer_free("harris")
+    except WriterConflict as conflict:
+        return conflict.operation_id if conflict.uncertain else None
+    return None
 
 
 class Command(BaseCommand):
@@ -56,13 +66,10 @@ class Command(BaseCommand):
 
         if missing_data:
             # A preparation whose worker died never finishes; reconciling blocks its candidate.
-            stuck_writer = None
             try:
                 reconcile_dead_operations("harris", actor="check_and_import_data")
             except WriterConflict as conflict:
                 logger.info("Leaving reconciliation to the county writer holder: %s", conflict)
-                if conflict.uncertain:
-                    stuck_writer = conflict.operation_id
             # A first import publishes nothing until an operator resolves its candidate,
             # so a restart in the meantime must not start another import.
             pending = ImportCandidate.objects.filter(
@@ -71,10 +78,13 @@ class Command(BaseCommand):
             if pending is not None:
                 link = reverse("admin:data_importcandidate_change", args=[pending.pk])
                 next_step = f"{_NEXT_STEP_FOR_PENDING[pending.state]} in Django admin {link}"
-                if pending.state == CandidateState.PREPARING and stuck_writer is not None:
-                    recovery = reverse(
-                        "admin:data_importoperation_recover_writer", args=[stuck_writer]
-                    )
+                # Reconciling finds a stopped writer only when it has something to reconcile. The
+                # import that saved this candidate can have ended without releasing the writer.
+                stopped = _operation_to_recover()
+                recovery = stopped and reverse(
+                    "admin:data_importoperation_recover_writer", args=[stopped]
+                )
+                if pending.state == CandidateState.PREPARING and recovery:
                     next_step = (
                         "Its worker stopped without releasing the county writer. Recover the "
                         f"county writer in Django admin {recovery}, then restart to block this "
@@ -87,6 +97,12 @@ class Command(BaseCommand):
                     next_step = (
                         "This Candidate is out of date and cannot be published. Run "
                         "import_all_data to load the missing data"
+                    )
+                if pending.state != CandidateState.PREPARING and recovery:
+                    next_step = (
+                        "An import operation stopped without releasing the county writer, so every "
+                        "other one is refused. Recover the county writer in Django admin "
+                        f"{recovery} first. After that: {next_step}"
                     )
                 self.stdout.write(
                     self.style.WARNING(
