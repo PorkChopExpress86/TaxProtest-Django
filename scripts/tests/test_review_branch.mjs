@@ -96,8 +96,11 @@ async function main() {
     checkRules(name, result)
     for (const axis of axes) {
       const [review, verify] = [`review:${axis}`, `verify:${axis}`]
-      check(result.prompts[review].includes(BRIEFS[axis.split('-')[0]]), `${name}: ${review} has another axis's brief`)
-      check(result.prompts[review].includes(`diff ${args.base || 'origin/main'}...HEAD`), `${name}: ${review} has the wrong base`)
+      check(result.prompts[review].includes(BRIEFS[axis.split('-')[0]]), `${name}: ${review} lacks the brief of its axis`)
+      const base = args.base || 'origin/main'
+      for (const command of [`diff ${base}...HEAD`, `log ${base}..HEAD`]) {
+        check(result.prompts[review].includes(command), `${name}: ${review} is not told to run ${command}`)
+      }
       check(result.prompts[verify].includes(REVIEW.findings[0].title), `${name}: ${verify} is not told the finding`)
       check('verdicts' in result.schemas[verify].properties, `${name}: ${verify} is not asked for verdicts`)
       same(result.entry(axis).verdicts, VERDICTS.verdicts, `${name}: the verdicts for ${axis}`)
