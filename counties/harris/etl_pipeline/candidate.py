@@ -34,6 +34,7 @@ from .orchestrator import (
     HarrisReplay,
     harris_candidate_load,
 )
+from .source_reading import HcadDataset, read_hcad_source
 
 MODELS = (PropertyRecord, BuildingDetail, ExtraFeature)
 
@@ -187,6 +188,7 @@ def seed_sources(
     """Fill each source's zip and extracted folder with the files that ``loaded`` records.
 
     Two recorded files that would get the same place are refused, because one would be left out.
+    An import from before #478 did not extract the file of conditions, so it is taken from the zip.
     """
     manager = ExtractManager(config)
     for source in sources:
@@ -215,6 +217,12 @@ def seed_sources(
                     "source_url": item.get("source_url"),
                     "source_year": item.get("source_year"),
                 }
+        if (
+            source.source_id is HcadSourceId.REAL_BUILDING_LAND
+            and archive.is_file()
+            and not read_hcad_source(source, root).files(HcadDataset.CONDITION)
+        ):
+            manager.extract_member(source, "structural_elem1.txt")
 
 
 __all__ = [

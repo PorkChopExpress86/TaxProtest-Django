@@ -407,9 +407,7 @@ class TestPersistenceIntegration(TestCase):
 
         path = Path(self.tmpdir) / "building_res.txt"
         path.write_text(
-            "acct\tbld_num\timpr_tp\tqa_cd\tcndtn_cd\n"
-            "RESB001\t1\tA1\tC\tAV\n"
-            "NONRESB001\t1\tA1\tC\tAV\n",
+            "acct\tbld_num\timpr_tp\tqa_cd\n" "RESB001\t1\tA1\tC\n" "NONRESB001\t1\tA1\tC\n",
             encoding="latin-1",
         )
 

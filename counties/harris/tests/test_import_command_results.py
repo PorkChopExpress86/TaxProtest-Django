@@ -25,7 +25,7 @@ from counties.harris.etl_pipeline.tests.test_harris_import import (
     _write_property_source,
 )
 from counties.harris.etl_pipeline.tests.test_import_publication import (
-    add_stories_and_type,
+    add_building_facts,
     harris_request,
 )
 from counties.harris.models import BuildingDetail, PropertyRecord
@@ -76,7 +76,7 @@ class HarrisImportResultTestCase(TransactionTestCase):
 
     def write_full_sources(self):
         harris_request(self.root)
-        add_stories_and_type(self.root)
+        add_building_facts(self.root)
 
     def write_property_source(self):
         _write_property_source(self.root)

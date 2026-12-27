@@ -298,6 +298,7 @@ DEFAULT_HCAD_SOURCE_CATALOG = HcadSourceCatalog(
                     patterns=("extra_features.txt", "extra_features_detail*.txt"),
                 ),
                 _member("land.txt", required=False),
+                _member("structural_elem1.txt", required=False),
             ),
             extract_members_only=True,
             source_type=DataSourceType.PROPERTY_DATA,

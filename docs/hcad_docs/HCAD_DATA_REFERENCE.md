@@ -21,7 +21,7 @@ Data files are distributed by HCAD as self-extracting ZIP archives:
 | Archive | Key Source Files | Description |
 |---|---|---|
 | `Real_acct_owner.zip` | `real_acct.txt`, `deeds.txt`, `owners.txt`, `permits.txt`, `real_neighborhood_code.txt` | Core property accounts, owner names, mailing and site addresses, market values. |
-| `Real_building_land.zip` | `building_res.txt`, `building_other.txt`, `extra_features_detail1.txt`, `extra_features_detail2.txt`, `extra_features.txt`, `fixtures.txt`, `land.txt` | Residential improvements, square footage, room counts, extra features (pools, garages, sheds), land use. |
+| `Real_building_land.zip` | `building_res.txt`, `building_other.txt`, `extra_features_detail1.txt`, `extra_features_detail2.txt`, `extra_features.txt`, `fixtures.txt`, `structural_elem1.txt`, `land.txt` | Residential improvements, square footage, room counts, physical condition, extra features (pools, garages, sheds), land use. |
 | `Real_jur_exempt.zip` | `jur_exempt.txt`, `jur_tax_dist_exempt_value_rate.txt`, `jur_value.txt` | Jurisdictions, tax units, tax rates, and property exemptions. |
 | `Real_acct_ownership_history.zip` | `ownership_history.txt` | Historical ownership records. |
 | `Hearing_files.zip` | `arb_hearings_real.txt`, `arb_protest_real.txt` | Appraisal Review Board (ARB) hearings and protest records. |
@@ -56,6 +56,12 @@ Data files are distributed by HCAD as self-extracting ZIP archives:
   - `RMF`: Full Bathrooms (1.0 each).
   - `RMH`: Half Bathrooms (0.5 each).
   - `STY`: Story height (units = stories, e.g. `1.5`; `0` in a few rows means unknown).
+
+### `structural_elem1.txt` (Physical Condition & Structural Elements)
+- `acct`, `bld_num`: Account and building number.
+- `type`: Element code, padded with spaces; `type_dscr` is its description. The importer reads one:
+  - `PCR`: Physical Condition. `category_dscr` has it as a word: `Excellent`, `Very Good`, `Good`, `Average`, `Fair`, `Poor`, `Very Poor` or `Unsound`.
+- `CDU` ("Cond / Desir / Util") uses similar words but mixes in desirability and utility, so it is not read.
 
 ### `extra_features_detail1.txt` & `extra_features_detail2.txt`
 - `acct`: Account number.

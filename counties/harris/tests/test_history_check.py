@@ -165,6 +165,11 @@ class HistoryCheckTestCase(TransactionTestCase):
                 "acct\tbld_num\tcd",
                 [f"{key}\t1\tGAR" for key in keys],
             ),
+            (
+                buildings / "structural_elem1.txt",
+                "acct\tbld_num\ttype\tcategory_dscr",
+                [f"{key}\t1\tPCR\tAverage" for key in keys],
+            ),
         ):
             path.write_text("\n".join([header, *rows]) + "\n")
         gpd.GeoDataFrame(

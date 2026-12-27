@@ -67,7 +67,7 @@ Database tables use the `data_` prefix (app label `data`):
 - `building_type`: HCAD's improvement type (`impr_tp`), e.g. `1001` single family, `1006` condominium, `1007` townhome.
 - `building_style`, `building_class`: empty, see below.
 - `quality_code`: Ranked rating (`X`, `A`, `B`, `C`, `D`, `E`, `F`).
-- `condition_code`: Physical condition code; empty, see below.
+- `condition_code`: Physical condition, as HCAD's word: `Excellent`, `Very Good`, `Good`, `Average`, `Fair`, `Poor`, `Very Poor` or `Unsound`. It comes from the `PCR` rows of `structural_elem1.txt`; empty when a building has no such row, another word, or two different ones.
 - `year_built`, `year_remodeled`, `effective_year` (empty, see below).
 - `heat_area`: Heated living area (sq ft).
 - `stories`: Story height from the `STY` rows of `fixtures.txt`; empty when HCAD has no row, gives 0, or gives two different values.
@@ -75,13 +75,15 @@ Database tables use the `data_` prefix (app label `data`):
 - `is_active` (`BooleanField`): Active record flag.
 - `import_date`, `import_batch_id`: Import metadata.
 
-The importer looks for the style, class, condition, effective-year and fireplace columns under names
-that HCAD's current `building_res.txt` does not have, so these fields are empty for every building
-(checked December 2026). The condition factor of similarity is therefore unavailable for Harris, and
-age uses the remodel or build year.
+The importer looks for the style, class, effective-year and fireplace columns under names that HCAD's
+current `building_res.txt` does not have, so these fields are empty for every building (checked
+December 2026). Age in similarity therefore uses the remodel or build year.
 
 An import that loads buildings, and whose load stage has no error, stores a warning when none of them
-has stories, or none has a building type: HCAD may then have moved the field. The condition is in
+has stories, none has a building type, or none has a condition: HCAD may then have moved the field. An
+import also loads without `structural_elem1.txt`, and its buildings then have no condition. An import
+that skips extracting uses the files extracted before, which lack that file when an import from before
+#478 extracted them. A recovery takes it from the kept zip. When the warnings are given is in
 `_HarrisImportExecution.run` in [`orchestrator.py`](../../counties/harris/etl_pipeline/orchestrator.py).
 
 #### `ExtraFeature` (`data_extrafeature`)
@@ -136,7 +138,7 @@ One row per `(prop_id, tax_year)`.
 ### Harris County (HCAD)
 - **Portal:** `https://download.hcad.org/data/CAMA/{year}/` & `https://download.hcad.org/data/GIS/`
 - `Real_acct_owner.zip`: Accounts, owners, values (`real_acct.txt`).
-- `Real_building_land.zip`: Building characteristics (`building_res.txt`), extra features (`extra_features_detail1.txt`, `extra_features_detail2.txt`, `extra_features.txt`), room counts and story heights (`fixtures.txt`), land specs (`land.txt`).
+- `Real_building_land.zip`: Building characteristics (`building_res.txt`), extra features (`extra_features_detail1.txt`, `extra_features_detail2.txt`, `extra_features.txt`), room counts and story heights (`fixtures.txt`), condition (`structural_elem1.txt`), land specs (`land.txt`).
 - `Hearing_files.zip`: Final hearing values for the assessment history (`arb_hearings_real.txt`).
 - `Real_jur_exempt.zip`: Taxable values, exemptions, and tax rates (`jur_value.txt`, `jur_exempt.txt`, `jur_tax_dist_exempt_value_rate.txt`).
 - `Parcels.zip`: GIS parcel boundaries in a file geodatabase (`Parcels.gdb`), from HCAD's yearly `Parcels_{year}_Oct.zip` when posted (see [GIS.md](GIS.md)).

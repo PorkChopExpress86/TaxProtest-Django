@@ -289,6 +289,19 @@ class RustFixturesParityTests(SimpleTestCase):
             oracle.load_fixtures_file(missing)
             _assert_parity(self, aggregator, oracle)
 
+    def test_a_missing_file_of_conditions_is_the_one_that_the_warning_names(self) -> None:
+        with TemporaryDirectory() as directory:
+            fixtures = Path(directory) / "fixtures.txt"
+            fixtures.write_text("acct\tbld_num\ttype\tunits\n1\t1\tRMB\t3\n")
+            missing = Path(directory) / "structural_elem1.txt"
+            with self.assertLogs(
+                "counties.harris.etl_pipeline.fixtures_aggregator", level="WARNING"
+            ) as logs:
+                FixturesAggregator().load_fixtures_file(fixtures, missing)
+
+        self.assertIn(str(missing), logs.output[0])
+        self.assertNotIn("Fixtures file not found", logs.output[0])
+
     def test_clear_cache_and_reload_reset_state(self) -> None:
         aggregator = FixturesAggregator()
         with TemporaryDirectory() as directory:

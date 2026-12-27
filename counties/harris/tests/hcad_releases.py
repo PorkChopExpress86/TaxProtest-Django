@@ -25,6 +25,7 @@ from counties.harris.tests.hcad_imports import (
     UNDATED_PARCELS,
     MixedYearTestCase,
     parcel_layer,
+    structural_elements,
     zipped,
 )
 
@@ -46,6 +47,10 @@ class Release:
         number = self.number
         return 200000 + number, 1500 + number, f"F{number}", round(-95.4 - number / 100, 3)
 
+    @property
+    def condition(self) -> str:
+        return ("Unsound", "Excellent", "Good", "Fair", "Poor")[self.number % 5]
+
     @cached_property
     def members(self) -> dict[str, dict[str, bytes]]:
         value, area, feature, longitude = self.rows
@@ -55,6 +60,7 @@ class Release:
             "fixtures.txt": "acct\tbld_num\ttype\tunits\n"
             f"{ACCOUNT}\t1\tRMB\t{self.number}\n{ACCOUNT}\t1\tRMF\t2\n{ACCOUNT}\t1\tSTY\t1\n",
             "extra_features.txt": f"{features}{feature}\n",
+            "structural_elem1.txt": structural_elements([(ACCOUNT, 1, "PCR", self.condition)]),
         }
         if self.detailed:
             buildings["extra_features_detail1.txt"] = f"{features}D{self.number}\n"

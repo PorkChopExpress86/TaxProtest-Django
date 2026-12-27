@@ -20,8 +20,8 @@ a published one names the year of the file it came from. What the files of a tes
   other extracted files of that source. If the import also has the source's zip, it fails unless
   the zip holds the same file. That zip can be one in the download folder, one that an earlier
   import kept, as ``publish`` does, or without ``KEPT`` the one that the import downloads.
-- A building source has one ``fixtures.txt``. A second one, in a folder below it too, fails the
-  import.
+- A building source has one ``fixtures.txt`` and at most one ``structural_elem1.txt``. A second one
+  of either, in a folder below it too, fails the import.
 - Where there is an ``extra_features_detail*.txt``, ``extra_features.txt`` is not read.
 """
 
@@ -31,7 +31,7 @@ import io
 import os
 import tempfile
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from io import StringIO
@@ -139,6 +139,14 @@ def owners_zip(year: int, *accounts: str) -> bytes:
     return zipped({"real_acct.txt": owners_text(year, *accounts)})
 
 
+def structural_elements(rows: Iterable[tuple[str, int, str, str]]) -> str:
+    """Return a ``structural_elem1.txt`` of (account, building number, type, word) rows."""
+    return "acct\tbld_num\tcode\tadj\ttype\ttype_dscr\tcategory_dscr\tdor_cd\n" + "".join(
+        f"{account}\t{number}\t4\t0.000000\t{kind}\t\t{word}\tA1\n"
+        for account, number, kind, word in rows
+    )
+
+
 def building_files(year: int, account: str = ACCOUNT, *others: str) -> dict[str, str]:
     accounts = (account, *others)
     return {
@@ -148,6 +156,7 @@ def building_files(year: int, account: str = ACCOUNT, *others: str) -> dict[str,
         + "".join(f"{key}\t1\tRMB\t3\n{key}\t1\tRMF\t2\n{key}\t1\tSTY\t1\n" for key in accounts),
         "extra_features.txt": "acct\tbld_num\tcd\n"
         + "".join(f"{key}\t1\tGAR\n" for key in accounts),
+        "structural_elem1.txt": structural_elements((key, 1, "PCR", "Average") for key in accounts),
     }
 
 

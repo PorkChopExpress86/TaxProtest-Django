@@ -164,28 +164,27 @@ const REAL_ACCT_ALIAS_GROUPS: [AliasGroup; 13] = [
     ("land_area", &[b"land_ar"]),                          // 12
 ];
 
-const BUILDING_ALIAS_GROUPS: [AliasGroup; 21] = [
+const BUILDING_ALIAS_GROUPS: [AliasGroup; 20] = [
     ("account_number", &[b"acct"]),                // 0
     ("building_number", &[b"bld_num"]),            // 1
     ("building_type", &[b"impr_tp"]),              // 2
     ("building_style", &[b"building_style_code"]), // 3
     ("building_class", &[b"bldg_class"]),          // 4
     ("quality_code", &[b"qa_cd"]),                 // 5
-    ("condition_code", &[b"cndtn_cd"]),            // 6
-    ("year_built", &[b"date_erected"]),            // 7
-    ("year_remodeled", &[b"yr_remodel"]),          // 8
-    ("effective_year", &[b"eff_yr"]),              // 9
-    ("heat_area", &[b"heat_ar"]),                  // 10
-    ("base_area", &[b"base_ar"]),                  // 11
-    ("gross_area", &[b"gross_ar"]),                // 12
-    ("foundation_type", &[b"foundation"]),         // 13
-    ("exterior_wall", &[b"exterior_wall"]),        // 14
-    ("roof_cover", &[b"roof_cover"]),              // 15
-    ("roof_type", &[b"roof_typ"]),                 // 16
-    ("bedrooms", &[b"bed_rm"]),                    // 17
-    ("full_baths", &[b"full_bath"]),               // 18
-    ("half_baths", &[b"half_bath"]),               // 19
-    ("fireplaces", &[b"fireplace"]),               // 20
+    ("year_built", &[b"date_erected"]),            // 6
+    ("year_remodeled", &[b"yr_remodel"]),          // 7
+    ("effective_year", &[b"eff_yr"]),              // 8
+    ("heat_area", &[b"heat_ar"]),                  // 9
+    ("base_area", &[b"base_ar"]),                  // 10
+    ("gross_area", &[b"gross_ar"]),                // 11
+    ("foundation_type", &[b"foundation"]),         // 12
+    ("exterior_wall", &[b"exterior_wall"]),        // 13
+    ("roof_cover", &[b"roof_cover"]),              // 14
+    ("roof_type", &[b"roof_typ"]),                 // 15
+    ("bedrooms", &[b"bed_rm"]),                    // 16
+    ("full_baths", &[b"full_bath"]),               // 17
+    ("half_baths", &[b"half_bath"]),               // 18
+    ("fireplaces", &[b"fireplace"]),               // 19
 ];
 
 const EXTRA_FEATURE_ALIAS_GROUPS: [AliasGroup; 12] = [
@@ -1012,7 +1011,7 @@ fn translate_building_row(
         Some(bedroom_count)
     } else {
         read_int(
-            scratch.splitter.get(line, layout.indices[17]),
+            scratch.splitter.get(line, layout.indices[16]),
             "bedrooms",
             &mut scratch.problems,
         )
@@ -1026,7 +1025,7 @@ fn translate_building_row(
         None
     } else {
         read_int(
-            scratch.splitter.get(line, layout.indices[19]),
+            scratch.splitter.get(line, layout.indices[18]),
             "half_baths",
             &mut scratch.problems,
         )
@@ -1035,7 +1034,7 @@ fn translate_building_row(
         Some(bathroom_count)
     } else {
         let full = read_decimal(
-            scratch.splitter.get(line, layout.indices[18]),
+            scratch.splitter.get(line, layout.indices[17]),
             "full_baths",
             // Only the bathroom total is stored; its fit is checked below.
             f64::INFINITY,
@@ -1090,14 +1089,11 @@ fn translate_building_row(
         out,
     );
     out.push(b'\t');
-    write_copy_latin1(
-        coerce_str_bytes(scratch.splitter.get(line, layout.indices[6]), Some(10)),
-        out,
-    );
+    out.extend_from_slice(counts.condition().as_bytes());
     out.push(b'\t');
     write_opt_i64(
         read_int(
-            scratch.splitter.get(line, layout.indices[7]),
+            scratch.splitter.get(line, layout.indices[6]),
             "year_built",
             &mut scratch.problems,
         ),
@@ -1106,7 +1102,7 @@ fn translate_building_row(
     out.push(b'\t');
     write_opt_i64(
         read_int(
-            scratch.splitter.get(line, layout.indices[8]),
+            scratch.splitter.get(line, layout.indices[7]),
             "year_remodeled",
             &mut scratch.problems,
         ),
@@ -1115,7 +1111,7 @@ fn translate_building_row(
     out.push(b'\t');
     write_opt_i64(
         read_int(
-            scratch.splitter.get(line, layout.indices[9]),
+            scratch.splitter.get(line, layout.indices[8]),
             "effective_year",
             &mut scratch.problems,
         ),
@@ -1124,7 +1120,7 @@ fn translate_building_row(
     out.push(b'\t');
     write_opt_f64(
         read_decimal(
-            scratch.splitter.get(line, layout.indices[10]),
+            scratch.splitter.get(line, layout.indices[9]),
             "heat_area",
             DECIMAL_10_2,
             &mut scratch.decimal_buf,
@@ -1135,7 +1131,7 @@ fn translate_building_row(
     out.push(b'\t');
     write_opt_f64(
         read_decimal(
-            scratch.splitter.get(line, layout.indices[11]),
+            scratch.splitter.get(line, layout.indices[10]),
             "base_area",
             DECIMAL_10_2,
             &mut scratch.decimal_buf,
@@ -1146,7 +1142,7 @@ fn translate_building_row(
     out.push(b'\t');
     write_opt_f64(
         read_decimal(
-            scratch.splitter.get(line, layout.indices[12]),
+            scratch.splitter.get(line, layout.indices[11]),
             "gross_area",
             DECIMAL_10_2,
             &mut scratch.decimal_buf,
@@ -1158,6 +1154,11 @@ fn translate_building_row(
     // The fixtures table reports a height that does not fit; 0 or less is an unknown one, as
     // for room counts.
     write_opt_f64(Some(counts.stories).filter(|v| *v > 0.0), out);
+    out.push(b'\t');
+    write_copy_latin1(
+        coerce_str_bytes(scratch.splitter.get(line, layout.indices[12]), Some(10)),
+        out,
+    );
     out.push(b'\t');
     write_copy_latin1(
         coerce_str_bytes(scratch.splitter.get(line, layout.indices[13]), Some(10)),
@@ -1174,11 +1175,6 @@ fn translate_building_row(
         out,
     );
     out.push(b'\t');
-    write_copy_latin1(
-        coerce_str_bytes(scratch.splitter.get(line, layout.indices[16]), Some(10)),
-        out,
-    );
-    out.push(b'\t');
     write_opt_i64(bedrooms_val, out);
     out.push(b'\t');
     write_opt_f64(bathrooms_val, out);
@@ -1187,7 +1183,7 @@ fn translate_building_row(
     out.push(b'\t');
     write_opt_i64(
         read_int(
-            scratch.splitter.get(line, layout.indices[20]),
+            scratch.splitter.get(line, layout.indices[19]),
             "fireplaces",
             &mut scratch.problems,
         ),

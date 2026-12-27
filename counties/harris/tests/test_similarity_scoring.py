@@ -33,7 +33,7 @@ class SimilarityScoringTests(TestCase):
                 "bedrooms": 3,
                 "bathrooms": Decimal("2.0"),
                 "quality_code": "B",
-                "condition_code": "D",
+                "condition_code": "Fair",
                 "year_built": 1994,
                 "effective_year": 1996,
                 "stories": Decimal("1.0"),
@@ -69,7 +69,7 @@ class SimilarityScoringTests(TestCase):
             "CAND00000006",
             lat_offset="-0.0174",
             building={
-                "condition_code": "E",
+                "condition_code": "Poor",
                 "stories": Decimal("1.0"),
                 "building_style": "RN",
                 "building_class": "R3",

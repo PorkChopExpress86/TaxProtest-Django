@@ -78,6 +78,7 @@ def stage(year: str, value: str, area: str, *sources: str) -> None:
             for room, count in (("RMB", "4"), ("RMF", "2"), ("STY", "2"))
         ]
         features = [(account, "1", "GAR") for account, *_ in homes]
+        conditions = [(account, "1", "PCR", "Good") for account, *_ in homes]
         write_zip(
             HcadSourceId.REAL_BUILDING_LAND,
             {
@@ -86,6 +87,9 @@ def stage(year: str, value: str, area: str, *sources: str) -> None:
                 ),
                 "fixtures.txt": table(("acct", "bld_num", "type", "units"), *rooms),
                 "extra_features.txt": table(("acct", "bld_num", "cd"), *features),
+                "structural_elem1.txt": table(
+                    ("acct", "bld_num", "type", "category_dscr"), *conditions
+                ),
             },
         )
     if "gis" in sources:

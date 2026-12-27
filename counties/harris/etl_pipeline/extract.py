@@ -444,6 +444,13 @@ class ExtractManager:
                 error=str(e),
             )
 
+    def extract_member(self, source: DataSource, label: str) -> None:
+        """Add one declared member from the source's zip to its extracted files, if it is there."""
+        (patterns,) = [member.patterns for member in source.members if member.label == label]
+        self._extract_zip(
+            self.get_archive_path(source), self._get_extract_path(source), list(patterns)
+        )
+
     def _provenance(self, source: DataSource, archive_path: Path) -> dict:
         """Name the archive bytes and member selection an extract is made from."""
         return {

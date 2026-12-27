@@ -74,7 +74,7 @@ def harris_property(
             "building_style": "TR",
             "building_class": "R1",
             "quality_code": "A",
-            "condition_code": "B",
+            "condition_code": "Good",
             "year_built": 2005,
             "effective_year": 2008,
             "heat_area": Decimal("2200"),
@@ -121,7 +121,7 @@ def build_harris_residential_scenario() -> str:
             "bedrooms": 3,
             "bathrooms": Decimal("2.0"),
             "quality_code": "B",
-            "condition_code": "D",
+            "condition_code": "Fair",
             "year_built": 1994,
             "effective_year": 1996,
             "stories": Decimal("1.0"),
@@ -143,7 +143,7 @@ def build_harris_residential_scenario() -> str:
                 "building_type": "A2",
             },
         )
-    # Condition codes outside the quality rank fall back to categorical matching.
+    # A condition that is not one of HCAD's words is not compared.
     harris_property(
         "HC0000000005",
         lat_offset="0.030",
@@ -151,7 +151,7 @@ def build_harris_residential_scenario() -> str:
         land_area=None,
         building={
             "heat_area": Decimal("2420"),
-            "condition_code": "BX",
+            "condition_code": "Goodish",
             "quality_code": "",
             "stories": Decimal("1.5"),
             "bathrooms": Decimal("3.0"),
@@ -168,7 +168,7 @@ def build_harris_residential_scenario() -> str:
             "bedrooms": 1,
             "bathrooms": Decimal("5.0"),
             "quality_code": "F",
-            "condition_code": "F",
+            "condition_code": "Very Poor",
             "year_built": 1950,
             "effective_year": 1950,
             "stories": Decimal("1.0"),
