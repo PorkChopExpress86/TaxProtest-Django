@@ -18,6 +18,7 @@ from django.test import TestCase
 
 from counties.brazos.models import PropertyAccount
 from counties.brazos.portal import certified_archive_name
+from counties.brazos.readiness import BrazosActiveSnapshotReadiness
 from counties.brazos.tests.test_bcad_archives import (
     CAD_LINK,
     GIS_LINK,
@@ -210,6 +211,98 @@ class ImportBrazosTaxRatesTests(TestCase):
             ):
                 with self.assertRaises(CommandError):
                     call_command("import_brazos_tax_rates")
+
+
+class RateNotAdoptedYetTests(TestCase):
+    """BCAD publishes 0 until a unit adopts its rate. It is stored as no rate (ADR-0019, #474)."""
+
+    NOT_ADOPTED = FIXTURE_HTML.replace("$0.419700", "$0.000000")
+    WARNING = "No adopted 2025 rate yet (published as 0) for: G1 (Brazos County)"
+
+    def setUp(self):
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(self.settings(BCAD_DOWNLOAD_DIR=root))
+
+    def import_rates(self, html: str, *flags: str) -> tuple[ImportOperation, str]:
+        output = StringIO()
+        with patch(
+            "counties.brazos.management.commands.import_brazos_tax_rates.requests.get",
+            return_value=_mock_response(html),
+        ):
+            call_command("import_brazos_tax_rates", *flags, stdout=output)
+        return ImportOperation.objects.latest("started_at"), output.getvalue()
+
+    def rates(self) -> set[tuple[str, int, str]]:
+        return set(TaxUnitRate.objects.values_list("county", "tax_year", "tax_unit_code"))
+
+    def test_the_unit_gets_no_row_and_the_others_load(self):
+        operation, output = self.import_rates(self.NOT_ADOPTED)
+
+        self.assertEqual(self.rates(), {("brazos", 2025, "S1")})
+        self.assertIn(self.WARNING, output)
+        self.assertEqual(operation.warnings, [self.WARNING])
+        self.assertEqual(operation.status, "completed_with_warnings")
+
+    def test_a_later_page_with_0_removes_only_the_rate_of_that_unit_and_year(self):
+        for county, year, code in (
+            ("harris", 2025, "G1"),
+            ("brazos", 2024, "G1"),
+            ("brazos", 2025, "NOT-ON-THE-PAGE"),
+        ):
+            TaxUnitRate.objects.create(
+                county=county, tax_year=year, tax_unit_code=code, adopted_rate=Decimal("0.01")
+            )
+        kept = self.rates()
+        self.import_rates(FIXTURE_HTML)
+        self.assertEqual(self.rates(), kept | {("brazos", 2025, "G1"), ("brazos", 2025, "S1")})
+
+        self.import_rates(self.NOT_ADOPTED)
+
+        self.assertEqual(self.rates(), kept | {("brazos", 2025, "S1")})
+
+    def test_a_dry_run_names_the_unit_and_changes_nothing(self):
+        self.import_rates(FIXTURE_HTML)
+        before = list(TaxUnitRate.objects.values())
+
+        operation, output = self.import_rates(self.NOT_ADOPTED, "--dry-run")
+
+        self.assertIn(self.WARNING, output)
+        self.assertNotIn("[dry-run] 2025 G1", output)
+        self.assertEqual(operation.warnings, [self.WARNING])
+        self.assertEqual(list(TaxUnitRate.objects.values()), before)
+
+    def test_a_year_in_which_no_unit_has_adopted_a_rate_is_valid(self):
+        page = self.NOT_ADOPTED.replace("$0.946900", "$0.000000")
+
+        operation, output = self.import_rates(page)
+
+        self.assertEqual(self.rates(), set())
+        self.assertEqual(operation.warnings, [f"{self.WARNING}, S1 (Bryan ISD)"])
+        self.assertIn("Upserted 0 Brazos tax-unit rate rows for 2025", output)
+
+    def test_a_home_in_the_unit_has_an_unknown_tax_and_not_0(self):
+        home = "000000010013"
+        for code, name in (("G1", "Brazos County"), ("S1", "Bryan ISD")):
+            PropertyJurisdictionExemption.objects.create(
+                account_number=home,
+                tax_year=2025,
+                county="brazos",
+                tax_unit_code=code,
+                tax_unit_name=name,
+                exemption_code="",
+                taxable_value=Decimal("200000"),
+            )
+
+        self.import_rates(self.NOT_ADOPTED)
+
+        tax = calculate_tax_impact(home, 2025, None, county="brazos")
+        [unit] = [row for row in tax.per_unit_breakdown if row["tax_unit_code"] == "G1"]
+        self.assertEqual(unit["warning"], "Missing tax-unit rate")
+        self.assertIsNone(unit["current_tax_amount"])
+        self.assertEqual(
+            BrazosActiveSnapshotReadiness().tax_input_gaps([home], tax_year=2025),
+            {home: "Adopted 2025 rate unavailable for taxing unit G1 (Brazos County)"},
+        )
 
 
 class LostTaxRateSessionTests(LostSessionAssertions):

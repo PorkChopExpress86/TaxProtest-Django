@@ -585,6 +585,8 @@ To load what a warning names, run each step yourself:
    check in between, are under [Individual Stage Commands](#individual-stage-commands-harris).
 
 After a new year is published, reports show no tax totals until that year's adopted rates are loaded.
+BCAD can publish a rate of 0 for a unit that has not adopted its rate yet. `import_brazos_tax_rates` stores
+no rate for it and names the unit in a warning: run it again once BCAD publishes the rate.
 
 ### Old import files
 
