@@ -11,6 +11,7 @@ from django.test import SimpleTestCase
 
 ENTRYPOINT = Path(__file__).resolve().parents[3] / "scripts" / "entrypoint.sh"
 WARNING = "WARNING: the automatic Harris import failed"
+NOT_SYNCED = "WARNING: Could not sync baked downloads"
 CHECK = "python manage.py check_and_import_data"
 BAKED_IMPORT = "python manage.py import_all_data --skip-download --skip-contract-validation"
 #: An import that failed, and one that was killed, as by a machine that ran out of memory.
@@ -105,6 +106,37 @@ class WebStartTests(SimpleTestCase):
         self.assert_fails_and_serves("import_all_data", after=BAKED_IMPORT)
 
         self.assertIsNone(self.synced_stamp())
+
+    def test_a_download_folder_that_cannot_be_made_starts_the_server(self):
+        self.bake()
+        file = self.downloads / "file"
+        file.write_text("not a folder")
+        self.downloads = file / "downloads"
+
+        ran = self.start()
+
+        self.assert_served(ran, after=CHECK)
+        self.assertEqual(ran.stdout.count(NOT_SYNCED), 1)
+        self.assertNotIn(WARNING, ran.stdout)
+        self.assertNotIn(BAKED_IMPORT, ran.stdout)
+        self.assert_fails_and_serves("check_and_import_data", after=CHECK)
+
+    def test_a_stamp_that_cannot_be_written_starts_the_server_and_says_it_imports_again(self):
+        self.bake()
+        stamp = self.downloads / ".synced_stamp"
+        stamp.mkdir()
+
+        for start in ("first", "next"):
+            with self.subTest(start):
+                ran = self.start()
+
+                self.assert_served(ran, after=BAKED_IMPORT)
+                self.assertIn(
+                    f"WARNING: The import worked, but its stamp could not be written to {stamp}.",
+                    ran.stdout,
+                )
+                self.assertIn("WARNING: The next start of web will import again", ran.stdout)
+                self.assertNotIn(WARNING, ran.stdout)
 
     def test_an_import_of_baked_files_that_works_is_not_repeated(self):
         self.bake()
