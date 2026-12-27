@@ -33,6 +33,7 @@ from counties.common.contracts import Comp, CountyAdapter, Subject
 from counties.common.exports import (
     EXPORT_CSV_MAX_ROWS,
     EXPORT_CSV_PART_ROWS,
+    EXPORT_MIN_TEXT_FILTER_LENGTH,
     ExportDocument,
     has_meaningful_export_filter,
     render_protest_csv,
@@ -155,16 +156,19 @@ def index(request, *, adapter: CountyAdapter):
     sort_query_params.pop("sort", None)
     sort_query_params.pop("dir", None)
 
+    export_is_accepted = has_meaningful_export_filter(profile, params)
     context = {
         "county": profile,
         "results": results,
         "columns": profile.search_columns,
         "page_obj": page_obj,
+        "export_is_accepted": export_is_accepted,
+        "export_min_text_length": EXPORT_MIN_TEXT_FILTER_LENGTH,
         "export_limit": EXPORT_CSV_MAX_ROWS,
         # A search that the export refuses gets no file at all, so nothing is said about a cut one.
         "export_is_cut": page_obj is not None
         and page_obj.paginator.count > EXPORT_CSV_MAX_ROWS
-        and has_meaningful_export_filter(profile, params),
+        and export_is_accepted,
         "base_query": page_query.urlencode(),
         "sort_query": sort_query_params.urlencode(),
         "form_values": params,
@@ -203,7 +207,7 @@ def export_csv(request, *, adapter: CountyAdapter):
     if not has_meaningful_export_filter(profile, params):
         return HttpResponseBadRequest(
             "Export requires meaningful search criteria: a 5-digit ZIP code or at least "
-            "3 non-space characters in a text filter."
+            f"{EXPORT_MIN_TEXT_FILTER_LENGTH} non-space characters in a text filter."
         )
 
     return render_search_csv(profile.csv_columns, _export_rows(adapter, params)).to_response()
