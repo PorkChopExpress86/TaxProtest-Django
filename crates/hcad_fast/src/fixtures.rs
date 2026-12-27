@@ -6,11 +6,12 @@
 //! - Header normalization via `.strip().lower()` with last-index-wins on duplicates
 //! - Exact required columns: `acct`, `bld_num`, `type`, `units`
 //! - Malformed row skipping (wrong column count, non-integer `bld_num`, non-float/non-finite `units`)
-//! - Only `RMB` (`bedrooms`), `RMF` (`full_baths`), `RMH` (`half_baths`) aggregated
-//! - Room rows dropped for an unreadable `bld_num` or `units`, or kept with `bld_num` < 1, a
-//!   fractional bedroom or half-bath count, or a blank or overlong `acct`, are recorded as
-//!   problems (#230); the table itself is unchanged
-//! - Duplicate `(acct, bld_num, room_field)` with different units marks the field conflicting,
+//! - Only `RMB` (`bedrooms`), `RMF` (`full_baths`), `RMH` (`half_baths`) and `STY` (`stories`)
+//!   aggregated
+//! - Their rows dropped for an unreadable `bld_num` or `units`, or kept with `bld_num` < 1, a
+//!   fractional bedroom or half-bath count, a story height too large for its column, or a blank
+//!   or overlong `acct`, are recorded as problems (#230); the table itself is unchanged
+//! - Duplicate `(acct, bld_num, field)` with different units marks the field conflicting,
 //!   resets its stored value to `0.0`, and removes it from `fixture_fields`
 
 use std::borrow::Borrow;
@@ -21,11 +22,12 @@ use std::io::{self, Read};
 use std::path::Path;
 
 use crate::problems::{ProblemKind, ProblemLog};
-use crate::rows::{MAX_ACCOUNT_LEN, MIN_BUILDING_NUMBER};
+use crate::rows::{DECIMAL_4_2, MAX_ACCOUNT_LEN, MIN_BUILDING_NUMBER};
 
 pub const BEDROOM_BIT: u8 = 1 << 0;
 pub const FULL_BATH_BIT: u8 = 1 << 1;
 pub const HALF_BATH_BIT: u8 = 1 << 2;
+pub const STORIES_BIT: u8 = 1 << 3;
 
 const READ_BUF_SIZE: usize = 1024 * 1024;
 
@@ -89,12 +91,14 @@ impl Hasher for FxHasher {
 
 pub type FxBuildHasher = BuildHasherDefault<FxHasher>;
 
-/// Aggregated room counts for a single `(account_number, building_number)` pair.
+/// Room counts and story height of a single `(account_number, building_number)` pair.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RoomCounts {
     pub bedrooms: f64,
     pub full_baths: f64,
     pub half_baths: f64,
+    /// 0 when unknown: no row, HCAD's own 0, or rows that disagree.
+    pub stories: f64,
     pub present_mask: u8,
     pub conflict_mask: u8,
 }
@@ -106,6 +110,7 @@ impl RoomCounts {
             BEDROOM_BIT => self.bedrooms,
             FULL_BATH_BIT => self.full_baths,
             HALF_BATH_BIT => self.half_baths,
+            STORIES_BIT => self.stories,
             _ => 0.0,
         }
     }
@@ -116,6 +121,7 @@ impl RoomCounts {
             BEDROOM_BIT => self.bedrooms = value,
             FULL_BATH_BIT => self.full_baths = value,
             HALF_BATH_BIT => self.half_baths = value,
+            STORIES_BIT => self.stories = value,
             _ => {}
         }
     }
@@ -143,6 +149,9 @@ impl RoomCounts {
         if (self.conflict_mask & HALF_BATH_BIT) != 0 {
             self.half_baths = 0.0;
         }
+        if (self.conflict_mask & STORIES_BIT) != 0 {
+            self.stories = 0.0;
+        }
         self.present_mask &= !self.conflict_mask;
     }
 
@@ -164,6 +173,7 @@ pub struct FixtureStats {
     pub with_half_baths: usize,
     pub with_bathrooms: usize,
     pub with_both: usize,
+    pub with_stories: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -256,7 +266,7 @@ struct HeaderLayout {
 pub struct FixturesTable {
     entries: HashMap<BuildingKey, RoomCounts, FxBuildHasher>,
     total_fixture_records: u64,
-    room_records_found: u64,
+    records_used: u64,
     invalid_records: u64,
     skipped_records: u64,
     missing_required_columns: bool,
@@ -313,8 +323,8 @@ impl FixturesTable {
     }
 
     #[inline]
-    pub fn room_records_found(&self) -> u64 {
-        self.room_records_found
+    pub fn records_used(&self) -> u64 {
+        self.records_used
     }
 
     #[inline]
@@ -352,7 +362,7 @@ impl FixturesTable {
         self.stats
     }
 
-    /// Room rows the parser ignores or stores out of range (#230).
+    /// Rows of the aggregated types that the parser ignores or stores out of range (#230).
     #[inline]
     pub fn problems(&self) -> &ProblemLog {
         &self.problems
@@ -369,7 +379,7 @@ struct Parser {
     layout: Option<HeaderLayout>,
     entries: HashMap<BuildingKey, RoomCounts, FxBuildHasher>,
     total_fixture_records: u64,
-    room_records_found: u64,
+    records_used: u64,
     invalid_records: u64,
     skipped_records: u64,
     scratch: String,
@@ -398,7 +408,7 @@ impl Parser {
             return;
         };
 
-        let Some(bit) = room_bit(trim_py_latin1(fields.fixture_type)) else {
+        let Some(bit) = field_bit(trim_py_latin1(fields.fixture_type)) else {
             self.skipped_records += 1;
             return;
         };
@@ -406,7 +416,7 @@ impl Parser {
         // Every line after the header counts as a record, so this is its 1-based file line.
         let line_number = self.total_fixture_records + 1;
         // The translator looks the account up as read, truncated to its column, so a blank or
-        // overlong room-row account is a count no building row can find.
+        // overlong account is a value no building row can find.
         let acct_trimmed = trim_py_latin1(fields.acct);
         if acct_trimmed.is_empty() {
             self.problems
@@ -444,9 +454,13 @@ impl Parser {
             return;
         };
         // Bedrooms and half baths are stored as integers; the translator truncates a fraction.
-        if bit != FULL_BATH_BIT && units.fract() != 0.0 {
+        if (bit & (BEDROOM_BIT | HALF_BATH_BIT)) != 0 && units.fract() != 0.0 {
             self.problems
                 .record(line_number, "units", ProblemKind::NotInteger);
+        }
+        if bit == STORIES_BIT && units.abs() >= DECIMAL_4_2 {
+            self.problems
+                .record(line_number, "units", ProblemKind::DoesNotFit);
         }
 
         if acct_trimmed.is_ascii() {
@@ -480,7 +494,7 @@ impl Parser {
             }
         }
 
-        self.room_records_found += 1;
+        self.records_used += 1;
     }
 
     fn finish(mut self) -> FixturesTable {
@@ -523,12 +537,15 @@ impl Parser {
             if has_bed && has_bath {
                 stats.with_both += 1;
             }
+            if counts.stories > 0.0 {
+                stats.with_stories += 1;
+            }
         }
 
         FixturesTable {
             entries: self.entries,
             total_fixture_records: self.total_fixture_records,
-            room_records_found: self.room_records_found,
+            records_used: self.records_used,
             invalid_records: self.invalid_records,
             skipped_records: self.skipped_records,
             missing_required_columns: false,
@@ -685,11 +702,12 @@ fn extract_fields<'a>(line: &'a [u8], layout: &HeaderLayout) -> Option<RawFixtur
 }
 
 #[inline]
-fn room_bit(fixture_type: &[u8]) -> Option<u8> {
+fn field_bit(fixture_type: &[u8]) -> Option<u8> {
     match fixture_type {
         b"RMB" => Some(BEDROOM_BIT),
         b"RMF" => Some(FULL_BATH_BIT),
         b"RMH" => Some(HALF_BATH_BIT),
+        b"STY" => Some(STORIES_BIT),
         _ => None,
     }
 }
@@ -850,7 +868,7 @@ P1\t1\tRMF\tFull\t2.00\r\n";
         let table = FixturesTable::from_bytes(data);
         assert!(!table.missing_required_columns());
         assert_eq!(table.total_fixture_records(), 4);
-        assert_eq!(table.room_records_found(), 4);
+        assert_eq!(table.records_used(), 4);
         assert_eq!(table.building_count(), 1);
         assert_eq!(table.conflict_buildings(), 1);
         assert_eq!(table.conflict_fields(), 1);
@@ -947,6 +965,32 @@ P1\t1\tRMF\tFull\t2.00\r\n";
         );
         // Full baths only feed the decimal bathroom total.
         assert!(fixture_problems("P2\t1\tRMF\t1.5").is_empty());
+    }
+
+    #[test]
+    fn story_height_must_fit_its_column() {
+        assert!(fixture_problems("P2\t1\tSTY\t1.5").is_empty());
+        assert!(fixture_problems("P2\t1\tSTY\t99.99").is_empty());
+        for height in ["99.995", "100"] {
+            assert_eq!(
+                fixture_problems(&format!("P2\t1\tSTY\t{height}")),
+                [(3, "units", "units does not fit the column".to_string())]
+            );
+        }
+        // The building row checks the room counts against their own columns.
+        assert!(fixture_problems("P2\t1\tRMB\t100").is_empty());
+    }
+
+    #[test]
+    fn story_heights_that_disagree_are_unknown() {
+        let table = FixturesTable::from_bytes(
+            b"acct\tbld_num\ttype\tunits\nP1\t1\tSTY\t1.5\nP1\t1\tSTY\t1.5\n\
+P2\t1\tSTY\t1\nP2\t1\tSTY\t2\n",
+        );
+        assert_eq!(table.get("P1", 1).unwrap().stories, 1.5);
+        assert_eq!(table.get("P2", 1).unwrap().stories, 0.0);
+        assert_eq!(table.stats().with_stories, 1);
+        assert_eq!(table.conflict_fields(), 1);
     }
 
     #[test]

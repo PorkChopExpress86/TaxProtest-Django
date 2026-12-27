@@ -442,7 +442,7 @@ class ETLLoaderOptimizationTests(TestCase):
             is_residential=False,
         )
         path = self._create_temp_file(
-            "acct\tbld_num\timprv_type\tqa_cd\tcndtn_cd\tdate_erected\theat_ar",
+            "acct\tbld_num\timpr_tp\tqa_cd\tcndtn_cd\tdate_erected\theat_ar",
             [
                 "ACC1\t1\tA1\tC\tAV\t2001\t1500",
                 "ACC9\t1\tA1\tC\tAV\t2002\t1300",

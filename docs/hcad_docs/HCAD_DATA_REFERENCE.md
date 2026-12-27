@@ -49,13 +49,13 @@ Data files are distributed by HCAD as self-extracting ZIP archives:
 - `date_erected`, `yr_remodel`, `eff`: Year built, remodel year, and effective year.
 - `heat_ar`: Heated living area (sq ft).
 
-### `fixtures.txt` (Room Counts & Fixtures)
+### `fixtures.txt` (Room Counts, Story Height & Fixtures)
 - `acct`, `bld_num`: Account and building number.
 - `type`: Fixture code:
   - `RMB`: Bedrooms (units = room count).
   - `RMF`: Full Bathrooms (1.0 each).
   - `RMH`: Half Bathrooms (0.5 each).
-  - `STY`: House stories.
+  - `STY`: Story height (units = stories, e.g. `1.5`; `0` in a few rows means unknown).
 
 ### `extra_features_detail1.txt` & `extra_features_detail2.txt`
 - `acct`: Account number.

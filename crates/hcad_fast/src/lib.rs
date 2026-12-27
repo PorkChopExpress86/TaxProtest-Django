@@ -9,7 +9,7 @@ pub mod fixtures;
 pub mod problems;
 pub mod rows;
 
-use fixtures::{BEDROOM_BIT, FULL_BATH_BIT, FixturesTable, HALF_BATH_BIT, RoomCounts};
+use fixtures::{BEDROOM_BIT, FULL_BATH_BIT, FixturesTable, HALF_BATH_BIT, RoomCounts, STORIES_BIT};
 use problems::ProblemLog;
 use rows::{
     AccountMap, ConflictIdentity, CopyStream, DatasetKind, escape_copy_utf8, validate_files,
@@ -46,8 +46,8 @@ impl PyFixturesTable {
     }
 
     #[getter]
-    fn room_records_found(&self) -> u64 {
-        self.inner.room_records_found()
+    fn records_used(&self) -> u64 {
+        self.inner.records_used()
     }
 
     #[getter]
@@ -124,6 +124,7 @@ impl PyFixturesTable {
         }
         dict.set_item("with_bathrooms", stats.with_bathrooms)?;
         dict.set_item("with_both", stats.with_both)?;
+        dict.set_item("with_stories", stats.with_stories)?;
         Ok(dict.unbind())
     }
 
@@ -131,12 +132,14 @@ impl PyFixturesTable {
         let k_bedrooms = PyString::intern(py, "bedrooms");
         let k_full = PyString::intern(py, "full_baths");
         let k_half = PyString::intern(py, "half_baths");
+        let k_stories = PyString::intern(py, "stories");
         let out = PyDict::new(py);
         for (key, counts) in self.inner.iter() {
             let entry = PyDict::new(py);
             entry.set_item(&k_bedrooms, counts.bedrooms)?;
             entry.set_item(&k_full, counts.full_baths)?;
             entry.set_item(&k_half, counts.half_baths)?;
+            entry.set_item(&k_stories, counts.stories)?;
             out.set_item((key.account(), key.building_num()), entry)?;
         }
         Ok(out.unbind())
@@ -148,7 +151,7 @@ impl PyFixturesTable {
         for (key, counts) in self.inner.iter() {
             out.set_item(
                 (key.account(), key.building_num()),
-                &sets[(counts.present_mask & 0b111) as usize],
+                &sets[(counts.present_mask & 0b1111) as usize],
             )?;
         }
         Ok(out.unbind())
@@ -161,7 +164,7 @@ impl PyFixturesTable {
             if counts.conflict_mask != 0 {
                 out.set_item(
                     (key.account(), key.building_num()),
-                    &sets[(counts.conflict_mask & 0b111) as usize],
+                    &sets[(counts.conflict_mask & 0b1111) as usize],
                 )?;
             }
         }
@@ -344,16 +347,18 @@ fn room_counts_dict(py: Python<'_>, counts: RoomCounts) -> PyResult<Py<PyDict>> 
     dict.set_item("bedrooms", counts.bedrooms)?;
     dict.set_item("full_baths", counts.full_baths)?;
     dict.set_item("half_baths", counts.half_baths)?;
+    dict.set_item("stories", counts.stories)?;
     Ok(dict.unbind())
 }
 
-fn build_mask_frozensets(py: Python<'_>) -> PyResult<[Py<PyFrozenSet>; 8]> {
+fn build_mask_frozensets(py: Python<'_>) -> PyResult<[Py<PyFrozenSet>; 16]> {
     let k_bedrooms = PyString::intern(py, "bedrooms");
     let k_full = PyString::intern(py, "full_baths");
     let k_half = PyString::intern(py, "half_baths");
-    let mut out = Vec::with_capacity(8);
-    for mask in 0u8..8u8 {
-        let mut items = Vec::with_capacity(3);
+    let k_stories = PyString::intern(py, "stories");
+    let mut out = Vec::with_capacity(16);
+    for mask in 0u8..16u8 {
+        let mut items = Vec::with_capacity(4);
         if (mask & BEDROOM_BIT) != 0 {
             items.push(k_bedrooms.as_any());
         }
@@ -363,9 +368,12 @@ fn build_mask_frozensets(py: Python<'_>) -> PyResult<[Py<PyFrozenSet>; 8]> {
         if (mask & HALF_BATH_BIT) != 0 {
             items.push(k_half.as_any());
         }
+        if (mask & STORIES_BIT) != 0 {
+            items.push(k_stories.as_any());
+        }
         out.push(PyFrozenSet::new(py, items)?.unbind());
     }
-    Ok(out.try_into().expect("8 frozensets"))
+    Ok(out.try_into().expect("16 frozensets"))
 }
 
 fn extract_account_map(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<Py<PyAccountMap>> {
