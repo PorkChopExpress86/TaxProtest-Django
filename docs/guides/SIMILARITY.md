@@ -69,7 +69,7 @@ Points are the maximum each component contributes.
 | Bathrooms | 12 | 12 | absolute difference, `BATHROOMS_CURVE` |
 | Land size | 10 | 10 | percentage difference, `LAND_SIZE_CURVE` |
 | Quality | 10 | 16 | rank difference, `RANK_DIFFERENCE_CURVE` |
-| Condition | 6 | - | rank difference, else categorical code |
+| Condition | 6 | - | rank difference, `RANK_DIFFERENCE_CURVE` |
 | Age | 8 | 8 | absolute difference, `AGE_CURVE` |
 | Stories | 4 | 4 | absolute difference, `STORIES_CURVE` |
 | Building character | 4 | 4 | categorical code |
@@ -87,7 +87,7 @@ so it folds Harris's quality and condition weights into one 16-point quality com
 | Bedrooms, bathrooms | `BuildingDetail.bedrooms`, `.bathrooms` | `PropertyBuildingCharacteristic.bedrooms`, `.bathrooms` |
 | Land size | `PropertyRecord.land_area` | sum of `PropertyLand.acreage` |
 | Quality | `BuildingDetail.quality_code`, ranked `X=7, A=6, B=5, C=4, D=3, E=2, F=1` | first digit of `PropertyAccount.class_code` |
-| Condition | `BuildingDetail.condition_code` | - |
+| Condition | `BuildingDetail.condition_code`, from the `PCR` rows of `structural_elem1.txt`, ranked `Excellent=8, Very Good=7, Good=6, Average=5, Fair=4, Poor=3, Very Poor=2, Unsound=1`; any other word is unknown | - |
 | Age | first of `effective_year`, `year_remodeled`, `year_built` | primary improvement `year_built`, else `PropertyAccount.year_built` |
 | Stories | `BuildingDetail.stories`, from the `STY` rows of `fixtures.txt` | 2 when the primary improvement has a `SECOND FLOOR` detail row, else 1 |
 | Building character | first comparable of `building_style`, `building_type`, `building_class`; only the type has data, from `impr_tp` in `building_res.txt` | first comparable of `exterior_wall`, `construction_style`, `foundation` |

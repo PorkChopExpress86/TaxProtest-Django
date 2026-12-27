@@ -102,7 +102,7 @@ class HarrisSourcePipeline:
         Source validation has normally read them already; the reading reads them only once.
         """
         if self.logger:
-            self.logger.info("Pre-loading fixtures for bedroom/bathroom/stories data...")
+            self.logger.info("Pre-loading fixtures for bedroom/bathroom/stories/condition data...")
 
         building_sources = [
             source

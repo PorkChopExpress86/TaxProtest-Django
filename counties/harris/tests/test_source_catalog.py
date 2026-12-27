@@ -114,6 +114,7 @@ EXPECTED_MEMBERS: dict[HcadSourceId, tuple[tuple[str, tuple[str, ...], bool], ..
         ("fixtures.txt", ("fixtures.txt",), True),
         ("extra_features*.txt", ("extra_features.txt", "extra_features_detail*.txt"), True),
         ("land.txt", ("land.txt",), False),
+        ("structural_elem1.txt", ("structural_elem1.txt",), False),
     ),
     HcadSourceId.REAL_JUR_EXEMPT: (
         ("jur_value.txt", ("jur_value.txt",), True),
@@ -226,6 +227,7 @@ EXPECTED_EXTRACT_PATTERNS = {
         "extra_features.txt",
         "extra_features_detail*.txt",
         "land.txt",
+        "structural_elem1.txt",
     ],
 }
 

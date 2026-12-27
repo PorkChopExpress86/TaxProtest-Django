@@ -1,3 +1,5 @@
+use std::fs::File;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use pyo3::buffer::PyBuffer;
@@ -98,6 +100,28 @@ impl PyFixturesTable {
     fn get_bathroom_count(&self, account_number: &str, building_number: i64) -> f64 {
         self.inner
             .get_bathroom_count(account_number, building_number)
+    }
+
+    /// HCAD's word for the building's physical condition, or an empty string when unknown.
+    fn get_condition(&self, account_number: &str, building_number: i64) -> &'static str {
+        self.inner
+            .get(account_number, building_number)
+            .unwrap_or_default()
+            .condition()
+    }
+
+    /// The row counts of the structural elements file, or `None` when none was read.
+    #[getter]
+    fn condition_counts(&self, py: Python<'_>) -> PyResult<Option<Py<PyDict>>> {
+        let Some(counts) = self.inner.condition_counts() else {
+            return Ok(None);
+        };
+        let dict = PyDict::new(py);
+        dict.set_item("records", counts.records)?;
+        dict.set_item("loaded", counts.used)?;
+        dict.set_item("invalid", counts.invalid)?;
+        dict.set_item("skipped", counts.skipped)?;
+        Ok(Some(dict.unbind()))
     }
 
     fn get_fixtures(
@@ -393,9 +417,23 @@ fn escape_metadata(metadata: Option<Vec<String>>) -> Vec<String> {
         .collect()
 }
 
+/// Reads `fixtures.txt` and, when given, the conditions of `structural_elem1.txt`.
 #[pyfunction]
-fn load_fixtures_file(py: Python<'_>, path: &str) -> PyResult<PyFixturesTable> {
-    let inner = py.detach(|| FixturesTable::load_from_path(Path::new(path)))?;
+#[pyo3(signature = (path, structural_elements = None))]
+fn load_fixtures_file(
+    py: Python<'_>,
+    path: &str,
+    structural_elements: Option<&str>,
+) -> PyResult<PyFixturesTable> {
+    let inner = py.detach(|| {
+        let mut table = FixturesTable::load_from_path(Path::new(path))?;
+        if let Some(path) = structural_elements {
+            File::open(path)
+                .and_then(|file| table.load_conditions(file))
+                .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
+        }
+        io::Result::Ok(table)
+    })?;
     Ok(PyFixturesTable { inner })
 }
 

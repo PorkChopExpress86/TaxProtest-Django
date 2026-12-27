@@ -200,6 +200,17 @@ class HcadFastRowsParityTests(SimpleTestCase):
             # Non-ASCII account
             b"CAF\xc9\t1\tRMB\t2.00\n"
         )
+        # P3: two different conditions are unknown; P4 has no fixtures.
+        structural_payload = (
+            b"acct\tbld_num\tcode\tadj\ttype\ttype_dscr\tcategory_dscr\tdor_cd\r\n"
+            b"P1\t1\t4\t0.93\tCDU \tCond / Desir / Util\tPoor\tA1  \r\n"
+            b"P1\t1\t4\t0\tPCR \tPhysical Condition\tVery Good\tA1  \r\n"
+            b"P2\t1\t4\t0\tPCR \tPhysical Condition\tSplendid\tA1  \r\n"
+            b"P3\t2\t4\t0\tPCR \tPhysical Condition\tGood\tA1  \r\n"
+            b"P3\t2\t4\t0\tPCR \tPhysical Condition\tFair\tA1  \r\n"
+            b"P4\t1\t4\t0\tPCR \tPhysical Condition\tUnsound\tA1  \r\n"
+            b"CAF\xc9\t1\t4\t0\tPCR \tPhysical Condition\tAverage\tA1  \r\n"
+        )
         building_payload = (
             b"acct\tbld_num\timpr_tp\tdate_erected\tyr_remodel\teff_yr\t"
             b"heat_ar\tbase_ar\tgross_ar\tsty\tbed_rm\tfull_bath\thalf_bath\tfireplace\n"
@@ -215,11 +226,11 @@ class HcadFastRowsParityTests(SimpleTestCase):
         )
         # The leftover sty column is not read.
         expected = {
-            "P1": ("1001", 1.5),
-            "P2": ("1001", None),
-            "P3": ("1001", None),
-            "P4": ("1001", None),
-            "CAFÉ": ("1001", None),
+            "P1": ("1001", 1.5, "Very Good"),
+            "P2": ("1001", None, ""),
+            "P3": ("1001", None, ""),
+            "P4": ("1001", None, "Unsound"),
+            "CAFÉ": ("1001", None, "Average"),
         }
         account_map = {"P1": 10, "P2": 20, "P3": 30, "P4": 40, "CAFÉ": 50}
         metadata = (
@@ -234,7 +245,9 @@ class HcadFastRowsParityTests(SimpleTestCase):
             bld_path = self._write_bytes(directory, "building_res.txt", building_payload)
 
             fx = FixturesAggregator()
-            fx.load_fixtures_file(fx_path)
+            fx.load_fixtures_file(
+                fx_path, self._write_bytes(directory, "structural_elem1.txt", structural_payload)
+            )
 
             rows = [
                 row.as_dict()
@@ -256,7 +269,14 @@ class HcadFastRowsParityTests(SimpleTestCase):
             (stream.candidates, stream.invalid, stream.skipped), (py_loaded, py_invalid, py_skipped)
         )
         self.assertEqual(
-            {row["account_number"]: (row["building_type"], row["stories"]) for row in rows},
+            {
+                row["account_number"]: (
+                    row["building_type"],
+                    row["stories"],
+                    row["condition_code"],
+                )
+                for row in rows
+            },
             expected,
         )
         self.assertEqual(py_loaded, 5)

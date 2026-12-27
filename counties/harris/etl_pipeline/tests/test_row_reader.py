@@ -24,6 +24,9 @@ class _EmptyFixtures:
     def get_fixtures(self, account_number: str, building_number: int) -> dict[str, float]:
         return {"bedrooms": 0.0, "full_baths": 0.0, "half_baths": 0.0, "stories": 0.0}
 
+    def get_condition(self, account_number: str, building_number: int) -> str:
+        return ""
+
 
 class RowReaderTests(SimpleTestCase):
     def _write(self, directory: str, filename: str, contents: str) -> Path:

@@ -17,6 +17,7 @@ from counties.common.similarity_math import (
     difference_similarity,
     distance_similarity,
     nearby_properties,
+    normalized_code,
     percentage_similarity,
     ranked_code_similarity,
     score_from_components,
@@ -25,6 +26,18 @@ from counties.common.similarity_math import (
 from .models import BuildingDetail, ExtraFeature, PropertyRecord
 
 QUALITY_RANK = {"X": 7, "A": 6, "B": 5, "C": 4, "D": 3, "E": 2, "F": 1}
+
+# HCAD's words for the physical condition of a building.
+CONDITION_RANK = {
+    "EXCELLENT": 8,
+    "VERY GOOD": 7,
+    "GOOD": 6,
+    "AVERAGE": 5,
+    "FAIR": 4,
+    "POOR": 3,
+    "VERY POOR": 2,
+    "UNSOUND": 1,
+}
 
 RESIDENTIAL_WEIGHTS = {
     "living_area": 24.0,
@@ -62,11 +75,10 @@ COMPONENT_LABELS = {
 
 
 def _condition_similarity(target_code: object, candidate_code: object) -> float | None:
-    ranked_similarity = ranked_code_similarity(target_code, candidate_code, QUALITY_RANK)
-    if ranked_similarity is not None:
-        return ranked_similarity
-
-    return categorical_similarity(target_code, candidate_code)
+    # Two equal codes are identical to the shared function, ranked or not.
+    if normalized_code(target_code) not in CONDITION_RANK:
+        return None
+    return ranked_code_similarity(target_code, candidate_code, CONDITION_RANK)
 
 
 def _building_character_similarity(

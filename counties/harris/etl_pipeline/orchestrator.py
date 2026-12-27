@@ -560,7 +560,7 @@ class _HarrisImportExecution:
             refresh_property_readiness()
 
     def _warn_of_empty_building_fields(self) -> None:
-        """Warn when no loaded building has stories, or none has a building type (#472)."""
+        """Warn of each building fact that no loaded building has (#472, #478)."""
         for empty, warning in (
             (
                 Q(stories=None),
@@ -571,6 +571,12 @@ class _HarrisImportExecution:
                 Q(building_type=""),
                 "No building of this import has a building type. HCAD may have changed where it "
                 "puts it: it is read from the impr_tp column of building_res.txt.",
+            ),
+            (
+                Q(condition_code=""),
+                "No building of this import has a condition. HCAD may have changed where it puts "
+                "it, or this import has no structural_elem1.txt: it is read from the PCR rows of "
+                "that file.",
             ),
         ):
             if not BuildingDetail.objects.exclude(empty).exists():

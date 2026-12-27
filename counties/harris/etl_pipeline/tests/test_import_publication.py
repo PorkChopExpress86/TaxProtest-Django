@@ -47,7 +47,7 @@ def harris_request(root, key="P100", *, prepare=False):
 
     It overwrites any source files already there, so write custom sources after calling it.
     Stored evidence is pinned from these bytes (ADR-0024), so do not change them. They hold no
-    stories and no building type, which an import warns about: see ``add_stories_and_type``.
+    stories, building type or condition, which an import warns about: see ``add_building_facts``.
     """
     import geopandas as gpd
     from shapely.geometry import Point
@@ -75,14 +75,17 @@ def harris_request(root, key="P100", *, prepare=False):
     )
 
 
-def add_stories_and_type(root, key="P100"):
-    """Give the building of ``harris_request`` both fields, for a test that reads the warnings."""
+def add_building_facts(root, key="P100"):
+    """Give the building of ``harris_request`` these facts, for a test that reads the warnings."""
     buildings = extracted(root, HcadSourceId.REAL_BUILDING_LAND)
     (buildings / "building_res.txt").write_text(
         f"acct\tbld_num\timpr_tp\theat_ar\n{key}\t1\t1001\t1800\n"
     )
     with (buildings / "fixtures.txt").open("a") as fixtures:
         fixtures.write(f"{key}\t1\tSTY\t1\n")
+    (buildings / "structural_elem1.txt").write_text(
+        f"acct\tbld_num\ttype\tcategory_dscr\n{key}\t1\tPCR\tAverage\n"
+    )
 
 
 def publish_baseline(accounts=("P100",), *, value=None):

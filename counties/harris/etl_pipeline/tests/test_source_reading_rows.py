@@ -145,8 +145,9 @@ def test_extra_feature_ordinals_span_the_files_of_one_pass_and_restart_for_the_n
     assert ordinals() == expected
 
 
-def test_room_counts_are_not_a_translated_row_stream(tmp_path: Path):
+@pytest.mark.parametrize("dataset", [HcadDataset.ROOM_COUNTS, HcadDataset.CONDITION])
+def test_building_facts_are_not_a_translated_row_stream(tmp_path: Path, dataset: HcadDataset):
     reading = read_hcad_source(REAL_BUILDING_LAND, _building_land(tmp_path, fixtures=""))
 
     with pytest.raises(ValueError, match="not translated"):
-        reading.translated_files(HcadDataset.ROOM_COUNTS)
+        reading.translated_files(dataset)

@@ -21,17 +21,23 @@ from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
 from counties.harris.etl_pipeline.tests.test_completeness import completeness_record
 from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_settings, extracted
 from counties.harris.etl_pipeline.tests.test_import_publication import (
-    add_stories_and_type,
+    add_building_facts,
     harris_request,
 )
 from counties.harris.models import PropertyRecord
 from counties.harris.source_catalog import HcadSourceId
-from counties.harris.tests.hcad_imports import UNRECORDED_2026
+from counties.harris.tests.hcad_imports import UNRECORDED_2026, structural_elements
 
 IMPORT_LOG = "etl_orchestrator"
 VALIDATION_GAP = "Completeness validation failed: Quality Code: only 0.0% populated (1 missing)"
 QUALITY_WITHIN_BAND = "⚠ Quality Code: 50.0% populated (1 missing)"
 QUALITY_PAST_FLOOR = "✗ Quality Code: only 0.0% populated (1 missing)"
+
+
+def write_condition(buildings, account):
+    """Give one home a condition, so that the import does not warn that none has one."""
+    rows = [(account, 1, "PCR", "Average")]
+    (buildings / "structural_elem1.txt").write_text(structural_elements(rows))
 
 
 def write_sources_with_a_quality_gap_within_band(root):
@@ -55,6 +61,7 @@ def write_sources_with_a_quality_gap_within_band(root):
         "P100\t1\tRMB\t3\nP100\t1\tRMF\t2\nP100\t1\tSTY\t1\nP200\t1\tRMB\t3\nP200\t1\tRMF\t2\n"
     )
     (buildings / "extra_features.txt").write_text("acct\tbld_num\tcd\nP100\t1\tGAR\n")
+    write_condition(buildings, "P100")
     gpd.GeoDataFrame(
         {"ACCT": ["P100", "P200"]},
         geometry=[Point(3100000, 13800000), Point(3100100, 13800100)],
@@ -83,6 +90,7 @@ def write_sources_with_a_coordinate_gap(root):
         "P100\t1\tRMB\t3\nP100\t1\tRMF\t2\nP100\t1\tSTY\t1\nP200\t1\tRMB\t3\nP200\t1\tRMF\t2\n"
     )
     (buildings / "extra_features.txt").write_text("acct\tbld_num\tcd\nP100\t1\tGAR\n")
+    write_condition(buildings, "P100")
     gpd.GeoDataFrame(
         {"ACCT": ["P100"]}, geometry=[Point(3100000, 13800000)], crs="EPSG:2278"
     ).to_file(parcels / "parcels.shp")
@@ -99,6 +107,7 @@ def write_building_sources_without_rooms_for_one_of_two(root):
         "acct\tbld_num\ttype\tunits\nP100\t1\tRMB\t3\nP100\t1\tRMF\t2\nP100\t1\tSTY\t1\n"
     )
     (buildings / "extra_features.txt").write_text("acct\tbld_num\tcd\nP100\t1\tGAR\n")
+    write_condition(buildings, "P100")
 
 
 def publish_two_located_residential_properties():
@@ -141,6 +150,7 @@ def write_sources_for_accounts(root, count, *, without_building=()):
         )
     )
     (buildings / "extra_features.txt").write_text(f"acct\tbld_num\tcd\n{built[0]}\t1\tGAR\n")
+    write_condition(buildings, built[0])
     gpd.GeoDataFrame(
         {"ACCT": accounts},
         geometry=[Point(3100000 + 10 * number, 13800000) for number in range(count)],
@@ -162,7 +172,7 @@ class HarrisImportCompletenessTests(TransactionTestCase):
 
     def request_judged_for_completeness(self):
         request = harris_request(self.root)
-        add_stories_and_type(self.root)
+        add_building_facts(self.root)
         return replace(request, load=HarrisApply(validate_completeness=True))
 
     def run_logged(self, request):

@@ -1,9 +1,10 @@
 """
-Fixtures aggregator for bedroom and bathroom counts and story heights.
+Fixtures aggregator for bedroom and bathroom counts, story heights and conditions.
 
-Delegates streaming ``fixtures.txt`` parsing and aggregation to the mandatory
-``hcad_fast`` Rust PyO3 extension (ADR-0026). There is no silent Python fallback;
-the pure-Python reference oracle lives under ``tests/fixtures_oracle.py``.
+Delegates streaming ``fixtures.txt`` and ``structural_elem1.txt`` parsing and
+aggregation to the mandatory ``hcad_fast`` Rust PyO3 extension (ADR-0026). There is
+no silent Python fallback; the pure-Python reference oracle lives under
+``tests/fixtures_oracle.py``.
 """
 
 from __future__ import annotations
@@ -76,14 +77,19 @@ class FixturesAggregator:
             self._conflicting_fields = self._table.to_conflicting_fields()
         return self._conflicting_fields
 
-    def load_fixtures_file(self, file_path: Path) -> None:
-        """Load and aggregate fixtures from ``fixtures.txt`` via ``hcad_fast``."""
+    def load_fixtures_file(self, file_path: Path, structural_elements: Path | None = None) -> None:
+        """Load and aggregate fixtures from ``fixtures.txt`` via ``hcad_fast``.
+
+        ``structural_elements`` is HCAD's ``structural_elem1.txt``, which has the conditions.
+        """
         logger.info(f"Loading fixtures from {file_path}")
         self._table = hcad_fast.FixturesTable.empty()
         self._reset_lazy_caches()
 
         try:
-            table = hcad_fast.load_fixtures_file(str(file_path))
+            table = hcad_fast.load_fixtures_file(
+                str(file_path), str(structural_elements) if structural_elements else None
+            )
         except FileNotFoundError:
             logger.warning(f"Fixtures file not found: {file_path}")
             return
@@ -102,6 +108,10 @@ class FixturesAggregator:
     def get_fixtures(self, account_number: str, building_number: int) -> dict[str, float]:
         """Get aggregated fixtures for a specific building (0.0 if not found)."""
         return self._table.get_fixtures(account_number, building_number)
+
+    def get_condition(self, account_number: str, building_number: int) -> str:
+        """Get HCAD's word for a building's physical condition, or "" when it is unknown."""
+        return self._table.get_condition(account_number, building_number)
 
     def get_bedroom_count(self, account_number: str, building_number: int) -> int:
         """Get bedroom count for a building."""

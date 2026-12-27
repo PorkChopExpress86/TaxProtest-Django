@@ -47,6 +47,7 @@ class HcadDataset(StrEnum):
     BUILDING = "building_res"
     EXTRA_FEATURE = "extra_features"
     ROOM_COUNTS = "fixtures"
+    CONDITION = "structural_elem1"
 
 
 # The catalog member, by source and label, that feeds each dataset.
@@ -55,6 +56,7 @@ _MEMBER_DATASETS: dict[tuple[HcadSourceId, str], HcadDataset] = {
     (HcadSourceId.REAL_BUILDING_LAND, "building_res.txt"): HcadDataset.BUILDING,
     (HcadSourceId.REAL_BUILDING_LAND, "extra_features*.txt"): HcadDataset.EXTRA_FEATURE,
     (HcadSourceId.REAL_BUILDING_LAND, "fixtures.txt"): HcadDataset.ROOM_COUNTS,
+    (HcadSourceId.REAL_BUILDING_LAND, "structural_elem1.txt"): HcadDataset.CONDITION,
 }
 # Of the Extra Feature member's patterns, the one whose files supersede the others'.
 _DETAIL_PATTERN = "extra_features_detail*.txt"
@@ -161,8 +163,10 @@ class _DatasetFiles:
 
     def translated_files(self, dataset: HcadDataset) -> tuple[TranslatedFile, ...]:
         """The files of ``dataset``, as ``files`` orders them, as one translation pass."""
-        if dataset is HcadDataset.ROOM_COUNTS:
-            raise ValueError("Room counts are not translated rows; use room_counts()")
+        if dataset in (HcadDataset.ROOM_COUNTS, HcadDataset.CONDITION):
+            raise ValueError(
+                "Room counts and conditions are not translated rows; use room_counts()"
+            )
         ordinals: _Ordinals = {}
         return tuple(
             TranslatedFile(path, dataset, _room_counts=source.room_counts, _ordinals=ordinals)
@@ -188,19 +192,19 @@ class SourceReading(_DatasetFiles):
         return (self,)
 
     def room_counts(self) -> FixturesAggregator:
-        """This source's room counts and story heights, read on the first call only.
+        """This source's room counts, story heights and conditions, read on the first call only.
 
-        They come from its room-count member; a source without one has none. Of several
-        room-count files, the last in path order gives the counts, as the room-count reader
-        replaces its counts on every file.
+        They come from its room-count and condition members. A source without a room-count
+        member has none of them. Of several files of one member, the last in path order counts.
         """
         return self._room_counts
 
     @cached_property
     def _room_counts(self) -> FixturesAggregator:
         counts = FixturesAggregator()
+        conditions = next(reversed(self.files(HcadDataset.CONDITION)), None)
         for path in self.files(HcadDataset.ROOM_COUNTS):
-            counts.load_fixtures_file(path)
+            counts.load_fixtures_file(path, conditions)
         return counts
 
     def translated_members(self, *datasets: HcadDataset) -> tuple[TranslatedFile, ...]:

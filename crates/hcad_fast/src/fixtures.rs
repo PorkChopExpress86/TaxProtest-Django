@@ -13,6 +13,9 @@
 //!   or overlong `acct`, are recorded as problems (#230); the table itself is unchanged
 //! - Duplicate `(acct, bld_num, field)` with different units marks the field conflicting,
 //!   resets its stored value to `0.0`, and removes it from `fixture_fields`
+//!
+//! `load_conditions` adds each building's physical condition from `structural_elem1.txt` (#478).
+//! It keeps two bytes a building, in room that `RoomCounts` already has.
 
 use std::borrow::Borrow;
 use std::collections::HashMap;
@@ -30,6 +33,21 @@ pub const HALF_BATH_BIT: u8 = 1 << 2;
 pub const STORIES_BIT: u8 = 1 << 3;
 
 const READ_BUF_SIZE: usize = 1024 * 1024;
+
+/// HCAD's words for the physical condition of a building, best first. Similarity ranks them
+/// (`CONDITION_RANK` in `counties/harris/similarity.py`).
+const CONDITIONS: [&str; 8] = [
+    "Excellent",
+    "Very Good",
+    "Good",
+    "Average",
+    "Fair",
+    "Poor",
+    "Very Poor",
+    "Unsound",
+];
+/// The `type` of the rows that hold it. `CDU` mixes in desirability and utility.
+const CONDITION_TYPE: &[u8] = b"PCR";
 
 #[derive(Default)]
 pub struct FxHasher {
@@ -91,7 +109,18 @@ impl Hasher for FxHasher {
 
 pub type FxBuildHasher = BuildHasherDefault<FxHasher>;
 
-/// Room counts and story height of a single `(account_number, building_number)` pair.
+/// What the condition rows of one building say.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Condition {
+    #[default]
+    NoRow,
+    /// Index into `CONDITIONS`.
+    Listed(u8),
+    /// A word that is not listed, or two different ones.
+    Unknown,
+}
+
+/// Room counts, story height and condition of a single `(account_number, building_number)` pair.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RoomCounts {
     pub bedrooms: f64,
@@ -101,6 +130,7 @@ pub struct RoomCounts {
     pub stories: f64,
     pub present_mask: u8,
     pub conflict_mask: u8,
+    condition: Condition,
 }
 
 impl RoomCounts {
@@ -162,6 +192,36 @@ impl RoomCounts {
         }
         self.full_baths + (self.half_baths * 0.5)
     }
+
+    fn record_condition(&mut self, read: Condition) {
+        self.condition = match self.condition {
+            Condition::NoRow => read,
+            same if same == read => same,
+            _ => Condition::Unknown,
+        };
+    }
+
+    /// HCAD's word for the physical condition, or an empty one when it is unknown.
+    #[inline]
+    pub fn condition(&self) -> &'static str {
+        match self.condition {
+            Condition::Listed(index) => CONDITIONS[index as usize],
+            Condition::NoRow | Condition::Unknown => "",
+        }
+    }
+}
+
+/// How the rows of `structural_elem1.txt` were read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ConditionCounts {
+    pub records: u64,
+    /// Condition rows with a listed word.
+    pub used: u64,
+    /// Rows of another width than the header, and condition rows with an unlisted word or without
+    /// a readable building number.
+    pub invalid: u64,
+    /// Rows of other types, and condition rows without a word.
+    pub skipped: u64,
 }
 
 /// Summary statistics matching Python `FixturesAggregator.get_stats()`.
@@ -253,12 +313,14 @@ impl Hash for BuildingKey {
     }
 }
 
+/// Where one typed value per building stands: `units` in fixtures, `category_dscr` in
+/// structural elements.
 struct HeaderLayout {
     field_count: usize,
     acct_idx: usize,
     bld_num_idx: usize,
     type_idx: usize,
-    units_idx: usize,
+    value_idx: usize,
 }
 
 /// Pure-Rust fixtures lookup table reusable by future Rust translators (e.g., `building_res`).
@@ -274,6 +336,7 @@ pub struct FixturesTable {
     conflict_fields: usize,
     stats: FixtureStats,
     problems: ProblemLog,
+    condition_counts: Option<ConditionCounts>,
 }
 
 impl FixturesTable {
@@ -297,6 +360,74 @@ impl FixturesTable {
         let mut parser = Parser::default();
         stream_lines(reader, |line| parser.process_line(line))?;
         Ok(parser.finish())
+    }
+
+    /// Adds the condition of each building from HCAD's `structural_elem1.txt`.
+    ///
+    /// The file is optional, so nothing in it is a problem that stops an import: a building
+    /// whose condition cannot be read has none.
+    pub fn load_conditions<R: Read>(&mut self, reader: R) -> io::Result<()> {
+        let mut layout = None;
+        let mut header_seen = false;
+        let mut counts = ConditionCounts::default();
+        let mut scratch = String::new();
+        stream_lines(reader, |line| {
+            if !header_seen {
+                header_seen = true;
+                layout = parse_header(line, b"category_dscr");
+                return;
+            }
+            counts.records += 1;
+            let Some(layout) = &layout else {
+                counts.invalid += 1;
+                return;
+            };
+            if line.is_empty() {
+                counts.skipped += 1;
+                return;
+            }
+            let Some(fields) = extract_fields(line, layout) else {
+                counts.invalid += 1;
+                return;
+            };
+            let word = trim_py_latin1(fields.value);
+            if trim_py_latin1(fields.row_type) != CONDITION_TYPE || word.is_empty() {
+                counts.skipped += 1;
+                return;
+            }
+            let Some(building_num) = parse_py_int_i64(trim_py_latin1(fields.bld_num)) else {
+                counts.invalid += 1;
+                return;
+            };
+            let listed = CONDITIONS
+                .iter()
+                .position(|known| word.eq_ignore_ascii_case(known.as_bytes()));
+            let condition = match listed {
+                Some(index) => {
+                    counts.used += 1;
+                    Condition::Listed(index as u8)
+                }
+                None => {
+                    counts.invalid += 1;
+                    Condition::Unknown
+                }
+            };
+            update_entry(
+                &mut self.entries,
+                &mut scratch,
+                trim_py_latin1(fields.acct),
+                building_num,
+                |building| building.record_condition(condition),
+            );
+        })?;
+        self.condition_counts = Some(counts);
+        Ok(())
+    }
+
+    /// `None` when no condition file was read.
+    #[inline]
+    pub fn condition_counts(&self) -> Option<ConditionCounts> {
+        self.condition_counts
     }
 
     #[inline]
@@ -337,9 +468,10 @@ impl FixturesTable {
         self.skipped_records
     }
 
+    /// Buildings with fixtures. A building with only a condition has an entry too.
     #[inline]
     pub fn building_count(&self) -> usize {
-        self.entries.len()
+        self.stats.total_buildings
     }
 
     #[inline]
@@ -390,7 +522,7 @@ impl Parser {
     fn process_line(&mut self, line: &[u8]) {
         if !self.header_seen {
             self.header_seen = true;
-            self.layout = parse_header(line);
+            self.layout = parse_header(line, b"units");
             return;
         }
         let Some(layout) = &self.layout else {
@@ -408,7 +540,7 @@ impl Parser {
             return;
         };
 
-        let Some(bit) = field_bit(trim_py_latin1(fields.fixture_type)) else {
+        let Some(bit) = field_bit(trim_py_latin1(fields.row_type)) else {
             self.skipped_records += 1;
             return;
         };
@@ -442,7 +574,7 @@ impl Parser {
         }
 
         // A blank units cell keeps its current handling; any other unreadable one drops the row.
-        let units_raw = trim_py_latin1(fields.units);
+        let units_raw = trim_py_latin1(fields.value);
         let Some(units) = parse_py_finite_f64(units_raw) else {
             if !units_raw.is_empty() {
                 self.problems
@@ -463,36 +595,13 @@ impl Parser {
                 .record(line_number, "units", ProblemKind::DoesNotFit);
         }
 
-        if acct_trimmed.is_ascii() {
-            // Safe because `is_ascii()` guarantees valid UTF-8.
-            let acct_str = std::str::from_utf8(acct_trimmed).expect("ASCII is valid UTF-8");
-            let lookup: (&str, i64) = (acct_str, building_num);
-            if let Some(existing) = self.entries.get_mut(&lookup as &dyn BuildingKeyLike) {
-                existing.record(bit, units);
-            } else {
-                let mut counts = RoomCounts::default();
-                counts.record(bit, units);
-                self.entries
-                    .insert(BuildingKey::new(acct_str.into(), building_num), counts);
-            }
-        } else {
-            self.scratch.clear();
-            self.scratch.reserve(acct_trimmed.len());
-            for &b in acct_trimmed {
-                self.scratch.push(char::from(b));
-            }
-            let lookup: (&str, i64) = (self.scratch.as_str(), building_num);
-            if let Some(existing) = self.entries.get_mut(&lookup as &dyn BuildingKeyLike) {
-                existing.record(bit, units);
-            } else {
-                let mut counts = RoomCounts::default();
-                counts.record(bit, units);
-                self.entries.insert(
-                    BuildingKey::new(self.scratch.as_str().into(), building_num),
-                    counts,
-                );
-            }
-        }
+        update_entry(
+            &mut self.entries,
+            &mut self.scratch,
+            acct_trimmed,
+            building_num,
+            |counts| counts.record(bit, units),
+        );
 
         self.records_used += 1;
     }
@@ -553,7 +662,35 @@ impl Parser {
             conflict_fields,
             stats,
             problems: self.problems,
+            condition_counts: None,
         }
+    }
+}
+
+/// Changes the entry of a building, which it adds first when there is none.
+#[inline]
+fn update_entry(
+    entries: &mut HashMap<BuildingKey, RoomCounts, FxBuildHasher>,
+    scratch: &mut String,
+    account: &[u8],
+    building_num: i64,
+    update: impl FnOnce(&mut RoomCounts),
+) {
+    let account = if account.is_ascii() {
+        // Safe because `is_ascii()` guarantees valid UTF-8.
+        std::str::from_utf8(account).expect("ASCII is valid UTF-8")
+    } else {
+        scratch.clear();
+        scratch.extend(account.iter().copied().map(char::from));
+        scratch.as_str()
+    };
+    let lookup: (&str, i64) = (account, building_num);
+    if let Some(existing) = entries.get_mut(&lookup as &dyn BuildingKeyLike) {
+        update(existing);
+    } else {
+        let mut added = RoomCounts::default();
+        update(&mut added);
+        entries.insert(BuildingKey::new(account.into(), building_num), added);
     }
 }
 
@@ -612,14 +749,14 @@ fn stream_lines<R: Read>(mut reader: R, mut on_line: impl FnMut(&[u8])) -> io::R
     Ok(())
 }
 
-fn parse_header(line: &[u8]) -> Option<HeaderLayout> {
+fn parse_header(line: &[u8], value_column: &[u8]) -> Option<HeaderLayout> {
     if line.is_empty() {
         return None;
     }
     let mut acct_idx = None;
     let mut bld_num_idx = None;
     let mut type_idx = None;
-    let mut units_idx = None;
+    let mut value_idx = None;
     let mut field_count = 0usize;
 
     for raw in line.split(|&b| b == b'\t') {
@@ -630,8 +767,8 @@ fn parse_header(line: &[u8]) -> Option<HeaderLayout> {
             bld_num_idx = Some(field_count);
         } else if trimmed.eq_ignore_ascii_case(b"type") {
             type_idx = Some(field_count);
-        } else if trimmed.eq_ignore_ascii_case(b"units") {
-            units_idx = Some(field_count);
+        } else if trimmed.eq_ignore_ascii_case(value_column) {
+            value_idx = Some(field_count);
         }
         field_count += 1;
     }
@@ -641,23 +778,23 @@ fn parse_header(line: &[u8]) -> Option<HeaderLayout> {
         acct_idx: acct_idx?,
         bld_num_idx: bld_num_idx?,
         type_idx: type_idx?,
-        units_idx: units_idx?,
+        value_idx: value_idx?,
     })
 }
 
-struct RawFixtureFields<'a> {
+struct RawFields<'a> {
     acct: &'a [u8],
     bld_num: &'a [u8],
-    fixture_type: &'a [u8],
-    units: &'a [u8],
+    row_type: &'a [u8],
+    value: &'a [u8],
 }
 
 #[inline]
-fn extract_fields<'a>(line: &'a [u8], layout: &HeaderLayout) -> Option<RawFixtureFields<'a>> {
+fn extract_fields<'a>(line: &'a [u8], layout: &HeaderLayout) -> Option<RawFields<'a>> {
     let mut acct: &'a [u8] = &[];
     let mut bld: &'a [u8] = &[];
-    let mut ftype: &'a [u8] = &[];
-    let mut units: &'a [u8] = &[];
+    let mut row_type: &'a [u8] = &[];
+    let mut value: &'a [u8] = &[];
     let mut idx = 0usize;
     let mut start = 0usize;
 
@@ -669,9 +806,9 @@ fn extract_fields<'a>(line: &'a [u8], layout: &HeaderLayout) -> Option<RawFixtur
             } else if idx == layout.bld_num_idx {
                 bld = field;
             } else if idx == layout.type_idx {
-                ftype = field;
-            } else if idx == layout.units_idx {
-                units = field;
+                row_type = field;
+            } else if idx == layout.value_idx {
+                value = field;
             }
             idx += 1;
             start = i + 1;
@@ -684,20 +821,20 @@ fn extract_fields<'a>(line: &'a [u8], layout: &HeaderLayout) -> Option<RawFixtur
     } else if idx == layout.bld_num_idx {
         bld = last;
     } else if idx == layout.type_idx {
-        ftype = last;
-    } else if idx == layout.units_idx {
-        units = last;
+        row_type = last;
+    } else if idx == layout.value_idx {
+        value = last;
     }
     let field_count = idx + 1;
     if field_count != layout.field_count {
         return None;
     }
 
-    Some(RawFixtureFields {
+    Some(RawFields {
         acct,
         bld_num: bld,
-        fixture_type: ftype,
-        units,
+        row_type,
+        value,
     })
 }
 
@@ -1016,6 +1153,93 @@ P2\t1\tSTY\t1\nP2\t1\tSTY\t2\n",
         assert!(fixture_problems("P2\t1.0\t\t$2").is_empty());
         // A blank units cell keeps its current handling.
         assert!(fixture_problems("P2\t1\tRMB\t").is_empty());
+    }
+
+    const STRUCTURAL_HEADER: &str =
+        "acct\tbld_num\tcode\tadj\ttype\ttype_dscr\tcategory_dscr\tdor_cd\r\n";
+
+    fn with_conditions(text: &str) -> FixturesTable {
+        let mut table = FixturesTable::from_bytes(
+            b"acct\tbld_num\ttype\tunits\nP1\t1\tRMB\t3\nP1\t2\tRMB\t2\n",
+        );
+        table.load_conditions(text.as_bytes()).unwrap();
+        table
+    }
+
+    #[test]
+    fn conditions_come_from_the_pcr_rows_of_each_building() {
+        // HCAD pads the type with a space.
+        let table = with_conditions(&format!(
+            "{STRUCTURAL_HEADER}\
+P1\t1\t4\t0.93\tCDU \tCond / Desir / Util\tPoor\tA1  \r\n\
+P1\t1\t4\t0\tPCR \tPhysical Condition\tVery Good\tA1  \r\n\
+P1\t2\t4\t0\tPCR \tPhysical Condition\tunsound \tA1  \r\n\
+P9\t1\t4\t0\tPCR \tPhysical Condition\tFair\tA1  \r\n"
+        ));
+        let condition = |acct, number| table.get(acct, number).unwrap().condition();
+        assert_eq!(condition("P1", 1), "Very Good");
+        assert_eq!(condition("P1", 2), "Unsound");
+        assert_eq!(condition("P9", 1), "Fair");
+        assert_eq!(table.get_bedroom_count("P1", 1), 3);
+        // The fixtures alone give the statistics.
+        assert_eq!(table.building_count(), 2);
+        assert_eq!(
+            table.condition_counts(),
+            Some(ConditionCounts {
+                records: 4,
+                used: 3,
+                invalid: 0,
+                skipped: 1
+            })
+        );
+    }
+
+    #[test]
+    fn a_condition_that_is_unlisted_missing_or_ambiguous_is_unknown() {
+        let row = |acct: &str, word: &str| format!("{acct}\t1\t4\t0\tPCR\t\t{word}\t\n");
+        let table = with_conditions(&format!(
+            "{STRUCTURAL_HEADER}{}{}{}{}{}{}{}{}{}P1\tx\t4\t0\tPCR\t\tGood\t\nshort\t1\n\n",
+            row("P1", ""),
+            row("P2", "Good"),
+            row("P2", "Good"),
+            row("P3", "Good"),
+            row("P3", "Fair"),
+            row("P3", "Good"),
+            row("P4", "Splendid"),
+            row("P5", "Good"),
+            row("P5", "Splendid"),
+        ));
+        for (account, expected) in [
+            ("P1", ""),
+            ("P2", "Good"),
+            ("P3", ""),
+            ("P4", ""),
+            ("P5", ""),
+        ] {
+            assert_eq!(table.get(account, 1).unwrap().condition(), expected);
+        }
+        assert_eq!(
+            table.condition_counts(),
+            Some(ConditionCounts {
+                records: 12,
+                used: 6,
+                invalid: 4,
+                skipped: 2
+            })
+        );
+        assert!(table.problems().listed().is_empty());
+    }
+
+    #[test]
+    fn a_condition_file_without_its_columns_gives_no_condition() {
+        let table = with_conditions("acct\tbld_num\ttype\nP1\t1\tPCR\n");
+        assert_eq!(table.get("P1", 1).unwrap().condition(), "");
+        assert_eq!(table.condition_counts().unwrap().invalid, 1);
+    }
+
+    #[test]
+    fn the_condition_takes_no_more_memory() {
+        assert_eq!(std::mem::size_of::<RoomCounts>(), 40);
     }
 
     #[test]

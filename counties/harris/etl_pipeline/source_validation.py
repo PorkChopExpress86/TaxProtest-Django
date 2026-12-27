@@ -41,8 +41,9 @@ class HarrisSourceValidation:
         }
 
     def metrics(self) -> dict[str, Any]:
-        # Fixtures supply room counts for building_res rather than persisted rows.
-        counted = [item for item in self.files if item["schema"] != "fixtures"]
+        # These supply facts for building_res rather than persisted rows.
+        facts = (HcadDataset.ROOM_COUNTS, HcadDataset.CONDITION)
+        counted = [item for item in self.files if item["schema"] not in facts]
         return {
             "records_loaded": sum(item["loaded"] for item in counted if item["schema"] != "gis"),
             "records_invalid": sum(item["invalid"] for item in counted),
@@ -235,6 +236,8 @@ def validate_harris_sources(
         if len(fixtures_files) > 1:
             result.errors.append(f"{source.name}: more than one fixtures file")
             multi_fixtures_sources.append((source, fixtures_files))
+        if len(source_reading.files(HcadDataset.CONDITION)) > 1:
+            result.errors.append(f"{source.name}: more than one structural_elem1 file")
         for member in source_reading.members:
             path = member.path
             record_sources(
@@ -253,6 +256,7 @@ def validate_harris_sources(
     multi_source_ids = {source.source_id for source, _ in multi_fixtures_sources}
     fixtures_by_source: dict[Any, hcad_fast.FixturesTable] = {}
     fixtures_results: list[tuple[Path, hcad_fast.FixturesTable]] = []
+    condition_files: list[dict[str, Any]] = []
     for source_reading in reading.sources:
         fixtures_files = source_reading.files(HcadDataset.ROOM_COUNTS)
         source_id = source_reading.source.source_id
@@ -274,6 +278,15 @@ def validate_harris_sources(
             else:
                 fixtures_by_source[source_id] = table
                 fixtures_results.append((fixtures_files[0], table))
+                if table.condition_counts is not None:
+                    condition_files.append(
+                        {
+                            "path": str(source_reading.files(HcadDataset.CONDITION)[-1]),
+                            "schema": HcadDataset.CONDITION.value,
+                            **table.condition_counts,
+                            "observed_source_years": [],
+                        }
+                    )
 
     rust_account_map: hcad_fast.AccountMap | None = None
     if not reading.files(HcadDataset.PROPERTY):
@@ -352,6 +365,8 @@ def validate_harris_sources(
         if table.missing_required_columns:
             result.errors.append(f"{path.name}: invalid layout; missing required columns")
         _append_problems(result, path.name, table.problems)
+    # Nothing in this optional file stops an import: what it does not tell is unknown.
+    result.files.extend(condition_files)
 
     for path, expected_year in gis_layers:
         try:

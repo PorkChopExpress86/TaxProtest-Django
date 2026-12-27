@@ -33,6 +33,8 @@ class FixtureLookup(Protocol):
 
     def get_fixtures(self, account_number: str, building_number: int) -> Mapping[str, float]: ...
 
+    def get_condition(self, account_number: str, building_number: int) -> str: ...
+
 
 @dataclass(frozen=True)
 class RowResult:
@@ -95,7 +97,6 @@ BUILDING_RES_SOURCES: dict[str, list[str]] = {
     "building_style": ["building_style_code"],
     "building_class": ["bldg_class"],
     "quality_code": ["qa_cd"],
-    "condition_code": ["cndtn_cd"],
     "year_built": ["date_erected"],
     "year_remodeled": ["yr_remodel"],
     "effective_year": ["eff_yr"],
@@ -378,8 +379,8 @@ def iter_building_rows(
 
     ``account_map`` maps account numbers to PropertyRecord ids (residential
     only). ``fixtures_aggregator`` supplies bedroom/bathroom counts and
-    story heights pre-loaded from fixtures.txt. Rows whose account is not in ``account_map`` are
-    yielded with ``invalid=True``.
+    story heights pre-loaded from fixtures.txt, and conditions from structural_elem1.txt. Rows
+    whose account is not in ``account_map`` are yielded with ``invalid=True``.
     """
     reader, fh = _open_text(filepath)
     field_names = BUILDING_FIELD_ORDER
@@ -439,7 +440,7 @@ def iter_building_rows(
                 coerce_str(get(row, "building_style"), 10),
                 coerce_str(get(row, "building_class"), 10),
                 coerce_str(get(row, "quality_code"), 10),
-                coerce_str(get(row, "condition_code"), 10),
+                fixtures_aggregator.get_condition(acct, bnum),
                 coerce_int(get(row, "year_built")),
                 coerce_int(get(row, "year_remodeled")),
                 coerce_int(get(row, "effective_year")),
