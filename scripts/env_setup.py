@@ -56,7 +56,11 @@ def generate_secret() -> str:
 
 
 def _value(written: str) -> str:
-    """The value that Compose reads from what follows the "=", without quotes and comment."""
+    """The value that Compose reads from what follows the separator, without quotes and comment.
+
+    Escapes, "$" and values over several lines are not handled. A quote that is not closed on its
+    line stays in the value, so setup leaves that line alone.
+    """
     quoted = _QUOTED.match(written)
     if quoted:
         return quoted["value"]

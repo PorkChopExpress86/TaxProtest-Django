@@ -29,7 +29,7 @@ EXAMPLE = (
     "DEBUG=0\n"
 )
 OLD_ENV = "DJANGO_SECRET_KEY=old-key\nPOSTGRES_PASSWORD=old-pw\n"
-# The ways to set a key that Compose reads and a plain KEY=value is not.
+# Forms, besides a plain KEY=value, in which Compose reads a key.
 LINE_FORMS = (
     "export {key}={value}",
     "export\t{key}={value}",
@@ -326,6 +326,7 @@ class EnvSetupTests(SimpleTestCase):
         # What `docker compose config` 5.8.1 shows for each of these values.
         for written, value in (
             ("bob # admin", "bob"),
+            ("bob  # admin", "bob"),
             ('"bob" # admin', "bob"),
             ("'bob' # admin", "bob"),
             ('"ab"#c', "ab"),
