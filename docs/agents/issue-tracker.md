@@ -76,10 +76,13 @@ Before you write an agent brief, read [Writing a ticket](writing-a-ticket.md). A
 agent that builds it has nothing else.
 
 - **Which code:** `git fetch`, then read and run `origin/main` in a detached worktree. The main checkout
-  can be behind it.
+  can be behind it. When you are done, first run `verify.sh down` and `scripts/throwaway-stack remove` there
+  for whichever of the two you started, then `git worktree remove`, which does not check for them.
+  `scripts/worktree-done` refuses a detached worktree.
 - **A claim "from reading only":** reproduce it through the path that the user takes, such as a real task
   or page, and not by calling a library's helper. Calling Celery's helpers seemed to confirm #461, and a
-  real worker disproved it.
+  real worker disproved it. The `verify` skill runs the pages with a real Celery worker, and
+  `scripts/throwaway-stack` shows what the containers do as they start and what they log.
 - **An order:** when an issue must wait for another one, add GitHub's dependency before you label it
   `ready-for-agent`, as [Wayfinding](wayfinding.md) shows under "Blocking". `scripts/ticket claim` reads the
   dependency, not the brief's text.
@@ -93,8 +96,9 @@ each fault that a brief, a build or a review found and left is in one of two pla
 
 - **An issue**, labelled `needs-triage`, with how it was found: reproduced, or from reading only. Search the
   open and closed issues first.
-- **`.out-of-scope/`**, when the user decides against fixing it. The file gives the reason, as the others
-  there do.
+- **`.out-of-scope/`**, when the user decides against fixing it, also when it is a bug. The file gives the
+  reason, as the others there do. If the fault has an issue, comment the decision there and replace its state
+  label with `wontfix`, but leave it open: the pull request that adds the file closes it, with `Closes #<n>`.
 
 ## Wayfinding operations
 
