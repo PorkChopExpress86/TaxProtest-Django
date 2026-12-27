@@ -43,8 +43,9 @@ class GisCoordinateEvidence:
     distinct_source_ids: int
     duplicate_source_ids: int
     invalid_coordinate_records: int
-    #: The identifiers that more than one parcel row has, in order. ``coordinates`` has the last
-    #: row's place for such a property: ``unambiguous_coordinates`` leaves it out.
+    #: The identifiers that more than one parcel row has, in order. ``coordinates`` has the place of
+    #: the last row with usable coordinates, if any, for such a property:
+    #: ``unambiguous_coordinates`` leaves it out.
     repeated_source_ids: tuple[str, ...] = ()
 
     @property
