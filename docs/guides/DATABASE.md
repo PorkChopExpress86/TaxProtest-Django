@@ -159,6 +159,11 @@ docker compose exec web python manage.py reconcile_property_data --apply
 `import_all_data` publishes at once when its candidate qualifies. Any other candidate is held for
 review, and the published data stays as it is.
 
+The first import into an empty database is always held, and `web` starts it by itself, so do not run
+command 1 for it. Approve and apply it ([Data imports](../../README.md#data-imports)) before you run
+`validate_data`, which checks published rows only and until then fails with "PropertyRecord table is
+empty". If that first import failed, see [Import Issues](SETUP.md#import-issues).
+
 The command refuses `--skip-gis` when it would load both property values and buildings, because
 loading property values replaces the rows that hold the coordinates. With `--skip-property` too, it
 loads only buildings and keeps the published values and coordinates.
