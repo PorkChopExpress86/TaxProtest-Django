@@ -29,6 +29,8 @@ EXAMPLE = (
     "DEBUG=0\n"
 )
 OLD_ENV = "DJANGO_SECRET_KEY=old-key\nPOSTGRES_PASSWORD=old-pw\n"
+# Characters that end a line for str.splitlines(), but not for Compose.
+NOT_LINE_ENDS = "\v\f\x1c\x1d\x1e\x85\u2028\u2029"
 # Forms, besides a plain KEY=value, in which Compose reads a key.
 LINE_FORMS = (
     "export {key}={value}",
@@ -321,6 +323,32 @@ class EnvSetupTests(SimpleTestCase):
                         form.format(key="POSTGRES_DB", value="homes") + comment,
                     )
                     self.assertEqual(role, ("bob", "homes"))
+
+    def test_only_a_line_feed_ends_the_role_and_database(self) -> None:
+        for character in NOT_LINE_ENDS:
+            with self.subTest(character=ascii(character)):
+                role = self._role_of(
+                    f"POSTGRES_USER=bob{character}b", f"POSTGRES_DB=homes{character}b"
+                )
+                self.assertEqual(role, (f"bob{character}b", f"homes{character}b"))
+
+    def test_rotation_replaces_the_whole_line_up_to_the_line_feed(self) -> None:
+        for character in NOT_LINE_ENDS:
+            with self.subTest(character=ascii(character)), TemporaryDirectory() as directory:
+                env_path = Path(directory) / ".env"
+                env_path.write_text(
+                    f"DJANGO_SECRET_KEY=kept\nPOSTGRES_PASSWORD=old{character}rest\nDEBUG=1\n",
+                    encoding="utf-8",
+                )
+                compose = FakeCompose(postgres_running=True, postgres_volume=True)
+                code, _ = self._run(directory, compose, "--rotate", "POSTGRES_PASSWORD")
+
+                self.assertEqual(code, 0)
+                ((_, _, password),) = compose.role_passwords
+                self.assertEqual(
+                    env_path.read_text(encoding="utf-8"),
+                    f"DJANGO_SECRET_KEY=kept\nPOSTGRES_PASSWORD={password}\nDEBUG=1\n",
+                )
 
     def test_a_comment_after_a_value_is_no_part_of_it(self) -> None:
         # What `docker compose config` 5.8.1 shows for each of these values.
