@@ -280,6 +280,18 @@ wait_for_readiness() {
     die "web did not become ready before the deployment timeout"
 }
 
+# The site already runs the new image by now, so a clean-up that fails only warns.
+remove_old_images() {
+    echo "==> Removing dangling images"
+    docker image prune -f || echo "==> Warning: could not remove dangling images." >&2
+    # scripts/dc makes one for each state of the Dockerfile, the locks and crates/. Without the label,
+    # -a would remove every unused image on this host. A checkout that needs one builds it again.
+    echo "==> Removing unused development images older than 7 days"
+    docker image prune -af --filter label=com.docker.compose.service=taxprotest-dev \
+        --filter until=168h ||
+        echo "==> Warning: could not remove old development images." >&2
+}
+
 apply_plan() {
     local from_revision="$1"
     local target_revision="$2"
@@ -304,8 +316,7 @@ apply_plan() {
             echo "==> Verifying deployment readiness via check_deployment_readiness"
             docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T web \
                 python manage.py check_deployment_readiness
-            echo "==> Pruning dangling build layers"
-            docker image prune -f
+            remove_old_images
             ;;
         SKIP)
             echo "==> Skipping rebuild (runtime-irrelevant changes only)."

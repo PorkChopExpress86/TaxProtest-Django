@@ -55,11 +55,9 @@ node_modules
 *.temp
 
 # Per-county runtime data (populated inside the container at build/run time,
-# never needed from the host build context)
-counties/*/var/downloads
-counties/*/var/extracted
-counties/*/var/reports
-counties/*/var/logs
+# never needed from the host build context). The whole folder: while this named the folders
+# in it, a new one put 1 GB of old archives into every image (#502).
+counties/*/var/
 
 # Legacy pre-migration runtime data. scripts/migrate_runtime_artifacts.py moves
 # these into counties/<slug>/var/, but servers that predate the move still carry

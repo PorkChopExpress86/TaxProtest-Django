@@ -44,9 +44,11 @@ that stack:
   `site-packages`. The first run with new inputs, such as after a crate edit, a lock change or
   after merging one, builds that image, which takes a few minutes.
   Checkouts with the same inputs share it, as does the verify skill's `verify.sh`, and no checkout
-  rebuilds another's. `scripts/dc image` prints its name. Old tags
-  pile up: list them with `docker images taxprotest-django-taxprotest-dev` and remove the
-  ones no checkout uses. `TAXPROTEST_DEV_IMAGE` overrides the choice.
+  rebuilds another's. `scripts/dc image` prints its name. On the
+  deployment host each full deploy removes the images older than 7 days that no container uses; a
+  checkout that still needs one builds it again. Elsewhere old tags pile up: list them with
+  `docker images taxprotest-django-taxprotest-dev` and remove the ones no checkout uses.
+  `TAXPROTEST_DEV_IMAGE` overrides the choice.
 - **Own test database:** each `pytest` or `python -m pytest` run gets a database named
   `taxprotest_<checkout>_<hash>_<pid>`: the checkout's directory name, cut short so the name
   plus Django's `test_` prefix stays within PostgreSQL's 63-character limit, a hash of the
