@@ -138,8 +138,8 @@ def _download(
 def index(request, *, adapter: CountyAdapter):
     """Property search: the county's own form fields over its own records."""
     profile = adapter.profile
-    source = request.GET if request.method == "GET" else request.POST
-    params = _form_params(adapter, source)
+    # From the address whatever the method is, because the page's links are built from it.
+    params = _form_params(adapter, request.GET)
 
     filters_applied = any(params[field.name] for field in profile.search_fields)
 
@@ -147,7 +147,7 @@ def index(request, *, adapter: CountyAdapter):
     page_obj = None
     if filters_applied:
         queryset = adapter.search_queryset(params)
-        page_obj = Paginator(queryset, RESULTS_PER_PAGE).get_page(source.get("page", "1"))
+        page_obj = Paginator(queryset, RESULTS_PER_PAGE).get_page(request.GET.get("page", "1"))
         results = adapter.search_rows(list(page_obj.object_list))
 
     page_query = request.GET.copy()

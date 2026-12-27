@@ -28,6 +28,18 @@ EXAMPLE = (
     "POSTGRES_DB=taxprotest\n"
     "DEBUG=0\n"
 )
+OLD_ENV = "DJANGO_SECRET_KEY=old-key\nPOSTGRES_PASSWORD=old-pw\n"
+# Forms, besides a plain KEY=value, in which Compose reads a key.
+LINE_FORMS = (
+    "export {key}={value}",
+    "export\t{key}={value}",
+    "export   {key}={value}",
+    "{key} = {value}",
+    "{key} ={value}",
+    "{key}: {value}",
+    "{key}:{value}",
+    "{key} : {value}",
+)
 
 
 class FakeCompose:
@@ -223,6 +235,131 @@ class EnvSetupTests(SimpleTestCase):
         self.assertEqual(compose.recreated, [])
         self.assertIn("docker compose up -d --no-deps web", output)
 
+    def test_real_values_stay_in_every_form_that_compose_reads(self) -> None:
+        for form in LINE_FORMS:
+            with self.subTest(form=form), TemporaryDirectory() as directory:
+                original = "".join(
+                    form.format(key=key, value="kept") + "\n" for key in env_setup.GENERATED_KEYS
+                )
+                env_path = self._write(directory, ".env", original)
+                compose = FakeCompose(postgres_running=True, postgres_volume=True)
+                code, output = self._run(directory, compose)
+
+                self.assertEqual(code, 0)
+                self.assertIn("nothing to generate", output)
+                self.assertEqual(env_path.read_text(), original)
+                self.assertEqual(compose.role_passwords, [])
+
+    def test_rotation_replaces_the_line_in_every_form_that_compose_reads(self) -> None:
+        for form in LINE_FORMS:
+            with self.subTest(form=form), TemporaryDirectory() as directory:
+                line = form.format(key="POSTGRES_PASSWORD", value="old")
+                env_path = self._write(
+                    directory, ".env", f"DJANGO_SECRET_KEY=kept\n{line}\nDEBUG=1\n"
+                )
+                compose = FakeCompose(postgres_running=True, postgres_volume=True)
+                code, _ = self._run(directory, compose, "--rotate", "POSTGRES_PASSWORD")
+
+                self.assertEqual(code, 0)
+                ((_, _, password),) = compose.role_passwords
+                # Whoever sources the file relies on the export.
+                export = line.partition("POSTGRES_PASSWORD")[0]
+                self.assertEqual(
+                    env_path.read_text(),
+                    f"DJANGO_SECRET_KEY=kept\n{export}POSTGRES_PASSWORD={password}\nDEBUG=1\n",
+                )
+
+    def test_a_new_value_goes_on_every_line_of_the_key_whatever_its_form(self) -> None:
+        comments = "# POSTGRES_PASSWORD=old\n#export POSTGRES_PASSWORD=old\n"
+        with TemporaryDirectory() as directory:
+            env_path = self._write(
+                directory,
+                ".env",
+                f"{comments}DJANGO_SECRET_KEY=kept\nPOSTGRES_PASSWORD=real\n"
+                "export POSTGRES_PASSWORD = change-me # todo\n",
+            )
+            compose = FakeCompose(postgres_running=True, postgres_volume=True)
+            code, _ = self._run(directory, compose)
+            text = env_path.read_text()
+
+        self.assertEqual(code, 0)
+        ((_, _, password),) = compose.role_passwords
+        self.assertEqual(
+            text,
+            f"{comments}DJANGO_SECRET_KEY=kept\nPOSTGRES_PASSWORD={password}\n"
+            f"export POSTGRES_PASSWORD={password}\n",
+        )
+
+    def test_a_commented_line_does_not_set_a_key(self) -> None:
+        comments = "# POSTGRES_PASSWORD=old\n#export POSTGRES_PASSWORD=old\n"
+        with TemporaryDirectory() as directory:
+            env_path = self._write(directory, ".env", f"DJANGO_SECRET_KEY=kept\n{comments}")
+            compose = FakeCompose(postgres_running=True, postgres_volume=True)
+            code, _ = self._run(directory, compose)
+            text = env_path.read_text()
+
+        self.assertEqual(code, 0)
+        ((_, _, password),) = compose.role_passwords
+        self.assertEqual(text, f"DJANGO_SECRET_KEY=kept\n{comments}POSTGRES_PASSWORD={password}\n")
+
+    def _role_of(self, user_line: str, database_line: str) -> tuple[str, str]:
+        """The user and the database that a rotation takes from these lines."""
+        compose = FakeCompose(postgres_running=True, postgres_volume=True)
+        with TemporaryDirectory() as directory:
+            self._write(directory, ".env", f"{OLD_ENV}{user_line}\n{database_line}\n")
+            code, _ = self._run(directory, compose, "--rotate", "POSTGRES_PASSWORD")
+        self.assertEqual(code, 0)
+        ((user, database, _),) = compose.role_passwords
+        return user, database
+
+    def test_the_role_and_database_are_the_ones_that_compose_reads(self) -> None:
+        for form in LINE_FORMS:
+            for comment in ("", " # admin"):
+                with self.subTest(form=form, comment=comment):
+                    role = self._role_of(
+                        form.format(key="POSTGRES_USER", value="bob") + comment,
+                        form.format(key="POSTGRES_DB", value="homes") + comment,
+                    )
+                    self.assertEqual(role, ("bob", "homes"))
+
+    def test_a_comment_after_a_value_is_no_part_of_it(self) -> None:
+        # What `docker compose config` 5.8.1 shows for each of these values.
+        for written, value in (
+            ("bob # admin", "bob"),
+            ("bob  # admin", "bob"),
+            ('"bob" # admin', "bob"),
+            ("'bob' # admin", "bob"),
+            ('"ab"#c', "ab"),
+            ("ab#c", "ab#c"),
+            ("'ab #c'", "ab #c"),
+            ('"ab #c" # it\'s "c"', "ab #c"),
+            ("#c", "#c"),
+            (" # c", "# c"),
+            ("ab\t#c", "ab\t#c"),
+            ("ab'", "ab'"),
+        ):
+            with self.subTest(written=written):
+                role = self._role_of(f"POSTGRES_USER={written}", f"POSTGRES_DB={written}")
+                self.assertEqual(role, (value, value))
+
+    def test_a_blank_or_placeholder_password_with_a_comment_is_filled(self) -> None:
+        for written in ('""', "''", "change-me", '"change-me"'):
+            with self.subTest(written=written), TemporaryDirectory() as directory:
+                env_path = self._write(
+                    directory,
+                    ".env",
+                    f"DJANGO_SECRET_KEY=kept\nPOSTGRES_PASSWORD={written} # todo\n",
+                )
+                compose = FakeCompose(postgres_running=True, postgres_volume=True)
+                code, _ = self._run(directory, compose)
+
+                self.assertEqual(code, 0)
+                ((_, _, password),) = compose.role_passwords
+                self.assertEqual(
+                    env_path.read_text(),
+                    f"DJANGO_SECRET_KEY=kept\nPOSTGRES_PASSWORD={password}\n",
+                )
+
     def test_unknown_rotation_key_is_rejected(self) -> None:
         with TemporaryDirectory() as directory:
             self._write(directory, ".env.example", EXAMPLE)
@@ -276,10 +413,8 @@ class EnvSetupTests(SimpleTestCase):
             "--rotate POSTGRES_PASSWORD`",
             output,
         )
-        # Services that cannot read the file keep restarting, and a rotation leaves those out.
-        self.assertIn(
-            "`docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`", output
-        )
+        # Services that cannot read the file keep restarting, and the rotation recreates those too.
+        self.assertNotIn(" up -d", output)
 
     def test_an_example_that_is_not_utf8_creates_nothing(self) -> None:
         output = self._refuse(".env.example", EXAMPLE.encode() + b"# caf\xe9\n")
@@ -351,14 +486,16 @@ case "$*" in
             *) [ -f "$STUB_DIR/.env" ] || fail "env file $STUB_DIR/.env not found" ;;
         esac
         echo 'STUB_CONFIG' ;;
-    *" ps "*" --services"*) printf '%s\n' ${STUB_RUNNING:-} ;;
+    *" ps "*" --services"*)
+        case "$*" in *"--status running"*) printf '%s\n' ${STUB_RUNNING:-} ;; esac
+        case "$*" in *"--status restarting"*) printf '%s\n' ${STUB_RESTARTING:-} ;; esac
+        case "$*" in *"--status exited"* | *" -a"*) printf '%s\n' ${STUB_STOPPED:-} ;; esac ;;
     *" ps "*postgres*) case " ${STUB_RUNNING:-} " in *" postgres "*) echo 0123 ;; esac ;;
     *" exec "*) cat >>"$STUB_DIR/sql" ;;
     *" up "*) cp "$env_file" "$STUB_DIR/env-of-up" ;;
     *) fail "unexpected: $*" ;;
 esac
 """.replace("STUB_CONFIG", STUB_CONFIG)
-OLD_ENV = "DJANGO_SECRET_KEY=old-key\nPOSTGRES_PASSWORD=old-pw\n"
 
 
 class DockerComposeTests(SimpleTestCase):
@@ -530,6 +667,25 @@ class DockerComposeTests(SimpleTestCase):
         self.assertIn(f"--env-file {self.env_path} up -d --no-deps web worker\n", calls)
         self.assertNotIn(password, calls + output)
         self.assertEqual((self.directory / "env-of-up").read_text(), self.env_path.read_text())
+
+    def test_rotation_reaches_services_that_keep_restarting_and_no_stopped_ones(self) -> None:
+        stack = {"STUB_VOLUME": "stack_pgdata", "STUB_RUNNING": "postgres redis web"}
+        for case, worker, services in (
+            ("restarting", {"STUB_RESTARTING": "worker"}, "web worker"),
+            ("stopped", {"STUB_STOPPED": "worker"}, "web"),
+        ):
+            for option in ((), ("--no-restart",)):
+                with self.subTest(worker=case, option=option):
+                    self.env_path.write_text(OLD_ENV)
+                    (self.directory / "calls").unlink(missing_ok=True)
+                    code, output = self._run("--rotate", *option, **stack, **worker)
+                    calls = (self.directory / "calls").read_text()
+
+                    self.assertEqual(code, 0, output)
+                    command = f"up -d --no-deps {services}\n"
+                    self.assertEqual(command in output, bool(option))
+                    self.assertEqual(command in calls, not option)
+                    self.assertEqual(" up " in calls, not option)
 
     def test_a_locale_that_is_not_utf8_keeps_the_text_of_env(self) -> None:
         self.env_path.write_text("# caf\u00e9\n" + OLD_ENV, encoding="utf-8")

@@ -99,8 +99,8 @@ prints Compose's error and stops, with `.env` and the database unchanged.
 
 Postgres reads `POSTGRES_PASSWORD` only when it creates the `pgdata` volume, so rotation
 first changes the database role's password (the `postgres` service must be running) and
-leaves `.env` unchanged if that fails. It then recreates the running app services so they
-use the new values. A new `DJANGO_SECRET_KEY` signs everyone out. Pass `--no-restart` to
+leaves `.env` unchanged if that fails. It then recreates the running app services, including
+those that keep restarting, so they use the new values. A new `DJANGO_SECRET_KEY` signs everyone out. Pass `--no-restart` to
 print the recreate command instead. The Django admin password is stored in the database:
 change it with `docker compose exec web python manage.py changepassword <username>`.
 
