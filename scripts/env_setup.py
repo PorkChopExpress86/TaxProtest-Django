@@ -14,9 +14,10 @@ is, and the file is written with mode 0600. Secret values are never printed.
 Postgres reads POSTGRES_PASSWORD only when it first creates its data volume, so a new password
 is set on the database role (ALTER ROLE) before .env is written, and .env is left unchanged if
 that fails. It is also left as it is when the database volume exists but the database does not
-run, and when Docker or Compose cannot tell. Running app services are then recreated so they
-pick up the new values. This runs on the host with only the standard library: it has to work
-before docker compose can start, because compose refuses to start without POSTGRES_PASSWORD.
+run, and when Docker or Compose cannot tell. Running app services, including those that keep
+restarting, are then recreated so they pick up the new values. This runs on the host with only
+the standard library: it has to work before docker compose can start, because compose refuses to
+start without POSTGRES_PASSWORD.
 """
 
 from __future__ import annotations
@@ -39,7 +40,11 @@ ROOT = Path(__file__).resolve().parents[1]
 # interpolate, unlike Django's get_random_secret_key().
 GENERATED_KEYS = ("DJANGO_SECRET_KEY", "POSTGRES_PASSWORD")
 _INFRASTRUCTURE_SERVICES = frozenset({"postgres", "redis"})
-_LINE = re.compile(r"^(?P<key>[A-Za-z_][A-Za-z0-9_]*)=(?P<value>.*)$")
+# A line that sets a key, in each form that Compose reads: also `export KEY=v` and `KEY: v`.
+_LINE = re.compile(
+    r"^(?P<export>export\s+)?(?P<key>[A-Za-z_][A-Za-z0-9_]*)\s*[=:]\s*(?P<value>.*)$"
+)
+_QUOTED = re.compile(r"""(?P<quote>["'])(?P<value>.*?)(?P=quote)""")
 
 
 class ComposeError(RuntimeError):
@@ -50,12 +55,21 @@ def generate_secret() -> str:
     return secrets.token_urlsafe(50)
 
 
+def _value(written: str) -> str:
+    """The value that Compose reads from what follows the "=", without quotes and comment."""
+    quoted = _QUOTED.match(written)
+    if quoted:
+        return quoted["value"]
+    # Only a space before the "#" starts a comment.
+    return written.partition(" #")[0].rstrip()
+
+
 def parse_values(text: str) -> dict[str, str]:
     values = {}
     for line in text.splitlines():
         match = _LINE.match(line.strip())
         if match:
-            values[match["key"]] = match["value"].strip().strip("\"'")
+            values[match["key"]] = _value(match["value"])
     return values
 
 
@@ -73,7 +87,8 @@ def apply_values(text: str, updates: dict[str, str]) -> str:
         match = _LINE.match(line.strip())
         if match and match["key"] in updates:
             ending = "\n" if line.endswith("\n") else ""
-            line = f"{match['key']}={updates[match['key']]}{ending}"
+            # Whoever sources the file relies on the export.
+            line = f"{match['export'] or ''}{match['key']}={updates[match['key']]}{ending}"
             missing.pop(match["key"], None)
         lines.append(line)
     if missing:
@@ -170,7 +185,9 @@ class DockerCompose:
         )
 
     def running_app_services(self) -> tuple[str, ...]:
-        listed = self._run("ps", "--status", "running", "--services")
+        # One that keeps restarting, for example because its password is wrong, needs the new values
+        # too. One that somebody stopped stays stopped.
+        listed = self._run("ps", "--status", "running", "--status", "restarting", "--services")
         return tuple(
             service for service in listed.split() if service not in _INFRASTRUCTURE_SERVICES
         )
@@ -246,8 +263,7 @@ def main(
                 "already exists, saving the file changes the password that Compose reads, but not "
                 "the one in the database. Then also run "
                 f"`python3 scripts/env_setup.py{compose_files} --rotate POSTGRES_PASSWORD` while "
-                f"the database runs, and then `{compose_command} up -d`, because a service that "
-                "keeps restarting does not get the new password otherwise. "
+                "the database runs. "
             )
         print(f"{advice}{unwritten}", file=out)
         return 1
