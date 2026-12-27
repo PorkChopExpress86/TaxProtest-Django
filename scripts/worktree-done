@@ -110,8 +110,9 @@ while IFS=$'\t' read -r entry directory; do
 done < <(find /proc/[0-9]*/cwd -maxdepth 0 -printf '%p\t%l\n' 2>/dev/null)
 if [ -n "$busy" ]; then
   cat >&2 <<ADVICE
+Processes that work in the worktree, each with its id, its start and the start of its command line:
 ${busy}
-Each line has a process id, its start and the start of its command line. To see all of a command line:
+To see all of a command line:
   ps -ww -o args= -p <id>
 - Your own shell: go to the main checkout, $main
   (in Claude Code, ExitWorktree with action: "keep" if you entered with EnterWorktree).
