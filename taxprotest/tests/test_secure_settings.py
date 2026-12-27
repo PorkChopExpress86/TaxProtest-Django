@@ -1,7 +1,8 @@
 """``ENABLE_SECURE_SETTINGS=1`` sends every page to HTTPS, but not the deploy's own check (#475).
 
-``scripts/deploy.sh`` asks for ``/readiness/`` over plain HTTP inside the container, where nothing
-speaks HTTPS. Django reads the settings once, so each case loads the real ones in a process of its own.
+``scripts/deploy.sh`` asks for ``/readiness/`` over plain HTTP inside the container, where
+nothing speaks HTTPS. Django reads the settings once, so each case loads the real ones in a
+process of its own.
 """
 
 import json
@@ -13,8 +14,8 @@ from unittest import TestCase
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# The middleware reads the settings once for each client. A page that fails, because it has no database
-# or static files here, still shows that it did not redirect.
+# The middleware reads the settings once for each client. A page that fails, because it has no
+# database or static files here, still shows that it did not redirect.
 ASK = """
 import json
 import sys
