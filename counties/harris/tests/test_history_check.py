@@ -39,7 +39,7 @@ from counties.harris.etl_pipeline.tests.test_harris_import import _runtime_setti
 from counties.harris.etl_pipeline.tests.test_import_publication import harris_request
 from counties.harris.models import BuildingDetail, PropertyRecord
 from counties.harris.source_catalog import HcadSourceId
-from counties.harris.tests.hcad_imports import UNRECORDED_2026, HcadSite, zipped
+from counties.harris.tests.hcad_imports import UNRECORDED_2026, HcadSite, building_texts, zipped
 from counties.harris.tests.test_readiness import publish_year
 
 #: The published values of every home the source files hold, unless a test says otherwise.
@@ -140,38 +140,12 @@ class HistoryCheckTestCase(TransactionTestCase):
         request = harris_request(self.root, prepare=prepare)
         owners = extracted(self.root, HcadSourceId.REAL_ACCOUNT_OWNER)
         buildings = extracted(self.root, HcadSourceId.REAL_BUILDING_LAND)
-        for path, header, rows in (
-            (
-                owners / "real_acct.txt",
-                "acct\tyr\tstate_class\ttot_appr_val\tassessed_val",
-                [f"{key}\t2026\tA1\t{CAPPED}\t{market}" for key in keys],
-            ),
-            (
-                buildings / "building_res.txt",
-                "acct\tbld_num\timpr_tp\theat_ar",
-                [f"{key}\t1\t1001\t1800" for key in keys],
-            ),
-            (
-                buildings / "fixtures.txt",
-                "acct\tbld_num\ttype\tunits",
-                [
-                    f"{key}\t1\t{fixture}"
-                    for key in keys
-                    for fixture in ("RMB\t3", "RMF\t2", "STY\t1")
-                ],
-            ),
-            (
-                buildings / "extra_features.txt",
-                "acct\tbld_num\tcd",
-                [f"{key}\t1\tGAR" for key in keys],
-            ),
-            (
-                buildings / "structural_elem1.txt",
-                "acct\tbld_num\ttype\tcategory_dscr",
-                [f"{key}\t1\tPCR\tAverage" for key in keys],
-            ),
-        ):
-            path.write_text("\n".join([header, *rows]) + "\n")
+        owner_rows = "".join(f"{key}\t2026\tA1\t{CAPPED}\t{market}\n" for key in keys)
+        (owners / "real_acct.txt").write_text(
+            f"acct\tyr\tstate_class\ttot_appr_val\tassessed_val\n{owner_rows}"
+        )
+        for name, text in building_texts(keys).items():
+            (buildings / name).write_text(text)
         gpd.GeoDataFrame(
             {"ACCT": keys},
             geometry=[Point(3100000 + number, 13800000) for number in range(homes)],
