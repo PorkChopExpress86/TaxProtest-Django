@@ -73,10 +73,8 @@ class DatedHcadSite(HcadSite):
 
     def setUp(self):
         super().setUp()
-        self.dated: dict[str, datetime] = {}
         #: Headers a file's answer leaves out.
         self.withheld: set[str] = set()
-        self.methods: list[str] = []
 
     @contextmanager
     def serving(self) -> Iterator[None]:

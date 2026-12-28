@@ -264,20 +264,6 @@ def test_a_source_whose_id_is_not_a_catalog_id_is_rejected(bad_id: object) -> No
         )
 
 
-def test_a_legacy_archive_without_a_catalog_id_is_rejected() -> None:
-    with pytest.raises(KeyError):
-        DEFAULT_HCAD_SOURCE_CATALOG.source_for_archive({"filename": "Real_acct_owner.zip"})
-
-
-def test_a_legacy_archive_resolves_by_its_catalog_id() -> None:
-    source = DEFAULT_HCAD_SOURCE_CATALOG.source_for_archive(
-        {"source_id": "gis-parcels", "filename": "anything.zip"}
-    )
-
-    assert source.source_id is HcadSourceId.GIS_PARCELS
-    assert source.filename == "Parcels.zip"
-
-
 # Member paths: a declared member, named relative to whichever root holds the extract directory.
 
 

@@ -20,6 +20,7 @@ import zipfile
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext, suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -34,7 +35,7 @@ from counties.common.tax_models import PropertyJurisdictionExemption, TaxUnitRat
 from counties.harris.etl_pipeline.extract import ZIP_READ_ERRORS
 from counties.harris.hcad_files import DownloadInProgress, sole_download
 from counties.harris.models import DownloadRecord
-from counties.harris.source_catalog import HcadSourceId
+from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
 from counties.harris.tasks_new import download_and_extract_hcad
 from counties.harris.tests.damaged_archives import (
     add_nameless_file,
@@ -52,7 +53,7 @@ from counties.harris.tests.jur_exempt_sources import (
     write_archive,
     write_folder,
 )
-from counties.harris.tests.test_tasks_new import FakeResponse, make_zip_bytes
+from counties.harris.tests.test_tasks_new import make_zip_bytes
 
 ARCHIVE = "Real_jur_exempt.zip"
 FOLDER = "Real_jur_exempt"
@@ -69,6 +70,9 @@ OTHER_FOLDERS = (
     "Hearing_files",
     "Parcels",
 )
+#: The catalog's order, in which the command handles them.
+CATALOG_ORDER = [f"{name}.zip" for name in (*OTHER_FOLDERS[:3], FOLDER, *OTHER_FOLDERS[3:])]
+TAX = HcadSourceId.REAL_JUR_EXEMPT
 RESULT_KEYS = {"filename", "url", "local", "extracted", "optional", "skipped"}
 
 
@@ -114,10 +118,11 @@ FAILURES: dict[str, tuple[Callable[[Path], None], Callable]] = {
 }
 
 
-class DownloadHcadTestCase(TestCase):
+class DownloadHcadTestCase(HcadSite, TestCase):
     """Runs ``download_hcad`` over folders of its own, with HCAD's answers faked."""
 
     def setUp(self):
+        super().setUp()
         self._start_empty()
 
     def _start_empty(self) -> None:
@@ -135,8 +140,8 @@ class DownloadHcadTestCase(TestCase):
         self.addCleanup(settings.disable)
         #: What HCAD serves for an archive; ``None`` means it has none.
         self.served: dict[str, bytes | None] = {}
-        self.requested: list[str] = []
-        self.during_request: Callable[[str], None] = lambda url: None
+        self.requested.clear()
+        self.methods.clear()
         self.output = io.StringIO()
 
     def _serve(self, damage: Callable[[Path], None], *, archive: str = ARCHIVE) -> None:
@@ -145,19 +150,15 @@ class DownloadHcadTestCase(TestCase):
         self.served[archive] = served.read_bytes()
 
     def _download(self) -> None:
-        def get(url, stream=True, timeout=300):
-            self.during_request(url)
-            self.requested.append(url)
-            filename = url.rsplit("/", 1)[1]
-            if filename.startswith("Parcels_"):
-                filename = "Parcels.zip"
-            content = self.served.get(filename, make_zip_bytes())
-            if content is None:
-                return FakeResponse(url=url, status_code=404)
-            return FakeResponse(url=url, content=content)
-
+        """Run ``download_hcad``. HCAD has this year's file of every archive not in ``served``."""
+        year, other = datetime.now().year, make_zip_bytes()
+        posted = {
+            self.url(year, source.source_id): self.served.get(source.filename, other)
+            for source in DEFAULT_HCAD_SOURCE_CATALOG.all_sources()
+        }
+        answers = {url: 404 if content is None else content for url, content in posted.items()}
         self.output = io.StringIO()
-        with patch("counties.harris.tasks_new.requests.get", side_effect=get):
+        with patch.dict(self.site, answers | self.site), self.serving():
             call_command("download_hcad", stdout=self.output)
 
     def _download_failing(self, failure: str, archive: str = ARCHIVE) -> Exception | None:
@@ -329,6 +330,191 @@ class DownloadHcadTests(DownloadHcadTestCase):
         self.assertEqual(while_extracting, [False])
 
 
+class UnavailableArchiveTests(DownloadHcadTestCase):
+    """``download_hcad`` when HCAD does not answer with a file, or has no newer one (#526)."""
+
+    def setUp(self):
+        super().setUp()
+        self.year = datetime.now().year
+
+    def _answer(self, source_id: HcadSourceId, this_year, year_before) -> None:
+        self.site[self.url(self.year, source_id)] = this_year
+        self.site[self.url(self.year - 1, source_id)] = year_before
+
+    def _place_older_files(self) -> dict[str, bytes]:
+        self.downloads.mkdir()
+        write_archive(self.downloads / ARCHIVE, "older")
+        write_folder(self.extracted / FOLDER, "older")
+        return self._tax_files()
+
+    def _tax_files(self) -> dict[str, bytes]:
+        """Everything in the download folder and the extracted folder of the tax archive."""
+        paths = [*self.downloads.glob(f"{ARCHIVE}*"), *(self.extracted / FOLDER).glob("*")]
+        return {str(path.relative_to(self.root)): path.read_bytes() for path in paths}
+
+    def _fails(self) -> str:
+        with self.assertRaises(CommandError) as raised:
+            self._download()
+        self.assertNotIn("Done.", self.output.getvalue())
+        return str(raised.exception)
+
+    def _assert_only_the_tax_archive_is_missing(self) -> None:
+        results = self._results()
+        self.assertEqual(list(results), CATALOG_ORDER)
+        tax = results.pop(ARCHIVE)
+        self.assertEqual(
+            tax,
+            {
+                "filename": ARCHIVE,
+                "url": None,
+                "local": str(self.downloads / ARCHIVE),
+                "extracted": False,
+                "optional": True,
+                "skipped": False,
+            },
+        )
+        self.assertTrue(all(result["extracted"] for result in results.values()))
+        self.assertFalse(DownloadRecord.objects.filter(filename=ARCHIVE).exists())
+
+    def test_a_lasting_fault_keeps_the_older_files_and_never_asks_for_the_year_before(self):
+        older = self._place_older_files()
+        self._answer(TAX, 503, make_zip_bytes())
+
+        error = self._fails()
+
+        self.assertIn(f"Could not download: {ARCHIVE}.", error)
+        self.assertIn("files of an earlier download are kept", error)
+        self.assertNotIn("Could not extract", error)
+        self.assertNotIn(self.url(self.year - 1, TAX), self.requested)
+        self.assertEqual(self._tax_files(), older)
+        self._assert_only_the_tax_archive_is_missing()
+
+    def test_a_fault_for_either_year_fails_the_command_after_the_other_archives(self):
+        for this_year in (503, 404):
+            with self.subTest(this_year=this_year):
+                self._start_empty()
+                DownloadRecord.objects.all().delete()
+                self._answer(TAX, this_year, 503)
+
+                self.assertIn(ARCHIVE, self._fails())
+
+                self._assert_only_the_tax_archive_is_missing()
+
+    def test_a_passing_fault_is_retried_at_this_years_address(self):
+        url = self.url(self.year, TAX)
+        self._answer(TAX, 503, make_zip_bytes())
+
+        def recover(requested: str) -> None:
+            # The first is the HEAD request, the second the failed download.
+            if requested == url and self.requested.count(url) == 2:
+                self.site[url] = make_zip_bytes(VALUE_MEMBER, "newer")
+
+        self.during_request = recover
+
+        self._download()
+
+        self.assertIn("Done.", self.output.getvalue())
+        self.assertEqual(self._results()[ARCHIVE]["url"], url)
+        self.assertEqual((self.extracted / FOLDER / VALUE_MEMBER).read_text(), "newer")
+
+    def test_the_year_before_is_used_when_hcad_does_not_have_this_years(self):
+        self._answer(TAX, 404, make_zip_bytes(VALUE_MEMBER, "year before"))
+
+        self._download()
+
+        self.assertIn("Done.", self.output.getvalue())
+        self.assertEqual(self._results()[ARCHIVE]["url"], self.url(self.year - 1, TAX))
+        self.assertEqual((self.extracted / FOLDER / VALUE_MEMBER).read_text(), "year before")
+
+    def test_a_failed_download_and_a_failed_extraction_each_have_their_sentence(self):
+        self._answer(TAX, 503, 503)
+        self.served["Hearing_files.zip"] = b"not a zip"
+
+        downloads, extractions = self._fails().split("Could not extract:")
+
+        self.assertIn(f"Could not download: {ARCHIVE}.", downloads)
+        self.assertIn("files of an earlier download are kept", downloads)
+        self.assertTrue(extractions.startswith(" Hearing_files.zip. No extracted files were kept"))
+        self.assertNotIn("earlier", extractions)
+
+    def test_a_required_archive_that_cannot_be_downloaded_stops_the_command_at_once(self):
+        buildings = HcadSourceId.REAL_BUILDING_LAND
+        for answer in (503, 404):
+            with self.subTest(answer=answer):
+                self._start_empty()
+                self._answer(buildings, answer, answer)
+
+                self.assertIn("Real_building_land.zip", self._fails())
+
+                self.assertNotIn('"filename"', self.output.getvalue())
+                asked = {url.rsplit("/", 1)[1] for url in self.requested}
+                self.assertEqual(asked, set(CATALOG_ORDER[:3]))
+
+    def test_unchanged_archives_are_extracted_and_recorded_without_a_transfer(self):
+        for source in DEFAULT_HCAD_SOURCE_CATALOG.all_sources():
+            url = self.url(self.year, source.source_id)
+            self.site[url] = make_zip_bytes(VALUE_MEMBER, source.filename)
+            self.dated[url] = datetime(2026, 7, 1, tzinfo=UTC)
+        self._download()
+        first = self._results()
+        (self.extracted / FOLDER / VALUE_MEMBER).write_text("damaged")
+        self.methods.clear()
+
+        self._download()
+
+        self.assertEqual(set(self.methods), {"HEAD"})
+        self.assertIn("Done.", self.output.getvalue())
+        self.assertEqual(self._results(), first)
+        self.assertEqual((self.extracted / FOLDER / VALUE_MEMBER).read_text(), ARCHIVE)
+        for filename, result in first.items():
+            records = DownloadRecord.objects.filter(
+                filename=filename, url=result["url"], extracted=True
+            )
+            self.assertEqual(records.count(), 2)
+
+    def test_the_advice_replaces_a_zip_that_was_damaged_on_the_way(self):
+        """It has the size and the date of HCAD's, so the next run takes it for unchanged."""
+        url = self.url(self.year, TAX)
+        self.dated[url] = datetime(2026, 7, 1, tzinfo=UTC)
+        good = write_archive(self.root / "posted.zip", "newer").read_bytes()
+        self._serve(corrupt)
+        self.site[url] = self.served[ARCHIVE]
+        self.assertEqual(len(self.site[url]), len(good))
+        error = self._fails()
+        self.site[url] = good
+
+        self.assertIn(f"Move their zips out of {self.downloads}", error)
+        (self.downloads / ARCHIVE).unlink()
+        self._download()
+
+        self.assertIn("Done.", self.output.getvalue())
+        self.assertEqual(
+            {path.name: path.read_text() for path in (self.extracted / FOLDER).iterdir()},
+            members("newer"),
+        )
+
+    def test_a_download_that_always_breaks_part_way_keeps_the_older_zip(self):
+        older = self._place_older_files()
+        self._answer(TAX, make_zip_bytes(VALUE_MEMBER, "newer"), 404)
+        arrive = requests.Response.iter_content
+
+        def break_part_way(response, chunk_size):
+            if response.url.endswith(ARCHIVE):
+                yield response.raw.read(50)
+                raise requests.exceptions.ChunkedEncodingError("connection broken")
+            yield from arrive(response, chunk_size)
+
+        with patch.object(requests.Response, "iter_content", break_part_way):
+            self.assertIn(ARCHIVE, self._fails())
+
+        self.assertEqual(self._tax_files(), older)
+
+        self._download()
+
+        self.assertIn("Done.", self.output.getvalue())
+        self.assertEqual((self.extracted / FOLDER / VALUE_MEMBER).read_text(), "newer")
+
+
 class Change(NamedTuple):
     """A command, other than ``download_hcad``, that changes the HCAD files."""
 
@@ -391,7 +577,7 @@ def _download_until_interrupted(ended) -> None:
     ended.set()
 
 
-class MissingZipAdviceTests(HcadSite, DownloadHcadTestCase):
+class MissingZipAdviceTests(DownloadHcadTestCase):
     def test_the_command_that_the_error_names_downloads_the_zip_of_the_imported_year(self):
         for year, version in ((TAX_YEAR, "newer"), (TAX_YEAR + 1, "older")):
             posted = write_archive(self.root / "posted.zip", version).read_bytes()
@@ -408,7 +594,7 @@ class MissingZipAdviceTests(HcadSite, DownloadHcadTestCase):
         self.assertEqual(stored(), whole("newer"))
 
 
-class ConcurrentDownloadTests(HcadSite, DownloadHcadTestCase):
+class ConcurrentDownloadTests(DownloadHcadTestCase):
     """No two commands or tasks change the HCAD files at once (#313, #327)."""
 
     def _in_use(self) -> str:

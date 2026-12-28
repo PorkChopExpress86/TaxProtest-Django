@@ -351,9 +351,9 @@ class ImportHcadJurExemptTests(TestCase):
         with override_settings(HCAD_EXTRACT_DIR=extract_root, HCAD_DOWNLOAD_DIR=download_root):
             call_command("import_hcad_jur_exempt", "--tax-year", "2025")
 
-    # The legacy download_and_extract_hcad task names its trees by stripping ".zip" from
-    # the archive filename. These layouts are spelled literally, not taken from the
-    # catalog, so a catalog name that drifts from the legacy tree fails here.
+    # The download_and_extract_hcad task extracts into the folder that the catalog names. These
+    # layouts are spelled literally, not taken from the catalog, so a changed catalog name, which
+    # would miss the folders already on disk, fails here.
 
     def test_default_path_reads_the_legacy_extract_directory(self):
         extract_root, download_root = self._legacy_roots()

@@ -34,6 +34,7 @@ import zipfile
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from email.utils import format_datetime
 from io import StringIO
 from pathlib import Path
 from typing import Any
@@ -205,19 +206,35 @@ class HcadSite:
         super().setUp()
         #: What the site answers for a URL: archive bytes, or an HTTP status.
         self.site: dict[str, bytes | int] = {}
+        #: When the site posted the file of a URL. Only for these does it send the size and the
+        #: date, by which a download finds that its file is unchanged.
+        self.dated: dict[str, datetime] = {}
+        #: Called with each URL before the site answers.
+        self.during_request: Callable[[str], None] = lambda url: None
         self.requested: list[str] = []
+        self.methods: list[str] = []
 
     def url(self, year: int, source_id: HcadSourceId) -> str:
         return DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(source_id).get_url(year)
 
     @contextmanager
     def serving(self) -> Iterator[None]:
-        """Answer every download from ``site`` and record the URLs requested, in order."""
+        """Answer every download from ``site`` and record the URLs and methods, in order."""
 
         def answer(request, *, verify):
+            self.during_request(request.url)
             self.requested.append(request.url)
+            self.methods.append(request.method)
             posted = self.site.get(request.url, 404)
-            return (posted, {}, b"") if isinstance(posted, int) else (200, {}, posted)
+            if isinstance(posted, int):
+                return posted, {}, b""
+            headers = {}
+            if request.url in self.dated:
+                headers = {
+                    "Content-Length": str(len(posted)),
+                    "Last-Modified": format_datetime(self.dated[request.url], usegmt=True),
+                }
+            return 200, headers, posted
 
         def session(_manager):
             offline = requests.Session()

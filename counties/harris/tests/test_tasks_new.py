@@ -5,9 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import requests
-import urllib3
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import TestCase, override_settings
 
 from counties.common.models import ImportOperation
 from counties.harris.etl_pipeline import (
@@ -17,17 +15,18 @@ from counties.harris.etl_pipeline import (
     HarrisImportStatus,
     HarrisPreview,
 )
+from counties.harris.etl_pipeline.download import DownloadError
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
 from counties.harris.models import DownloadRecord
+from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
 from counties.harris.tasks_new import (
-    HCAD_ARCHIVE_SOURCES,
     _run_authoritative_pipeline,
     download_and_extract_hcad,
     download_and_import_building_data,
     download_and_import_gis_data,
-    download_archive_with_fallback,
     run_etl_pipeline,
 )
+from counties.harris.tests.hcad_imports import HcadSite
 
 
 def make_zip_bytes(filename: str = "payload.txt", content: str = "ok") -> bytes:
@@ -37,96 +36,11 @@ def make_zip_bytes(filename: str = "payload.txt", content: str = "ok") -> bytes:
     return buffer.getvalue()
 
 
-class FakeResponse:
-    def __init__(self, *, url: str, status_code: int = 200, content: bytes = b""):
-        self.url = url
-        self.status_code = status_code
-        self.raw = io.BytesIO(content)
-
-    def raise_for_status(self) -> None:
-        if self.status_code >= 400:
-            response = requests.Response()
-            response.status_code = self.status_code
-            response.url = self.url
-            raise requests.HTTPError(f"{self.status_code} for {self.url}", response=response)
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc, tb):
-        self.raw.close()
-        return False
-
-
-class BrokenRaw:
-    def __init__(self, first_chunk: bytes):
-        self.chunks = [first_chunk]
-
-    def read(self, size: int = -1) -> bytes:
-        if self.chunks:
-            return self.chunks.pop(0)
-        raise urllib3.exceptions.ProtocolError("connection broken")
-
-    def close(self) -> None:
-        pass
-
-
-FULL_ARCHIVE = b"complete archive bytes"
-
-
-class DownloadArchiveWithFallbackTests(SimpleTestCase):
-    def assert_failed_download_leaves_nothing_and_next_run_completes(
-        self, failing_get, expected_error: type[Exception]
-    ):
-        source = HCAD_ARCHIVE_SOURCES[0]
-
-        def complete_get(url, stream=True, timeout=300):
-            return FakeResponse(url=url, content=FULL_ARCHIVE)
-
-        with tempfile.TemporaryDirectory() as download_dir:
-            with patch("counties.harris.tasks_new.requests.get", side_effect=failing_get):
-                with self.assertRaises(expected_error):
-                    download_archive_with_fallback(source, download_dir, reference_year=2026)
-            self.assertEqual(sorted(Path(download_dir).iterdir()), [])
-
-            with patch("counties.harris.tasks_new.requests.get", side_effect=complete_get):
-                url, local_path = download_archive_with_fallback(
-                    source, download_dir, reference_year=2026
-                )
-
-            self.assertIn("/2026/", url)
-            self.assertEqual(Path(local_path).read_bytes(), FULL_ARCHIVE)
-            self.assertEqual(sorted(Path(download_dir).iterdir()), [Path(local_path)])
-
-    def test_interrupted_stream_leaves_nothing_and_next_run_downloads_again(self):
-        def broken_get(url, stream=True, timeout=300):
-            response = FakeResponse(url=url)
-            response.raw = BrokenRaw(FULL_ARCHIVE[:9])
-            return response
-
-        self.assert_failed_download_leaves_nothing_and_next_run_completes(
-            broken_get, urllib3.exceptions.ProtocolError
-        )
-
-
-class DownloadAndExtractHCADTests(TestCase):
+class DownloadAndExtractHCADTests(HcadSite, TestCase):
     def setUp(self):
         super().setUp()
-        self.zip_bytes = make_zip_bytes()
         self.mock_datetime = Mock()
         self.mock_datetime.now.return_value = datetime(2026, 4, 12)
-
-    def fake_get_with_optional_missing(self, url, stream=True, timeout=300):
-        if "Real_acct_ownership_history.zip" in url:
-            return FakeResponse(url=url, status_code=404)
-        if "/CAMA/2026/" in url:
-            return FakeResponse(url=url, status_code=404)
-        return FakeResponse(url=url, content=self.zip_bytes)
-
-    def fake_get_with_required_missing(self, url, stream=True, timeout=300):
-        if "Real_acct_owner.zip" in url:
-            return FakeResponse(url=url, status_code=404)
-        return FakeResponse(url=url, content=self.zip_bytes)
 
     @staticmethod
     def runtime_overrides(tmpdir: str) -> dict[str, str]:
@@ -139,16 +53,18 @@ class DownloadAndExtractHCADTests(TestCase):
         }
 
     def test_download_and_extract_hcad_skips_missing_optional_archive(self):
+        for source in DEFAULT_HCAD_SOURCE_CATALOG.all_sources():
+            # The parcels fall back to a file without a year, so they are served for this one.
+            year = 2026 if source.source_id is HcadSourceId.GIS_PARCELS else 2025
+            if source.source_id is not HcadSourceId.REAL_ACCOUNT_OWNERSHIP_HISTORY:
+                self.site[self.url(year, source.source_id)] = make_zip_bytes()
         with (
             tempfile.TemporaryDirectory() as tmpdir,
             override_settings(**self.runtime_overrides(tmpdir)),
         ):
             with (
                 patch("counties.harris.tasks_new.datetime", self.mock_datetime),
-                patch(
-                    "counties.harris.tasks_new.requests.get",
-                    side_effect=self.fake_get_with_optional_missing,
-                ),
+                self.serving(),
             ):
                 results = download_and_extract_hcad.run()
 
@@ -173,12 +89,9 @@ class DownloadAndExtractHCADTests(TestCase):
         ):
             with (
                 patch("counties.harris.tasks_new.datetime", self.mock_datetime),
-                patch(
-                    "counties.harris.tasks_new.requests.get",
-                    side_effect=self.fake_get_with_required_missing,
-                ),
+                self.serving(),
             ):
-                with self.assertRaises(requests.HTTPError):
+                with self.assertRaisesMessage(DownloadError, "Real_acct_owner.zip"):
                     download_and_extract_hcad.run()
 
         self.assertFalse(DownloadRecord.objects.filter(filename="Real_acct_owner.zip").exists())

@@ -1,4 +1,4 @@
-"""The download and extract folders of the HCAD files, and the lock on changing them."""
+"""The download folder of the HCAD files, and the lock on changing them."""
 
 import fcntl
 import os
@@ -14,12 +14,6 @@ def ensure_download_dir() -> str:
     download_dir = Path(settings.HCAD_DOWNLOAD_DIR)
     download_dir.mkdir(parents=True, exist_ok=True)
     return os.fspath(download_dir)
-
-
-def ensure_extract_dir() -> str:
-    extract_dir = Path(settings.HCAD_EXTRACT_DIR)
-    extract_dir.mkdir(parents=True, exist_ok=True)
-    return os.fspath(extract_dir)
 
 
 class DownloadInProgress(RuntimeError):

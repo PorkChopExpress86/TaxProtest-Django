@@ -316,9 +316,13 @@ docker compose exec web python manage.py download_hcad
 Check the `url` that `download_hcad` prints for `Real_jur_exempt.zip` before you go on.
 `download_hcad` asks for the current calendar year and falls back to the year before, and the year in
 the `url` must be the one you pass to `--tax-year`. A `url` of `null` means that this zip was not
-downloaded, so one already in the download folder is from an earlier download. Once HCAD has posted
-the next year's file, `download_hcad` fetches that one. Download the year you need instead, and check
-the url that this command prints:
+downloaded, so one already in the download folder is from an earlier download. When HCAD does not have
+the file for either year, the command still succeeds. After any other failed download it ends with an
+error that names the zip: do not go on to `import_hcad_jur_exempt` then, because it would load the older
+files.
+
+Once HCAD has posted the next year's file, `download_hcad` fetches that one. Download the year you need
+instead, and check the url that this command prints:
 
 ```bash
 docker compose exec web python manage.py etl_pipeline download --source "Real Jur Exempt" --year 2026
