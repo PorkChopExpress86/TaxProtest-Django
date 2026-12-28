@@ -16,6 +16,10 @@ multiple years' rows exist in the table: it walks consecutive tax_year rows
 itself (see ``counties.common.analysis.assessment_history_rows``), the same
 way it already does for Harris.
 
+Each year is settled at the end of its turn, before the next one is read. An error that ends the
+import therefore leaves the years before it settled, and the site can show new and old years side
+by side until the import is run again.
+
 What is read from a year's file, and what happens to a year whose source is refused or could not
 be obtained, is in ``counties/brazos/history_year.py``.
 
@@ -36,12 +40,7 @@ import requests
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from counties.brazos.history_year import (
-    GoodYear,
-    RefusedYear,
-    examine,
-    settle,
-)
+from counties.brazos.history_year import RefusedYear, examine, settle
 from counties.brazos.models import HistoricalCoverageFailure, PropertyAccount
 from counties.brazos.portal import (
     BCAD_PORTAL_URL,
@@ -335,7 +334,8 @@ class Command(BaseCommand):
                     "load_brazos_cad first, or pass --all-accounts."
                 )
 
-        good_years: list[GoodYear] = []
+        total_written = 0
+        years_written = 0
 
         for year in years:
             self.stdout.write(f"\n== {year} ==")
@@ -434,25 +434,22 @@ class Command(BaseCommand):
             if isinstance(answer, RefusedYear):
                 self._refuse(answer, dry_run=dry_run)
                 continue
-            good_years.append(answer)
+            settle(self._operation, answer, dry_run=dry_run)
+            total_written += len(answer.rollups)
+            years_written += 1
+            # Let its rows go before the next year's are read.
+            del answer
 
         if dry_run:
             self.stdout.write(self.style.WARNING("\n[dry-run] nothing written"))
             return
 
-        total_written = 0
-        for good_year in good_years:
-            settle(self._operation, good_year, dry_run=dry_run)
-            total_written += len(good_year.rollups)
-
-        self._operation.evidence.update(
-            records_loaded=total_written, years_processed=len(good_years)
-        )
+        self._operation.evidence.update(records_loaded=total_written, years_processed=years_written)
 
         self.stdout.write(
             self.style.SUCCESS(
                 f"\nLoaded {total_written:,} AssessmentHistory rows for "
-                f"{len(good_years)} year(s) ({start_year}-{end_year})."
+                f"{years_written} year(s) ({start_year}-{end_year})."
             )
         )
 

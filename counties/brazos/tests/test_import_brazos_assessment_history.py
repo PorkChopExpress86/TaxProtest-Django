@@ -8,10 +8,12 @@ parsers/pacs.py's ENTITY_INFO_LAYOUT docstring).
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import shutil
 import tempfile
 import zipfile
+from collections import Counter
 from collections.abc import Iterator
 from decimal import Decimal
 from io import StringIO
@@ -1491,6 +1493,23 @@ class RerunOfALoadedYearTests(HistoryImportSequenceTestCase):
         ):
             self.assertNotIn(key, operation.evidence)
 
+    def test_a_dry_run_over_a_good_loaded_year_leaves_it_as_it_was(self):
+        self._stage_archive(2025, _rows(2025))
+        self._run_with(2025, 2025)
+        rows = list(AssessmentHistory.objects.order_by("pk").values())
+        coverage = list(BrazosHistoricalCoverage.objects.values())
+        self.assertEqual((len(rows), coverage[0]["status"]), (20, "available"))
+        self._stage_archive(2025, _rows(2025, count=3))
+
+        operation = self._run_with(2025, 2025, "--dry-run")
+
+        self.assertIn("rolled up 3 properties for 2025", self.output.getvalue())
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
+        self.assertEqual(list(AssessmentHistory.objects.order_by("pk").values()), rows)
+        self.assertEqual(list(BrazosHistoricalCoverage.objects.values()), coverage)
+        for key in ("rows_by_year", "committed", "records_loaded", "years_processed"):
+            self.assertNotIn(key, operation.evidence)
+
     def test_a_rerun_without_any_market_value_removes_the_loaded_rows(self):
         self._stage_year(2025, [REAL_2025_ROW])
         self._run(2025, 2025)
@@ -2363,6 +2382,117 @@ class NonFiniteValueTests(HistoryImportSequenceTestCase):
                     operation.evidence["malformed_values_by_year"], {"2024": 20, "2025": 0}
                 )
                 self.assertEqual(operation.evidence["rows_by_year"], {"2025": 20})
+
+
+class YearSavedAsCheckedTests(HistoryImportSequenceTestCase):
+    """Each year is settled before the next one is read, so a later error does not cost it (#541).
+
+    2023 is loaded, and its new zip is refused. BCAD's page also offers 2024 and 2025, which are
+    good. The import runs with the command that ``docs/guides/DATABASE.md`` gives, without flags,
+    so it also asks for 2021 and 2022, which the page lacks.
+    """
+
+    READ_RECORDS = "counties.brazos.history_year.iter_pacs_records"
+
+    def setUp(self):
+        super().setUp()
+        for row in _rows(2025):
+            PropertyAccount.objects.create(prop_id=row[:12], tax_year=2025)
+        self._stage_archive(2023, _rows(2023))
+        self._run_with(2023, 2023)
+        self.assertEqual(self._loaded(), {2023: 20})
+        self.bcad = FakeBcad()
+        refused = [*_rows(2023), "000000099999SHORT"]
+        for year, rows in ((2023, refused), (2024, _rows(2024)), (2025, _rows(2025))):
+            self._stage_archive(year, rows)
+            address = f"https://brazoscad.org/files/{year}.zip"
+            self.bcad.links[BCAD_PORTAL_URL].append((f"Download {year} Certified Data", address))
+            self.bcad.files[address] = self._archive(year).read_bytes()
+            if year != 2023:
+                self._archive(year).unlink()
+
+    def _import(self) -> ImportOperation:
+        self.output = StringIO()
+        with (
+            self.settings(
+                BCAD_DOWNLOAD_DIR=str(self.root / "downloads"),
+                BCAD_EXTRACT_DIR=str(self.root / "extracted"),
+            ),
+            self.bcad.online(),
+        ):
+            call_command("import_brazos_assessment_history", stdout=self.output)
+        return ImportOperation.objects.latest("started_at")
+
+    @staticmethod
+    def _loaded() -> dict[int, int]:
+        """The number of rows of each year that has any."""
+        years = AssessmentHistory.objects.filter(county="brazos").values_list("tax_year", flat=True)
+        return dict(Counter(years))
+
+    @staticmethod
+    def _available() -> list[int]:
+        available = BrazosHistoricalCoverage.objects.filter(
+            status=HistoricalCoverageStatus.AVAILABLE
+        )
+        return sorted(available.values_list("tax_year", flat=True))
+
+    def _fail_in_2025(self) -> ImportOperation:
+        def read(entity_info_path: Path) -> Iterator[PacsRecord]:
+            if entity_info_path.parent.name == "2025":
+                raise RuntimeError("unexpected")
+            return iter_pacs_records(entity_info_path)
+
+        with (
+            patch(self.READ_RECORDS, side_effect=read),
+            self.assertRaisesMessage(RuntimeError, "unexpected"),
+        ):
+            self._import()
+        return ImportOperation.objects.latest("started_at")
+
+    def test_an_error_in_a_later_year_does_not_cost_a_good_year(self):
+        operation = self._fail_in_2025()
+
+        self.assertEqual((operation.status, operation.errors), ("failed", ["unexpected"]))
+        self.assertEqual(self._loaded(), {2024: 20})
+        self.assertEqual(self._available(), [2024])
+        self.assertEqual(operation.evidence["rows_by_year"], {"2024": 20})
+        self.assertIs(operation.evidence["committed"], True)
+        self.assertEqual(
+            BrazosHistoricalCoverage.objects.get(tax_year=2023).failure_category,
+            "entity_info_truncated",
+        )
+        self.assertFalse(BrazosHistoricalCoverage.objects.filter(tax_year=2025).exists())
+
+    def test_the_same_command_after_the_error_loads_each_good_year_once(self):
+        self._fail_in_2025()
+
+        operation = self._import()
+
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertEqual(operation.evidence["rows_by_year"], {"2024": 20, "2025": 20})
+        self.assertEqual(self._loaded(), {2024: 20, 2025: 20})
+        self.assertEqual(self._available(), [2024, 2025])
+        accounts = AssessmentHistory.objects.values_list("tax_year", "account_number")
+        self.assertEqual(len(set(accounts)), 40)
+        self.assertIn(
+            "Loaded 40 AssessmentHistory rows for 2 year(s) (2021-2025).", self.output.getvalue()
+        )
+
+    def test_a_good_year_is_written_and_let_go_before_the_next_file_is_read(self):
+        read_with = []
+
+        def read(entity_info_path: Path) -> Iterator[PacsRecord]:
+            in_memory = sum(type(thing) is YearRollup for thing in gc.get_objects())
+            read_with.append((entity_info_path.parent.name, self._loaded(), in_memory))
+            return iter_pacs_records(entity_info_path)
+
+        gc.collect()  # An earlier test can have left rows that wait for it.
+        with patch(self.READ_RECORDS, side_effect=read):
+            self._import()
+
+        self.assertEqual(
+            read_with, [("2023", {2023: 20}, 0), ("2024", {}, 0), ("2025", {2024: 20}, 0)]
+        )
 
 
 class ClosedOutput(StringIO):
