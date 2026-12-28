@@ -415,3 +415,114 @@ class CoordinateEnrichmentTests(TestCase):
                 stdout=rejection_output,
             )
         self.assertIn("Coordinate coverage:", rejection_output.getvalue())
+
+
+class OfflineSourceYearTests(TestCase):
+    """With ``--skip-download``, a named source year is the year loaded, or nothing is (#534)."""
+
+    APPLY = ("--apply", "--minimum-match-rate", "0.5")
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.downloads = Path(tmp.name) / "downloads"
+        self.extracted = Path(tmp.name) / "extracted"
+        self.downloads.mkdir()
+        override = self.settings(
+            BCAD_DOWNLOAD_DIR=str(self.downloads), BCAD_EXTRACT_DIR=str(self.extracted)
+        )
+        override.enable()
+        self.addCleanup(override.disable)
+        BrazosPropertySnapshot.objects.create(
+            tax_year=2026, outcome=SnapshotOutcome.PARTIAL, cad_source_year=2026
+        )
+        for prop_id in ("000000010013", "000000010055"):
+            PropertyAccount.objects.create(prop_id=prop_id, tax_year=2026)
+
+    def _stage_zip(self, year: int) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            zipfile.ZipFile(self.downloads / f"bcad_gis_{year}.zip", "w") as archive,
+        ):
+            write_fixture_shapefile(Path(tmp) / f"Parcels{year}.shp")
+            for source in Path(tmp).iterdir():
+                archive.write(source, source.name)
+
+    def _enrich(self, *flags: str) -> None:
+        call_command(
+            "enrich_brazos_coordinates",
+            "--year",
+            "2026",
+            "--skip-download",
+            *flags,
+            stdout=StringIO(),
+        )
+
+    def _loaded_years(self) -> list[int | None]:
+        return list(
+            PropertyAccount.objects.order_by("prop_id").values_list(
+                "coordinate_source_year", flat=True
+            )
+        )
+
+    def _assert_2025_refused(self, selected: int, *flags: str) -> None:
+        rows = list(PropertyAccount.objects.order_by("pk").values())
+
+        with self.assertRaises(CommandError) as raised:
+            self._enrich("--source-year", "2025", *flags)
+
+        self.assertIn("2025", str(raised.exception))
+        self.assertIn(str(selected), str(raised.exception))
+        self.assertEqual(list(PropertyAccount.objects.order_by("pk").values()), rows)
+        self.assertFalse(CoordinateEnrichmentAudit.objects.exists())
+        operation = ImportOperation.objects.latest("started_at")
+        self.assertEqual(operation.status, "failed")
+        self.assertEqual(operation.evidence["source_year"], selected)
+        self.assertEqual(
+            Path(operation.evidence["archive"]["path"]).name, f"bcad_gis_{selected}.zip"
+        )
+        self.assertIn(
+            f"Parcels{selected}.shp",
+            [Path(source["path"]).name for source in operation.evidence["sources"]],
+        )
+
+    def test_apply_refuses_another_year_than_the_one_named(self):
+        self._stage_zip(2024)
+
+        self._assert_2025_refused(2024, *self.APPLY)
+
+    def test_analysis_refuses_another_year_than_the_one_named(self):
+        self._stage_zip(2024)
+
+        self._assert_2025_refused(2024)
+
+    def test_the_missing_year_is_named_when_the_one_on_disk_is_not_earlier(self):
+        self._stage_zip(2026)
+
+        self._assert_2025_refused(2026)
+
+    def test_a_named_year_is_loaded_beside_a_newer_one(self):
+        self._stage_zip(2024)
+        self._stage_zip(2025)
+
+        self._enrich("--source-year", "2024", *self.APPLY)
+
+        self.assertEqual(self._loaded_years(), [2024, 2024])
+
+    def test_the_extracted_folder_of_the_named_year_is_enough(self):
+        self._stage_zip(2024)
+        folder = self.extracted / "gis" / "2025"
+        folder.mkdir(parents=True)
+        write_fixture_shapefile(folder / "Parcels2025.shp")
+
+        self._enrich("--source-year", "2025", "--skip-extract", *self.APPLY)
+
+        self.assertEqual(self._loaded_years(), [2025, 2025])
+
+    def test_the_newest_year_is_loaded_when_none_is_named(self):
+        self._stage_zip(2024)
+        self._stage_zip(2025)
+
+        self._enrich(*self.APPLY)
+
+        self.assertEqual(self._loaded_years(), [2025, 2025])
