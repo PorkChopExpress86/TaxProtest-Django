@@ -15,7 +15,7 @@ from django.utils.html import escape
 
 from counties.brazos.models import PropertyAccount
 from counties.brazos.portal import certified_archive_name
-from counties.brazos.tests.test_bcad_archives import YEAR, BcadArchiveTestCase
+from counties.brazos.tests.test_bcad_archives import NEWER_LONGITUDE, YEAR, BcadArchiveTestCase
 from counties.brazos.tests.test_property_coverage import write_pacs
 from counties.common.models import ImportCandidate, ImportOperation
 
@@ -23,8 +23,6 @@ OLDER_YEAR = YEAR - 1
 KEPT, MISSING, ALSO_MISSING = 10013, 10055, 10077
 #: West to east, in feet: where each layer draws its first parcel.
 OLDER_EAST, NEWER_EAST = 3556000, 3576000
-#: The longitude of the first parcel of the newer layer, converted with pyproj directly.
-NEWER_LONGITUDE = -96.27557
 
 ONE_CLEARED = (
     "Cleared the older coordinates of 1 property that BCAD's 2026 parcel layer does not have."
