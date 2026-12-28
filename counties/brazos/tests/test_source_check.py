@@ -526,6 +526,20 @@ class OpenQuestionTests(SourceCheckTestCase):
             "BCAD's 2026 certified export could not be checked: ", self.cad_url, second
         )
 
+    def test_the_newest_year_has_two_gis_archives(self):
+        second = self.gis_url.replace("file", "second")
+        for urls in ([self.gis_url, second], [second, self.gis_url]):
+            with self.subTest(urls):
+                self.list_links(GIS, YEAR, urls)
+
+                self.assertEqual(
+                    self.check().warnings,
+                    [
+                        "BCAD's GIS page could not be checked: BCAD lists more than one GIS "
+                        f"archive for 2026: {urls[0]} and {urls[1]}"
+                    ],
+                )
+
     def test_a_newer_year_with_two_exports_cannot_be_loaded(self):
         self.offer(GIS, YEAR + 1, self.parcels(newer=True))
         urls = [f"https://brazoscad.org/{name}.zip" for name in ("one", "two")]

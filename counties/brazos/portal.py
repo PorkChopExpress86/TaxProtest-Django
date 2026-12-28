@@ -12,7 +12,8 @@ open a zip through it (#326).
 
 ``offered_files`` requests BCAD's certified-data page (``CERTIFIED_PAGE``) or its GIS
 page (``GIS_PAGE``) for every import of their files, and returns each year's addresses.
-An import decides itself what several addresses for one year mean.
+An import decides itself what several addresses for one year of a certified export mean.
+``newest_gis_link`` refuses them for the newest GIS archive.
 
 ``choose_archive`` decides for the certified and the GIS import which zip of a year is used, the
 one on disk or a download. ``select_offline_source_year`` finds the year when no page is read.
@@ -79,6 +80,20 @@ GIS_PORTAL_URL = "https://brazoscad.org/tax-information/gis/"
 CERTIFIED_LINK_RE = re.compile(r"certified\s+shapefiles", re.IGNORECASE)
 
 
+def _decoded_file_name(href: str) -> str:
+    # Decoded, because "%202026" would read as the year 2020.
+    return unquote(href.rsplit("/", 1)[-1])
+
+
+def _link_year(text: str, file_name: str) -> int | None:
+    """The tax year of a link: the one in its text, else in its decoded file name.
+
+    The upload folder says nothing: ``/2023/08/`` holds the exports of 2016 to 2023.
+    """
+    match = YEAR_RE.search(text) or YEAR_RE.search(file_name)
+    return int(match.group(0)) if match else None
+
+
 def certified_export_links(page: str, page_url: str) -> dict[int | None, list[str]]:
     """The certified exports BCAD's certified-data page lists: the addresses for each tax year.
 
@@ -87,10 +102,9 @@ def certified_export_links(page: str, page_url: str) -> dict[int | None, list[st
     neither contains "layout", in any case. The part-word is on purpose: BCAD's file names also
     say "CERTIFICATION" and, for 2019, "CERTIFED".
 
-    The year comes from the text, else from the file name, and is ``None`` when neither has one.
-    The upload folder says nothing: ``/2023/08/`` holds the exports of 2016 to 2023. Addresses
-    are absolute and in page order, each listed once. A year with several is for the caller to
-    refuse, never to choose from.
+    A link without a year (``_link_year``) is listed under ``None``. Addresses are absolute and in
+    page order, each listed once. A year with several is for the caller to refuse, never to choose
+    from.
 
     Raises ``CommandError`` when the page lists no certified export.
     """
@@ -102,13 +116,11 @@ def certified_export_links(page: str, page_url: str) -> dict[int | None, list[st
         if not ZIP_RE.search(href):
             continue
         text = anchor.get_text(" ", strip=True)
-        # Decoded, because "%202026" would read as the year 2020.
-        file_name = unquote(href.rsplit("/", 1)[-1])
+        file_name = _decoded_file_name(href)
         label = f"{text} {file_name}".lower()
         if "certif" not in label or "layout" in label:
             continue
-        match = YEAR_RE.search(text) or YEAR_RE.search(file_name)
-        addresses = exports.setdefault(int(match.group(0)) if match else None, [])
+        addresses = exports.setdefault(_link_year(text, file_name), [])
         address = urljoin(page_url, href)
         if address not in addresses:
             addresses.append(address)
@@ -128,9 +140,8 @@ def several_exports_message(year: int, addresses: list[str]) -> str:
 def gis_archive_links(page: str, page_url: str) -> dict[int, list[str]]:
     """The certified parcel layers BCAD's GIS page lists: the addresses for each tax year.
 
-    The year comes from the link's text, else from its address. Addresses are absolute and in
-    page order, and one listed twice is there twice: removing it could change which is last,
-    the one an import takes (``newest_gis_link``).
+    A link without a year (``_link_year``) is not one. Addresses are absolute and in page order,
+    each listed once. ``newest_gis_link`` refuses several for the newest year.
 
     Raises ``CommandError`` when the page lists none.
     """
@@ -140,9 +151,13 @@ def gis_archive_links(page: str, page_url: str) -> dict[int, list[str]]:
         text = anchor.get_text(" ", strip=True)
         if not ZIP_RE.search(href) or not CERTIFIED_LINK_RE.search(text):
             continue
-        match = YEAR_RE.search(text) or YEAR_RE.search(href)
-        if match:
-            archives.setdefault(int(match.group(0)), []).append(urljoin(page_url, href))
+        year = _link_year(text, _decoded_file_name(href))
+        if year is None:
+            continue
+        addresses = archives.setdefault(year, [])
+        address = urljoin(page_url, href)
+        if address not in addresses:
+            addresses.append(address)
     if not archives:
         raise CommandError(
             f"No 'Certified Shapefiles Download' .zip link found at {page_url}. "
@@ -152,15 +167,23 @@ def gis_archive_links(page: str, page_url: str) -> dict[int, list[str]]:
 
 
 def newest_gis_link(archives: dict[int, list[str]]) -> tuple[str, int]:
-    """The address and year of the last link for the newest year of ``gis_archive_links``."""
+    """The address and year of the GIS archive for the newest year of ``gis_archive_links``.
+
+    Raises ``CommandError`` when that year has several: no import chooses between them (#536).
+    """
     year = max(archives)
-    return archives[year][-1], year
+    addresses = archives[year]
+    if len(addresses) > 1:
+        raise CommandError(
+            f"BCAD lists more than one GIS archive for {year}: {' and '.join(addresses)}"
+        )
+    return addresses[0], year
 
 
 def newest_gis_archive(page: str, page_url: str) -> tuple[str, int]:
     """Return (absolute_url, year) for the newest certified shapefile archive BCAD's page lists.
 
-    Raises ``CommandError`` when the page lists none.
+    Raises ``CommandError`` as ``gis_archive_links`` and ``newest_gis_link`` do.
     """
     return newest_gis_link(gis_archive_links(page, page_url))
 
@@ -205,7 +228,7 @@ def offered_files(
 ) -> dict[_Year, list[str]]:
     """Request ``page`` for an import and return the addresses it lists for each year.
 
-    Raises ``CommandError`` when the request fails or the page lists no file of its kind.
+    Raises ``CommandError`` when the request fails, and for a page that ``page.links`` refuses.
     """
     log(f"Scraping {page.name}: {page.url}")
     try:
