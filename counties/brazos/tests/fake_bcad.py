@@ -9,8 +9,7 @@ from unittest.mock import patch
 
 import requests
 
-from counties.brazos.gis_refresh import GIS_PORTAL_URL
-from counties.brazos.portal import BCAD_PORTAL_URL
+from counties.brazos.portal import BCAD_PORTAL_URL, GIS_PORTAL_URL
 
 
 class FakeBcad:

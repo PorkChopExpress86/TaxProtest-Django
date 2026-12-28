@@ -75,7 +75,7 @@ Usage:
 import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
 from typing import NamedTuple
@@ -97,11 +97,11 @@ from counties.brazos.parsers.pacs import (
 )
 from counties.brazos.portal import (
     BCAD_PORTAL_URL,
-    USER_AGENT,
+    CERTIFIED_PAGE,
     certified_archive_name,
-    certified_export_links,
     download_archive,
     extract_zip,
+    offered_files,
     resolve_timestamped_file,
     several_exports_message,
 )
@@ -283,18 +283,8 @@ class Command(BaseCommand):
         left out. A year with more than one goes into ``_clashing_exports``
         instead, with their addresses: this import never chooses between them.
         """
-        self.stdout.write(f"Scraping BCAD portal: {portal_url}")
-        try:
-            response = requests.get(portal_url, headers={"User-Agent": USER_AGENT}, timeout=30)
-            response.raise_for_status()
-        except requests.RequestException as exc:
-            raise CommandError(f"Failed to fetch BCAD portal: {exc}") from exc
-
-        dated = {
-            year: addresses
-            for year, addresses in certified_export_links(response.text, portal_url).items()
-            if year is not None
-        }
+        exports = offered_files(replace(CERTIFIED_PAGE, url=portal_url), log=self.stdout.write)
+        dated = {year: addresses for year, addresses in exports.items() if year is not None}
         if not dated:
             raise CommandError(
                 f"No dated certified export .zip links found at {portal_url}. "

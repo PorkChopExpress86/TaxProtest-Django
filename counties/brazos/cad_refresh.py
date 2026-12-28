@@ -49,7 +49,6 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar, cast
 
-import requests
 from django.conf import settings
 from django.core.management.base import CommandError
 
@@ -79,11 +78,11 @@ from counties.brazos.parsers.pacs import (
 from counties.brazos.portal import (
     BCAD_PORTAL_URL,
     CERTIFIED_ARCHIVE_PREFIX,
-    USER_AGENT,
+    CERTIFIED_PAGE,
     certified_archive_name,
-    certified_export_links,
     download_archive,
     extract_zip,
+    offered_files,
     resolve_timestamped_file,
     select_offline_source_year,
     several_exports_message,
@@ -218,25 +217,17 @@ class CadRefreshStage:
     def style(self):
         return self._reporter.style
 
-    # ------------------------------------------------------------------ scrape
+    # ------------------------------------------------------------------ choose
 
-    def _scrape_archive(self, portal_url: str, year: int | None = None) -> tuple[str, int]:
-        """Return (absolute_url, year) for a certified archive.
+    def _choose_export(self, year: int | None) -> tuple[str, int]:
+        """Return (absolute_url, year) for a certified archive that BCAD's page lists.
 
-        ``certified_export_links`` says which links count. With ``year``, take
-        the export for that year; without it, the newest dated one, or the last
-        on the page, with year 0, when none has a year. Raises ``CommandError``
-        before anything is downloaded when the page lists no certified export,
-        none for ``year``, or more than one for the year to take.
+        With ``year``, take the export for that year; without it, the newest dated
+        one, or the last on the page, with year 0, when none has a year. Raises
+        ``CommandError`` before anything is downloaded when the page lists no
+        certified export, none for ``year``, or more than one for the year to take.
         """
-        self.stdout.write(f"Scraping BCAD portal: {portal_url}")
-        try:
-            response = requests.get(portal_url, headers={"User-Agent": USER_AGENT}, timeout=30)
-            response.raise_for_status()
-        except requests.RequestException as exc:
-            raise CommandError(f"Failed to fetch BCAD portal: {exc}") from exc
-
-        exports = certified_export_links(response.text, portal_url)
+        exports = offered_files(CERTIFIED_PAGE, log=self.stdout.write)
         offered = sorted(export_year for export_year in exports if export_year is not None)
         if year is not None and year not in exports:
             raise CommandError(
@@ -662,7 +653,7 @@ class CadRefreshStage:
                 )
             url = ""
         else:
-            url, source_year = self._scrape_archive(BCAD_PORTAL_URL, options.tax_year)
+            url, source_year = self._choose_export(options.tax_year)
             if not source_year:
                 raise CommandError(
                     "Could not determine a tax year for any certified export at "

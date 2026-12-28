@@ -19,6 +19,7 @@ from django.urls import reverse
 from counties.brazos.cad_refresh import CadRefreshStage
 from counties.brazos.gis_refresh import GisRefreshStage
 from counties.brazos.models import BrazosPropertySnapshot, PropertyAccount, SnapshotOutcome
+from counties.brazos.portal import BCAD_PORTAL_URL, GIS_PORTAL_URL
 from counties.brazos.property_import import (
     BrazosAnnualRefresh,
     RefreshOptions,
@@ -27,6 +28,7 @@ from counties.brazos.property_import import (
     build_default_refresh,
 )
 from counties.brazos.stage_reporting import SilentStageReporter
+from counties.brazos.tests.fake_bcad import FakeBcad
 from counties.common.import_writers import county_writer
 from counties.common.models import ImportCandidate, ImportOperation
 
@@ -104,22 +106,16 @@ class AnnualRefreshOnlineDryRunTests(TestCase):
             cad = CadRefreshStage()
             gis = GisRefreshStage()
             writer = ImportOperation.objects.create(county="brazos", intent="preview")
+            bcad = FakeBcad()
+            bcad.links[BCAD_PORTAL_URL] = [("2026 Certified Data", "/cad.zip")]
+            bcad.links[GIS_PORTAL_URL] = [("2026 Certified Shapefiles Download", "/gis.zip")]
 
             with (
+                bcad.online(),
                 county_writer(writer),
                 self.settings(
                     BCAD_DOWNLOAD_DIR=str(root / "downloads"),
                     BCAD_EXTRACT_DIR=str(root / "extracted"),
-                ),
-                patch.object(
-                    cad,
-                    "_scrape_archive",
-                    return_value=("https://example.test/cad.zip", 2026),
-                ),
-                patch.object(
-                    gis,
-                    "_scrape_archive",
-                    return_value=("https://example.test/gis.zip", 2026),
                 ),
             ):
                 cad_source = cad.prepare(RefreshOptions(dry_run=True))
