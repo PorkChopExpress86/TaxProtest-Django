@@ -16,8 +16,9 @@ from pathlib import Path
 from django.test import TestCase
 
 from counties.brazos.cad_refresh import CadRefreshStage
-from counties.brazos.management.commands.import_brazos_assessment_history import Command
+from counties.brazos.history_year import GoodYear, examine
 from counties.brazos.parsers.pacs import ENTITY_INFO_DESCRIPTION, PACS_ENCODING
+from counties.common.models import ImportOperation
 from counties.common.tax_models import PropertyJurisdictionExemption
 
 
@@ -62,8 +63,19 @@ class PacsEncodingTests(TestCase):
 
     def test_history_reader_keeps_later_offsets_after_a_non_ascii_byte(self):
         with tempfile.TemporaryDirectory() as tmp:
-            [rollup] = Command()._roll_up_year(self._write(tmp), 2025, accounts=None).rollups
+            answer = examine(
+                ImportOperation(),
+                2025,
+                Path(tmp) / "no-archive.zip",
+                self._write(tmp).parent,
+                extracted_earlier=False,
+                source_url=None,
+                accounts=None,
+                dry_run=True,
+            )
 
+        assert isinstance(answer, GoodYear), answer
+        [rollup] = answer.rollups
         self.assertEqual(rollup.assessed_value, Decimal("242613"))
         self.assertEqual(rollup.market_value, Decimal("676378"))
         self.assertEqual(rollup.appraised_value, Decimal("243298"))

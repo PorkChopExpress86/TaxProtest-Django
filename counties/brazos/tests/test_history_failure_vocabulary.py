@@ -10,11 +10,13 @@ from django.test import SimpleTestCase
 from counties.brazos.models import HistoricalCoverageFailure
 from counties.brazos.readiness import COVERAGE_REASONS
 
-COMMAND = (
-    Path(__file__).resolve().parents[1]
-    / "management"
-    / "commands"
-    / "import_brazos_assessment_history.py"
+BRAZOS = Path(__file__).resolve().parents[1]
+
+# The module that chooses the categories of a year it read, and the command, which chooses
+# those of a source it could not obtain.
+HISTORY_IMPORT = (
+    BRAZOS / "history_year.py",
+    BRAZOS / "management" / "commands" / "import_brazos_assessment_history.py",
 )
 
 # Stored in coverage rows and in Import operation warnings and evidence, so these
@@ -46,10 +48,12 @@ class HistoricalCoverageFailureTests(SimpleTestCase):
                 self.assertNotIn(category.value, reason)
 
     def test_the_history_import_spells_no_stored_category_as_a_bare_literal(self):
-        literals = [
-            node.value
-            for node in ast.walk(ast.parse(COMMAND.read_text(encoding="utf-8")))
-            if isinstance(node, ast.Constant) and node.value in STORED_CATEGORIES
-        ]
+        for path in HISTORY_IMPORT:
+            with self.subTest(path.name):
+                literals = [
+                    node.value
+                    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+                    if isinstance(node, ast.Constant) and node.value in STORED_CATEGORIES
+                ]
 
-        self.assertEqual(literals, [])
+                self.assertEqual(literals, [])
