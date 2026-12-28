@@ -63,6 +63,16 @@ impl PyFixturesTable {
     }
 
     #[getter]
+    fn misaligned(&self) -> u64 {
+        self.inner.misaligned_records()
+    }
+
+    #[getter]
+    fn blank(&self) -> u64 {
+        self.inner.blank_records()
+    }
+
+    #[getter]
     fn building_count(&self) -> usize {
         self.inner.building_count()
     }

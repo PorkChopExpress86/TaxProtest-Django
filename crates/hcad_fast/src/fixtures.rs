@@ -331,6 +331,8 @@ pub struct FixturesTable {
     records_used: u64,
     invalid_records: u64,
     skipped_records: u64,
+    misaligned_records: u64,
+    blank_records: u64,
     missing_required_columns: bool,
     conflict_buildings: usize,
     conflict_fields: usize,
@@ -468,6 +470,19 @@ impl FixturesTable {
         self.skipped_records
     }
 
+    /// Rows whose field count did not match the header, without blank lines. They are invalid too.
+    #[inline]
+    pub fn misaligned_records(&self) -> u64 {
+        self.misaligned_records
+    }
+
+    /// Lines after the header that are empty or hold only whitespace. They are also skipped, or
+    /// invalid when their field count did not match the header.
+    #[inline]
+    pub fn blank_records(&self) -> u64 {
+        self.blank_records
+    }
+
     /// Buildings with fixtures. A building with only a condition has an entry too.
     #[inline]
     pub fn building_count(&self) -> usize {
@@ -514,6 +529,8 @@ struct Parser {
     records_used: u64,
     invalid_records: u64,
     skipped_records: u64,
+    misaligned_records: u64,
+    blank_records: u64,
     scratch: String,
     problems: ProblemLog,
 }
@@ -530,6 +547,10 @@ impl Parser {
         };
         self.total_fixture_records += 1;
 
+        let is_blank = line.iter().all(|&b| is_py_latin1_whitespace(b));
+        if is_blank {
+            self.blank_records += 1;
+        }
         if line.is_empty() {
             self.skipped_records += 1;
             return;
@@ -537,6 +558,9 @@ impl Parser {
 
         let Some(fields) = extract_fields(line, layout) else {
             self.invalid_records += 1;
+            if !is_blank {
+                self.misaligned_records += 1;
+            }
             return;
         };
 
@@ -657,6 +681,8 @@ impl Parser {
             records_used: self.records_used,
             invalid_records: self.invalid_records,
             skipped_records: self.skipped_records,
+            misaligned_records: self.misaligned_records,
+            blank_records: self.blank_records,
             missing_required_columns: false,
             conflict_buildings,
             conflict_fields,
@@ -1043,6 +1069,16 @@ P1\t1\tRMF\tFull\t2.00\r\n";
         assert_eq!(table.total_fixture_records(), 2);
         assert_eq!(table.get_bedroom_count("P1", 1), 3);
         assert_eq!(table.get_bathroom_count("P2", 1), 2.0);
+    }
+
+    #[test]
+    fn blank_lines_are_not_misaligned_rows() {
+        let table = FixturesTable::from_bytes(
+            b"acct\tbld_num\ttype\tunits\nP1\t1\tRMB\t3\nP1\t\t1\tRMF\t2\n\n   \n\t\t\t\n",
+        );
+        assert_eq!((table.misaligned_records(), table.blank_records()), (1, 3));
+        assert_eq!(table.total_fixture_records(), 5);
+        assert_eq!((table.invalid_records(), table.skipped_records()), (2, 2));
     }
 
     fn fixture_problems(row: &str) -> Vec<(u64, &'static str, String)> {
