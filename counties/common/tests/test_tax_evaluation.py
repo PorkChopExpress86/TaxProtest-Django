@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from django.test import SimpleTestCase, TestCase
 
+from counties.common.analysis import assessment_history_rows
 from counties.common.contracts import ValueBasis
 from counties.common.tax_evaluation import (
     evaluate_assessment_history,
@@ -119,6 +120,8 @@ class EvaluateAssessmentHistoryTests(TestCase):
     def test_the_history_is_not_read_without_a_value_basis(self):
         with self.assertRaisesRegex(TypeError, "missing 1 required .*'value_basis'"):
             evaluate_assessment_history("harris", "ACC123")  # type: ignore[call-arg]
+        with self.assertRaisesRegex(TypeError, "missing 1 required .*'value_basis'"):
+            assessment_history_rows("ACC123", "harris")  # type: ignore[call-arg]
 
     def test_each_row_says_whether_the_county_reports_a_cap(self):
         for county, value_basis in (
