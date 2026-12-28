@@ -45,7 +45,7 @@ validation gate's cell rules, source-year row check, and per-file row counts:
    keys) from the single Rust pass, including on failed imports when the files
    are readable. `metrics()` sums `files[]` (excluding `fixtures`, which supplies
    room counts rather than persisted rows).
-6. **One fixtures file per source.** Because `SourceReading._room_counts` keeps
+6. **One fixtures file per source.** Because the HCAD source reading keeps
    only the last fixtures file in path order, a source containing more than one
    fixtures file fails validation with `"<source>: more than one fixtures file"`.
 

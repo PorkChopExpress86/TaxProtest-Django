@@ -50,9 +50,9 @@ class TabularSourceResult:
 class HarrisSourcePipeline:
     """Persists the translated rows of the import's HCAD source reading, source by source.
 
-    ``reading`` is the HCAD source reading the import built once and validated; room counts
-    come from it. The load supplies the residential account map, read from the staged table
-    after the property persist.
+    ``reading`` is the HCAD source reading the import built once and validated; the
+    building facts come from it. The load supplies the residential account map, read from the
+    staged table after the property persist.
     """
 
     def __init__(
@@ -96,7 +96,7 @@ class HarrisSourcePipeline:
         return self._account_to_property
 
     def preload_fixtures(self) -> None:
-        """Make sure the reading's room counts are read before any building is translated.
+        """Make sure the reading's building facts are read before any building is translated.
 
         Source validation has normally read them already; the reading reads them only once.
         """
@@ -120,7 +120,7 @@ class HarrisSourcePipeline:
             return
 
         for source in building_sources:
-            stats = source.room_counts().get_stats()
+            stats = source.building_facts().get_stats()
             if self.logger:
                 self.logger.info(
                     f"Fixtures loaded: {stats['total_buildings']:,} buildings, "

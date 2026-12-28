@@ -51,6 +51,7 @@ directory name
 **HCAD source reading**:
 The one interpretation of an extracted HCAD tabular source for an import: which
 declared catalog members feed which dataset, and the Translated rows each yields.
+It also gives the building facts (room counts, story heights and conditions), read once.
 Source validation and the staged load both consume the same reading.
 _Avoid_: source walker, file discovery, schema resolver
 

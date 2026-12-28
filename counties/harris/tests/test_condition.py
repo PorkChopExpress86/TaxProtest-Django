@@ -12,11 +12,11 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import hcad_fast
 from django.urls import reverse
 
 from counties.common.models import ImportOperation
 from counties.harris.etl_pipeline import HarrisImportResult, source_reading
-from counties.harris.etl_pipeline.fixtures_aggregator import FixturesAggregator
 from counties.harris.etl_pipeline.source_reading import HcadDataset
 from counties.harris.models import BuildingDetail
 from counties.harris.similarity import CONDITION_RANK, find_similar_properties
@@ -188,12 +188,12 @@ class ImportedConditionTests(ConditionTestCase):
         )
 
     def test_an_unreadable_file_of_conditions_fails_the_import_and_is_named(self):
-        load = FixturesAggregator.load_fixtures_file
+        load = hcad_fast.load_fixtures_file
 
-        def load_a_folder(aggregator, path, conditions=None):
-            return load(aggregator, path, conditions and conditions.parent)
+        def load_a_folder(path, conditions):
+            return load(path, str(Path(conditions).parent))
 
-        with patch.object(FixturesAggregator, "load_fixtures_file", load_a_folder):
+        with patch.object(hcad_fast, "load_fixtures_file", load_a_folder):
             result = self.import_files(source_files())
 
         self.assertFalse(result.wrote_data)

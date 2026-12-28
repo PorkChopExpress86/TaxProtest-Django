@@ -27,7 +27,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import logging
 import math
 import os
 import re
@@ -685,35 +684,28 @@ def _run_benchmark(
             )
 
         # 2. Fixtures load
-        fixtures_logger = logging.getLogger("counties.harris.etl_pipeline.fixtures_aggregator")
-        prev_fixtures_level = fixtures_logger.level
-        fixtures_logger.setLevel(logging.WARNING)
         building_land = sources.building_land
-        try:
-            for idx in range(runs):
-                # A reading reads its room counts once, so each run times a fresh copy; the
-                # building phase then translates with counts already read, as an import does.
-                building_land = replace(sources.building_land)
-                agg = _timed(phases["fixtures_load"], building_land.room_counts)
-                stats = agg.get_stats()
-                conflict_fields = sum(len(v) for v in agg.conflicting_fields.values())
-                fx_summary = {
-                    "total_fixture_records": agg.total_fixture_records,
-                    "records_used": agg.records_used,
-                    "conflict_buildings": len(agg.conflicting_fields),
-                    "conflict_fields": conflict_fields,
-                    **stats,
-                }
-                if idx == 0:
-                    counts["fixtures"] = fx_summary
-                elif fx_summary != counts["fixtures"]:
-                    errors.append(f"fixtures mismatch on run {idx + 1}")
-                print(
-                    f"[fixtures {idx + 1}/{runs}] {phases['fixtures_load'].samples[-1]:.2f}s",
-                    flush=True,
-                )
-        finally:
-            fixtures_logger.setLevel(prev_fixtures_level)
+        for idx in range(runs):
+            # A reading reads its building facts once, so each run times a fresh copy; the
+            # building phase then translates with facts already read, as an import does.
+            building_land = replace(sources.building_land)
+            table = _timed(phases["fixtures_load"], building_land.building_facts)
+            conflicting_fields = table.to_conflicting_fields()
+            fx_summary = {
+                "total_fixture_records": table.total_fixture_records,
+                "records_used": table.records_used,
+                "conflict_buildings": len(conflicting_fields),
+                "conflict_fields": sum(len(fields) for fields in conflicting_fields.values()),
+                **table.get_stats(),
+            }
+            if idx == 0:
+                counts["fixtures"] = fx_summary
+            elif fx_summary != counts["fixtures"]:
+                errors.append(f"fixtures mismatch on run {idx + 1}")
+            print(
+                f"[fixtures {idx + 1}/{runs}] {phases['fixtures_load'].samples[-1]:.2f}s",
+                flush=True,
+            )
 
         (property_file,) = sources.real_account.translated_files(HcadDataset.PROPERTY)
         (building_file,) = building_land.translated_files(HcadDataset.BUILDING)
