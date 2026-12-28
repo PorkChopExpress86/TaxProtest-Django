@@ -26,7 +26,7 @@ from counties.harris.etl_pipeline.tests.test_import_publication import (
 )
 from counties.harris.models import PropertyRecord
 from counties.harris.source_catalog import HcadSourceId
-from counties.harris.tests.hcad_imports import UNRECORDED_2026, structural_elements
+from counties.harris.tests.hcad_imports import UNRECORDED_2026, building_texts, structural_elements
 
 IMPORT_LOG = "etl_orchestrator"
 VALIDATION_GAP = "Completeness validation failed: Quality Code: only 0.0% populated (1 missing)"
@@ -138,19 +138,8 @@ def write_sources_for_accounts(root, count, *, without_building=()):
         "acct\tstate_class\ttot_appr_val\n"
         + "".join(f"{account}\tA1\t250000\n" for account in accounts)
     )
-    (buildings / "building_res.txt").write_text(
-        "acct\tbld_num\timpr_tp\tqa_cd\theat_ar\n"
-        + "".join(f"{account}\t1\t1001\tC\t1800\n" for account in built)
-    )
-    (buildings / "fixtures.txt").write_text(
-        "acct\tbld_num\ttype\tunits\n"
-        + "".join(
-            f"{account}\t1\tRMB\t3\n{account}\t1\tRMF\t2\n{account}\t1\tSTY\t1\n"
-            for account in built
-        )
-    )
-    (buildings / "extra_features.txt").write_text(f"acct\tbld_num\tcd\n{built[0]}\t1\tGAR\n")
-    write_condition(buildings, built[0])
+    for name, text in building_texts(built).items():
+        (buildings / name).write_text(text)
     gpd.GeoDataFrame(
         {"ACCT": accounts},
         geometry=[Point(3100000 + 10 * number, 13800000) for number in range(count)],

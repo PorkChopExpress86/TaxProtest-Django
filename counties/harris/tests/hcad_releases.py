@@ -24,8 +24,8 @@ from counties.harris.tests.hcad_imports import (
     PARCELS,
     UNDATED_PARCELS,
     MixedYearTestCase,
+    building_texts,
     parcel_layer,
-    structural_elements,
     zipped,
 )
 
@@ -54,16 +54,17 @@ class Release:
     @cached_property
     def members(self) -> dict[str, dict[str, bytes]]:
         value, area, feature, longitude = self.rows
-        features = f"acct\tbld_num\tcd\n{ACCOUNT}\t1\t"
-        buildings = {
-            "building_res.txt": f"acct\tbld_num\timpr_tp\theat_ar\n{ACCOUNT}\t1\t1001\t{area}\n",
-            "fixtures.txt": "acct\tbld_num\ttype\tunits\n"
-            f"{ACCOUNT}\t1\tRMB\t{self.number}\n{ACCOUNT}\t1\tRMF\t2\n{ACCOUNT}\t1\tSTY\t1\n",
-            "extra_features.txt": f"{features}{feature}\n",
-            "structural_elem1.txt": structural_elements([(ACCOUNT, 1, "PCR", self.condition)]),
-        }
+        buildings = building_texts(
+            [ACCOUNT],
+            area=area,
+            bedrooms=self.number,
+            feature=feature,
+            condition=self.condition,
+        )
         if self.detailed:
-            buildings["extra_features_detail1.txt"] = f"{features}D{self.number}\n"
+            buildings["extra_features_detail1.txt"] = (
+                f"acct\tbld_num\tcd\n{ACCOUNT}\t1\tD{self.number}\n"
+            )
         owners = f"acct\tyr\tstate_class\ttot_appr_val\n{ACCOUNT}\t{self.year}\tA1\t{value}\n"
         # With more line ends in each release, as some files of two layers are the same.
         parcels = {
