@@ -723,6 +723,14 @@ class ConcurrentDownloadTests(DownloadHcadTestCase):
 
                 self.assertEqual(self._files(), {"downloads": None})
 
+    def test_a_download_hcad_that_stops_at_once_creates_no_folder(self):
+        self.downloads.mkdir()
+
+        with sole_download(self.downloads):
+            self._download_is_refused()
+
+        self.assertEqual(self._files(), {"downloads": None})
+
     def test_download_hcad_stops_at_once_from_the_start_to_the_end_of_a_change(self):
         for name, change in CHANGES.items():
             with self.subTest(change=name), self.serving():
