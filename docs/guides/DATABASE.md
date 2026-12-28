@@ -54,7 +54,8 @@ Database tables use the `data_` prefix (app label `data`):
 #### `PropertyRecord` (`data_propertyrecord`)
 - `account_number` (unique `CharField(20)`): 13-digit HCAD account identifier.
 - `owner_name`, `address`, `city`, `zipcode`, `street_number`, `street_name`.
-- `assessed_value`, `building_area`, `land_area`.
+- `assessed_value`, `land_area`.
+- `building_area`: Total area of all the home's buildings (sq ft).
 - `state_class`: Property use classification (e.g. `A1` single-family residential).
 - `is_residential` (`BooleanField`): Filtered flag derived from residential state classes.
 - `is_data_ready` (`BooleanField`): `True` when residential building and room-count facts are populated. Coordinates are not required; a property without them is searchable, and its comparables and report say it lacks location data.
@@ -69,7 +70,7 @@ Database tables use the `data_` prefix (app label `data`):
 - `quality_code`: Ranked rating (`X`, `A`, `B`, `C`, `D`, `E`, `F`).
 - `condition_code`: Physical condition, as HCAD's word: `Excellent`, `Very Good`, `Good`, `Average`, `Fair`, `Poor`, `Very Poor` or `Unsound`. It comes from the `PCR` rows of `structural_elem1.txt`; empty when a building has no such row, another word, or two different ones.
 - `year_built`, `year_remodeled`, `effective_year` (empty, see below).
-- `heat_area`: Heated living area (sq ft).
+- `heat_area`: Heated living area of this one building (sq ft).
 - `stories`: Story height from the `STY` rows of `fixtures.txt`; empty when HCAD has no row, gives 0, or gives two different values.
 - `bedrooms`, `bathrooms`, `half_baths`, `fireplaces` (empty, see below).
 - `is_active` (`BooleanField`): Active record flag.

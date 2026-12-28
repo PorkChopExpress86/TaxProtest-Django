@@ -31,7 +31,7 @@ from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 from counties.harris.query import build_property_search_queryset
 from counties.harris.readiness import HarrisReadinessProjection
 from counties.harris.readiness import published_year as harris_published_year
-from counties.harris.similarity import find_similar_properties, format_feature_list
+from counties.harris.similarity import find_similar_properties, format_feature_list, home_area
 from counties.harris.tax_units import NON_LEVYING_UNITS
 
 COUNTY_SLUG = "harris"
@@ -121,6 +121,11 @@ def _ppsf(value: Decimal | float | None, area: float | int | None) -> float | No
         return None
 
 
+def _living_area(prop: PropertyRecord, building: BuildingDetail | None) -> float | None:
+    area = home_area(prop, building)
+    return float(area) if area else None
+
+
 class HarrisAdapter(CountyAdapter):
     profile = HARRIS_PROFILE
 
@@ -201,9 +206,6 @@ class HarrisAdapter(CountyAdapter):
 
         building = prop.buildings.filter(is_active=True).first()
         features = list(prop.extra_features.filter(is_active=True))
-        living_area = float(building.heat_area) if building and building.heat_area else None
-        if living_area is None and prop.building_area:
-            living_area = float(prop.building_area)
 
         locality = ", ".join(part for part in [prop.city, "TX"] if part)
         if prop.zipcode:
@@ -216,7 +218,7 @@ class HarrisAdapter(CountyAdapter):
             owner_name=prop.owner_name,
             zip_code=prop.zipcode,
             assessed_value=prop.assessed_value or prop.value,
-            living_area=living_area,
+            living_area=_living_area(prop, building),
             land_area=prop.land_area,
             bedrooms=building.bedrooms if building else None,
             bathrooms=building.bathrooms if building else None,
@@ -245,9 +247,6 @@ class HarrisAdapter(CountyAdapter):
             prop = result["property"]
             building = result["building"]
             features = result["features"]
-            living_area = float(building.heat_area) if building and building.heat_area else None
-            if living_area is None and prop.building_area:
-                living_area = float(prop.building_area)
 
             comps.append(
                 Comp(
@@ -256,7 +255,7 @@ class HarrisAdapter(CountyAdapter):
                     zip_code=prop.zipcode,
                     owner_name=prop.owner_name,
                     assessed_value=prop.assessed_value or prop.value,
-                    living_area=living_area,
+                    living_area=_living_area(prop, building),
                     land_area=prop.land_area,
                     bedrooms=building.bedrooms if building else None,
                     bathrooms=building.bathrooms if building else None,

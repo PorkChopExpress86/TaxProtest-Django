@@ -28,9 +28,10 @@ shared one.
    has no coordinates. Harris requires `is_residential=True` and `is_data_ready=True`; Brazos
    looks the `prop_id` up in the requested tax year.
 2. **County pre-filters.** The county builds the candidate queryset and excludes the subject:
-   - Harris: residential, data-ready records. When the subject's active building has a heated
-     area, candidates must have an active building with 50%-150% of it (the Harris living-area
-     window).
+   - Harris: residential, data-ready records. When the subject has an active building and an area,
+     candidates must have an active building and an area of 50%-150% of the subject's (the Harris
+     living-area window). The area is the total of the home's buildings, see "Data sources". The
+     query compares the totals and keeps the candidates without one for step 5.
    - Brazos: properties in the same tax year. There is no living-area window.
 3. **Nearest properties.** `nearby_properties` adds a latitude/longitude bounding box, annotates a
    great-circle `distance` in miles computed in the database (spherical law of cosines, earth
@@ -48,7 +49,9 @@ shared one.
    features, acreage, stories) with a fixed number of queries, keyed by property and improvement
    identifier together because BCAD repeats `imp_id` across properties. Neither county queries
    per pair.
-5. **Scoring.** Each pair is scored in Python. Results below `min_score` are dropped.
+5. **Scoring.** With a window, Harris first drops each candidate that has no active building, and
+   each one without a total whose first active building is outside the window. These have used a place
+   in the cap. Each remaining pair is scored in Python. Results below `min_score` are dropped.
 6. **Selection.** Results are sorted by score descending, then distance ascending, then the
    county key (Harris `account_number`, Brazos `prop_id`), and truncated to `max_results`. The
    shared web layer owns display order.
@@ -83,7 +86,7 @@ so it folds Harris's quality and condition weights into one 16-point quality com
 
 | Component | Harris | Brazos |
 |---|---|---|
-| Living area | `BuildingDetail.heat_area` | `PropertyAccount.living_area` |
+| Living area | `PropertyRecord.building_area`, the total of all the home's buildings; when it is empty or 0, the first active building's `heat_area` | `PropertyAccount.living_area` |
 | Bedrooms, bathrooms | `BuildingDetail.bedrooms`, `.bathrooms` | `PropertyBuildingCharacteristic.bedrooms`, `.bathrooms` |
 | Land size | `PropertyRecord.land_area` | sum of `PropertyLand.acreage` |
 | Quality | `BuildingDetail.quality_code`, ranked `X=7, A=6, B=5, C=4, D=3, E=2, F=1` | first digit of `PropertyAccount.class_code` |
@@ -97,7 +100,9 @@ Feature overlap is the number of shared codes divided by the number of distinct 
 side; it is unavailable when neither side has any.
 
 The Harris primary building is the account's active building with the lowest id, for the subject and
-the candidates alike (ADR-0021, amended by #477).
+the candidates alike (ADR-0021, amended by #477). It gives every building fact except the area. The
+window, the score and the pages all use the area of all the home's buildings, because HCAD's value
+covers all of them (#547, #558). `home_area` in `counties/harris/similarity.py` holds that rule.
 
 The Brazos primary improvement is the first residential (`improvement_type='R'`) improvement, by
 `imp_id`, that has a characteristics row, else the first residential improvement.
@@ -164,7 +169,7 @@ needs its own approved change.
   residential weights but skips every residential component, so only land size, features and
   distance score, at their residential weights.
 - **Harris living-area window.** Only Harris pre-filters candidates to 50%-150% of the subject's
-  heated area.
+  area.
 - **Eligibility filtering after truncation.** The Brazos comparables lookup in
   `counties/brazos/adapter.py` drops peers that are not comparable-ready or not in the subject's
   comparison mode after the search has already truncated to `max_results`, so it can return fewer
@@ -213,4 +218,6 @@ The shared web surface reaches the search through each county's `CountyAdapter`:
   and comparables lookups; every refactor must keep them unchanged.
 - `counties/harris/tests/test_similarity_scoring.py`, `counties/brazos/tests/test_similarity.py`:
   county scoring through each county's public search.
+- `counties/harris/tests/test_total_home_area.py`: homes with several buildings, in the Harris search
+  and on the pages.
 - `counties/common/tests/test_similarity_boundary.py`: no module imports a private similarity name.

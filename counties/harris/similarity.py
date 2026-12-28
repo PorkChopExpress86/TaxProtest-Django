@@ -3,7 +3,10 @@ Similarity search algorithm for finding comparable properties.
 Uses location (lat/long), size, age, and features to find similar properties.
 """
 
+from decimal import Decimal
 from typing import Optional
+
+from django.db.models import Q
 
 from counties.common.similarity_math import (
     AGE_CURVE,
@@ -59,6 +62,10 @@ LAND_ONLY_WEIGHTS = {
     "distance": 10.0,
 }
 
+#: The living-area window: a candidate's area as a share of the subject's, both ends included.
+MIN_AREA_SHARE = Decimal("0.5")
+MAX_AREA_SHARE = Decimal("1.5")
+
 COMPONENT_LABELS = {
     "living_area": "Living Area",
     "land_size": "Land Size",
@@ -72,6 +79,14 @@ COMPONENT_LABELS = {
     "features": "Features",
     "distance": "Distance",
 }
+
+
+def home_area(prop: PropertyRecord, building: BuildingDetail | None) -> Decimal | None:
+    """The area of all the home's buildings, because HCAD's value covers all of them.
+
+    ``building`` is the first active one. Its heated area stands in when HCAD has no total.
+    """
+    return prop.building_area or (building.heat_area if building else None) or None
 
 
 def _condition_similarity(target_code: object, candidate_code: object) -> float | None:
@@ -150,8 +165,8 @@ def calculate_similarity_details(
                     "living_area",
                     RESIDENTIAL_WEIGHTS["living_area"],
                     percentage_similarity(
-                        target_building.heat_area,
-                        candidate_building.heat_area,
+                        home_area(target_prop, target_building),
+                        home_area(candidate_prop, candidate_building),
                         LIVING_AREA_CURVE,
                     ),
                     labels=COMPONENT_LABELS,
@@ -293,17 +308,16 @@ def find_similar_properties(
     # Harris pre-filters; the shared search adds the radius, order and cap.
     candidates = PropertyRecord.objects.queryable().exclude(account_number=account_number)
 
-    # Optional: filter by size if we have target building data
-    if target_building and target_building.heat_area:
-        min_area = float(target_building.heat_area) * 0.5
-        max_area = float(target_building.heat_area) * 1.5
-
-        # Use subquery to filter efficiently
-        matching_buildings = BuildingDetail.objects.filter(
-            is_active=True, heat_area__gte=min_area, heat_area__lte=max_area
-        ).values("account_number")
-
-        candidates = candidates.filter(account_number__in=matching_buildings)
+    # Without a building or an area the subject has no window, and every candidate is scored.
+    target_area = home_area(target, target_building) if target_building else None
+    window: tuple[Decimal, Decimal] | None = None
+    if target_area:
+        window = (target_area * MIN_AREA_SHARE, target_area * MAX_AREA_SHARE)
+        # A candidate without a total stays in here: the loop below judges it by its first
+        # building. Reading the building table in this query made some searches slow (#558).
+        candidates = candidates.filter(
+            Q(building_area__range=window) | Q(building_area__isnull=True) | Q(building_area=0)
+        )
 
     candidate_list = nearby_properties(
         candidates,
@@ -340,6 +354,11 @@ def find_similar_properties(
 
         c_building = buildings_map.get(candidate.account_number)
         c_features = features_map.get(candidate.account_number, [])
+
+        if window:
+            c_area = home_area(candidate, c_building)
+            if c_building is None or c_area is None or not window[0] <= c_area <= window[1]:
+                continue
 
         details = calculate_similarity_details(
             target,
