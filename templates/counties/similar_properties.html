@@ -65,7 +65,7 @@
               {% if subject.value_per_sqft %}
               <div><span class="font-semibold">Price per Sqft:</span> ${{ subject.value_per_sqft|floatformat:2 }}
                 {% if subject_percentile %}
-                <span class="text-xs text-gray-600">({{ subject_percentile|floatformat:0 }}th percentile)</span>
+                <span class="text-xs text-gray-600">({{ subject_percentile|floatformat:0|ordinal }} percentile)</span>
                 {% endif %}
               </div>
               {% endif %}
@@ -139,7 +139,7 @@
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-gray-700">
               <div>
                 <span class="font-semibold">Your PPSF:</span> ${{ subject.value_per_sqft|floatformat:2 }}
-                {% if subject_percentile %}<span class="text-gray-500">({{ subject_percentile|floatformat:0 }}th percentile)</span>{% endif %}
+                {% if subject_percentile %}<span class="text-gray-500">({{ subject_percentile|floatformat:0|ordinal }} percentile)</span>{% endif %}
               </div>
               <div><span class="font-semibold">Comp Median:</span> ${{ recommendation.median|floatformat:2 }}</div>
               <div><span class="font-semibold">Comp Range:</span> ${{ recommendation.minimum|floatformat:2 }} - ${{ recommendation.maximum|floatformat:2 }}</div>

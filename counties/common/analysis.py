@@ -364,7 +364,8 @@ def build_comparables_dossier(
 
     subject_ppsf = subject.value_per_sqft
     population = [c.value_per_sqft for c in comps if c.value_per_sqft is not None]
-    if subject_ppsf is not None:
+    # Without a priced comparable the subject would be ranked against itself alone.
+    if population and subject_ppsf is not None:
         population.append(subject_ppsf)
 
     history = adapter.assessment_history(key)
