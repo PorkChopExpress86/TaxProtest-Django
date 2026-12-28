@@ -2403,6 +2403,151 @@ class NonFiniteValueTests(HistoryImportSequenceTestCase):
                 self.assertEqual(operation.evidence["rows_by_year"], {"2025": 20})
 
 
+class UnstorableValueTests(HistoryImportSequenceTestCase):
+    """A number that its column cannot hold counts as malformed and is read as empty."""
+
+    VALUES = {
+        "assessed_value": Decimal(100000),
+        "appraised_value": Decimal(200000),
+        "market_value": Decimal(300000),
+    }
+    TOO_LARGE = ("999999999999999", "001000000000000", "-01000000000000", "1E999")
+    #: PostgreSQL reads at most 16,383 decimals, and no zero with an exponent this large.
+    UNREADABLE = ("1E-16384", "0E-20000", "0E1073741823")
+
+    def _loaded(self, account_number: str, year: int = 2025) -> dict[str, Decimal | str | None]:
+        return AssessmentHistory.objects.values(*self.VALUES, "cap_account").get(
+            account_number=account_number, tax_year=year, county="brazos"
+        )
+
+    def _stage_one_text_a_year(self, field: str, texts: tuple[str, ...]) -> dict[int, str]:
+        """Give each text a year of its own, in one of the year's 20 properties."""
+        by_year = dict(enumerate(texts, start=2026 - len(texts)))
+        for year, text in by_year.items():
+            rows = _rows(year)
+            self._stage_archive(year, [*rows[:19], _with_value(rows[19], field, text)])
+        return by_year
+
+    def test_a_property_with_three_too_large_values_loads_empty_and_every_year_loads(self):
+        for year in (2024, 2025, 2026):
+            self._stage_archive(year, _rows(year))
+        rows = _rows(2025)
+        for field in self.VALUES:
+            rows[19] = _with_value(rows[19], field, "999999999999999")
+        self._stage_archive(2025, rows)
+
+        operation = self._run_with(2024, 2026)
+
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
+        self.assertEqual(operation.evidence["rows_by_year"], {"2024": 20, "2025": 20, "2026": 20})
+        self.assertEqual(
+            operation.evidence["malformed_values_by_year"], {"2024": 0, "2025": 3, "2026": 0}
+        )
+        self.assertEqual(
+            self._loaded(f"{19:012d}"), {**dict.fromkeys(self.VALUES), "cap_account": ""}
+        )
+
+    def test_only_the_value_that_does_not_fit_is_empty_and_it_counts_once(self):
+        for field in self.VALUES:
+            by_year = self._stage_one_text_a_year(field, self.TOO_LARGE + self.UNREADABLE)
+
+            operation = self._run_with(min(by_year), 2025)
+
+            counts = operation.evidence["malformed_values_by_year"]
+            cap_account = "Y" if field == "market_value" else ""
+            for year, text in by_year.items():
+                with self.subTest(field, text=text):
+                    self.assertEqual(counts[str(year)], 1)
+                    self.assertEqual(
+                        self._loaded(f"{19:012d}", year),
+                        {**self.VALUES, field: None, "cap_account": cap_account},
+                    )
+
+    def test_the_outermost_values_that_fit_load_as_they_are(self):
+        expected = {
+            "000999999999999": Decimal("999999999999"),
+            "999999999999.99": Decimal("999999999999.99"),
+            "-99999999999.99": Decimal("-99999999999.99"),
+            "-999999999999.9": Decimal("-999999999999.9"),
+            "1E-16383": Decimal(0),
+            "0E1073741822": Decimal(0),
+        }
+        for field in self.VALUES:
+            by_year = self._stage_one_text_a_year(field, tuple(expected))
+
+            operation = self._run_with(min(by_year), 2025)
+
+            counts = operation.evidence["malformed_values_by_year"]
+            for year, text in by_year.items():
+                with self.subTest(field, text=text):
+                    self.assertEqual(counts[str(year)], 0)
+                    self.assertEqual(self._loaded(f"{19:012d}", year)[field], expected[text])
+
+    def test_a_year_with_one_in_every_property_is_refused_and_another_year_loads(self):
+        self._stage_archive(
+            2024, [_with_value(row, "market_value", "999999999999999") for row in _rows(2024)]
+        )
+        self._stage_archive(2025, _rows(2025))
+
+        operation = self._run_with(2024, 2025)
+
+        self.assertEqual(operation.warnings, ["History 2024: entity_info_preflight_failed"])
+        self.assertEqual(operation.evidence["malformed_values_by_year"], {"2024": 20, "2025": 0})
+        self.assertEqual(operation.evidence["rows_by_year"], {"2025": 20})
+
+    def test_an_appraisal_district_row_without_its_assessed_value_gives_way_to_the_county(self):
+        def district(field: str, text: str) -> str:
+            row = _entity_info_line(
+                f"{19:012d}",
+                "02025",
+                "CAD",
+                assessed_raw="000000000000001",
+                appraised_raw="000000000000002",
+                market_raw="000000000000003",
+            )
+            return _with_value(row, field, text)
+
+        small = dict(zip(self.VALUES, (Decimal(1), Decimal(2), Decimal(3)), strict=True))
+        for field, text, count, kept in (
+            ("assessed_value", "999999999999999", 0, self.VALUES),
+            ("assessed_value", "0E1073741823", 0, self.VALUES),
+            ("market_value", "999999999999999", 1, {**small, "market_value": None}),
+        ):
+            rows = _rows(2025)
+            row = district(field, text)
+            for name, lines in {"first": [row, *rows], "last": [*rows, row]}.items():
+                with self.subTest(field, text=text, district_row=name):
+                    self._stage_archive(2025, lines)
+
+                    operation = self._run_with(2025, 2025)
+
+                    self.assertEqual(
+                        operation.evidence["malformed_values_by_year"], {"2025": count}
+                    )
+                    self.assertEqual(self._loaded(f"{19:012d}"), {**kept, "cap_account": "Y"})
+
+    def test_a_dry_run_prints_the_count_and_writes_no_row(self):
+        rows = _rows(2025)
+        for field, text in zip(self.VALUES, ("999999999999999", "1E-16384", "1"), strict=True):
+            rows[19] = _with_value(rows[19], field, text)
+        self._stage_archive(2025, rows)
+
+        self._run_with(2025, 2025, "--dry-run")
+
+        self.assertIn("  2 malformed numeric values read as empty", self.output.getvalue())
+        self.assertFalse(AssessmentHistory.objects.exists())
+
+    def test_each_kind_of_malformed_value_counts_once(self):
+        rows = _rows(2025)
+        for field, text in zip(self.VALUES, ("NaN", "1O0", "1E999"), strict=True):
+            rows[19] = _with_value(rows[19], field, text)
+        self._stage_archive(2025, rows)
+
+        operation = self._run_with(2025, 2025)
+
+        self.assertEqual(operation.evidence["malformed_values_by_year"], {"2025": 3})
+
+
 class YearSavedAsCheckedTests(HistoryImportSequenceTestCase):
     """Each year is settled before the next one is read, so a later error does not cost it (#541).
 
