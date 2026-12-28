@@ -225,8 +225,8 @@ class BrazosAdapter(CountyAdapter):
 
     def _comparable_reading(
         self, key: str
-    ) -> tuple[BrazosPropertySnapshot, PropertyAccount, BrazosReadinessProjection] | None:
-        """The active snapshot, the subject's account and its comparable-only reading."""
+    ) -> tuple[BrazosPropertySnapshot, BrazosReadinessProjection] | None:
+        """The active snapshot and the subject's comparable-only reading."""
         snapshot = self._readiness.active_snapshot()
         if snapshot is None:
             return None
@@ -234,7 +234,7 @@ class BrazosAdapter(CountyAdapter):
         if account is None:
             return None
         (reading,) = self._readiness.static_projections([account], snapshot=snapshot)
-        return snapshot, account, reading
+        return snapshot, reading
 
     def get_subject(self, key: str) -> Subject | None:
         account = self._readiness.account(key)
@@ -278,9 +278,9 @@ class BrazosAdapter(CountyAdapter):
         self, key: str, *, max_distance_miles: float, max_results: int, min_score: float
     ) -> list[Comp]:
         subject = self._comparable_reading(key)
-        if subject is None or not subject[2].comparable_ready:
+        if subject is None or not subject[1].comparable_ready:
             return []
-        snapshot, _, reading = subject
+        snapshot, reading = subject
         found = find_similar_properties(
             key,
             tax_year=snapshot.tax_year,

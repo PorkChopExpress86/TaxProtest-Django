@@ -307,9 +307,10 @@ _Avoid_: data ready, residential flag, annual refresh
 **Brazos readiness projection**:
 The immutable county-owned read result for an active snapshot: per-property
 capabilities and reasons, coordinate provenance, and the fixed history view.
-Shared search, subject, comparable, report, and tax reads consume it rather
-than choosing years or eligibility independently. Coverage qualification and
-the web surface apply the same rule, so both give the same answer.
+Shared search, comparable, report, and tax reads consume it rather than choosing
+years or eligibility independently. The subject read takes the account in the
+active snapshot's year and judges no readiness. Coverage qualification and the
+web surface apply the same rule, so both give the same answer.
 _Avoid_: view-specific year selection, duplicated readiness query
 
 **Comparable-ready**:
