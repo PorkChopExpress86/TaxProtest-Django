@@ -171,7 +171,7 @@
           <h3 class="text-sm font-semibold text-blue-900">Not Enough Data for Recommendation</h3>
           <p class="mt-1 text-xs text-blue-800">
             Not enough similar properties with pricing data to make a recommendation.
-            Try expanding your search radius or lowering the minimum similarity score.
+            {% if comps %}Try expanding your search radius or lowering the minimum similarity score.{% endif %}
           </p>
         </div>
       </div>
@@ -304,12 +304,12 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
       </svg>
       <h3 class="mt-4 text-lg font-medium text-gray-900">No Similar Properties Found</h3>
-      <p class="mt-2 text-gray-500">No comparable home was found within {{ max_distance|floatformat }} miles.{% if max_distance < 25 %} Try a larger search radius.{% endif %}</p>
+      <p class="mt-2 text-gray-500">This search found no comparable home within {{ max_distance|floatformat }} miles.</p>
       {% if max_distance < 25 %}
       <div class="mt-6">
-        <a href="?max_distance=25&max_results={{ max_results }}&min_score={{ min_score|floatformat }}"
+        <a href="?max_distance=25&max_results=100&min_score={{ min_score|floatformat }}"
            class="inline-flex items-center px-4 py-2 border border-transparent rounded-lg shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700">
-          Search within 25 miles
+          Search within 25 miles, up to 100 results
         </a>
       </div>
       {% endif %}

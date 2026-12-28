@@ -115,6 +115,12 @@ class ClosestComparablesTests(TestCase):
         self.assertEqual(response.status_code, 200)
         return response
 
+    def follow_wider_search(self, page):
+        wider = "?max_distance=25&max_results=100&min_score=30"
+        self.assertContains(page, f'<a href="{wider}"')
+        self.assertIn("Search within 25 miles, up to 100 results", self.text(page))
+        return self.client.get(page.request["PATH_INFO"] + wider)
+
     def text(self, response) -> str:
         return " ".join(unescape(strip_tags(response.content.decode())).split())
 
@@ -191,7 +197,12 @@ class ClosestComparablesTests(TestCase):
         harris_home("HINSIDE", 2100, miles=1)
         harris_home("HOUTSIDE", 3100, miles=0.5)
 
-        self.assert_ordinary(self.get("similar_properties", HARRIS_SUBJECT), ["HINSIDE"])
+        page = self.get("similar_properties", HARRIS_SUBJECT)
+        self.assert_ordinary(page, ["HINSIDE"])
+        self.assertIn(
+            "Try expanding your search radius or lowering the minimum similarity score.",
+            self.text(page),
+        )
 
     def test_weak_matches_inside_the_window_keep_the_window(self):
         harris_mansion()
@@ -232,20 +243,30 @@ class ClosestComparablesTests(TestCase):
                 self.assertIn("No Similar Properties Found", self.text(page))
                 self.assertNotIn("closest matches", self.text(page))
                 self.assertIn(
-                    "No comparable home was found within 10 miles. Try a larger search radius.",
-                    self.text(page),
+                    "This search found no comparable home within 10 miles.", self.text(page)
                 )
-                wider = "?max_distance=25&max_results=20&min_score=30"
-                self.assertContains(page, f'<a href="{wider}"')
-                self.assertTrue(self.client.get(page.request["PATH_INFO"] + wider).context["comps"])
+                self.assertNotIn("lowering the minimum similarity score", self.text(page))
+                self.assertTrue(self.follow_wider_search(page).context["comps"])
+
+    def test_the_wider_search_reaches_homes_that_the_result_limit_hid(self):
+        brazos_subject()
+        for number in range(20):  # Alike, but not comparable without a living area.
+            brazos_property(f"BNOAREA{number:02d}", lat_offset="0.01", living_area=None)
+        brazos_home("BELIGIBLE", miles=5)
+
+        page = self.get("brazos_similar_properties", BRAZOS_SUBJECT)
+
+        self.assertEqual(page.context["comps"], [])
+        wider = self.follow_wider_search(page)
+        self.assertEqual([comp.key for comp in wider.context["comps"]], ["BELIGIBLE"])
 
     def test_the_widest_radius_offers_no_wider_one(self):
         harris_mansion()
 
         page = self.get("similar_properties", HARRIS_SUBJECT, max_distance=25)
 
-        self.assertIn("No comparable home was found within 25 miles.", self.text(page))
-        self.assertNotIn("Try a larger search radius", self.text(page))
+        self.assertIn("This search found no comparable home within 25 miles.", self.text(page))
+        self.assertNotIn("expanding your search radius", self.text(page))
         self.assertNotContains(page, "Search within 25 miles")
 
     def test_the_queries_do_not_grow_with_the_candidates(self):
