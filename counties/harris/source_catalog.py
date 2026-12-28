@@ -92,7 +92,6 @@ class DataSource:
     checksum: str | None = None
     priority: int = 100
     import_stages: frozenset[HarrisImportStage] = field(default_factory=frozenset)
-    download_timeout: int = 300
     # A yearless URL tried after the requested year's archive, instead of the prior year.
     fallback_url: str | None = None
     # The archive's extract-directory name, relative to whichever root a caller owns.
@@ -312,7 +311,6 @@ DEFAULT_HCAD_SOURCE_CATALOG = HcadSourceCatalog(
             required=False,
             priority=5,
             source_id=HcadSourceId.CODE_DESCRIPTION_REAL,
-            download_timeout=120,
         ),
         DataSource(
             name="PP Files",
@@ -335,7 +333,6 @@ DEFAULT_HCAD_SOURCE_CATALOG = HcadSourceCatalog(
             required=False,
             priority=6,
             source_id=HcadSourceId.CODE_DESCRIPTION_PP,
-            download_timeout=120,
         ),
         DataSource(
             name="Hearing Files",
@@ -362,7 +359,6 @@ DEFAULT_HCAD_SOURCE_CATALOG = HcadSourceCatalog(
             priority=50,
             source_id=HcadSourceId.GIS_PARCELS,
             import_stages=frozenset({HarrisImportStage.GIS}),
-            download_timeout=600,
         ),
     )
 )
