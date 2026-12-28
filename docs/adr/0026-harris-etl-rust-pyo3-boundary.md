@@ -46,3 +46,8 @@ and recovery; the crate owns only pure file parsing, fixture aggregation, and
   comparing parse, `COPY`, index build, and GIS inspection times.
 - Refined by ADR-0028: `hcad_fast` now also owns Harris source validation's lossless-read,
   range, column-fit, and source-year rules, replacing Python `_inspect_layout`.
+
+**Amended 2026-12-28 (#533):** the condition for removing the Python implementation was met: a
+Rust-backed Harris import was published in production on 2026-12-27. Both translators gave the same
+bytes and counts for the files of the newest published import (#532), and the Python one is gone.
+`hcad_fast` is the only translator, and its tests hold the expected output as literals.

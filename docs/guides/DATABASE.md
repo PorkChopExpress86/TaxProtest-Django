@@ -32,7 +32,7 @@ TaxProtest-Django supports multiple Texas appraisal districts. Each county bring
 counties/
 ├── harris/               # App label: 'data' (table prefix: data_*)
 │   ├── models.py         # HCAD PropertyRecord, BuildingDetail, ExtraFeature
-│   ├── etl_pipeline/     # RowReader, HarrisPersistence, GISLoader, Readiness
+│   ├── etl_pipeline/     # HarrisPersistence, GISLoader, Readiness
 │   ├── similarity.py     # Harris similarity scoring implementation
 │   └── adapter.py        # Neutral Subject/Comp adapter
 ├── brazos/               # App label: 'brazos_cad' (table prefix: brazos_cad_*)
@@ -537,7 +537,7 @@ Source Files (.txt / .gdb)
           ▼
 ┌──────────────────┐
 │ persistence.py   │  One Property / Building / Extra Feature contract;
-└─────────┬────────┘  PostgreSQL COPY or portable ORM selected internally.
+└─────────┬────────┘  streams the rows into PostgreSQL with COPY.
           │
           ▼
 ┌──────────────────┐
@@ -546,15 +546,16 @@ Source Files (.txt / .gdb)
 ```
 
 ### Row translation
-On PostgreSQL, which production uses, the rows come from `crates/hcad_fast/`. `row_reader.py` holds the same
-mappings in Python and translates rows only on another database. Change a mapping in both
+`crates/hcad_fast/` is the only translator of the Property, Building and Extra Feature files. Change a
+mapping there and nowhere else
 ([ADR-0026](../adr/0026-harris-etl-rust-pyo3-boundary.md),
 [ADR-0028](../adr/0028-harris-translator-is-single-authority-on-source-cells.md)).
 
 ### Translated-row persistence
 - Callers submit one immutable request naming the Property, Building, or Extra Feature dataset and either Replace or Add Missing intent.
-- PostgreSQL uses a streaming temporary-table COPY adapter; other supported databases use bounded ORM batches.
-- Both adapters enforce the same row schema, complete identity, duplicate accounting, replacement safety, transaction, and result contracts.
+- The rows stream from `hcad_fast` through `COPY` into a temporary table, and from there into the dataset's own table. The stream names its columns; persistence adds the timestamps and the batch id.
+- One transaction covers a request. A row whose identity is already stored, or came earlier in the file, is counted as skipped and changes nothing.
+- A replacement without a loadable row is refused, and the stored rows stay.
 - Property replacement invalidates its Building and Extra Feature dependents. The Harris import rebuilds its account map before translating those datasets.
 
 ### Extra Feature Detail Ingestion
