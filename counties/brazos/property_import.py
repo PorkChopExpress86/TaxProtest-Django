@@ -3,7 +3,8 @@
 The module owns source-year checks, the candidate load and its evidence; the
 shared Candidate lifecycle stages, qualifies, publishes and retains the
 candidate's sources. CAD and GIS source stages remain their own adapters,
-including CAD inspection and preflight rules.
+including CAD inspection and preflight rules. A preview and a load acquire and
+check their sources in one step, so they stop at the same fault.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from dataclasses import dataclass, replace
 
 from django.core.management.base import CommandError
 
-from counties.brazos.cad_refresh import CadRefreshStage, inspect_cad
+from counties.brazos.cad_refresh import CadRefreshStage
 from counties.brazos.gis_refresh import GisRefreshStage
 from counties.brazos.models import (
     BrazosPropertySnapshot,
@@ -25,7 +26,6 @@ from counties.brazos.models import (
 )
 from counties.brazos.readiness import BrazosActiveSnapshotReadiness, BrazosSnapshotFacts
 from counties.brazos.stage_contract import (
-    AnnualRefreshStage,
     PropertyImportMode,
     PropertyImportOutcome,
     PropertyImportRequest,
@@ -48,20 +48,6 @@ from counties.common.import_states import CandidateState, OperationStatus, opera
 from counties.common.import_writers import fenced_write
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.common.tax_models import PropertyJurisdictionExemption
-
-
-@dataclass(frozen=True)
-class AnnualRefreshResult:
-    """The stage-aware outcome of a completed or dry-run annual refresh."""
-
-    tax_year: int
-    cad: StageResult
-    gis: StageResult
-    dry_run: bool
-    workflow_state: str = CandidateState.PUBLISHED
-    candidate_id: str | None = None
-    operation_id: str | None = None
-
 
 PROPERTY_MODELS = (
     PropertyAccount,
@@ -146,26 +132,8 @@ def outcome_populations(
     }
 
 
-class _CandidateSource:
-    """Keep actual county source inspection beside candidate-only persistence."""
-
-    def __init__(self, stage: AnnualRefreshStage, operation: ImportOperation):
-        self.stage, self.operation, self.name = stage, operation, stage.name
-
-    def prepare(self, options):
-        preparation = self.stage.prepare(options)
-        measured = self.stage.inspect(preparation, self.operation)
-        self.operation.evidence.setdefault("inspection", {})[self.name] = dict(measured.metrics)
-        return preparation
-
-    def persist(self, preparation):
-        result = self.stage.persist(preparation)
-        self.operation.warnings.extend(result.warnings)
-        return result
-
-
 def brazos_candidate_load(
-    cad: AnnualRefreshStage, gis: AnnualRefreshStage | None, request: PropertyImportRequest
+    cad: PropertyImportStage, gis: PropertyImportStage | None, request: PropertyImportRequest
 ) -> CandidateLoad:
     """Load the requested Brazos snapshot into a staged candidate schema."""
 
@@ -174,10 +142,7 @@ def brazos_candidate_load(
             "valid": False,
             "database_publication": "Database publication untested",
         }
-        importer = BrazosPropertyImport(
-            _CandidateSource(cad, operation), _CandidateSource(gis, operation) if gis else None
-        )
-        result = importer._run_unstaged(replace(request, prepare_only=False), operation)
+        result = BrazosPropertyImport(cad, gis)._load(request, operation)
         operation.evidence["validation"]["valid"] = True
         operation.requested_year = result.tax_year
         return Loaded(
@@ -234,17 +199,38 @@ def _published_after_failure(ending: Ending, operation: ImportOperation) -> Prop
 
 
 @dataclass(frozen=True)
-class _PreparedStage:
-    """A source adapter with the preparation it must persist inside the publication fence."""
+class _CheckedSource:
+    """An acquired source that passed inspection and is of the year it is imported as."""
 
-    stage: AnnualRefreshStage
+    stage: PropertyImportStage
     preparation: StagePreparation
+    inspected: StageResult
+
+    def persist(self, operation: ImportOperation) -> StageResult:
+        result = self.stage.persist(self.preparation)
+        operation.warnings.extend(result.warnings)
+        return result
+
+
+@dataclass(frozen=True)
+class _CheckedSources:
+    """Every source that one request needs, all of ``target_year``."""
+
+    target_year: int
+    cad_source_year: int
+    cad: _CheckedSource | None
+    gis: _CheckedSource | None
+
+    @property
+    def outcome(self) -> PropertyImportOutcome:
+        # Without GIS, an explicit partial publication (ADR-0015).
+        return PropertyImportOutcome.COMPLETED if self.gis else PropertyImportOutcome.PARTIAL
 
 
 class BrazosPropertyImport:
     """Prepare and publish a completed or Partial Brazos property snapshot."""
 
-    def __init__(self, cad: AnnualRefreshStage, gis: AnnualRefreshStage | None):
+    def __init__(self, cad: PropertyImportStage, gis: PropertyImportStage | None):
         self._cad = cad
         self._gis = gis
 
@@ -343,178 +329,117 @@ class BrazosPropertyImport:
             handle.result = result
         return handle.result
 
-    def _run_unstaged(
+    def _checked_sources(
         self, request: PropertyImportRequest, operation: ImportOperation
-    ) -> PropertyImportResult:
-        if request.mode is PropertyImportMode.ANNUAL:
-            return self._run_annual(request.options)
-        if request.mode is PropertyImportMode.CAD_RECOVERY:
-            return self._run_cad_recovery(request.options)
+    ) -> _CheckedSources:
+        """Acquire and check what ``request`` needs, for a preview and for a load.
+
+        CAD is finished before GIS is started. What rules an import out without a file comes first.
+        """
+        options = request.options
+        gis_stage = (
+            None if request.mode is PropertyImportMode.CAD_RECOVERY else self._required_gis()
+        )
+        cad = gis = None
         if request.mode is PropertyImportMode.GIS_RECOVERY:
-            return self._run_gis_recovery(request.options)
-        raise CommandError(f"Unsupported Brazos property-import mode: {request.mode}.")
+            # The published CAD rows and their year carry over from the active Partial snapshot.
+            recovered = self._recoverable_snapshot(options.tax_year)
+            target_year, cad_source_year = recovered.tax_year, recovered.cad_source_year
+        else:
+            cad = self._checked_source(self._cad, options, operation)
+            target_year = options.tax_year or cad.preparation.target_year
+            cad_source_year = cad.preparation.source_year
+        if gis_stage is not None:
+            gis = self._checked_source(
+                gis_stage,
+                replace(options, tax_year=target_year, source_year=target_year),
+                operation,
+            )
+        return _CheckedSources(target_year, cad_source_year, cad, gis)
+
+    @staticmethod
+    def _checked_source(
+        stage: PropertyImportStage, options: RefreshOptions, operation: ImportOperation
+    ) -> _CheckedSource:
+        with fenced_write():
+            # A preview too acquires and extracts the files: only persistence is left out of it.
+            preparation = stage.prepare(replace(options, dry_run=False))
+            inspected = stage.inspect(preparation, operation)
+            if not options.dry_run:
+                # Stored before the year check, so a load refused there keeps it.
+                inspections = operation.evidence.setdefault("inspection", {})
+                inspections[stage.name] = dict(inspected.metrics)
+        target_year = options.tax_year or preparation.target_year
+        if preparation.target_year != target_year or preparation.source_year != target_year:
+            raise CommandError(
+                f"{stage.name.upper()} source year {preparation.source_year} does not match "
+                f"requested year {target_year}."
+            )
+        return _CheckedSource(stage, preparation, inspected)
+
+    @staticmethod
+    def _recoverable_snapshot(tax_year: int | None) -> BrazosPropertySnapshot:
+        """The active Partial snapshot that GIS recovery completes, of ``tax_year`` if given."""
+        active = BrazosPropertySnapshot.objects.filter(is_active=True).first()
+        if (
+            active is None
+            or active.outcome != PropertyImportOutcome.PARTIAL
+            or active.tax_year != (tax_year or active.tax_year)
+        ):
+            raise CommandError(
+                "GIS recovery requires an active Partial Brazos property snapshot of the "
+                "requested year."
+            )
+        return active
 
     def _preview(
         self, request: PropertyImportRequest, operation: ImportOperation
     ) -> PropertyImportResult:
-        # Source preparation actually acquires/extracts the selected bytes. Only
-        # persistence is suppressed by a property preview.
-        options = replace(request.options, dry_run=False)
         operation.evidence["validation"] = {
             "valid": False,
             "database_publication": "Database publication untested",
         }
-        cad = gis = None
-        if request.mode in (PropertyImportMode.ANNUAL, PropertyImportMode.CAD_RECOVERY):
-            preparation = self._prepare(self._cad, options)
-            target_year = options.tax_year or preparation.target_year
-            cad = inspect_cad(operation, preparation)
-            self._validate_source_year(target_year, preparation, "CAD")
-        else:
-            active = BrazosPropertySnapshot.objects.filter(is_active=True).first()
-            target_year = options.tax_year or (active.tax_year if active else None)
-            if (
-                active is None
-                or active.tax_year != target_year
-                or active.outcome != PropertyImportOutcome.PARTIAL
-            ):
-                raise CommandError(
-                    "GIS recovery requires the active Partial Brazos property snapshot."
-                )
-        if request.mode in (PropertyImportMode.ANNUAL, PropertyImportMode.GIS_RECOVERY):
-            preparation = self._prepare(
-                self._required_gis(),
-                replace(options, tax_year=target_year, source_year=target_year),
-            )
-            gis = self._required_gis().inspect(preparation, operation)
-            self._validate_source_year(target_year, preparation, "GIS")
+        sources = self._checked_sources(request, operation)
         operation.evidence["validation"]["valid"] = True
         operation.evidence["capabilities"] = (
-            "GIS capabilities unavailable" if gis is None else "Year-matched GIS inspected"
+            "GIS capabilities unavailable" if sources.gis is None else "Year-matched GIS inspected"
         )
         return PropertyImportResult(
-            tax_year=target_year,
-            outcome=(
-                PropertyImportOutcome.PARTIAL if gis is None else PropertyImportOutcome.COMPLETED
-            ),
-            cad=cad,
-            gis=gis,
+            tax_year=sources.target_year,
+            outcome=sources.outcome,
+            cad=sources.cad.inspected if sources.cad else None,
+            gis=sources.gis.inspected if sources.gis else None,
             snapshot_id=None,
             dry_run=True,
             workflow_state="validated",
         )
 
-    def _run_annual(self, options: RefreshOptions) -> PropertyImportResult:
-        gis = self._required_gis()
-        cad_preparation = self._prepare(self._cad, options)
-        target_year = options.tax_year or cad_preparation.target_year
-        gis_preparation = self._prepare(
-            gis, replace(options, tax_year=target_year, source_year=target_year)
-        )
-        self._validate_cad(target_year, cad_preparation)
-        self._validate_gis(target_year, gis_preparation)
-
-        return self._publish(
-            tax_year=target_year,
-            outcome=PropertyImportOutcome.COMPLETED,
-            cad=_PreparedStage(self._cad, cad_preparation),
-            gis=_PreparedStage(gis, gis_preparation),
-            cad_source_year=cad_preparation.source_year,
-            gis_source_year=gis_preparation.source_year,
-        )
-
-    def _run_cad_recovery(self, options: RefreshOptions) -> PropertyImportResult:
-        preparation = self._prepare(self._cad, options)
-        target_year = options.tax_year or preparation.target_year
-        self._validate_cad(target_year, preparation)
-
-        # Explicit partial publication (ADR-0015): the GIS source is not part of it.
-        return self._publish(
-            tax_year=target_year,
-            outcome=PropertyImportOutcome.PARTIAL,
-            cad=_PreparedStage(self._cad, preparation),
-            cad_source_year=preparation.source_year,
-            gis_source_year=None,
-        )
-
-    def _run_gis_recovery(self, options: RefreshOptions) -> PropertyImportResult:
-        gis = self._required_gis()
-        active = BrazosPropertySnapshot.objects.filter(is_active=True).first()
-        target_year = options.tax_year or (active.tax_year if active else None)
-        if active is None or target_year is None:
-            raise CommandError(
-                "No active Partial Brazos property snapshot is available for GIS recovery."
-            )
-        if active.tax_year != target_year or active.outcome != PropertyImportOutcome.PARTIAL:
-            raise CommandError(
-                "GIS recovery requires the requested year to be the active Partial Brazos "
-                "property snapshot."
-            )
-        preparation = self._prepare(
-            gis, replace(options, tax_year=target_year, source_year=target_year)
-        )
-        self._validate_gis(target_year, preparation)
-
-        # The published CAD rows and their year carry over from the active Partial snapshot.
-        return self._publish(
-            tax_year=target_year,
-            outcome=PropertyImportOutcome.COMPLETED,
-            gis=_PreparedStage(gis, preparation),
-            cad_source_year=active.cad_source_year,
-            gis_source_year=preparation.source_year,
-        )
-
-    def _publish(
-        self,
-        *,
-        tax_year: int,
-        outcome: PropertyImportOutcome,
-        cad_source_year: int,
-        gis_source_year: int | None,
-        cad: _PreparedStage | None = None,
-        gis: _PreparedStage | None = None,
+    def _load(
+        self, request: PropertyImportRequest, operation: ImportOperation
     ) -> PropertyImportResult:
-        """Persist the prepared stages and publish one snapshot, under one write fence.
+        """Write the checked sources and one snapshot of them, under one write fence.
 
-        Each flow decides what to validate and which sources to persist; this tail is
-        the only path that replaces the active snapshot.
+        This is the only path that replaces the active snapshot, in the staged tables of the
+        candidate that is being prepared.
         """
+        sources = self._checked_sources(request, operation)
         with fenced_write():
-            cad_result = cad.stage.persist(cad.preparation) if cad is not None else None
-            gis_result = gis.stage.persist(gis.preparation) if gis is not None else None
+            cad = sources.cad.persist(operation) if sources.cad else None
+            gis = sources.gis.persist(operation) if sources.gis else None
             snapshot = self._publish_snapshot(
-                tax_year=tax_year,
-                outcome=outcome,
-                cad_source_year=cad_source_year,
-                gis_source_year=gis_source_year,
+                tax_year=sources.target_year,
+                outcome=sources.outcome,
+                cad_source_year=sources.cad_source_year,
+                gis_source_year=sources.gis.preparation.source_year if sources.gis else None,
             )
         return PropertyImportResult(
-            tax_year=tax_year,
-            outcome=outcome,
-            cad=cad_result,
-            gis=gis_result,
-            snapshot_id=snapshot.id,
+            tax_year=sources.target_year,
+            outcome=sources.outcome,
+            cad=cad,
+            gis=gis,
+            snapshot_id=snapshot.pk,
             dry_run=False,
         )
-
-    @staticmethod
-    def _prepare(stage: AnnualRefreshStage, options: RefreshOptions) -> StagePreparation:
-        with fenced_write():
-            return stage.prepare(options)
-
-    @staticmethod
-    def _validate_source_year(target_year: int, preparation: StagePreparation, label: str) -> None:
-        if preparation.target_year != target_year or preparation.source_year != target_year:
-            raise CommandError(
-                f"{label} source year {preparation.source_year} does not match requested year "
-                f"{target_year}."
-            )
-
-    def _validate_cad(self, target_year: int, preparation: StagePreparation) -> None:
-        self._validate_source_year(target_year, preparation, "CAD")
-
-    def _validate_gis(self, target_year: int, preparation: StagePreparation) -> None:
-        self._validate_source_year(target_year, preparation, "GIS")
 
     def _publish_snapshot(
         self,
@@ -539,7 +464,7 @@ class BrazosPropertyImport:
             is_active=True,
         )
 
-    def _required_gis(self) -> AnnualRefreshStage:
+    def _required_gis(self) -> PropertyImportStage:
         if self._gis is None:
             raise CommandError("This Brazos property import requires a GIS source stage.")
         return self._gis
@@ -551,38 +476,9 @@ def build_default_property_import(reporter: object) -> BrazosPropertyImport:
     return BrazosPropertyImport(CadRefreshStage(reporter), GisRefreshStage(reporter))
 
 
-class BrazosAnnualRefresh:
-    """Strict command adapter for a completed property-import publication."""
-
-    def __init__(self, cad: PropertyImportStage, gis: PropertyImportStage):
-        self._cad = cad
-        self._gis = gis
-
-    def run(self, options: RefreshOptions) -> AnnualRefreshResult:
-        result = BrazosPropertyImport(self._cad, self._gis).run(
-            PropertyImportRequest(mode=PropertyImportMode.ANNUAL, options=options)
-        )
-        return AnnualRefreshResult(
-            tax_year=result.tax_year,
-            cad=result.cad or StageResult(name=self._cad.name, metrics={}),
-            gis=result.gis or StageResult(name=self._gis.name, metrics={}),
-            dry_run=result.dry_run,
-            workflow_state=result.workflow_state,
-            candidate_id=str(result.candidate_id) if result.candidate_id else None,
-            operation_id=str(result.operation_id) if result.operation_id else None,
-        )
-
-
-def build_default_refresh(reporter: object) -> BrazosAnnualRefresh:
-    return BrazosAnnualRefresh(CadRefreshStage(reporter), GisRefreshStage(reporter))
-
-
 __all__ = [
     "MODELS",
     "PROPERTY_MODELS",
-    "AnnualRefreshResult",
-    "AnnualRefreshStage",
-    "BrazosAnnualRefresh",
     "BrazosPropertyImport",
     "PropertyImportMode",
     "PropertyImportOutcome",
@@ -593,7 +489,6 @@ __all__ = [
     "StagePreparation",
     "StageResult",
     "build_default_property_import",
-    "build_default_refresh",
     "outcome_populations",
     "brazos_candidate_load",
 ]

@@ -13,7 +13,7 @@ from zipfile import ZipFile
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import SimpleTestCase, TestCase
+from django.test import TestCase
 from django.urls import reverse
 
 from counties.brazos.cad_refresh import CadRefreshStage
@@ -21,13 +21,14 @@ from counties.brazos.gis_refresh import GisRefreshStage
 from counties.brazos.models import BrazosPropertySnapshot, PropertyAccount, SnapshotOutcome
 from counties.brazos.portal import BCAD_PORTAL_URL, GIS_PORTAL_URL
 from counties.brazos.property_import import (
-    BrazosAnnualRefresh,
+    BrazosPropertyImport,
+    PropertyImportMode,
+    PropertyImportRequest,
+    PropertyImportResult,
     RefreshOptions,
     StagePreparation,
     StageResult,
-    build_default_refresh,
 )
-from counties.brazos.stage_reporting import SilentStageReporter
 from counties.brazos.tests.fake_bcad import FakeBcad
 from counties.common.import_writers import county_writer
 from counties.common.models import ImportCandidate, ImportOperation
@@ -91,12 +92,10 @@ class _FailingGisStage(_Stage):
         raise RuntimeError("GIS enrichment failed")
 
 
-class AnnualRefreshWiringTests(SimpleTestCase):
-    def test_factory_constructs_county_owned_stages(self):
-        refresh = build_default_refresh(SilentStageReporter())
-
-        self.assertIsInstance(refresh._cad, CadRefreshStage)
-        self.assertIsInstance(refresh._gis, GisRefreshStage)
+def _run_annual(cad: _Stage, gis: _Stage, options: RefreshOptions) -> PropertyImportResult:
+    return BrazosPropertyImport(cad, gis).run(
+        PropertyImportRequest(mode=PropertyImportMode.ANNUAL, options=options)
+    )
 
 
 class AnnualRefreshOnlineDryRunTests(TestCase):
@@ -140,8 +139,10 @@ class AnnualRefreshYearContractTests(TestCase):
                 BCAD_DOWNLOAD_DIR=str(root / "downloads"), BCAD_EXTRACT_DIR=str(root / "extracted")
             ):
                 with self.assertRaisesRegex(CommandError, "GIS source year 2024"):
-                    BrazosAnnualRefresh(cad, gis).run(
-                        RefreshOptions(tax_year=2025, skip_download=True, skip_extract=True)
+                    _run_annual(
+                        cad,
+                        gis,
+                        RefreshOptions(tax_year=2025, skip_download=True, skip_extract=True),
                     )
 
         self.assertFalse(cad.persisted)
@@ -153,8 +154,11 @@ class AnnualRefreshYearContractTests(TestCase):
         cad = _Stage("cad", source_year=2025, target_year=2025)
         gis = _Stage("gis", source_year=2025, target_year=2025)
 
-        with self.assertRaisesRegex(CommandError, "inspectable PACS"):
-            BrazosAnnualRefresh(cad, gis).run(RefreshOptions(dry_run=True))
+        result = _run_annual(cad, gis, RefreshOptions(dry_run=True))
+
+        self.assertEqual((result.workflow_state, result.tax_year), ("validated", 2025))
+        for inspected in (result.cad, result.gis):
+            self.assertEqual(inspected.metrics, {"inspected": 1})
         self.assertFalse(cad.persisted)
         self.assertFalse(gis.persisted)
         self.assertFalse(cad.cleaned)
@@ -184,8 +188,10 @@ class AnnualRefreshPublicationTests(TestCase):
                 BCAD_DOWNLOAD_DIR=str(root / "downloads"), BCAD_EXTRACT_DIR=str(root / "extracted")
             ):
                 with self.assertRaisesRegex(RuntimeError, "GIS enrichment failed"):
-                    BrazosAnnualRefresh(cad, gis).run(
-                        RefreshOptions(tax_year=2025, skip_download=True, skip_extract=True)
+                    _run_annual(
+                        cad,
+                        gis,
+                        RefreshOptions(tax_year=2025, skip_download=True, skip_extract=True),
                     )
 
         restored = PropertyAccount.objects.get(prop_id="000000010013", tax_year=2025)

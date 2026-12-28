@@ -70,7 +70,6 @@ REEXPORTED_NAMES = (
     "PropertyImportResult",
     "PropertyImportStage",
     "PropertyImportOutcome",
-    "AnnualRefreshStage",
 )
 
 
