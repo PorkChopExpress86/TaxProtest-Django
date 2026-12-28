@@ -51,7 +51,9 @@ Preconditions:
   `min_score=70` and 4 comparables remain; `HC0000000002` (54.6) is gone.
 - **Closest matches.** Open `/similar/HT0000000001/?min_score=99`. The page says "No comparable meets
   both the search limits and the minimum score of 99. The closest matches are shown instead." The heading is "Closest Matches", the
-  rows are 97.2, 81.7 and 81.1, and there is no verdict and no percentile.
+  rows are 97.2, 81.7 and 81.1, each labelled "Closest match", and there is no verdict and no percentile.
+  Under "Not Enough Data for Recommendation" the advice is only to expand the search radius. With
+  `&max_distance=25` there is no advice.
 - **Score details.** `browser_click` on the first row's "Score Details". The breakdown shows
   per-factor scores such as "Living Area" and "Distance".
 - **History notice.** Under the subject card, the page shows "Assessment history unavailable.

@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 import statistics
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any
@@ -43,6 +43,9 @@ NO_TAX_IMPACT_REASON = "No tax impact estimate is available from this county."
 
 #: A recommendation needs at least this many comparables with usable $/sqft.
 MIN_COMPS_FOR_RECOMMENDATION = 3
+
+#: What a closest match is labelled in place of its score band, which would call it similar.
+CLOSEST_MATCH_LABEL = "Closest match"
 
 # Policy sentences. Each is stated here once and every surface reads it from the dossier
 # layer; the shortfall wording is ``ComparableShortfall``, the closest-matches notice is
@@ -369,7 +372,10 @@ def build_comparables_dossier(
             max_results=effective_max_results,
         )
         # Whatever they score: a high score does not bring a home inside the search limits.
-        raw_comps = found[:MIN_COMPS_FOR_RECOMMENDATION]
+        raw_comps = [
+            replace(comp, match_label=CLOSEST_MATCH_LABEL)
+            for comp in found[:MIN_COMPS_FOR_RECOMMENDATION]
+        ]
         if raw_comps:
             closest_matches_notice = (
                 "No comparable meets both the search limits and the minimum score of "

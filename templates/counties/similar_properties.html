@@ -172,7 +172,13 @@
           <h3 class="text-sm font-semibold text-blue-900">Not Enough Data for Recommendation</h3>
           <p class="mt-1 text-xs text-blue-800">
             Not enough similar properties with pricing data to make a recommendation.
-            {% if comps %}Try expanding your search radius or lowering the minimum similarity score.{% endif %}
+            {# Only what the form below still offers, and never a lower score for closest matches. #}
+            {% if not comps %}
+            {% elif closest_matches_notice or min_score <= 10 %}
+            {% if max_distance < 25 %}Try expanding your search radius.{% endif %}
+            {% elif max_distance < 25 %}Try expanding your search radius or lowering the minimum similarity score.
+            {% else %}Try lowering the minimum similarity score.
+            {% endif %}
           </p>
         </div>
       </div>

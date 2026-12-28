@@ -155,7 +155,7 @@ Missing data therefore lowers a score by up to 20% instead of inflating confiden
 
 ## 5. Labels
 
-`get_similarity_label` applies one set of bands to both counties:
+`get_similarity_label` applies one set of bands to every county:
 
 | Score | Label |
 |---|---|
@@ -167,7 +167,8 @@ Missing data therefore lowers a score by up to 20% instead of inflating confiden
 
 The comparables page defaults to `min_score=30`, so Broad matches from 30 up are shown. The
 protest report defaults to a minimum score of 70. The page shows a lower score than its minimum only
-under the notice that these are the closest matches.
+under the notice that these are the closest matches. Each of those has the label "Closest match" in
+place of its band, whatever it scores (`build_comparables_dossier`).
 
 ---
 
@@ -233,6 +234,6 @@ The shared web surface reaches the search through each county's `CountyAdapter`:
   county scoring through each county's public search.
 - `counties/harris/tests/test_total_home_area.py`: homes with several buildings, in the Harris search
   and on the pages.
-- `counties/common/tests/test_closest_comparables.py`: both counties' pages for a home without
+- `counties/common/tests/test_closest_comparables.py`: every county's page for a home without
   matches, and the report that stays empty.
 - `counties/common/tests/test_similarity_boundary.py`: no module imports a private similarity name.

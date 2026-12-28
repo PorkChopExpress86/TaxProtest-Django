@@ -20,6 +20,9 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils.html import strip_tags
 
+from counties.brazoria.models import PropertyAccount as BrazoriaPropertyAccount
+from counties.brazoria.tests.test_pages import SUBJECT as BRAZORIA_SUBJECT
+from counties.brazoria.tests.test_pages import seed_report_ready as seed_brazoria
 from counties.brazos.models import BrazosPropertySnapshot, SnapshotOutcome
 from counties.common.tests.similarity_scenarios import (
     BRAZOS_TAX_YEAR,
@@ -29,9 +32,10 @@ from counties.common.tests.similarity_scenarios import (
 from counties.common.tests.test_shared_route_characterization import pdf_lines
 
 NOTICE = (
-    "No comparable meets both the search limits and the minimum score of 30. "
+    "No comparable meets both the search limits and the minimum score of {}. "
     "The closest matches are shown instead."
 )
+BAND_LABELS = ("Best match", "Highly similar", "Good match", "OK match", "Broad match")
 SHORTFALL = (
     "Comparable shortfall: no comparables meet the minimum score of 70. "
     "Lower the minimum score to find at least 3 comparables."
@@ -124,17 +128,24 @@ class ClosestComparablesTests(TestCase):
     def text(self, response) -> str:
         return " ".join(unescape(strip_tags(response.content.decode())).split())
 
-    def assert_closest(self, response, keys: list[str]) -> None:
+    def advice(self, page) -> str:
+        """What the page advises after it says that it cannot give a recommendation."""
+        _, after = self.text(page).split("Not enough similar properties with pricing data ")
+        return after.split(" Search Settings")[0].removeprefix("to make a recommendation.").strip()
+
+    def assert_closest(self, response, keys: list[str], *, min_score: int = 30) -> None:
         """The page shows ``keys`` as the closest matches, and draws no conclusion from them."""
         comps = response.context["comps"]
         self.assertEqual([comp.key for comp in comps], keys)
         text = self.text(response)
-        self.assertIn(NOTICE, text)
+        self.assertIn(NOTICE.format(min_score), text)
         self.assertIn("Closest Matches", text)
         self.assertNotIn("Similar Properties Found", text)
         for comp in comps:
             self.assertGreater(comp.similarity_score, 0)
-            self.assertIn(f"{comp.similarity_score:.1f} {comp.match_label}", text)
+            self.assertIn(f"{comp.similarity_score:.1f} Closest match Score Details", text)
+        for label in BAND_LABELS:
+            self.assertNotIn(label, text)
         self.assertIsNone(response.context["recommendation"])
         self.assertNotIn("Comp Median", text)
         self.assertIn("Price per Sqft: $", text)
@@ -191,6 +202,64 @@ class ClosestComparablesTests(TestCase):
         self.assert_closest(page, keys[:3])
         self.assertGreaterEqual(page.context["comps"][-1].similarity_score, 70)
         self.assert_report_has_no_comparables("", HARRIS_SUBJECT)
+
+    def test_a_high_score_is_still_labelled_a_closest_match_in_every_county(self):
+        harris_home(HARRIS_SUBJECT, 2000)
+        harris_home("HNEAR", 2600, miles=1)
+        brazos_subject()
+        brazos_property("BNEAR", lat_offset="0.01", acreage=("0.25",))
+        seed_brazoria()
+        brazoria_comps = BrazoriaPropertyAccount.objects.exclude(prop_id=BRAZORIA_SUBJECT)
+        brazoria_comps.update(living_area=Decimal(2600))
+
+        for name, key, closest in (
+            ("similar_properties", HARRIS_SUBJECT, ["HNEAR"]),
+            ("brazos_similar_properties", BRAZOS_SUBJECT, ["BNEAR"]),
+            (
+                "brazoria_similar_properties",
+                BRAZORIA_SUBJECT,
+                ["000000020001", "000000020002", "000000020003"],
+            ),
+        ):
+            with self.subTest(name=name):
+                page = self.get(name, key, min_score=99)
+
+                self.assert_closest(page, closest, min_score=99)
+                self.assertGreaterEqual(page.context["comps"][-1].similarity_score, 70)
+
+    def test_closest_matches_advise_a_larger_radius_only(self):
+        """A lower minimum score brings no home of another size inside the search limits."""
+        harris_home(HARRIS_SUBJECT, 2000)
+        harris_home("HLARGE", 9000, miles=1)
+
+        for radius, advice in ((10, "Try expanding your search radius."), (25, "")):
+            with self.subTest(radius=radius):
+                page = self.get("similar_properties", HARRIS_SUBJECT, max_distance=radius)
+
+                self.assert_closest(page, ["HLARGE"])
+                self.assertEqual(self.advice(page), advice)
+
+    def test_too_few_comparables_advise_only_what_the_form_still_offers(self):
+        harris_home(HARRIS_SUBJECT, 2000)
+        harris_home("HGOOD", 2000, miles=1)
+
+        for radius, min_score, advice in (
+            (
+                20,
+                20,
+                "Try expanding your search radius or lowering the minimum similarity score.",
+            ),
+            (25, 30, "Try lowering the minimum similarity score."),
+            (10, 10, "Try expanding your search radius."),
+            (25, 10, ""),
+        ):
+            with self.subTest(radius=radius, min_score=min_score):
+                page = self.get(
+                    "similar_properties", HARRIS_SUBJECT, max_distance=radius, min_score=min_score
+                )
+
+                self.assert_ordinary(page, ["HGOOD"])
+                self.assertEqual(self.advice(page), advice)
 
     def test_one_match_inside_the_window_keeps_the_window(self):
         harris_home(HARRIS_SUBJECT, 2000)
@@ -334,4 +403,12 @@ class ClosestComparablesTests(TestCase):
 
         self.assertEqual(page.context["recommendation"].level, "neutral")
         self.assertEqual(page.context["subject_percentile"], 100.0)
-        self.assertNotIn("closest matches", self.text(page))
+        for name in ("similar_properties", "protest_analysis", "protest_analysis_export"):
+            with self.subTest(name=name):
+                text = self.text(self.get(name, HARRIS_SUBJECT))
+                self.assertIn("Best match", text)
+                self.assertNotIn("closest match", text.lower())
+        # The PDF prints scores without a label.
+        pdf = " ".join(pdf_lines(self.get("protest_analysis_pdf", HARRIS_SUBJECT)))
+        self.assertIn("002 Golden St: score 98.5", pdf)
+        self.assertNotIn("closest match", pdf.lower())
