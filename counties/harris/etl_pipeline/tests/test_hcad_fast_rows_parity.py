@@ -1,9 +1,11 @@
-"""Byte-for-byte parity tests for Rust ``hcad_fast`` row translation and COPY emission."""
+"""The exact COPY bytes, counts and conflicts of ``hcad_fast``, which Python must give too."""
 
 from __future__ import annotations
 
 import hashlib
 import tempfile
+from collections.abc import Iterable
+from itertools import islice
 from pathlib import Path
 from unittest import skipUnless
 
@@ -22,6 +24,7 @@ from counties.harris.etl_pipeline.persistence import (
     UnsafeReplacementError,
 )
 from counties.harris.etl_pipeline.row_reader import (
+    RowResult,
     iter_building_rows,
     iter_extra_feature_rows,
     iter_property_rows,
@@ -89,7 +92,20 @@ class HcadFastRowsParityTests(SimpleTestCase):
         path.write_bytes(data)
         return path
 
-    def test_property_edge_cases_match_python_copy_bytes_exactly(self) -> None:
+    def _assert_copy(
+        self,
+        stream: hcad_fast.DatasetCopyReader,
+        rows: Iterable[RowResult],
+        expected: str,
+        counts: tuple[int, int, int],
+        metadata: tuple[str, ...] = (),
+    ) -> None:
+        """Both translators give the expected bytes and (loaded, invalid, skipped) counts."""
+        self.assertEqual(stream.read(-1), expected.encode())
+        self.assertEqual((stream.candidates, stream.invalid, stream.skipped), counts)
+        self.assertEqual(_python_copy_bytes(rows, metadata), (expected.encode(), *counts))
+
+    def test_property_edge_cases_give_the_expected_copy_bytes(self) -> None:
         # Covers: aliases, duplicate header (last wins), unstripped header ignored,
         # embedded quotes, backslashes, latin-1 non-ASCII, special whitespace (\xa0, \x85),
         # $, commas, underscores, nan/inf/-inf/-0.0, scientific notation boundaries,
@@ -113,24 +129,34 @@ class HcadFastRowsParityTests(SimpleTestCase):
             b"1\t200\tOLD\t\tBlank Acct\t1\tA\tB\t\tC\tD\tA1\t1\t1\t1\n"
             b"1\t300\tOLD\tP5\tNo Newline\t500\tPINE\tLN\t\tHouston\t77004\tA1\t\t\t"
         )
-        metadata = ("2026-12-20T12:00:00+00:00",) * 2
+        metadata = ("2026-12-20T12:00:00+00:00", "2026-12-20T12:00:00+00:00")
+        stamps = "\t2026-12-20T12:00:00+00:00\t2026-12-20T12:00:00+00:00\n"
+        expected = (
+            'P1\t100 OAK ST\tHouston\t12345678901234567890\tJosé \\\\ "One"\t'
+            "250000.0\t190000.5\t1800.0\t-0.0\tA1\tt\tf\t100\tOAK ST\t\t" + stamps
+        )
+        expected += (
+            "P2\t200 AVE\tCity\t77002\t" + "É" * 255 + "\t"
+            "0.0001\t9e-05\t1000000000000000.0\t1e+16\tA2\tt\tf\t200\tAVE\t\t" + stamps
+        )
+        expected += (
+            "P3\tCustom Addr\tHouston\t77003\tOwner \\\\N\t"
+            "nan\tinf\t-inf\t\\N\tA4\tt\tf\t300\tELM\t\t" + stamps
+        )
+        expected += (
+            "P4\t400 RURAL RD\tSpring\t77379\tFarm\t"
+            "100.0\t\\N\t1.5e-05\t0.0\tE1\tt\tf\t400\tRURAL RD\t\t" + stamps
+        )
+        expected += (
+            "P5\t500 PINE LN\tHouston\t77004\tNo Newline\t"
+            "300.0\t\\N\t\\N\t\\N\tA1\tt\tf\t500\tPINE LN\t\t" + stamps
+        )
         with tempfile.TemporaryDirectory() as directory:
             path = self._write_bytes(directory, "real_acct.txt", payload)
-            py_bytes, py_loaded, py_invalid, py_skipped = _python_copy_bytes(
-                iter_property_rows(path), metadata
-            )
             stream = hcad_fast.open_property_copy_stream([str(path)], metadata=list(metadata))
-            rs_bytes = stream.read(-1)
+            self._assert_copy(stream, iter_property_rows(path), expected, (5, 1, 4), metadata)
 
-        self.assertEqual(
-            (stream.candidates, stream.invalid, stream.skipped), (py_loaded, py_invalid, py_skipped)
-        )
-        self.assertEqual(py_loaded, 5)
-        self.assertEqual(py_invalid, 1)
-        self.assertEqual(py_skipped, 4)
-        self.assertEqual(rs_bytes, py_bytes)
-
-    def test_property_limit_and_chunked_read_and_readinto_parity(self) -> None:
+    def test_property_limit_and_chunked_read_and_readinto(self) -> None:
         payload = (
             b"acct\tsite_addr_1\tsite_addr_3\tstate_class\ttot_appr_val\n"
             b"C1\t1 MAIN\t77001\tF1\t100\n"  # skipped (counts toward limit!)
@@ -139,13 +165,14 @@ class HcadFastRowsParityTests(SimpleTestCase):
             b"P2\t3 ELM\t77001\tA1\t300\n"
             b"P3\t4 PINE\t77001\tA1\t400\n"
         )
+        expected = (
+            b"P1\t2 OAK\t\t77001\t\t200.0\t\\N\t\\N\t\\N\tA1\tt\tf\t\t\t\t\n"
+            b"P2\t3 ELM\t\t77001\t\t300.0\t\\N\t\\N\t\\N\tA1\tt\tf\t\t\t\t\n"
+        )
+        counts = (2, 1, 1)
         with tempfile.TemporaryDirectory() as directory:
             path = self._write_bytes(directory, "real_acct.txt", payload)
-            from itertools import islice
-
-            py_bytes, py_loaded, py_invalid, py_skipped = _python_copy_bytes(
-                islice(iter_property_rows(path), 4)
-            )
+            python = _python_copy_bytes(islice(iter_property_rows(path), 4))
             stream = hcad_fast.open_property_copy_stream([str(path)], limit=4)
             # Read via tiny chunks to exercise buffer compaction & partial line slicing.
             parts = []
@@ -167,17 +194,13 @@ class HcadFastRowsParityTests(SimpleTestCase):
                 parts2.append(bytes(buf[:n]))
             rs_bytes2 = b"".join(parts2)
 
-        self.assertEqual(rs_bytes, py_bytes)
-        self.assertEqual(rs_bytes2, py_bytes)
-        self.assertEqual(
-            (stream.candidates, stream.invalid, stream.skipped), (py_loaded, py_invalid, py_skipped)
-        )
-        self.assertEqual(
-            (stream2.candidates, stream2.invalid, stream2.skipped),
-            (py_loaded, py_invalid, py_skipped),
-        )
+        self.assertEqual(python, (expected, *counts))
+        self.assertEqual(rs_bytes, expected)
+        self.assertEqual(rs_bytes2, expected)
+        self.assertEqual((stream.candidates, stream.invalid, stream.skipped), counts)
+        self.assertEqual((stream2.candidates, stream2.invalid, stream2.skipped), counts)
 
-    def test_building_fixtures_conflicts_and_fallback_match_python_exactly(self) -> None:
+    def test_building_fixtures_conflicts_and_fallback_give_the_expected_copy_bytes(self) -> None:
         fixtures_payload = (
             b"acct\tbld_num\ttype\tunits\n"
             b"P1\t1\tRMB\t3.00\n"
@@ -224,20 +247,37 @@ class HcadFastRowsParityTests(SimpleTestCase):
             b"\t\t\t\t\t\t\t\t\t\t\t\t\t\n"
             b"SHORT\t1\t2\n"
         )
-        # The leftover sty column is not read.
-        expected = {
-            "P1": ("1001", 1.5, "Very Good"),
-            "P2": ("1001", None, ""),
-            "P3": ("1001", None, ""),
-            "P4": ("1001", None, "Unsound"),
-            "CAFÉ": ("1001", None, "Average"),
-        }
         account_map = {"P1": 10, "P2": 20, "P3": 30, "P4": 40, "CAFÉ": 50}
         metadata = (
             "2026-12-20T12:00:00+00:00",
             "batch123",
             "2026-12-20T12:00:00+00:00",
             "2026-12-20T12:00:00+00:00",
+        )
+        stamps = (
+            "\t2026-12-20T12:00:00+00:00\tbatch123"
+            "\t2026-12-20T12:00:00+00:00\t2026-12-20T12:00:00+00:00\n"
+        )
+        # The leftover sty column is not read: a height is 1.5 from the fixtures, or unknown.
+        expected = (
+            "10\tP1\t1\t1001\t\t\t\tVery Good\t1995\t\\N\t2000\t1800.0\t1600.0\t2000.0\t"
+            "1.5\t\t\t\t\t3\t2.5\t1\t1\tt" + stamps
+        )
+        expected += (
+            "20\tP2\t1\t1001\t\t\t\t\t1980\t2010\t1995\t1500.0\t1500.0\t1500.0\t"
+            "\\N\t\t\t\t\t5\t1.0\t2\t0\tt" + stamps
+        )
+        expected += (
+            "30\tP3\t2\t1001\t\t\t\t\t2020\t\\N\t\\N\t2200.0\t1800.0\t2400.0\t"
+            "\\N\t\t\t\t\t4\t3.0\t1\t2\tt" + stamps
+        )
+        expected += (
+            "40\tP4\t1\t1001\t\t\t\tUnsound\t1970\t\\N\t\\N\t1000.0\t1000.0\t1000.0\t"
+            "\\N\t\t\t\t\t2\t\\N\t0\t\\N\tt" + stamps
+        )
+        expected += (
+            "50\tCAFÉ\t1\t1001\t\t\t\tAverage\t2005\t\\N\t\\N\t1200.0\t\\N\t\\N\t"
+            "\\N\t\t\t\t\t2\t2.0\t1\t0\tt" + stamps
         )
 
         with tempfile.TemporaryDirectory() as directory:
@@ -249,42 +289,21 @@ class HcadFastRowsParityTests(SimpleTestCase):
                 fx_path, self._write_bytes(directory, "structural_elem1.txt", structural_payload)
             )
 
-            rows = [
-                row.as_dict()
-                for row in iter_building_rows(bld_path, account_map, fx)
-                if row.is_loadable
-            ]
-            py_bytes, py_loaded, py_invalid, py_skipped = _python_copy_bytes(
-                iter_building_rows(bld_path, account_map, fx), metadata
-            )
             stream = hcad_fast.open_building_copy_stream(
                 [str(bld_path)],
                 hcad_fast.AccountMap.from_dict(account_map),
                 fx.table,
                 metadata=list(metadata),
             )
-            rs_bytes = stream.read(-1)
+            self._assert_copy(
+                stream,
+                iter_building_rows(bld_path, account_map, fx),
+                expected,
+                (5, 2, 1),
+                metadata,
+            )
 
-        self.assertEqual(
-            (stream.candidates, stream.invalid, stream.skipped), (py_loaded, py_invalid, py_skipped)
-        )
-        self.assertEqual(
-            {
-                row["account_number"]: (
-                    row["building_type"],
-                    row["stories"],
-                    row["condition_code"],
-                )
-                for row in rows
-            },
-            expected,
-        )
-        self.assertEqual(py_loaded, 5)
-        self.assertEqual(py_invalid, 2)
-        self.assertEqual(py_skipped, 1)
-        self.assertEqual(rs_bytes, py_bytes)
-
-    def test_extra_features_cross_file_ordinals_match_python_exactly(self) -> None:
+    def test_extra_features_cross_file_ordinals_give_the_expected_copy_bytes(self) -> None:
         f1_payload = (
             b"acct\tbld_num\tcd\tl_dscr\tdscr\tcount\tlength\twidth\tgrade\tcond_cd\tact_yr\tuts\tasd_val\tarea\n"
             b'P1\t0\tRRS1\tShed \\ "A"\tFallback\t1\t10\t12\t3\tA\t2015\t$1,500\t999\t120\n'
@@ -307,6 +326,19 @@ class HcadFastRowsParityTests(SimpleTestCase):
             "2026-12-20T12:00:00+00:00",
             "2026-12-20T12:00:00+00:00",
         )
+        stamps = (
+            "\t2026-12-20T12:00:00+00:00\tb\\\\1\\t2"
+            "\t2026-12-20T12:00:00+00:00\t2026-12-20T12:00:00+00:00\n"
+        )
+        expected = (
+            '7\tP1\t0\tRRS1\tShed \\\\ "A"\t1.0\t120.0\t10.0\t12.0\t'
+            "3\tA\t2015\t1500.0\tt\t1" + stamps
+        )
+        expected += "7\tP1\t0\tRRS1\tShed Two\t2.0\t\\N\t\\N\t\\N\t\t\t\\N\t\\N\tt\t2" + stamps
+        expected += (
+            "7\tP1\t0\tRRS1\tShed Three\t\\N\t\\N\t\\N\t\\N\t" "\t\t\\N\t2500.0\tt\t3" + stamps
+        )
+        expected += "8\tCAFÉ\t1\tPOOL\tPool\t\\N\t\\N\t\\N\t\\N\t\t\t\\N\t15000.5\tt\t1" + stamps
 
         with tempfile.TemporaryDirectory() as directory:
             p1 = self._write_bytes(directory, "extra_features_detail1.txt", f1_payload)
@@ -315,24 +347,15 @@ class HcadFastRowsParityTests(SimpleTestCase):
             ordinals: dict[tuple[str, str, int], int] = {}
             all_rows = list(iter_extra_feature_rows(p1, account_map, ordinals=ordinals))
             all_rows.extend(iter_extra_feature_rows(p2, account_map, ordinals=ordinals))
-            py_bytes, py_loaded, py_invalid, py_skipped = _python_copy_bytes(all_rows, metadata)
 
             stream = hcad_fast.open_extra_feature_copy_stream(
                 [str(p1), str(p2)],
                 account_map,
                 metadata=list(metadata),
             )
-            rs_bytes = stream.read(-1)
+            self._assert_copy(stream, all_rows, expected, (4, 5, 0), metadata)
 
-        self.assertEqual(
-            (stream.candidates, stream.invalid, stream.skipped), (py_loaded, py_invalid, py_skipped)
-        )
-        self.assertEqual(py_loaded, 4)
-        self.assertEqual(py_invalid, 5)
-        self.assertEqual(py_skipped, 0)
-        self.assertEqual(rs_bytes, py_bytes)
-
-    def test_validate_dataset_matches_python_counts_and_conflicts(self) -> None:
+    def test_validate_dataset_gives_the_expected_counts_and_conflicts(self) -> None:
         prop_payload = (
             b"acct\tsite_addr_1\tstate_class\ttot_appr_val\n"
             b"R1\t1 OAK\tA1\t100\n"
@@ -348,6 +371,10 @@ class HcadFastRowsParityTests(SimpleTestCase):
             b"R1\t1\t1900\n"  # conflict
             b"R2\t1\t1500\n"
         )
+        # Counts are (loaded, invalid, skipped); a conflict names its file and its identity.
+        expected_prop = (2, 1, 3, [("real_acct.txt", ("R2",))])
+        expected_accounts = {"R1": 1, "R2": 2}
+        expected_bld = (2, 0, 1, [("building_res.txt", ("R1", 1))])
         with tempfile.TemporaryDirectory() as directory:
             prop_path = self._write_bytes(directory, "real_acct.txt", prop_payload)
             bld_path = self._write_bytes(directory, "building_res.txt", bld_payload)
@@ -358,17 +385,18 @@ class HcadFastRowsParityTests(SimpleTestCase):
             rs_prop = hcad_fast.validate_dataset("real_acct", [str(prop_path)])
             self.assertEqual(
                 (rs_prop.loaded, rs_prop.invalid, rs_prop.skipped, rs_prop.conflicts),
-                py_prop[:4],
+                expected_prop,
             )
+            self.assertEqual(py_prop, (*expected_prop, expected_accounts))
             assert rs_prop.account_map is not None
-            self.assertEqual(len(rs_prop.account_map), len(py_prop[4]))
-            for acct, pid in py_prop[4].items():
+            self.assertEqual(len(rs_prop.account_map), len(expected_accounts))
+            for acct, pid in expected_accounts.items():
                 self.assertEqual(rs_prop.account_map.get(acct), pid)
 
             fx = FixturesAggregator()
             py_bld = _python_validate(
                 "building_res",
-                [(bld_path.name, list(iter_building_rows(bld_path, py_prop[4], fx)))],
+                [(bld_path.name, list(iter_building_rows(bld_path, expected_accounts, fx)))],
             )
             rs_bld = hcad_fast.validate_dataset(
                 "building_res",
@@ -378,57 +406,62 @@ class HcadFastRowsParityTests(SimpleTestCase):
             )
             self.assertEqual(
                 (rs_bld.loaded, rs_bld.invalid, rs_bld.skipped, rs_bld.conflicts),
-                py_bld[:4],
+                expected_bld,
             )
+            self.assertEqual(py_bld[:4], expected_bld)
 
-    def test_empty_file_and_header_only_return_zero_counts(self) -> None:
+    def test_empty_header_only_and_blank_header_files_give_no_rows(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             empty = self._write_bytes(directory, "empty.txt", b"")
             hdr_only = self._write_bytes(directory, "hdr.txt", b"acct\tstate_class\n")
             blank_hdr = self._write_bytes(directory, "blank_hdr.txt", b"\nP1\tA1\n")
 
-            for path in (empty, hdr_only, blank_hdr):
+            # A row with a value under a blank header has more fields than it, so it is invalid.
+            for path, counts in (
+                (empty, (0, 0, 0)),
+                (hdr_only, (0, 0, 0)),
+                (blank_hdr, (0, 1, 0)),
+            ):
                 with self.subTest(name=path.name):
-                    py_bytes, py_l, py_i, py_s = _python_copy_bytes(iter_property_rows(path))
                     stream = hcad_fast.open_property_copy_stream([str(path)])
-                    self.assertEqual(stream.read(-1), py_bytes)
-                    self.assertEqual(
-                        (stream.candidates, stream.invalid, stream.skipped), (py_l, py_i, py_s)
-                    )
+                    self._assert_copy(stream, iter_property_rows(path), "", counts)
 
     def test_readinto_rejects_non_contiguous_buffer_without_advancing_stream(self) -> None:
         payload = b"acct\tsite_addr_1\tstate_class\nP1\t1 OAK\tA1\n"
         with tempfile.TemporaryDirectory() as directory:
             path = self._write_bytes(directory, "real_acct.txt", payload)
             stream = hcad_fast.open_property_copy_stream([str(path)])
-            expected = hcad_fast.open_property_copy_stream([str(path)]).read(-1)
 
             non_contiguous = memoryview(bytearray(16))[::2]
             with self.assertRaises(ValueError):
                 stream.readinto(non_contiguous)
 
-            self.assertEqual(stream.read(-1), expected)
+            self._assert_copy(
+                stream,
+                iter_property_rows(path),
+                "P1\t1 OAK\t\t\t\t\\N\t\\N\t\\N\t\\N\tA1\tt\tf\t\t\t\t\n",
+                (1, 0, 0),
+            )
 
-    def test_coerce_int_above_2_pow_53_matches_python_exactly(self) -> None:
-        # 9007199254740993 == 2**53 + 1; Python int(float(...)) rounds to 9007199254740992.
+    def test_an_integer_above_2_pow_53_is_rounded_as_a_float(self) -> None:
+        # 9007199254740993 == 2**53 + 1, which a float cannot hold.
         building_payload = b"acct\tbld_num\tfireplace\nP1\t1\t9007199254740993\n"
         account_map = {"P1": 10}
         with tempfile.TemporaryDirectory() as directory:
             bld_path = self._write_bytes(directory, "building_res.txt", building_payload)
             fx = FixturesAggregator()
-            py_bytes, py_l, py_i, py_s = _python_copy_bytes(
-                iter_building_rows(bld_path, account_map, fx)
-            )
             stream = hcad_fast.open_building_copy_stream(
                 [str(bld_path)],
                 hcad_fast.AccountMap.from_dict(account_map),
                 fx.table,
             )
-            rs_bytes = stream.read(-1)
-
-        self.assertIn(b"\t9007199254740992\t", py_bytes)
-        self.assertEqual(rs_bytes, py_bytes)
-        self.assertEqual((stream.candidates, stream.invalid, stream.skipped), (py_l, py_i, py_s))
+            self._assert_copy(
+                stream,
+                iter_building_rows(bld_path, account_map, fx),
+                "10\tP1\t1\t\t\t\t\t\t\\N\t\\N\t\\N\t\\N\t\\N\t\\N\t"
+                "\\N\t\t\t\t\t\\N\t\\N\t\\N\t9007199254740992\tt\n",
+                (1, 0, 0),
+            )
 
 
 @skipUnless(connection.vendor == "postgresql", "CopyStreamSource requires PostgreSQL")
