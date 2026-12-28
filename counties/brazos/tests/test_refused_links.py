@@ -1,7 +1,8 @@
 """When the links of BCAD's pages stop an import, through the commands an operator runs.
 
-An import never chooses between two GIS archives of the newest year (#536), and never leaves out
-one whose address cannot be parsed, because that can be the newest (#587).
+An import never chooses between two GIS archives of the newest year (#536). It never leaves out a
+certified export or GIS archive whose address cannot be parsed, whichever year it is for, because
+that can be the newest (#587). The last test checks the User-Agent of each request.
 """
 
 from __future__ import annotations
@@ -192,28 +193,42 @@ def unreadable(page: str, text: str, address: str = BAD) -> str:
 class UnreadableAddressTests(PageLinksTestCase):
     """A bad address stops the import, whichever year its link is for."""
 
-    CERTIFIED_IMPORTS = {
-        CAD: ("--year", str(YEAR), "--force"),
-        ANNUAL: ("--year", str(YEAR), "--force"),
-    }
+    def assert_named(self, command: str, page: str, text: str, *flags: str) -> None:
+        # Each command has a test of its own, because its imports hold hundreds of database
+        # locks until the test ends.
+        good = self.bcad.links[page]
+        # An older year than the one to import, the same one, and a newer one.
+        for year in (2019, YEAR, YEAR + 1):
+            bad = text.format(year)
+            for links in ([(bad, BAD), *good], [*good, (bad, BAD)]):
+                self.bcad.links[page] = links
+                with self.subTest(year=year, first=links[0]):
+                    self.assertEqual(
+                        self.refusal(command, *flags, page=page), unreadable(page, bad)
+                    )
 
-    def test_each_import_names_the_page_the_text_and_the_address(self):
-        for page, commands, text in (
-            (BCAD_PORTAL_URL, self.CERTIFIED_IMPORTS, "Download {} Certified Data"),
-            (GIS_PORTAL_URL, GIS_IMPORTS, "{} Certified Shapefiles Download"),
-        ):
-            good = self.bcad.links[page]
-            # An older year than the one to import, the same one, and a newer one.
-            for year in (2019, YEAR, YEAR + 1):
-                bad = text.format(year)
-                for links in ([(bad, BAD), *good], [*good, (bad, BAD)]):
-                    self.bcad.links[page] = links
-                    for command, flags in commands.items():
-                        with self.subTest(command, page=page, year=year, first=links[0]):
-                            error = self.refusal(command, *flags, page=page)
+    def assert_certified_link_named(self, command: str) -> None:
+        text = "Download {} Certified Data"
+        self.assert_named(command, BCAD_PORTAL_URL, text, "--year", str(YEAR), "--force")
 
-                            self.assertEqual(error, unreadable(page, bad))
-            self.bcad.links[page] = good
+    def assert_gis_link_named(self, command: str) -> None:
+        text = "{} Certified Shapefiles Download"
+        self.assert_named(command, GIS_PORTAL_URL, text, *GIS_IMPORTS[command])
+
+    def test_the_property_import_names_a_certified_link(self):
+        self.assert_certified_link_named(CAD)
+
+    def test_the_annual_refresh_names_a_certified_link(self):
+        self.assert_certified_link_named(ANNUAL)
+
+    def test_the_annual_refresh_names_a_gis_link(self):
+        self.assert_gis_link_named(ANNUAL)
+
+    def test_the_gis_import_names_a_gis_link(self):
+        self.assert_gis_link_named(GIS)
+
+    def test_the_coordinate_import_names_a_gis_link(self):
+        self.assert_gis_link_named(ENRICH)
 
     def test_a_certified_export_without_a_year_counts_too(self):
         self.bcad.links[BCAD_PORTAL_URL].append(("Certified Data", BAD))

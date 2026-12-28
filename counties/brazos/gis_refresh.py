@@ -47,6 +47,7 @@ Pipeline:
      "... Certified Shapefiles Download" .zip link (the page also lists
      older years, a monthly-update variant, and unrelated map-book
      downloads, so link text -- not just file extension -- must be checked).
+     Stop when the newest year has more than one.
   2. Stream-download the archive into BCAD_DOWNLOAD_DIR. Without --force, a
      zip already there is used instead, with a warning unless BCAD's file is
      known to have the same size.
