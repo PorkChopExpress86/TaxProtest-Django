@@ -389,10 +389,10 @@ ENTITY_INFO_LAYOUT: tuple[FieldSpec, ...] = (
 class EntityInfoRow(TypedDict):
     """One parsed line from APPRAISAL_ENTITY_INFO.TXT; field set/types mirror
     ENTITY_INFO_LAYOUT exactly. Two independent callers (``load_brazos_cad``'s
-    ``_load_entity_info`` and ``import_brazos_assessment_history``'s
-    ``_roll_up_year``) pull fields out of this shape -- typing it means a
-    field renamed here, or a typo at either call site, is a mypy error
-    instead of a silent ``KeyError``/``None`` deep inside a bulk-load loop.
+    ``_load_entity_info`` and ``history_year.examine``) pull fields out of this
+    shape -- typing it means a field renamed here, or a typo at either call site,
+    is a mypy error instead of a silent ``KeyError``/``None`` deep inside a
+    bulk-load loop.
     """
 
     prop_id: str

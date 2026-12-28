@@ -10,7 +10,8 @@ from django.test import SimpleTestCase
 
 BRAZOS = Path(__file__).resolve().parents[1]
 
-# Production modules on the property-import path. Tests may reach private helpers.
+# Production modules on the property-import path, and the one that judges a history year.
+# Tests may reach private helpers.
 PRODUCTION_MODULES = (
     "stage_contract.py",
     "property_import.py",
@@ -18,6 +19,7 @@ PRODUCTION_MODULES = (
     "gis_refresh.py",
     "source_validation.py",
     "candidate.py",
+    "history_year.py",
 )
 
 

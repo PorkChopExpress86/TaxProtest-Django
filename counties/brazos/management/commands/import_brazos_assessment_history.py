@@ -16,55 +16,12 @@ multiple years' rows exist in the table: it walks consecutive tax_year rows
 itself (see ``counties.common.analysis.assessment_history_rows``), the same
 way it already does for Harris.
 
-Field mapping, all from ``APPRAISAL_ENTITY_INFO.TXT``, read through
-``parsers/pacs.py``'s ``ENTITY_INFO_DESCRIPTION`` (its file name, parser and
-minimum line length; the field offsets are ``ENTITY_INFO_LAYOUT``) -- verified
-against two real exports of different record lengths (2022: 2,614 bytes/line;
-2025: 2,750 bytes/line, cross-checked against the live-verified
-``PropertyAccount.assessed_value``; see that layout's docstring for the full
-evidence):
+Each year is settled at the end of its turn, before the next one is read. An error that ends the
+import therefore leaves the years before it settled, and the site can show new and old years side
+by side until the import is run again.
 
-  AssessmentHistory.assessed_value  <- assessed_value   (same field already
-                                        used for PropertyAccount's rollup)
-  AssessmentHistory.appraised_value <- appraised_value
-  AssessmentHistory.market_value    <- market_value
-  AssessmentHistory.cap_account     <- "Y" if appraised_value > assessed_value
-                                        else "" (a value-capping reduction
-                                        was applied that year; see the
-                                        layout's docstring for why this
-                                        reflects the cap specifically and not
-                                        an entity-specific exemption)
-
-Deliberately NOT populated: ``prior_appraised_value``/``prior_market_value``
-(HCAD carries these directly in ``real_acct.txt``; nothing in BCAD's export
-does, but nothing needs them either -- ``evaluate_cap_status`` falls back to
-an actual prior-year row when one exists, which multi-year loading supplies)
-and ``new_construction_value`` (no verified BCAD source; the cap calculation
-already defaults a missing value to $0, same as Harris when it lacks one).
-
-APPRAISAL_ENTITY_INFO.TXT is a property-times-taxing-entity file (roughly
-five to ten rows per property). A taxing unit that covers only part of a
-property has only that part's market, appraised and assessed values, so this
-command rolls up to one row per property by keeping the entity row that covers
-the whole of it (``whole_property_rank``, shared with the certified CAD import).
-All three values come from that one row, so the sanity check compares values
-from a single record.
-
-A year whose file has any row for another tax year (a blank or all-zero year
-included) is recorded as unavailable coverage (``entity_info_year_mismatch``),
-as is one with any line too short for the layout, or not of its file's one record
-length (``entity_info_truncated``);
-the year mismatch is the one recorded when a year has both. Nothing else about
-the file is held to the CAD stage's whole-file strictness: historical years use
-older layouts, and each year passes or fails on its own (ADR-0004, ADR-0012).
-A year that fails this way, or any other way once its source was read, loses
-its history rows, so a year that loaded earlier is not left showing old values
-(#227). A failure to obtain the source at all (``ACQUISITION_FAILURE_CATEGORIES``)
-leaves a year that is already available, and its rows, as they were. That
-includes ``--skip-extract`` for a year with no extracted files (#254), or whose
-extracted entity file did not come from the archive on disk (#283). It also
-includes a year for which BCAD's page lists more than one certified export, as
-this import never chooses between them (#325).
+What is read from a year's file, and what happens to a year whose source is refused or could not
+be obtained, is in ``counties/brazos/history_year.py``.
 
 Usage:
     python manage.py import_brazos_assessment_history
@@ -75,8 +32,7 @@ Usage:
 import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
-from decimal import Decimal
+from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 
@@ -84,17 +40,8 @@ import requests
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from counties.brazos.models import (
-    BrazosHistoricalCoverage,
-    HistoricalCoverageFailure,
-    HistoricalCoverageStatus,
-    PropertyAccount,
-)
-from counties.brazos.parsers.pacs import (
-    ENTITY_INFO_DESCRIPTION,
-    iter_pacs_records,
-    malformed_numeric_fields,
-)
+from counties.brazos.history_year import RefusedYear, examine, settle
+from counties.brazos.models import HistoricalCoverageFailure, PropertyAccount
 from counties.brazos.portal import (
     BCAD_PORTAL_URL,
     CERTIFIED_PAGE,
@@ -102,12 +49,9 @@ from counties.brazos.portal import (
     download_archive,
     extract_zip,
     offered_files,
-    resolve_timestamped_file,
     several_exports_message,
 )
-from counties.brazos.source_validation import came_from_archive
-from counties.brazos.tax_units import whole_property_rank
-from counties.common.import_audit import audited_operation, record_sources
+from counties.common.import_audit import audited_operation
 from counties.common.import_writers import (
     fenced_write,
     read_only_source_root,
@@ -115,94 +59,22 @@ from counties.common.import_writers import (
     warn_of_newer_version,
     working_source_root,
 )
-from counties.common.tax_models import AssessmentHistory
 
 #: How many recent years to default to when --start-year/--end-year are
 #: omitted, matching Harris's import_assessment_history default window.
 DEFAULT_YEAR_SPAN = 5
 
-#: Below this fraction of rolled-up properties satisfying
-#: market_value >= appraised_value >= assessed_value, refuse to load a year.
-#: Guards against an unverified year (this project has only checked 2022 and
-#: 2025) turning out to have a different field layout -- see the module and
-#: ENTITY_INFO_LAYOUT docstrings for how this was verified for those two.
-MIN_SANE_ORDER_FRACTION = Decimal("0.90")
 
-COUNTY = "brazos"
+class _PrintFailed(Exception):
+    """A print failed while a source was being obtained.
 
-#: Failures where no source was obtained for the year: the portal listing,
-#: the archive, its download, or its extraction (which failed, was never done,
-#: or was of another archive). An already-available year keeps its earlier load through one of
-#: these. Every other failure means the year's source was read and refused, so
-#: the year becomes unavailable and loses its history rows whatever its
-#: coverage was (#227).
-ACQUISITION_FAILURE_CATEGORIES = frozenset(
-    {
-        HistoricalCoverageFailure.SOURCE_LISTING_FAILED,
-        HistoricalCoverageFailure.SOURCE_UNAVAILABLE,
-        HistoricalCoverageFailure.SOURCE_DOWNLOAD_FAILED,
-        HistoricalCoverageFailure.SOURCE_EXTRACT_FAILED,
-    }
-)
+    It is no ``OSError``, so the ``except`` for a source that could not be obtained lets it
+    through, and a closed terminal is not recorded as a failure of the source.
+    """
 
-#: The numeric ENTITY_INFO fields this import reads. A malformed one parses to
-#: None like a blank one would, so each is counted instead of trusted. Only the
-#: row kept per property is counted (the values the import writes), so
-#: ``malformed_values_by_year`` is malformed values written, not in the file.
-HISTORY_NUMERIC_FIELDS = frozenset(
-    {"tax_year", "assessed_value", "appraised_value", "market_value"}
-)
-
-
-@dataclass(frozen=True)
-class YearRollup:
-    """One property's history values for a year, all taken from the one entity
-    row that covers the whole property."""
-
-    account_number: str
-    assessed_value: Decimal | None
-    appraised_value: Decimal | None
-    market_value: Decimal | None
-    #: Non-blank source values that did not parse and were read as None.
-    malformed_values: int = 0
-
-    @property
-    def cap_account(self) -> str:
-        if self.appraised_value is not None and self.assessed_value is not None:
-            if self.appraised_value > self.assessed_value:
-                return "Y"
-        return ""
-
-    @property
-    def is_sanely_ordered(self) -> bool:
-        """market >= appraised >= assessed, or vacuously true if any is missing."""
-        market, appraised, assessed = self.market_value, self.appraised_value, self.assessed_value
-        if market is None or appraised is None or assessed is None:
-            return True
-        return market >= appraised >= assessed
-
-
-@dataclass(frozen=True)
-class EntityInfoRollup:
-    """One year's rollup and the entity rows it had to reject."""
-
-    rollups: list[YearRollup]
-    #: Rows whose tax year is not the requested year, a blank or all-zero year included.
-    year_mismatch: int
-    #: Lines shorter than ``ENTITY_INFO_DESCRIPTION.minimum_length``, or whose length is not
-    #: the one the file's records have.
-    truncated: int
-    #: Where the file's first rejected row or line is, if it has one.
-    first_rejected_line: int | None = None
-
-    @property
-    def rejection_category(self) -> HistoricalCoverageFailure | None:
-        """The unavailable-coverage category a rejected row earns its year, if any."""
-        if self.year_mismatch:
-            return HistoricalCoverageFailure.ENTITY_INFO_YEAR_MISMATCH
-        if self.truncated:
-            return HistoricalCoverageFailure.ENTITY_INFO_TRUNCATED
-        return None
+    def __init__(self, error: OSError) -> None:
+        super().__init__(str(error))
+        self.error = error
 
 
 class SourceRoots(NamedTuple):
@@ -274,6 +146,20 @@ class Command(BaseCommand):
             "cleans up). Cannot be combined with --dry-run.",
         )
 
+    # ------------------------------------------------------------------ printing
+
+    def _log(self, message: str) -> None:
+        """Print a line of a step whose ``OSError`` counts as a failure of the source."""
+        try:
+            self.stdout.write(message)
+        except OSError as exc:
+            raise _PrintFailed(exc) from exc
+
+    def _refuse(self, refused: RefusedYear, *, dry_run: bool) -> None:
+        """Settle a refused year, then say why it was refused."""
+        settle(self._operation, refused, dry_run=dry_run)
+        self.stdout.write(self.style.WARNING(refused.message))
+
     # ------------------------------------------------------------------ portal
 
     def _list_archives(self, portal_url: str) -> dict[int, str]:
@@ -283,14 +169,14 @@ class Command(BaseCommand):
         left out. A year with more than one goes into ``_clashing_exports``
         instead, with their addresses: this import never chooses between them.
         """
-        exports = offered_files(replace(CERTIFIED_PAGE, url=portal_url), log=self.stdout.write)
+        exports = offered_files(replace(CERTIFIED_PAGE, url=portal_url), log=self._log)
         dated = {year: addresses for year, addresses in exports.items() if year is not None}
         if not dated:
             raise CommandError(
                 f"No dated certified export .zip links found at {portal_url}. "
                 "The portal layout may have changed."
             )
-        self.stdout.write(f"  found {len(dated)} certified years: {min(dated)}-{max(dated)}")
+        self._log(f"  found {len(dated)} certified years: {min(dated)}-{max(dated)}")
         self._clashing_exports = {
             year: addresses for year, addresses in dated.items() if len(addresses) > 1
         }
@@ -308,7 +194,7 @@ class Command(BaseCommand):
             destination,
             force=force,
             dry_run=dry_run,
-            log=lambda msg: self.stdout.write(f"  {msg}"),
+            log=lambda msg: self._log(f"  {msg}"),
         )
 
     def _extract(self, archive: Path, extract_dir: Path, *, dry_run: bool) -> None:
@@ -316,142 +202,8 @@ class Command(BaseCommand):
             archive,
             extract_dir,
             dry_run=dry_run,
-            log=lambda msg: self.stdout.write(f"  {msg}"),
+            log=lambda msg: self._log(f"  {msg}"),
         )
-
-    @staticmethod
-    def _resolve_entity_info_file(extract_dir: Path) -> Path | None:
-        """Locate APPRAISAL_ENTITY_INFO.TXT under ``extract_dir`` (see
-        ``resolve_timestamped_file`` for the timestamp-prefix/newest-match
-        rationale). ``warn_on_missing=False`` because ``handle()`` already
-        raises a ``CommandError`` when this returns ``None``."""
-        return resolve_timestamped_file(
-            extract_dir, ENTITY_INFO_DESCRIPTION.filename, warn_on_missing=False
-        )
-
-    # ------------------------------------------------------------------ parse
-
-    def _roll_up_year(
-        self, entity_info_path: Path, tax_year: int, accounts: set[str] | None
-    ) -> EntityInfoRollup:
-        kept: dict[str, YearRollup] = {}
-        kept_ranks: dict[str, tuple[bool, int, Decimal]] = {}
-        mismatched = 0
-        truncated = 0
-        first_rejected_line = None
-        skipped_unscoped = 0
-
-        for record in iter_pacs_records(entity_info_path):
-            line = record.text
-            if not record.is_whole or len(line) < ENTITY_INFO_DESCRIPTION.minimum_length:
-                truncated += 1
-                first_rejected_line = first_rejected_line or record.line_number
-                continue
-            fields = ENTITY_INFO_DESCRIPTION.parse_fn(line)
-            # A blank or all-zero year parses to None, which is not the requested year either.
-            if fields.get("tax_year") != tax_year:
-                mismatched += 1
-                first_rejected_line = first_rejected_line or record.line_number
-                continue
-
-            prop_id = fields["prop_id"]
-            if not prop_id:
-                continue
-            if accounts is not None and prop_id not in accounts:
-                skipped_unscoped += 1
-                continue
-            assessed_value = fields.get("assessed_value")
-            rank = whole_property_rank(fields["tax_unit_code"], assessed_value)
-            if prop_id in kept_ranks and rank <= kept_ranks[prop_id]:
-                continue
-
-            kept_ranks[prop_id] = rank
-            kept[prop_id] = YearRollup(
-                account_number=prop_id,
-                assessed_value=assessed_value,
-                appraised_value=fields.get("appraised_value"),
-                market_value=fields.get("market_value"),
-                malformed_values=sum(
-                    1
-                    for name in malformed_numeric_fields(line, ENTITY_INFO_DESCRIPTION.layout)
-                    if name in HISTORY_NUMERIC_FIELDS
-                ),
-            )
-
-        if accounts is not None:
-            self.stdout.write(
-                f"  scoped to already-ingested accounts: kept {len(kept):,}, "
-                f"skipped {skipped_unscoped:,} not in PropertyAccount"
-            )
-        return EntityInfoRollup(
-            list(kept.values()),
-            year_mismatch=mismatched,
-            truncated=truncated,
-            first_rejected_line=first_rejected_line,
-        )
-
-    def _verify_sane_order(self, tax_year: int, rollups: list[YearRollup]) -> None:
-        # A row with a malformed value is checkable and fails: otherwise a year
-        # that parses mostly to None would pass on its few readable rows.
-        checkable = [r for r in rollups if r.market_value is not None or r.malformed_values]
-        if not checkable:
-            raise CommandError(
-                f"No rows for tax_year {tax_year} had a market_value -- refusing to "
-                "trust this year's field layout. Confirm APPRAISAL_ENTITY_INFO.TXT "
-                "for this year matches the offsets documented in parsers/pacs.py's "
-                "ENTITY_INFO_LAYOUT before retrying."
-            )
-        sane = sum(1 for r in checkable if r.is_sanely_ordered and not r.malformed_values)
-        fraction = Decimal(sane) / Decimal(len(checkable))
-        self.stdout.write(
-            f"  sanity check: {sane:,}/{len(checkable):,} properties satisfy "
-            f"market >= appraised >= assessed ({fraction:.1%})"
-        )
-        if fraction < MIN_SANE_ORDER_FRACTION:
-            raise CommandError(
-                f"Only {fraction:.1%} of tax_year {tax_year} rows satisfy "
-                f"market >= appraised >= assessed (need >= {MIN_SANE_ORDER_FRACTION:.0%}). "
-                "This year's export likely uses a different record layout than the "
-                "ones verified in ENTITY_INFO_LAYOUT's docstring -- refusing to load "
-                "it rather than write unreliable values. Re-verify the byte offsets "
-                "against this year's real export before retrying."
-            )
-
-    def _record_year_failure(
-        self, tax_year: int, failure: HistoricalCoverageFailure, *, dry_run: bool
-    ) -> None:
-        # The stored category, exactly as earlier imports wrote it (ADR-0024).
-        failure_category = failure.value
-        if dry_run:
-            # Reported only: a dry run writes no coverage and no evidence beyond its own.
-            self._operation.warnings.append(f"History {tax_year}: {failure_category} (dry run)")
-            return
-        with fenced_write():
-            if failure in ACQUISITION_FAILURE_CATEGORIES:
-                kept = BrazosHistoricalCoverage.objects.filter(
-                    tax_year=tax_year, status=HistoricalCoverageStatus.AVAILABLE
-                ).exists()
-            else:
-                kept = False
-                AssessmentHistory.objects.filter(tax_year=tax_year, county=COUNTY).delete()
-            if not kept:
-                BrazosHistoricalCoverage.objects.update_or_create(
-                    tax_year=tax_year,
-                    defaults={
-                        "status": HistoricalCoverageStatus.UNAVAILABLE,
-                        "failure_category": failure_category,
-                    },
-                )
-        if kept:
-            # No newer source was read, so the year's earlier qualified load stands.
-            self._operation.warnings.append(
-                f"History {tax_year}: {failure_category} (kept the earlier load)"
-            )
-            return
-        self._operation.warnings.append(f"History {tax_year}: {failure_category}")
-        self._operation.evidence.setdefault("unavailable_years", {})[
-            str(tax_year)
-        ] = failure_category
 
     # ------------------------------------------------------------------ main
 
@@ -471,7 +223,10 @@ class Command(BaseCommand):
             # Filled by ``_list_archives``: each year with several exports, and their addresses.
             self._clashing_exports: dict[int, list[str]] = {}
             with self._source_roots(dry_run=options["dry_run"]) as roots:
-                self._handle(roots, **options)
+                try:
+                    self._handle(roots, **options)
+                except _PrintFailed as failed:
+                    raise failed.error from None
 
     @contextmanager
     def _source_roots(self, *, dry_run: bool) -> Iterator[SourceRoots]:
@@ -535,17 +290,17 @@ class Command(BaseCommand):
                     raise CommandError(
                         "--start-year must be less than or equal to --end-year"
                     ) from exc
-                for year in range(requested_start_year, requested_end_year + 1):
-                    self._record_year_failure(
-                        year, HistoricalCoverageFailure.SOURCE_LISTING_FAILED, dry_run=dry_run
-                    )
                 outcome = "could not verify" if dry_run else "recorded the failure for"
-                self.stdout.write(
-                    self.style.WARNING(
-                        f"BCAD source listing failed; {outcome} "
-                        f"{requested_start_year}-{requested_end_year}: {exc}"
-                    )
+                message = (
+                    f"BCAD source listing failed; {outcome} "
+                    f"{requested_start_year}-{requested_end_year}: {exc}"
                 )
+                for year in range(requested_start_year, requested_end_year + 1):
+                    refused = RefusedYear(
+                        year, HistoricalCoverageFailure.SOURCE_LISTING_FAILED, message
+                    )
+                    settle(self._operation, refused, dry_run=dry_run)
+                self.stdout.write(self.style.WARNING(message))
                 return
 
         end_year = options.get("end_year")
@@ -579,7 +334,8 @@ class Command(BaseCommand):
                     "load_brazos_cad first, or pass --all-accounts."
                 )
 
-        per_year_rollups: dict[int, list[YearRollup]] = {}
+        total_written = 0
+        years_written = 0
 
         for year in years:
             self.stdout.write(f"\n== {year} ==")
@@ -590,15 +346,16 @@ class Command(BaseCommand):
             if not skip_download:
                 url = archives.get(year)
                 if url is None:
-                    self._record_year_failure(
-                        year, HistoricalCoverageFailure.SOURCE_UNAVAILABLE, dry_run=dry_run
+                    refused = RefusedYear(
+                        year,
+                        HistoricalCoverageFailure.SOURCE_UNAVAILABLE,
+                        f"  source unavailable for {year}; continuing",
                     )
+                    settle(self._operation, refused, dry_run=dry_run)
                     if year in self._clashing_exports:
                         message = several_exports_message(year, self._clashing_exports[year])
                         self.stdout.write(self.style.WARNING(f"  {message}"))
-                    self.stdout.write(
-                        self.style.WARNING(f"  source unavailable for {year}; continuing")
-                    )
+                    self.stdout.write(self.style.WARNING(refused.message))
                     continue
                 try:
                     with fenced_write():
@@ -606,22 +363,20 @@ class Command(BaseCommand):
                             self._download(url, archive, force=force, dry_run=dry_run) or None
                         )
                 except (CommandError, OSError, requests.RequestException) as exc:
-                    self._record_year_failure(
-                        year, HistoricalCoverageFailure.SOURCE_DOWNLOAD_FAILED, dry_run=dry_run
+                    refused = RefusedYear(
+                        year,
+                        HistoricalCoverageFailure.SOURCE_DOWNLOAD_FAILED,
+                        f"  source download failed for {year}: {exc}; continuing",
                     )
-                    self.stdout.write(
-                        self.style.WARNING(
-                            f"  source download failed for {year}: {exc}; continuing"
-                        )
-                    )
+                    self._refuse(refused, dry_run=dry_run)
                     continue
             elif not archive.exists() and not dry_run:
-                self._record_year_failure(
-                    year, HistoricalCoverageFailure.SOURCE_UNAVAILABLE, dry_run=dry_run
+                refused = RefusedYear(
+                    year,
+                    HistoricalCoverageFailure.SOURCE_UNAVAILABLE,
+                    f"  source unavailable for {year}; continuing",
                 )
-                self.stdout.write(
-                    self.style.WARNING(f"  source unavailable for {year}; continuing")
-                )
+                self._refuse(refused, dry_run=dry_run)
                 continue
             if dry_run and not archive.exists():
                 # A dry run downloads nothing, so it cannot check a year it lacks.
@@ -632,12 +387,12 @@ class Command(BaseCommand):
 
             if skip_extract and not extract_dir.is_dir():
                 # Never extracted, so no source was read and none was refused (#254).
-                self._record_year_failure(
-                    year, HistoricalCoverageFailure.SOURCE_UNAVAILABLE, dry_run=dry_run
+                refused = RefusedYear(
+                    year,
+                    HistoricalCoverageFailure.SOURCE_UNAVAILABLE,
+                    f"  no extracted files found for {year}; continuing",
                 )
-                self.stdout.write(
-                    self.style.WARNING(f"  no extracted files found for {year}; continuing")
-                )
+                self._refuse(refused, dry_run=dry_run)
                 continue
 
             newer_version = warn_of_newer_version(archive)
@@ -651,14 +406,12 @@ class Command(BaseCommand):
                         # folder, never in the base root or a retained copy.
                         self._extract(archive, extract_dir, dry_run=False)
                 except (CommandError, OSError) as exc:
-                    self._record_year_failure(
-                        year, HistoricalCoverageFailure.SOURCE_EXTRACT_FAILED, dry_run=dry_run
+                    refused = RefusedYear(
+                        year,
+                        HistoricalCoverageFailure.SOURCE_EXTRACT_FAILED,
+                        f"  source extraction failed for {year}: {exc}; continuing",
                     )
-                    self.stdout.write(
-                        self.style.WARNING(
-                            f"  source extraction failed for {year}: {exc}; continuing"
-                        )
-                    )
+                    self._refuse(refused, dry_run=dry_run)
                     if options["keep_extracted"]:
                         # Kept, it would tell a later --skip-extract import that this year
                         # was extracted without an entity file, which rejects a loaded year
@@ -666,133 +419,37 @@ class Command(BaseCommand):
                         self._remove_extraction(extract_dir, "Failed-extraction cleanup failed")
                     continue
 
-            try:
-                entity_info_path = self._resolve_entity_info_file(extract_dir)
-                if entity_info_path is None:
-                    self._record_year_failure(
-                        year, HistoricalCoverageFailure.ENTITY_INFO_MISSING, dry_run=dry_run
-                    )
-                    self.stdout.write(
-                        self.style.WARNING(
-                            f"  entity information unavailable for {year}; continuing"
-                        )
-                    )
-                    continue
-                if skip_extract and not came_from_archive(entity_info_path, archive):
-                    # The archive on disk was not extracted, so its rows are as unread as
-                    # those of one never extracted (#254), and it is no source of this file.
-                    self._record_year_failure(
-                        year, HistoricalCoverageFailure.SOURCE_UNAVAILABLE, dry_run=dry_run
-                    )
-                    self.stdout.write(
-                        self.style.WARNING(
-                            f"  the files extracted for {year} did not come from "
-                            f"{archive.name}; run again without --skip-extract to load that "
-                            "archive; continuing"
-                        )
-                    )
-                    continue
-                if not dry_run:
-                    # Retention protects recorded sources, so a dry run records none.
-                    record_sources(
-                        self._operation,
-                        [archive, entity_info_path],
-                        source_year=year,
-                        target_year=year,
-                        source_url=source_url,
-                    )
-                rollup = self._roll_up_year(entity_info_path, year, accounts)
-                rollups = rollup.rollups
-                if not dry_run:
-                    self._operation.evidence.setdefault("entity_info_rejections_by_year", {})[
-                        str(year)
-                    ] = {"year_mismatch": rollup.year_mismatch, "truncated": rollup.truncated}
-                malformed = sum(r.malformed_values for r in rollups)
-                if not dry_run:
-                    self._operation.evidence.setdefault("malformed_values_by_year", {})[
-                        str(year)
-                    ] = malformed
-                if malformed:
-                    self.stdout.write(
-                        self.style.WARNING(
-                            f"  {malformed:,} malformed numeric values read as empty"
-                        )
-                    )
-                if rollup.rejection_category is not None:
-                    self._record_year_failure(year, rollup.rejection_category, dry_run=dry_run)
-                    self.stdout.write(
-                        self.style.WARNING(
-                            f"  entity information for {year} has "
-                            f"{rollup.year_mismatch:,} wrong-year row(s) and "
-                            f"{rollup.truncated:,} wrong-length line(s), the first on "
-                            f"line {rollup.first_rejected_line:,}; continuing"
-                        )
-                    )
-                    continue
-                self._verify_sane_order(year, rollups)
-            except (OSError, UnicodeError) as exc:
-                self._record_year_failure(
-                    year, HistoricalCoverageFailure.ENTITY_INFO_READ_FAILED, dry_run=dry_run
-                )
-                self.stdout.write(
-                    self.style.WARNING(
-                        f"  entity information could not be read for {year}: {exc}; continuing"
-                    )
-                )
+            answer = examine(
+                self._operation,
+                year,
+                archive,
+                extract_dir,
+                extracted_earlier=skip_extract,
+                source_url=source_url,
+                accounts=accounts,
+                dry_run=dry_run,
+            )
+            for line in answer.lines:
+                self.stdout.write(self.style.WARNING(line.text) if line.is_warning else line.text)
+            if isinstance(answer, RefusedYear):
+                self._refuse(answer, dry_run=dry_run)
                 continue
-            except CommandError:
-                self._record_year_failure(
-                    year, HistoricalCoverageFailure.ENTITY_INFO_PREFLIGHT_FAILED, dry_run=dry_run
-                )
-                self.stdout.write(
-                    self.style.WARNING(f"  entity preflight failed for {year}; continuing")
-                )
-                continue
-            self.stdout.write(f"  rolled up {len(rollups):,} properties for {year}")
-            per_year_rollups[year] = rollups
+            settle(self._operation, answer, dry_run=dry_run)
+            total_written += len(answer.rollups)
+            years_written += 1
+            # Let its rows go before the next year's are read.
+            del answer
 
         if dry_run:
             self.stdout.write(self.style.WARNING("\n[dry-run] nothing written"))
             return
 
-        total_written = 0
-        for year, rollups in per_year_rollups.items():
-            with fenced_write():
-                # The shared table remains county scoped; each qualified year
-                # commits independently so an old layout cannot block newer data.
-                AssessmentHistory.objects.filter(tax_year=year, county=COUNTY).delete()
-                instances = [
-                    AssessmentHistory(
-                        account_number=r.account_number,
-                        tax_year=year,
-                        county=COUNTY,
-                        assessed_value=r.assessed_value,
-                        appraised_value=r.appraised_value,
-                        market_value=r.market_value,
-                        cap_account=r.cap_account,
-                    )
-                    for r in rollups
-                ]
-                AssessmentHistory.objects.bulk_create(instances, batch_size=5000)
-                BrazosHistoricalCoverage.objects.update_or_create(
-                    tax_year=year,
-                    defaults={
-                        "status": HistoricalCoverageStatus.AVAILABLE,
-                        "failure_category": "",
-                    },
-                )
-                total_written += len(instances)
-            self._operation.evidence.update(committed=True)
-            self._operation.evidence.setdefault("rows_by_year", {})[str(year)] = len(instances)
-
-        self._operation.evidence.update(
-            records_loaded=total_written, years_processed=len(per_year_rollups)
-        )
+        self._operation.evidence.update(records_loaded=total_written, years_processed=years_written)
 
         self.stdout.write(
             self.style.SUCCESS(
                 f"\nLoaded {total_written:,} AssessmentHistory rows for "
-                f"{len(per_year_rollups)} year(s) ({start_year}-{end_year})."
+                f"{years_written} year(s) ({start_year}-{end_year})."
             )
         )
 

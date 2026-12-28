@@ -495,6 +495,11 @@ The first import of the county is always held for review. Approve and apply it
 ([Data imports](../../README.md#data-imports)) before command 3, which until then fails with
 "No PropertyAccount rows exist to scope the import to".
 
+Command 3 saves each year as soon as it has checked it. After a failed import, the good years before the
+error are loaded, and later years are as they were. Until the import is run again without an error, the
+site can show new and old years side by side. Running the same command again is safe: a good year's rows
+replace its earlier ones.
+
 BCAD can publish a rate of 0 for a unit that has not adopted its rate yet. `import_brazos_tax_rates` then
 stores no rate for that unit, removes the one stored for the same year, and names the unit in a warning:
 run it again once BCAD publishes the rate.
