@@ -302,10 +302,11 @@ class SearchResultAreaTests(TestCase):
                 PropertyRecord.objects.all().delete()
                 add_home("HNOBUILDING", total=total)
                 add_home("HEMPTY", None, total=total)
+                add_home("HZEROAREA", 0, total=total)
                 # The report does not look past the first building either.
                 add_home("HSECOND", None, 2000, total=total)
 
-                for account in ("HNOBUILDING", "HEMPTY", "HSECOND"):
+                for account in ("HNOBUILDING", "HEMPTY", "HZEROAREA", "HSECOND"):
                     with self.subTest(account=account):
                         self.assert_shown(account, page=("–", "–"), file=("", ""))
 
