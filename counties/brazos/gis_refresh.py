@@ -62,6 +62,9 @@ A property with several parcel rows gets no coordinates, because nothing says wh
 parcel is meant, and a parcel row with PROP_ID 0 belongs to no property and is
 skipped. ``inspect_gis`` stores a warning about each (#500).
 
+A property that the parcel layer does not have loses coordinates that
+``enrich_brazos_coordinates`` took from an earlier year's layer, and one warning
+counts such properties (#546).
 """
 
 from __future__ import annotations
@@ -501,6 +504,12 @@ class GisRefreshStage:
             dry_run=False,
             source_year=preparation.source_year,
         )
+        cleared = _clear_older_coordinates(preparation.target_year, preparation.source_year)
+        warnings = (
+            (_older_coordinates_warning(cleared, preparation.source_year),) if cleared else ()
+        )
+        for warning in warnings:
+            self.stdout.write(self.style.WARNING(warning))
         self.stdout.write(
             self.style.SUCCESS(
                 f"GIS load complete for tax_year={preparation.target_year}: "
@@ -508,7 +517,7 @@ class GisRefreshStage:
                 f"{results['unmatched']} shapefile parcels had no match."
             )
         )
-        return StageResult(name=self.name, metrics=results)
+        return StageResult(name=self.name, metrics=results, warnings=warnings)
 
     def cleanup(self, preparation: StagePreparation) -> None:
         """Remove GIS extraction output after a completed refresh."""
@@ -524,6 +533,23 @@ def shapefile_files(shapefile_path: Path) -> list[Path]:
     """List the files that make up a shapefile: those beside it that share its name."""
     beside = shapefile_path.parent.glob(glob.escape(shapefile_path.stem) + ".*")
     return sorted(path for path in beside if path.is_file())
+
+
+def _clear_older_coordinates(tax_year: int, layer_year: int) -> int:
+    """Clear coordinates of another year's layer, once the layer of ``layer_year`` is loaded."""
+    return (
+        PropertyAccount.objects.filter(tax_year=tax_year, coordinate_source_year__isnull=False)
+        .exclude(coordinate_source_year=layer_year)
+        .update(latitude=None, longitude=None, coordinate_source="", coordinate_source_year=None)
+    )
+
+
+def _older_coordinates_warning(count: int, layer_year: int) -> str:
+    properties = "1 property" if count == 1 else f"{count} properties"
+    return (
+        f"Cleared the older coordinates of {properties} that BCAD's {layer_year} parcel layer "
+        "does not have."
+    )
 
 
 def _split_parcels_warning(prop_ids: tuple[str, ...]) -> str:

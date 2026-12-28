@@ -159,7 +159,9 @@ class _CandidateSource:
         return preparation
 
     def persist(self, preparation):
-        return self.stage.persist(preparation)
+        result = self.stage.persist(preparation)
+        self.operation.warnings.extend(result.warnings)
+        return result
 
 
 def brazos_candidate_load(
