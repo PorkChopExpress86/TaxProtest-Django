@@ -19,49 +19,16 @@ readonly IMPORT_CHECK_DELAY_SECONDS=30
 # What check_running_imports exits with while an import is running.
 readonly IMPORT_RUNNING_STATUS=3
 
-FULL_PATTERNS=(
-    '^docker-compose\.yml$'
-    '^docker-compose\.prod\.yml$'
-    '^Dockerfile$'
-    'Dockerfile\.[[:alnum:]]+$'
-    '^requirements.*\.txt$'
-    '^requirements/'
-    '^crates/'
-    '^Cargo\.toml$'
-    '^Cargo\.lock$'
-    '^counties/[^/]+/migrations/'
-    '^counties/[^/]+/models\.py$'
-    # The shared web module and every county's adapter/urls are imported by
-    # web/worker/beat, so any change needs a full rebuild. Matched
-    # module-by-module so counties/common/tests/ stays skippable.
-    '^counties/common/[^/]+\.py$'
-    '^counties/common/templatetags/'
-    '^counties/[^/]+/adapter\.py$'
-    '^counties/[^/]+/urls\.py$'
-    '^counties/[^/]+/apps\.py$'
-    '^counties/[^/]+/similarity\.py$'
-    '^counties/[^/]+/query\.py$'
-    '^counties/[^/]+/tax_impact\.py$'
-    '^counties/[^/]+/assessment_history\.py$'
-    '^counties/[^/]+/tasks_new\.py$'
-    '^counties/[^/]+/admin\.py$'
-    '^taxprotest/settings\.py$'
-    '^taxprotest/runtime_paths\.py$'
-    '^taxprotest/celery\.py$'
-    '^taxprotest/urls\.py$'
-    '^taxprotest/views\.py$'
-    '^templates/'
-    '^static/'
-)
-
 # Only paths with no runtime effect can skip a rebuild. All former PARTIAL
 # paths are deliberately FULL until process ownership can be proven exactly.
+# A path that no pattern matches is FULL. No second list guards against a pattern that is too wide.
 SKIP_PATTERNS=(
     '\.md$'
     '^docs/'
     '^LICENSE'
     '^\.github/'
-    '^counties/[^/]+/tests/'
+    '(^|/)tests/'
+    '(^|/)conftest\.py$'
     '\.test\.py$'
     '^scripts/manual/'
     '^scripts/monitor_'
@@ -70,7 +37,6 @@ SKIP_PATTERNS=(
     '^scripts/run_gis_'
     # Developer and agent tooling: no container of the production stack runs it.
     '^scripts/(dc|ci-wait|shuffled-tests|lock-requirements|mutants\.py|ticket|worktree-done|throwaway-stack)$'
-    '^scripts/tests/'
     '^docker-compose\.dc\.yml$'
     '^Makefile$'
     '^\.pre-commit-config\.yaml$'
@@ -179,7 +145,6 @@ classify_revision_range() {
     local changes
     local -a changed_files=()
     local file
-    local all_skip=true
 
     # A failed diff must not read as "nothing changed". --no-renames lists a moved file's old
     # path too: runtime code moved to a skippable path is gone from where the stack ran it.
@@ -200,20 +165,13 @@ classify_revision_range() {
     } >&2
 
     for file in "${changed_files[@]}"; do
-        if matches_any "$file" "${FULL_PATTERNS[@]}"; then
+        if ! matches_any "$file" "${SKIP_PATTERNS[@]}"; then
             printf '%s\n' "FULL"
             return
         fi
-        if ! matches_any "$file" "${SKIP_PATTERNS[@]}"; then
-            all_skip=false
-        fi
     done
 
-    if [[ "$all_skip" == true ]]; then
-        printf '%s\n' "SKIP"
-    else
-        printf '%s\n' "FULL"
-    fi
+    printf '%s\n' "SKIP"
 }
 
 # Ask the web container, then the worker, whether an import is running: either can see all of
