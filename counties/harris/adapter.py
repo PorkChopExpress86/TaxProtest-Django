@@ -156,6 +156,7 @@ class HarrisAdapter(CountyAdapter):
         for prop in records:
             assessed = prop.assessed_value or prop.value
             building = buildings.get(prop.account_number)
+            area = home_area(prop, building)
             prop_features = features.get(prop.account_number, [])
             rows.append(
                 {
@@ -165,9 +166,9 @@ class HarrisAdapter(CountyAdapter):
                     "street_name": prop.street_name,
                     "zip_code": prop.zipcode,
                     "assessed_value": assessed,
-                    "building_area": prop.building_area,
+                    "building_area": area,
                     "land_area": prop.land_area,
-                    "ppsf": _ppsf(assessed, prop.building_area),
+                    "ppsf": _ppsf(assessed, area),
                     "bedrooms": building.bedrooms if building else None,
                     "bathrooms": building.bathrooms if building else None,
                     "quality_code": building.quality_code if building else None,

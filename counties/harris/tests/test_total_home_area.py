@@ -12,6 +12,7 @@ import io
 from decimal import Decimal
 from html import unescape
 
+from bs4 import BeautifulSoup
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
@@ -20,7 +21,7 @@ from django.utils.html import strip_tags
 
 from counties.common.tests.similarity_scenarios import harris_property
 from counties.common.tests.test_shared_route_characterization import pdf_lines
-from counties.harris.adapter import adapter
+from counties.harris.adapter import HARRIS_PROFILE, adapter
 from counties.harris.models import BuildingDetail, PropertyRecord
 from counties.harris.similarity import find_similar_properties
 
@@ -235,3 +236,99 @@ class ReportByTotalAreaTests(TestCase):
 
                 self.assert_equity(per_sqft=300.0, median=200.0, savings=200000.0)
                 self.assertEqual({row["living_area_sqft"] for row in self.csv_rows()}, {"2500"})
+
+
+class SearchResultAreaTests(TestCase):
+    """The area and the value per sqft of a search row, on the page and in its CSV (issue #559)."""
+
+    def page_rows(self, **sort: str) -> dict[str, dict[str, str]]:
+        """What each row of the search page prints, by account number and column label."""
+        page = self.client.get(reverse("index"), {"zip_code": "77040", **sort})
+        labels = [column.label for column in HARRIS_PROFILE.search_columns]
+        rows = {}
+        for row in BeautifulSoup(page.content, "html.parser").select("tbody tr"):
+            cells = [" ".join(cell.get_text().split()) for cell in row.select("td")]
+            rows[cells[0]] = dict(zip(labels, cells, strict=False))
+        return rows
+
+    def csv_rows(self, **sort: str) -> dict[str, dict[str, str]]:
+        export = self.client.get(reverse("export_csv"), {"zip_code": "77040", **sort})
+        rows = csv.DictReader(io.StringIO(export.content.decode()))
+        return {row["Account Number"]: row for row in rows}
+
+    def assert_shown(self, account: str, *, page: tuple[str, str], file: tuple[str, str]) -> None:
+        shown, exported = self.page_rows()[account], self.csv_rows()[account]
+        self.assertEqual((shown["Bldg Area"], shown["$/SF"]), page)
+        self.assertEqual((exported["Building Area (sqft)"], exported["Price per sqft"]), file)
+
+    def add_homes_without_a_total(self, total: Decimal | None) -> tuple[str, ...]:
+        """Homes worth 400,000 whose first active building has 2,000 sqft."""
+        PropertyRecord.objects.all().delete()
+        value = Decimal("400000")
+        add_home("HONE", 2000, total=total, assessed_value=value)
+        add_home("HTWO", 2000, 1000, total=total, assessed_value=value)
+        add_home("HINACTIVE", 9000, 2000, 1000, total=total, assessed_value=value)
+        BuildingDetail.objects.filter(account_number="HINACTIVE", building_number=1).update(
+            is_active=False
+        )
+        return "HONE", "HTWO", "HINACTIVE"
+
+    def test_without_a_total_a_row_has_the_area_of_the_first_active_building(self):
+        for total in NO_TOTALS:
+            for account in self.add_homes_without_a_total(total):
+                with self.subTest(total=total, account=account):
+                    self.assert_shown(account, page=("2,000", "$200.00"), file=("2000.00", "200.0"))
+
+    def test_without_a_total_a_row_has_the_value_per_sqft_of_the_report(self):
+        for total in NO_TOTALS:
+            for account in self.add_homes_without_a_total(total):
+                with self.subTest(total=total, account=account):
+                    [row] = adapter.search_rows(
+                        PropertyRecord.objects.filter(account_number=account)
+                    )
+                    subject = adapter.get_subject(account)
+
+                    self.assertEqual(subject.value_per_sqft, 200.0)
+                    self.assertEqual(row["ppsf"], subject.value_per_sqft)
+
+    def test_a_total_comes_before_the_first_building(self):
+        add_home("HTOTAL", 2000, total=3000, assessed_value=Decimal("600000"))
+
+        self.assert_shown("HTOTAL", page=("3,000", "$200.00"), file=("3000.00", "200.0"))
+
+    def test_without_any_area_a_row_has_none(self):
+        for total in NO_TOTALS:
+            with self.subTest(total=total):
+                PropertyRecord.objects.all().delete()
+                add_home("HNOBUILDING", total=total)
+                add_home("HEMPTY", None, total=total)
+                # The report does not look past the first building either.
+                add_home("HSECOND", None, 2000, total=total)
+
+                for account in ("HNOBUILDING", "HEMPTY", "HSECOND"):
+                    with self.subTest(account=account):
+                        self.assert_shown(account, page=("–", "–"), file=("", ""))
+
+    def test_the_total_and_not_the_shown_area_sorts_the_rows(self):
+        add_home("H3000", 3000)
+        add_home("HEMPTY", 2000, total=None)
+        add_home("HZERO", 2000, total=Decimal("0"))
+        add_home("H1500", 1500)
+
+        for direction, order in (
+            ("asc", ["HZERO", "H1500", "H3000", "HEMPTY"]),
+            ("desc", ["HEMPTY", "H3000", "H1500", "HZERO"]),
+        ):
+            with self.subTest(direction=direction):
+                sort = {"sort": "building_area", "dir": direction}
+                self.assertEqual(list(self.page_rows(**sort)), order)
+                self.assertEqual(list(self.csv_rows(**sort)), order)
+
+    def test_homes_without_a_total_cost_no_query_of_their_own(self):
+        for number in range(5):
+            add_home(f"HZERO{number}", 2000, 1000, total=Decimal("0"))
+
+        with self.assertNumQueries(7):
+            self.assertEqual(len(self.page_rows()), 5)
+        with self.assertNumQueries(6):
+            self.assertEqual(len(self.csv_rows()), 5)
