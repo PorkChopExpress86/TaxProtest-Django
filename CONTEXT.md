@@ -264,8 +264,9 @@ _Avoid_: ETL command, shared county importer, CAD loader
 
 **Preflight-qualified CAD stage**:
 A certified CAD source with the complete expected PACS file set, matching
-source year, and verified layout and key integrity. Only this source may
-publish a detailed Brazos property snapshot.
+source year, and verified layout and key integrity. Every whole number in it is
+plain digits, and every number that the import stores fits its column. Only this
+source may publish a detailed Brazos property snapshot.
 _Avoid_: parseable archive, partial CAD archive, best-effort load
 
 **PACS file description**:

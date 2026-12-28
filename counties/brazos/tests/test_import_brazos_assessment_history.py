@@ -1000,6 +1000,25 @@ class MalformedHistoryValueTests(TestCase):
         self.assertEqual(operation.evidence["malformed_values_by_year"], {"2025": 2})
         self.assertEqual(operation.evidence["rows_by_year"], {"2025": 20})
 
+    def test_a_year_that_reads_as_the_right_one_is_not_malformed(self):
+        """Property imports refuse such a year (``pacs.malformed_whole_numbers``)."""
+        operation = self._run(
+            [
+                _entity_info_line(
+                    f"{i:012d}",
+                    year,
+                    "G1",
+                    assessed_raw="000000000100000",
+                    appraised_raw="000000000100000",
+                    market_raw="000000000100000",
+                )
+                for i, year in enumerate(("+2025", "2_025"))
+            ]
+        )
+
+        self.assertEqual(operation.evidence["malformed_values_by_year"], {"2025": 0})
+        self.assertEqual(operation.evidence["rows_by_year"], {"2025": 2})
+
     def test_a_mostly_malformed_year_fails_the_sanity_check(self):
         lines = [
             _entity_info_line(
