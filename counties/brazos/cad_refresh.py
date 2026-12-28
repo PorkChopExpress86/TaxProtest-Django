@@ -51,8 +51,9 @@ from typing import Any, ClassVar, TypeVar, cast
 
 from django.conf import settings
 from django.core.management.base import CommandError
-from django.db import connection, models
+from django.db import models
 
+from counties.brazos.column_limits import fits_column, limits_by_column
 from counties.brazos.models import (
     PropertyAccount,
     PropertyBuildingCharacteristic,
@@ -712,46 +713,6 @@ class CadRefreshStage:
         return StageResult(name=self.name, metrics=results)
 
 
-#: The most decimals that PostgreSQL reads, and the exponent from which it reads no number, not
-#: even zero. Both apply before it rounds to a column's own decimals.
-_MOST_DECIMALS = 16_383
-_FIRST_UNREADABLE_EXPONENT = 1_073_741_823
-
-#: A column holds the numbers between these two, which it does not hold itself.
-_Limits = tuple[Decimal | int, Decimal | int]
-
-
-def _column_limits(model: type[models.Model]) -> dict[str, _Limits]:
-    """The limits of each number column of ``model``."""
-    limits: dict[str, _Limits] = {}
-    for field in model._meta.concrete_fields:
-        if isinstance(field, models.DecimalField):
-            # PostgreSQL rounds a half away from zero, so half of the last decimal below the
-            # next power of ten is the first number that becomes too large.
-            whole_digits = field.max_digits - field.decimal_places
-            limit = Decimal(10) ** whole_digits - Decimal(5).scaleb(-field.decimal_places - 1)
-            limits[field.name] = (-limit, limit)
-        elif isinstance(field, models.IntegerField):
-            smallest, largest = connection.ops.integer_field_range(field.get_internal_type())
-            limits[field.name] = (smallest - 1, largest + 1)
-    return limits
-
-
-def _fits(number: Decimal | int | None, limits: _Limits) -> bool:
-    """Whether PostgreSQL stores ``number`` in the column with these ``limits``."""
-    if number is None:
-        return True
-    low, high = limits
-    if not low < number < high:
-        return False
-    # adjusted() is quick, and settles every number but those with an extreme exponent.
-    return (
-        isinstance(number, int)
-        or -10_000 < number.adjusted() < 10_000
-        or -_MOST_DECIMALS <= cast(int, number.as_tuple().exponent) < _FIRST_UNREADABLE_EXPONENT
-    )
-
-
 #: Names a field of a parsed row whose number the load stores and its column cannot hold.
 _TooLargeCheck = Callable[[Mapping[str, Any]], str | None]
 
@@ -772,14 +733,14 @@ def _too_large_check(description: PacsFileDescription) -> _TooLargeCheck:
 
 def _plain_check(description: PacsFileDescription, model: type[models.Model]) -> _TooLargeCheck:
     """For a file whose parsed fields are stored under their own names in ``model``."""
-    limits = _column_limits(model)
+    limits = limits_by_column(model)
     del limits["tax_year"]  # Already the year of the import, by the key and year check.
     parsed_names = description.parse_fn(" " * description.minimum_length)
     columns = [(name, limits[name]) for name in parsed_names if name in limits]
 
     def check(fields: Mapping[str, Any]) -> str | None:
         for name, column_limits in columns:
-            if not _fits(fields[name], column_limits):
+            if not fits_column(fields[name], column_limits):
                 return name
         return None
 
@@ -788,19 +749,19 @@ def _plain_check(description: PacsFileDescription, model: type[models.Model]) ->
 
 def _entity_check() -> _TooLargeCheck:
     """Follows ``_load_entity_info``: only a row with an exemption stores its taxable value."""
-    limits = _column_limits(PropertyJurisdictionExemption)
+    limits = limits_by_column(PropertyJurisdictionExemption)
 
     def check(fields: Mapping[str, Any]) -> str | None:
         # PropertyAccount.assessed_value, which gets this number too, has the same size.
-        if not _fits(fields["assessed_value"], limits["assessed_value"]):
+        if not fits_column(fields["assessed_value"], limits["assessed_value"]):
             return "assessed_value"
         has_exemption = False
         for name, _ in EXEMPTION_AMOUNT_FIELDS:
             if amount := fields[name]:
                 has_exemption = True
-                if not _fits(amount, limits["exemption_amount"]):
+                if not fits_column(amount, limits["exemption_amount"]):
                     return name
-        if has_exemption and not _fits(fields["taxable_value"], limits["taxable_value"]):
+        if has_exemption and not fits_column(fields["taxable_value"], limits["taxable_value"]):
             return "taxable_value"
         return None
 
@@ -810,8 +771,8 @@ def _entity_check() -> _TooLargeCheck:
 def _attribute_check() -> _TooLargeCheck:
     """Follows ``_load_improvement_detail_attr``: an improvement keeps its first readable value
     of each column, and only an extra feature stores its ``detail_seq``."""
-    limits = _column_limits(PropertyBuildingCharacteristic)
-    feature_limits = _column_limits(PropertyExtraFeature)
+    limits = limits_by_column(PropertyBuildingCharacteristic)
+    feature_limits = limits_by_column(PropertyExtraFeature)
     kept: set[tuple[str, str, str]] = set()
 
     def check(fields: Mapping[str, Any]) -> str | None:
@@ -823,7 +784,7 @@ def _attribute_check() -> _TooLargeCheck:
             if column not in limits:
                 return None
         else:
-            fits = _fits(fields["detail_seq"], feature_limits["detail_seq"])
+            fits = fits_column(fields["detail_seq"], feature_limits["detail_seq"])
             return None if fits else "detail_seq"
 
         key = (fields["prop_id"], fields["imp_id"], column)
@@ -838,7 +799,7 @@ def _attribute_check() -> _TooLargeCheck:
         if number is None:
             return None
         kept.add(key)
-        return None if _fits(number, limits[column]) else "attribute_value"
+        return None if fits_column(number, limits[column]) else "attribute_value"
 
     return check
 

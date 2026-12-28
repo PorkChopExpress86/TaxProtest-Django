@@ -62,6 +62,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import NamedTuple
 
+from counties.brazos.column_limits import Limits, fits_column, limits_by_column
 from counties.brazos.models import (
     BrazosHistoricalCoverage,
     HistoricalCoverageFailure,
@@ -104,13 +105,15 @@ ACQUISITION_FAILURE_CATEGORIES = frozenset(
     }
 )
 
-#: The numeric ENTITY_INFO fields this import reads. A malformed one is read as
+#: The ENTITY_INFO values this import stores, each in the ``AssessmentHistory`` column of its name.
+HISTORY_VALUE_FIELDS = ("assessed_value", "appraised_value", "market_value")
+
+#: The numeric ENTITY_INFO fields this import reads. A malformed one is no finite number, or a
+#: value that its column cannot hold, such as one too large for it. It is read as
 #: None like a blank one would be, so each is counted instead of trusted. Only the
 #: row kept per property is counted (the values the import writes), so
 #: ``malformed_values_by_year`` is malformed values written, not in the file.
-HISTORY_NUMERIC_FIELDS = frozenset(
-    {"tax_year", "assessed_value", "appraised_value", "market_value"}
-)
+HISTORY_NUMERIC_FIELDS = frozenset({"tax_year", *HISTORY_VALUE_FIELDS})
 
 
 @dataclass(frozen=True)
@@ -122,7 +125,7 @@ class YearRollup:
     assessed_value: Decimal | None
     appraised_value: Decimal | None
     market_value: Decimal | None
-    #: Non-blank source values that are no finite number and were read as None.
+    #: Malformed source values (see ``HISTORY_NUMERIC_FIELDS``), which were read as None.
     malformed_values: int = 0
 
     @property
@@ -308,6 +311,7 @@ def _roll_up(entity_info_path: Path, tax_year: int, accounts: set[str] | None) -
     truncated = 0
     first_rejected_line = None
     skipped_unscoped = 0
+    limits = limits_by_column(AssessmentHistory)
 
     for record in iter_pacs_records(entity_info_path):
         line = record.text
@@ -328,22 +332,19 @@ def _roll_up(entity_info_path: Path, tax_year: int, accounts: set[str] | None) -
         if accounts is not None and prop_id not in accounts:
             skipped_unscoped += 1
             continue
-        assessed_value = _finite(fields.get("assessed_value"))
+        assessed_value = _storable(fields["assessed_value"], limits["assessed_value"])
         rank = whole_property_rank(fields["tax_unit_code"], assessed_value)
         if prop_id in kept_ranks and rank <= kept_ranks[prop_id]:
             continue
 
+        values = {name: _storable(fields[name], limits[name]) for name in HISTORY_VALUE_FIELDS}
+        # A set, because a text such as "NaN" is in both.
+        malformed = HISTORY_NUMERIC_FIELDS.intersection(
+            malformed_numeric_fields(line, ENTITY_INFO_DESCRIPTION.layout)
+        ) | {name for name, value in values.items() if value is None and fields[name] is not None}
         kept_ranks[prop_id] = rank
         kept[prop_id] = YearRollup(
-            account_number=prop_id,
-            assessed_value=assessed_value,
-            appraised_value=_finite(fields.get("appraised_value")),
-            market_value=_finite(fields.get("market_value")),
-            malformed_values=sum(
-                1
-                for name in malformed_numeric_fields(line, ENTITY_INFO_DESCRIPTION.layout)
-                if name in HISTORY_NUMERIC_FIELDS
-            ),
+            account_number=prop_id, **values, malformed_values=len(malformed)
         )
 
     return _EntityInfoRollup(
@@ -355,13 +356,15 @@ def _roll_up(entity_info_path: Path, tax_year: int, accounts: set[str] | None) -
     )
 
 
-def _finite(value: Decimal | None) -> Decimal | None:
-    """``value``, or ``None`` for one that ``Decimal`` reads from a text such as "NaN".
+def _storable(value: Decimal | None, limits: Limits) -> Decimal | None:
+    """``value``, or ``None`` for one that the column with these ``limits`` cannot hold.
 
-    Comparing a NaN raises, and the table takes no infinity. ``malformed_numeric_fields``
-    counts such a text.
+    That includes the NaN and the infinities that ``Decimal`` reads from a text such as "NaN".
+    Comparing a NaN raises, so they are told apart first.
     """
-    return value if value is not None and value.is_finite() else None
+    if value is None or not value.is_finite() or not fits_column(value, limits):
+        return None
+    return value
 
 
 def _check_values(tax_year: int, rollups: list[YearRollup]) -> tuple[Line | None, str | None]:
