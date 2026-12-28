@@ -11,7 +11,7 @@ from django.db import transaction
 from django.db.models import Count
 
 from counties.common.tax_models import AssessmentHistory
-from counties.harris.etl_pipeline.row_reader import iter_dict_rows
+from counties.harris.etl_pipeline.header_keyed_reader import iter_dict_rows
 from counties.harris.replacement_guard import check_replacement
 from counties.harris.source_catalog import (
     DEFAULT_HCAD_SOURCE_CATALOG,

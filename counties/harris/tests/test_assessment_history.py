@@ -12,7 +12,7 @@ from django.db import IntegrityError
 from django.test import TestCase
 
 from counties.common.tax_models import AssessmentHistory
-from counties.harris.etl_pipeline.row_reader import SourceLayoutError
+from counties.harris.etl_pipeline.header_keyed_reader import SourceLayoutError
 from counties.harris.models import PropertyRecord
 from counties.harris.replacement_guard import ReplacementShrinkError
 from counties.harris.source_catalog import (

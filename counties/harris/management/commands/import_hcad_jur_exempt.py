@@ -110,7 +110,7 @@ from counties.common.import_audit import audited_operation, record_sources
 from counties.common.import_writers import fenced_write, scratch_root
 from counties.common.tax_models import TaxUnitRate
 from counties.harris.etl_pipeline.extract import ZIP_READ_ERRORS, replace_extract
-from counties.harris.etl_pipeline.row_reader import SourceLayoutError, iter_dict_rows
+from counties.harris.etl_pipeline.header_keyed_reader import SourceLayoutError, iter_dict_rows
 from counties.harris.models import PropertyRecord
 from counties.harris.replacement_guard import check_replacement
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
