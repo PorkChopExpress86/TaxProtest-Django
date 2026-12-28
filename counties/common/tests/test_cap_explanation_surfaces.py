@@ -32,6 +32,10 @@ from counties.common.tests.test_shared_route_characterization import (
 from counties.harris.models import BuildingDetail, PropertyRecord
 from counties.harris.tests.test_readiness import publish_year
 
+MISSING = (
+    "A win cannot be related to the taxable value for this year, because the property record "
+    "has no market or taxed value."
+)
 ALREADY_BELOW = (
     "The comparable median is not below the market value, so the comparables do not support a "
     "reduction."
@@ -187,6 +191,22 @@ class HarrisCappedHomeTests(SurfaceTestCase):
         self.assertEqual(subject.assessed_value, Decimal("275000.00"))
         self.assertIsNone(subject.market_value)
         self.assertEqual(subject.taxed_value, Decimal("275000.00"))
+
+    def test_a_market_value_of_zero_is_missing_and_leaves_the_savings(self):
+        """HCAD's market value is 0, so the report's value is the taxed one (#556)."""
+        HARRIS.make_subject()
+        PropertyRecord.objects.filter(account_number=HARRIS.key).update(
+            assessed_value=Decimal("0"), value=Decimal("275000")
+        )
+        comps = comparables_at(100, 100, 100)
+
+        subject = HARRIS.adapter.get_subject(HARRIS.key)
+        page = get(self.client, HARRIS, REPORT, HARRIS.key, comps)
+
+        self.assertEqual(subject.assessed_value, Decimal("275000.00"))
+        self.assertEqual(subject.market_value, Decimal("0.00"))
+        self.assertEqual(page.context["equity"].estimated_savings, 75000.0)
+        self.assert_every_surface_states(HARRIS, comps, MISSING)
 
 
 class HarrisIdenticalComparablesTests(TestCase):
