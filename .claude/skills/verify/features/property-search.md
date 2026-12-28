@@ -52,8 +52,9 @@ Preconditions:
 
 - A ref from the first snapshot can time out on `fill`, because the Tailwind CDN re-renders the
   page. Use role selectors.
-- Every Harris seed row shows `$350,000` and `2,200` building area. Those come from
-  `PropertyRecord` defaults in the seed, not a bug. Bed/bath, quality and features do differ.
+- Every Harris seed row shows `$350,000`. That comes from a `PropertyRecord` default in the seed,
+  not a bug. The building area is the one of the row's own building, such as `2,150` for
+  `HC0000000001`, and bed/bath, quality and features differ too.
 - "Harris property source year: Not recorded" is expected: the seed records no source year
   until `verify.sh seed-tax`.
 - The Harris Zip Code field has `pattern="[0-9]{5}"`, so the browser blocks submitting a
