@@ -22,7 +22,11 @@ from counties.brazoria.models import (
     PropertyExtraFeature,
     PropertyLand,
 )
-from counties.brazoria.readiness import BrazoriaActiveSnapshotReadiness, BrazoriaReadinessProjection
+from counties.brazoria.readiness import (
+    VALUE_BASIS,
+    BrazoriaActiveSnapshotReadiness,
+    BrazoriaReadinessProjection,
+)
 from counties.brazoria.similarity import find_similar_properties, primary_improvement
 from counties.brazoria.tax_units import NON_LEVYING_UNITS
 from counties.common.contracts import (
@@ -89,9 +93,9 @@ BRAZORIA_PROFILE = CountyProfile(
         Column("Class", "quality_code", align="center"),
         Column("Assessed Value", "assessed_value", align="right", format="currency"),
     ),
+    value_basis=VALUE_BASIS,
     export_text_filters=("owner_name", "address"),
     export_zip_filter="zip_code",
-    # BCAD's assessed value already has any cap taken off, so it is never market value.
     history_value_note="after any cap",
 )
 
@@ -233,8 +237,8 @@ class BrazoriaAdapter(CountyAdapter):
 
     def _comparable_reading(
         self, key: str
-    ) -> tuple[BrazoriaPropertySnapshot, PropertyAccount, BrazoriaReadinessProjection] | None:
-        """The active snapshot, the subject's account and its comparable-only reading."""
+    ) -> tuple[BrazoriaPropertySnapshot, BrazoriaReadinessProjection] | None:
+        """The active snapshot and the subject's comparable-only reading."""
         snapshot = self._readiness.active_snapshot()
         if snapshot is None:
             return None
@@ -242,13 +246,12 @@ class BrazoriaAdapter(CountyAdapter):
         if account is None:
             return None
         (reading,) = self._readiness.static_projections([account], snapshot=snapshot)
-        return snapshot, account, reading
+        return snapshot, reading
 
     def get_subject(self, key: str) -> Subject | None:
-        subject = self._comparable_reading(key)
-        if subject is None:
+        account = self._readiness.account(key)
+        if account is None:
             return None
-        _, account, readiness = subject
 
         year = account.tax_year
         improvement, building = primary_improvement(key, year)
@@ -278,7 +281,6 @@ class BrazoriaAdapter(CountyAdapter):
             bathrooms=building.bathrooms if building else None,
             year_built=year_built,
             features=_format_feature_list(features),
-            has_location=readiness.comparable_ready,
             tax_year=year,
             taxed_value=account.assessed_value,
             detail_rows=detail_rows,
@@ -288,9 +290,9 @@ class BrazoriaAdapter(CountyAdapter):
         self, key: str, *, max_distance_miles: float, max_results: int, min_score: float
     ) -> list[Comp]:
         subject = self._comparable_reading(key)
-        if subject is None or not subject[2].comparable_ready:
+        if subject is None or not subject[1].comparable_ready:
             return []
-        snapshot, _, reading = subject
+        snapshot, reading = subject
         found = find_similar_properties(
             key,
             tax_year=snapshot.tax_year,
@@ -357,8 +359,7 @@ class BrazoriaAdapter(CountyAdapter):
             median_assessed_value=median_assessed_value,
             county=COUNTY_SLUG,
             non_levying=NON_LEVYING_UNITS,
-            # BCAD's assessed value is after any cap.
-            assessed_value_is_taxed_basis=True,
+            value_basis=self.profile.value_basis,
         )
 
     def capabilities(self, key: str) -> PropertyCapabilities:
