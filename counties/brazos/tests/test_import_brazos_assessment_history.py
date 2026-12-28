@@ -1466,6 +1466,31 @@ class RerunOfALoadedYearTests(HistoryImportSequenceTestCase):
         self.assertEqual(operation.evidence["rows_by_year"], {"2024": 1})
         self.assertEqual(set(operation.evidence["malformed_values_by_year"]), {"2024"})
 
+    def test_a_dry_run_that_refuses_a_loaded_year_leaves_it_as_it_was(self):
+        self._stage_archive(2025, [REAL_2025_ROW])
+        self._run_with(2025, 2025)
+        rows = list(AssessmentHistory.objects.values())
+        coverage = list(BrazosHistoricalCoverage.objects.values())
+        self.assertEqual((len(rows), coverage[0]["status"]), (1, "available"))
+        self._stage_archive(2025, [REAL_2025_ROW[:388] + " " * 15 + REAL_2025_ROW[403:]])
+
+        operation = self._run_with(2025, 2025, "--dry-run")
+
+        self.assertEqual(
+            operation.warnings, ["History 2025: entity_info_preflight_failed (dry run)"]
+        )
+        self.assertEqual(list(AssessmentHistory.objects.values()), rows)
+        self.assertEqual(list(BrazosHistoricalCoverage.objects.values()), coverage)
+        for key in (
+            "sources",
+            "entity_info_rejections_by_year",
+            "malformed_values_by_year",
+            "unavailable_years",
+            "rows_by_year",
+            "committed",
+        ):
+            self.assertNotIn(key, operation.evidence)
+
     def test_a_rerun_without_any_market_value_removes_the_loaded_rows(self):
         self._stage_year(2025, [REAL_2025_ROW])
         self._run(2025, 2025)
