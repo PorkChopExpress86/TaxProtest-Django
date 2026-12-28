@@ -9,13 +9,12 @@ relative to whatever root a caller owns; it never reads settings or a root.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import Enum, StrEnum
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +92,6 @@ class DataSource:
     checksum: str | None = None
     priority: int = 100
     import_stages: frozenset[HarrisImportStage] = field(default_factory=frozenset)
-    download_timeout: int = 300
     # A yearless URL tried after the requested year's archive, instead of the prior year.
     fallback_url: str | None = None
     # The archive's extract-directory name, relative to whichever root a caller owns.
@@ -170,13 +168,6 @@ class HcadSourceCatalog:
                 return source.clone()
         raise KeyError(f"Unknown HCAD source id: {source_id}")
 
-    def source_for_archive(self, archive: Mapping[str, Any]) -> DataSource:
-        """Resolve a legacy archive mapping by its catalog id; a filename never identifies it."""
-        raw_id = archive.get("source_id")
-        if not raw_id:
-            raise KeyError(f"Legacy HCAD archive has no catalog id: {archive.get('filename')}")
-        return self.source_for_id(HcadSourceId(raw_id))
-
     def import_stages_for(self, source: DataSource) -> frozenset[HarrisImportStage]:
         """Return the source's own stage membership, else its catalog entry's."""
         if source.import_stages:
@@ -240,18 +231,6 @@ class HcadSourceCatalog:
         if source.fallback_url:
             return [source.get_url(reference_year), source.fallback_url]
         return [source.get_url(year) for year in self.candidate_years(reference_year)]
-
-    def legacy_archives(self) -> list[dict[str, Any]]:
-        """Adapt catalog facts for the retained legacy download task."""
-        return [
-            {
-                "source_id": source.source_id.value,
-                "filename": source.filename,
-                "required": source.required,
-                "timeout": source.download_timeout,
-            }
-            for source in self.sources
-        ]
 
 
 DEFAULT_HCAD_SOURCE_CATALOG = HcadSourceCatalog(
@@ -332,7 +311,6 @@ DEFAULT_HCAD_SOURCE_CATALOG = HcadSourceCatalog(
             required=False,
             priority=5,
             source_id=HcadSourceId.CODE_DESCRIPTION_REAL,
-            download_timeout=120,
         ),
         DataSource(
             name="PP Files",
@@ -355,7 +333,6 @@ DEFAULT_HCAD_SOURCE_CATALOG = HcadSourceCatalog(
             required=False,
             priority=6,
             source_id=HcadSourceId.CODE_DESCRIPTION_PP,
-            download_timeout=120,
         ),
         DataSource(
             name="Hearing Files",
@@ -382,7 +359,6 @@ DEFAULT_HCAD_SOURCE_CATALOG = HcadSourceCatalog(
             priority=50,
             source_id=HcadSourceId.GIS_PARCELS,
             import_stages=frozenset({HarrisImportStage.GIS}),
-            download_timeout=600,
         ),
     )
 )

@@ -11,18 +11,15 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 
 from counties.common.models import ImportOperation
-from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
-from counties.harris.tasks_new import download_hcad_data, extract_hcad_data, run_etl_pipeline
-from counties.harris.tests.hcad_imports import HcadSite
+from counties.harris.tasks_new import run_etl_pipeline
 from counties.harris.tests.test_import_command_results import (
     RESULT_KEYS,
     VALIDATION_GAP,
     HarrisImportResultTestCase,
 )
-from counties.harris.tests.test_tasks_new import make_zip_bytes
 
 
-class TaskStatusPageTests(HcadSite, HarrisImportResultTestCase):
+class TaskStatusPageTests(HarrisImportResultTestCase):
     def setUp(self):
         super().setUp()
         self.client.force_login(get_user_model().objects.create_superuser("operator"))
@@ -105,20 +102,3 @@ class TaskStatusPageTests(HcadSite, HarrisImportResultTestCase):
         operation, candidate = self.finished("awaiting_review", "awaiting_review")
         self.assertEqual(set(returned), RESULT_KEYS)
         self.assert_succeeded(answer, self.held("awaiting_review", operation, candidate), returned)
-
-    def test_a_download_and_an_extraction_keep_their_counts(self):
-        posted = make_zip_bytes("real_acct.txt", "acct\n")
-        self.site[self.url(2026, HcadSourceId.REAL_ACCOUNT_OWNER)] = posted
-
-        with self.serving():
-            downloaded, download = self.finish(download_hcad_data, data_year=2026)
-        extracted, extraction = self.finish(extract_hcad_data)
-
-        self.assertEqual(
-            (downloaded["sources_total"], downloaded["sources_success"]),
-            (len(DEFAULT_HCAD_SOURCE_CATALOG.required_sources()), 1),
-        )
-        self.assertEqual(downloaded["bytes_downloaded"], len(posted))
-        self.assert_succeeded(download, "Download completed", downloaded)
-        self.assertEqual((extracted["archives_success"], extracted["files_extracted"]), (1, 1))
-        self.assert_succeeded(extraction, "Extraction completed", extracted)
