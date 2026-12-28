@@ -213,8 +213,8 @@ class DownloadManager:
     ) -> DownloadResult:
         """Download a single file with retry logic.
 
-        A 404 leads to the catalog's next address at once. Any other failure is retried at the
-        same address and never leads to the next one.
+        A 404 leads at once to the catalog's next address, if there is one and ``exact_year`` is
+        not set. No other failure does.
 
         Args:
             source: Data source configuration
