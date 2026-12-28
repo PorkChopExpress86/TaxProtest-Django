@@ -11,11 +11,8 @@ from django.core.management.base import BaseCommand, CommandError
 
 from counties.common.import_audit import audited_operation, record_history_check, record_sources
 from counties.common.import_source_digests import file_digest
-from counties.common.import_writers import (
-    fenced_write,
-    warn_of_newer_version,
-    working_source_root,
-)
+from counties.common.import_source_selection import warn_of_newer_version, working_source_root
+from counties.common.import_writers import fenced_write
 from counties.common.tax_models import AssessmentHistory
 from counties.harris.assessment_history import HEARING_MEMBER, AssessmentHistoryImporter
 from counties.harris.etl_pipeline import DownloadManager, ETLConfig, ExtractManager

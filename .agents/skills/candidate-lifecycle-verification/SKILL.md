@@ -19,7 +19,7 @@ Checks every reachable interleaving of two concurrent county import operations a
 
 ## Coverage record
 
-Lifecycle hash of the files last confirmed true to the spec: `1cd3d69e7f3e0100`
+Lifecycle hash of the files last confirmed true to the spec: `3d87d85b77d1747c`
 
 - `counties/common/candidate_lifecycle.py`: `prepare`, `publish`, `apply`
 - `counties/common/candidate_transitions.py`: `end_preparation`, `block_unsaved_preparation`, `block_unfinished`, `decide_review`, `publish_candidate`

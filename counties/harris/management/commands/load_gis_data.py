@@ -10,12 +10,13 @@ from django.core.management.base import BaseCommand, CommandError
 
 from counties.common.import_audit import audited_operation, record_sources
 from counties.common.import_source_digests import is_source_file
-from counties.common.import_source_selection import SourceSelection, link_file
-from counties.common.import_writers import (
-    fenced_write,
+from counties.common.import_source_selection import (
+    SourceSelection,
+    link_file,
     warn_of_newer_version,
     working_source_root,
 )
+from counties.common.import_writers import fenced_write
 from counties.harris.etl_pipeline import DownloadManager, ETLConfig, ExtractManager
 from counties.harris.etl_pipeline.extract import ExtractResult
 from counties.harris.etl_pipeline.gis_loader import (

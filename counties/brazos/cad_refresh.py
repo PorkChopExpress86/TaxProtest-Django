@@ -95,7 +95,7 @@ from counties.brazos.stage_contract import (
 )
 from counties.brazos.stage_reporting import SilentStageReporter, StageReporter
 from counties.brazos.tax_units import whole_property_rank
-from counties.common.import_writers import working_source_root
+from counties.common.import_source_selection import working_source_root
 from counties.common.models import ImportOperation
 from counties.common.tax_models import PropertyJurisdictionExemption
 

@@ -8,8 +8,7 @@ from typing import Any
 import hcad_fast
 
 from counties.common.import_audit import record_sources
-from counties.common.import_source_selection import recorded_as
-from counties.common.import_writers import ReusedSource, reused_source
+from counties.common.import_source_selection import ReusedSource, recorded_as, reused_source
 from counties.common.models import ImportOperation
 from counties.harris.models import PropertyRecord
 from counties.harris.source_catalog import DataSource, DataSourceType, HcadSourceId

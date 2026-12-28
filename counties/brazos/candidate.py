@@ -27,7 +27,7 @@ from counties.common.candidate_lifecycle import CandidateLoad
 from counties.common.candidate_ports import CandidateTables
 from counties.common.import_coverage import OutcomePopulation
 from counties.common.import_recovery import ReplayRejected, clear_replayed, copy_exact_source
-from counties.common.import_writers import working_source_root
+from counties.common.import_source_selection import working_source_root
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.common.tax_models import PropertyJurisdictionExemption
 

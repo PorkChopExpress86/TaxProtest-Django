@@ -33,7 +33,8 @@ from django.core.management.base import BaseCommand, CommandError
 
 from counties.brazos.portal import USER_AGENT, YEAR_RE
 from counties.common.import_audit import audited_operation, record_sources
-from counties.common.import_writers import fenced_write, scratch_root
+from counties.common.import_source_selection import scratch_root
+from counties.common.import_writers import fenced_write
 from counties.common.tax_models import TaxUnitRate
 
 BCAD_RATES_URL = "https://brazoscad.org/tax-information/adopted-tax-rates/"

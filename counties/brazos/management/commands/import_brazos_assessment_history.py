@@ -52,13 +52,13 @@ from counties.brazos.portal import (
     several_exports_message,
 )
 from counties.common.import_audit import audited_operation
-from counties.common.import_writers import (
-    fenced_write,
+from counties.common.import_source_selection import (
     read_only_source_root,
     scratch_root,
     warn_of_newer_version,
     working_source_root,
 )
+from counties.common.import_writers import fenced_write
 
 #: How many recent years to default to when --start-year/--end-year are
 #: omitted, matching Harris's import_assessment_history default window.
