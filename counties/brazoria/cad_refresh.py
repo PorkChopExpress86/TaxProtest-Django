@@ -418,6 +418,11 @@ class CadRefreshStage:
         instances: list[PropertyJurisdictionExemption] = []
         assessed_value_by_prop: dict[str, Decimal] = {}
         rank_by_prop: dict[str, tuple[bool, int, Decimal]] = {}
+        whole_value_by_prop: dict[str, Decimal | None] = dict(
+            PropertyAccount.objects.filter(tax_year=tax_year).values_list(
+                "prop_id", "assessed_value"
+            )
+        )
 
         for record in self._iter_year_matched_records(ENTITY_INFO_DESCRIPTION, text_file, tax_year):
             fields = cast(EntityInfoRow, record)
@@ -434,6 +439,14 @@ class CadRefreshStage:
                     rank_by_prop[prop_id] = rank
                     assessed_value_by_prop[prop_id] = assessed_value
 
+            whole_assessed = whole_value_by_prop.get(prop_id)
+            base_assessed = (
+                whole_assessed
+                if whole_assessed is not None
+                and assessed_value is not None
+                and whole_assessed >= assessed_value
+                else assessed_value
+            )
             instances.append(
                 PropertyJurisdictionExemption(
                     account_number=prop_id,
@@ -443,7 +456,7 @@ class CadRefreshStage:
                     tax_unit_name=tax_unit_name,
                     exemption_code="",
                     taxable_value=assessed_value,
-                    assessed_value=assessed_value,
+                    assessed_value=base_assessed,
                     source=text_file.name,
                 )
             )
@@ -490,7 +503,7 @@ class CadRefreshStage:
                         exemption_code=exemption_code,
                         exemption_amount=amount,
                         taxable_value=taxable_value,
-                        assessed_value=assessed_value,
+                        assessed_value=base_assessed,
                         source=text_file.name,
                     )
                 )
@@ -637,6 +650,18 @@ class CadRefreshStage:
 
         source_file = None
         url: str | None = None
+        existing_archive = (
+            download_dir / certified_archive_name(options.tax_year)
+            if options.tax_year is not None
+            else None
+        )
+        use_existing = bool(
+            options.tax_year is not None
+            and not options.force
+            and existing_archive is not None
+            and existing_archive.exists()
+            and existing_archive.stat().st_size > 0
+        )
         if options.skip_download:
             source_year = select_offline_source_year(options.tax_year, download_dir, extract_root)
             if source_year is None:
@@ -644,6 +669,8 @@ class CadRefreshStage:
                     "Cannot determine the certified source year; use --year when --skip-download "
                     "is set."
                 )
+        elif use_existing:
+            source_year = options.tax_year or 0
         else:
             source_file, source_year = self._choose_export(options.tax_year)
             if not source_year:

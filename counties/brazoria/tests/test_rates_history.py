@@ -192,7 +192,6 @@ class BrazoriaHistoryImportTests(TestCase):
             tax_year=2025,
             outcome=SnapshotOutcome.COMPLETED,
             cad_source_year=2025,
-            gis_source_year=2025,
         )
         row = next(
             row

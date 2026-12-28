@@ -1,4 +1,9 @@
-"""Internal interpretation of coordinate evidence from a Brazoria parcel layer."""
+"""Internal interpretation of coordinate evidence from a Brazoria parcel layer.
+
+BCAD's PARCELS_W_OWNER DBF carries X_COORD/Y_COORD longitude/latitude values in
+WGS84 degrees even though the polygon geometry has a State Plane projection; this
+module reads those attributes directly and never reprojects geometry.
+"""
 
 from __future__ import annotations
 

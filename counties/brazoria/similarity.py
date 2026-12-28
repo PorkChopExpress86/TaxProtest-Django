@@ -273,7 +273,9 @@ def score_pair(
 ) -> dict[str, object]:
     """Explainable similarity score and breakdown for one pair; never queries."""
     components: list[dict[str, object]] = []
-    is_land_only = target.building is None and candidate.building is None
+    target_area = target.account.living_area or 0
+    candidate_area = candidate.account.living_area or 0
+    is_land_only = not (target_area > 0 and candidate_area > 0)
     weights = LAND_ONLY_WEIGHTS if is_land_only else RESIDENTIAL_WEIGHTS
     target_building = target.building
     candidate_building = candidate.building

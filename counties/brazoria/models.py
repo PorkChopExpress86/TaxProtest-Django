@@ -58,7 +58,6 @@ class BrazoriaPropertySnapshot(models.Model):
     tax_year = models.PositiveIntegerField(db_index=True)
     outcome = models.CharField(max_length=16, choices=SnapshotOutcome.choices)
     cad_source_year = models.PositiveIntegerField()
-    gis_source_year = models.PositiveIntegerField(null=True, blank=True)
     # BCAD's parcel layer is a monthly current layer, not a tax-year-certified
     # archive. Its retrieval date and source identity are stored separately.
     parcel_source_as_of = models.DateField(null=True, blank=True)
@@ -181,15 +180,13 @@ class PropertyAccount(models.Model):
     state_class = models.CharField(max_length=10, blank=True, db_index=True)
     is_residential = models.BooleanField(default=False, db_index=True, db_default=False)
 
-    # Coordinates (reprojected from the shapefile's native EPSG:2277 to
-    # WGS84) and basic building characteristics, also GIS-sourced -- no
-    # bedroom/bathroom equivalent exists in the shapefile (see
-    # docs/research/brazoria-building-characteristics.md).
+    # Coordinates come from BCAD's current parcel layer X_COORD/Y_COORD
+    # longitude/latitude attributes (WGS84 degrees), with retrieval provenance;
+    # building characteristics come from the certified roll's attribute file.
     latitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
     longitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
-    # A coordinate-only fallback may use an earlier certified GIS release for
-    # a later CAD year. Keep that provenance separate from source_file, which
-    # identifies the certified CAD file that created this account row.
+    # coordinate_source identifies the parcel layer; coordinate_source_year is
+    # the parcel layer's as-of calendar year, not a tax-year-certified GIS claim.
     coordinate_source = models.CharField(max_length=64, blank=True, db_default="")
     coordinate_source_year = models.PositiveIntegerField(null=True, blank=True)
     living_area = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)

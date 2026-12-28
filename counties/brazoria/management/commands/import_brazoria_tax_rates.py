@@ -72,12 +72,7 @@ class Command(BaseCommand):
                 raise CommandError("Pass --year YYYY with --url.")
         else:
             workbooks = offered_rate_workbooks()
-            url, detected_year = select_rate_workbook(workbooks, requested_year)
-            target_year = requested_year or detected_year
-            if requested_year and requested_year != detected_year:
-                operation.warnings.append(
-                    f"Requested --year {requested_year} differs from workbook year {detected_year}"
-                )
+            url, target_year = select_rate_workbook(workbooks, requested_year)
         content = self._fetch_workbook(url)
         operation.evidence.update(
             source_url=url,
@@ -111,7 +106,9 @@ class Command(BaseCommand):
             name_col = header.index("tax entity")
         except ValueError as exc:
             raise CommandError("BCAD tax-rate workbook has no CODE / TAX ENTITY header.") from exc
-        rate_col = next((i for i, cell in enumerate(header) if "tax rate" in cell), 5)
+        rate_col = next((i for i, cell in enumerate(header) if "tax rate" in cell), None)
+        if rate_col is None:
+            raise CommandError("BCAD tax-rate workbook has no TAX RATE header.")
 
         parsed: dict[str, tuple[str, Decimal]] = {}
         not_adopted: dict[str, str] = {}

@@ -11,7 +11,6 @@ import logging
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from typing import TypeVar
 from zoneinfo import ZoneInfo
 
 import requests
@@ -24,6 +23,7 @@ from counties.brazoria.portal import (
     offered_certified_rolls,
     offered_parcel_layer,
     offered_rate_workbooks,
+    preferred_certified_rolls,
     select_rate_workbook,
 )
 from counties.common.import_audit import audited_operation
@@ -31,8 +31,6 @@ from counties.common.import_states import CandidateState
 from counties.common.models import ImportCandidate, ImportOperation
 
 logger = logging.getLogger("brazoria_cad")
-
-_T = TypeVar("_T")
 TEXAS = ZoneInfo("America/Chicago")
 CERTIFIED_EXPORT = "certified roll"
 PARCEL_LAYER = "parcel layer"
@@ -101,11 +99,13 @@ def _find_warnings() -> list[str]:
         newer_years = sorted(year for year in rolls if year > published)
         if newer_years:
             newest = newer_years[-1]
+            newest_files = preferred_certified_rolls(rolls[newest])
+            names = ", ".join(file.identity for file in newest_files)
             warnings.append(
-                f"BCAD has posted the {newest} certified roll. The published data is for "
-                f"{published}. {_load_with(newest)}"
+                f"BCAD has posted the {newest} certified roll ({names}). The published data "
+                f"is for {published}. {_load_with(newest)}"
             )
-        files = rolls.get(published) or []
+        files = preferred_certified_rolls(rolls.get(published) or [])
         if len(files) > 1:
             failures.append(
                 str(
@@ -134,6 +134,13 @@ def _find_warnings() -> list[str]:
                 warnings.append(other)
 
     if rates:
+        newer_rate_years = sorted(year for year in rates if year > published)
+        if newer_rate_years:
+            newest_rate = newer_rate_years[-1]
+            warnings.append(
+                f"BCAD has posted the {newest_rate} tax-rate workbook. The published data is "
+                f"for {published}. Run import_brazoria_tax_rates --year {newest_rate}."
+            )
         if published in rates:
             try:
                 url, _ = select_rate_workbook(rates, published)
@@ -212,6 +219,13 @@ def _kept_archives() -> dict[str, Path]:
         path = Path(source["path"])
         if path.suffix.lower() == ".zip":
             kept.setdefault(source.get("stage", ""), path)
-        elif path.suffix.lower() == ".xlsx":
+    rates_operation = (
+        ImportOperation.objects.filter(county="brazoria", intent="tax_rates")
+        .order_by("-started_at")
+        .first()
+    )
+    for source in (rates_operation.evidence.get("sources") or []) if rates_operation else []:
+        path = Path(source["path"])
+        if path.suffix.lower() in {".xlsx", ".xls"}:
             kept.setdefault("rates", path)
     return kept

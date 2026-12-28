@@ -61,12 +61,13 @@ python manage.py import_brazoria_assessment_history --start-year 2022 --end-year
 python manage.py import_brazoria_tax_rates --year 2026
 ```
 
-All source-changing commands support `--skip-download`, `--skip-extract`, `--force` where
+The property-import commands support `--skip-download`, `--skip-extract`, `--force` where
 applicable and report the shared Import disposition (`previewed`, `published`, `already applied`,
-`held`, `failed`/`incomplete`). A first import into an empty database is held for review: open
-Django admin, review the candidate, approve it, and apply it. Later imports can be reviewed the same
-way, and a material drop in outcome-ready coverage requires the shared coverage exception before it
-can publish.
+`held`, `failed`/`incomplete`). The tax-rate and assessment-history commands record their own Import
+operations and print their own summaries. A first property import into an empty database is held for
+review: open Django admin, review the candidate, approve it, and apply it. Later imports can be
+reviewed the same way, and a material drop in outcome-ready coverage requires the shared coverage
+exception before it can publish.
 
 ## Data notes and limitations
 

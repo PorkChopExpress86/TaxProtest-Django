@@ -172,6 +172,12 @@ def _is_full_certified_roll_name(name: str) -> bool:
     return True
 
 
+def preferred_certified_rolls(files: list[PCloudFile]) -> list[PCloudFile]:
+    """Prefer a full CERTIFIED_ALL/all-property archive when BCAD offers variants."""
+    all_property = [file for file in files if "certified_all" in file.name.lower()]
+    return all_property or files
+
+
 def offered_certified_rolls(
     page: str,
     page_url: str,
@@ -214,7 +220,7 @@ def select_certified_roll(
             f"(offered: {', '.join(map(str, offered_years)) or 'none'})."
         )
     chosen_year = max(offered_years) if year is None else year
-    files = offered[chosen_year]
+    files = preferred_certified_rolls(offered[chosen_year])
     if len(files) > 1:
         names = ", ".join(file.identity for file in files)
         raise CommandError(
@@ -236,7 +242,8 @@ def offered_parcel_layer(
     parcel_links = [url for label, url in links.items() if "parcels" in label]
     if not parcel_links:
         raise CommandError(f"No parcel layer link found at {page_url}.")
-    candidates: list[PCloudFile] = []
+    owner_candidates: list[PCloudFile] = []
+    fallback_candidates: list[PCloudFile] = []
     seen: set[int] = set()
     for url in parcel_links:
         code = _link_code(url)
@@ -245,11 +252,16 @@ def offered_parcel_layer(
                 continue
             if "old files" in file.folder_path.lower():
                 continue
-            if file.name.lower() == "parcels_w_owner.zip":
+            name = file.name.lower()
+            if name == "parcels_w_owner.zip":
                 seen.add(file.fileid)
-                candidates.append(file)
+                owner_candidates.append(file)
+            elif name == "parcels.zip":
+                seen.add(file.fileid)
+                fallback_candidates.append(file)
+    candidates = owner_candidates or fallback_candidates
     if not candidates:
-        raise CommandError(f"No owner-joined parcel layer .zip found at {page_url}.")
+        raise CommandError(f"No parcel layer .zip found at {page_url}.")
     candidates.sort(key=lambda file: (file.depth, file.identity))
     if len(candidates) > 1 and candidates[0].depth == candidates[1].depth:
         names = ", ".join(file.identity for file in candidates)
@@ -296,9 +308,7 @@ def offered_rate_workbooks(
 ) -> dict[int, list[str]]:
     """Tax-rate workbooks from BCAD's historical and current rates pages."""
     workbooks: dict[int, list[str]] = {}
-    urls = [RATES_HISTORICAL_URL]
-    if RATES_CURRENT_URL not in urls:
-        urls.append(RATES_CURRENT_URL)
+    urls = [RATES_HISTORICAL_URL, RATES_CURRENT_URL]
     failures: list[str] = []
     for url in urls:
         try:
@@ -658,8 +668,3 @@ def resolve_timestamped_file(
             matches[0].name,
         )
     return matches[0]
-
-
-def gis_archive_name(year: int | None = None) -> str:
-    """Retained file name for the current parcel layer."""
-    return parcel_archive_name()

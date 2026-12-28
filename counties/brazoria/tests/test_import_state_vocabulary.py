@@ -18,7 +18,6 @@ IMPORT_MODULES = (
 
 ALLOWED: dict[tuple[str, str], int] = {
     ("property_import.py", "validated"): 1,
-    ("candidate.py", "partial"): 1,
 }
 
 

@@ -36,20 +36,27 @@ def _shared_strings(archive: zipfile.ZipFile) -> list[str]:
     return strings
 
 
-def _sheet_path(archive: zipfile.ZipFile) -> str:
+def _sheet_path(archive: zipfile.ZipFile, sheet_name: str | None) -> str:
     try:
         workbook = ET.fromstring(archive.read("xl/workbook.xml"))
         rels = ET.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
     except (KeyError, ET.ParseError):
+        if sheet_name and sheet_name != "Entities":
+            raise ValueError(f"Workbook has no {sheet_name} sheet") from None
         return "xl/worksheets/sheet1.xml"
     rel_map = {
         rel.attrib.get("Id", ""): rel.attrib.get("Target", "")
         for rel in rels
         if _local(rel.tag) == "Relationship"
     }
+    found = False
     for sheet in workbook.iter():
         if _local(sheet.tag) != "sheet":
             continue
+        name = sheet.attrib.get("name", "")
+        if sheet_name is not None and name != sheet_name:
+            continue
+        found = True
         rel_id = next(
             (value for key, value in sheet.attrib.items() if _local(key) == "id"),
             "",
@@ -59,18 +66,20 @@ def _sheet_path(archive: zipfile.ZipFile) -> str:
             if target.startswith("/"):
                 return target.lstrip("/")
             return f"xl/{target.lstrip('/')}"
+    if sheet_name is not None and not found:
+        raise ValueError(f"Workbook has no {sheet_name} sheet") from None
     return "xl/worksheets/sheet1.xml"
 
 
-def read_xlsx_rows(data: bytes) -> list[list[object]]:
-    """Read the first worksheet of an xlsx workbook into rows of cell values."""
+def read_xlsx_rows(data: bytes, *, sheet_name: str | None = "Entities") -> list[list[object]]:
+    """Read one worksheet (default ``Entities``) into rows of cell values."""
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile as exc:
         raise ValueError(f"Workbook is not a valid xlsx file: {exc}") from exc
     with archive:
         shared = _shared_strings(archive)
-        path = _sheet_path(archive)
+        path = _sheet_path(archive, sheet_name)
         try:
             sheet = ET.fromstring(archive.read(path))
         except (KeyError, ET.ParseError) as exc:
@@ -98,8 +107,6 @@ def read_xlsx_rows(data: bytes) -> list[list[object]]:
                         value = shared[int(raw)]
                     except (ValueError, IndexError):
                         value = ""
-                elif kind in {"str", "b", "e"}:
-                    value = raw
                 else:
                     value = raw
             cells[index] = value

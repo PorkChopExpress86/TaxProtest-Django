@@ -13,7 +13,6 @@ from dataclasses import dataclass, replace
 from django.core.management.base import CommandError
 
 from counties.brazoria.cad_refresh import CadRefreshStage, inspect_cad
-from counties.brazoria.gis_refresh import GisRefreshStage
 from counties.brazoria.models import (
     BrazoriaPropertySnapshot,
     PropertyAccount,
@@ -23,9 +22,11 @@ from counties.brazoria.models import (
     PropertyImprovementDetail,
     PropertyLand,
 )
+from counties.brazoria.parcel_layer import ParcelLayerStage
 from counties.brazoria.readiness import BrazoriaActiveSnapshotReadiness, BrazoriaSnapshotFacts
 from counties.brazoria.stage_contract import (
     AnnualRefreshStage,
+    ParcelSourcePayload,
     PropertyImportMode,
     PropertyImportOutcome,
     PropertyImportRequest,
@@ -58,7 +59,7 @@ class AnnualRefreshResult:
     cad: StageResult
     gis: StageResult
     dry_run: bool
-    workflow_state: str = CandidateState.PUBLISHED
+    candidate_state: str = CandidateState.PUBLISHED
     candidate_id: str | None = None
     operation_id: str | None = None
 
@@ -201,9 +202,9 @@ def brazoria_candidate_load(
             },
             audit={
                 "capabilities": (
-                    "GIS capabilities unavailable"
+                    "Parcel-layer capabilities unavailable"
                     if result.gis is None
-                    else "Year-matched GIS inspected"
+                    else "Current parcel layer inspected"
                 )
             },
             result=result,
@@ -291,7 +292,7 @@ class BrazoriaPropertyImport:
                     snapshot_id=active.pk,
                     dry_run=False,
                     candidate_id=candidate.pk,
-                    workflow_state=status,
+                    candidate_state=status,
                     already_applied=applied.already_applied,
                 )
             elif request.options.dry_run:
@@ -313,7 +314,7 @@ class BrazoriaPropertyImport:
                     snapshot_id=None,
                     prepared=True,
                     candidate_id=prepared.candidate.pk,
-                    workflow_state=state,
+                    candidate_state=state,
                 )
                 if state is CandidateState.PUBLISHED:
                     active = BrazoriaPropertySnapshot.objects.get(is_active=True)
@@ -339,7 +340,7 @@ class BrazoriaPropertyImport:
                     "qualified_publication", "Published data unchanged"
                 ),
             }
-            operation.warnings.extend(result.cleanup_warnings)
+            operation.warnings.extend([*result.cleanup_warnings, *result.warnings])
             handle.result = result
         return handle.result
 
@@ -382,15 +383,22 @@ class BrazoriaPropertyImport:
                     "GIS recovery requires the active Partial Brazoria property snapshot."
                 )
         if request.mode in (PropertyImportMode.ANNUAL, PropertyImportMode.GIS_RECOVERY):
-            preparation = self._prepare(
-                self._required_gis(),
-                replace(options, tax_year=target_year, source_year=target_year),
-            )
-            gis = self._required_gis().inspect(preparation, operation)
-            self._validate_source_year(target_year, preparation, "GIS")
+            try:
+                preparation = self._prepare(
+                    self._required_gis(),
+                    replace(options, tax_year=target_year, source_year=target_year),
+                )
+                gis = self._required_gis().inspect(preparation, operation)
+                self._validate_gis(target_year, preparation)
+            except CommandError as exc:
+                if request.mode is PropertyImportMode.GIS_RECOVERY:
+                    raise
+                operation.warnings.append(f"Parcel layer unavailable: {exc}")
         operation.evidence["validation"]["valid"] = True
         operation.evidence["capabilities"] = (
-            "GIS capabilities unavailable" if gis is None else "Year-matched GIS inspected"
+            "Parcel-layer capabilities unavailable"
+            if gis is None
+            else "Current parcel layer inspected"
         )
         return PropertyImportResult(
             tax_year=target_year,
@@ -401,26 +409,33 @@ class BrazoriaPropertyImport:
             gis=gis,
             snapshot_id=None,
             dry_run=True,
-            workflow_state="validated",
+            candidate_state="validated",
         )
 
     def _run_annual(self, options: RefreshOptions) -> PropertyImportResult:
-        gis = self._required_gis()
         cad_preparation = self._prepare(self._cad, options)
         target_year = options.tax_year or cad_preparation.target_year
-        gis_preparation = self._prepare(
-            gis, replace(options, tax_year=target_year, source_year=target_year)
-        )
         self._validate_cad(target_year, cad_preparation)
-        self._validate_gis(target_year, gis_preparation)
-
+        try:
+            gis = self._required_gis()
+            gis_preparation = self._prepare(
+                gis, replace(options, tax_year=target_year, source_year=target_year)
+            )
+            self._validate_gis(target_year, gis_preparation)
+        except CommandError as exc:
+            return self._publish(
+                tax_year=target_year,
+                outcome=PropertyImportOutcome.PARTIAL,
+                cad=_PreparedStage(self._cad, cad_preparation),
+                cad_source_year=cad_preparation.source_year,
+                warnings=(f"Parcel layer unavailable; published Partial snapshot: {exc}",),
+            )
         return self._publish(
             tax_year=target_year,
             outcome=PropertyImportOutcome.COMPLETED,
             cad=_PreparedStage(self._cad, cad_preparation),
             gis=_PreparedStage(gis, gis_preparation),
             cad_source_year=cad_preparation.source_year,
-            gis_source_year=gis_preparation.source_year,
         )
 
     def _run_cad_recovery(self, options: RefreshOptions) -> PropertyImportResult:
@@ -428,13 +443,12 @@ class BrazoriaPropertyImport:
         target_year = options.tax_year or preparation.target_year
         self._validate_cad(target_year, preparation)
 
-        # Explicit partial publication (ADR-0015): the GIS source is not part of it.
+        # Explicit partial publication (ADR-0015): the parcel layer is not part of it.
         return self._publish(
             tax_year=target_year,
             outcome=PropertyImportOutcome.PARTIAL,
             cad=_PreparedStage(self._cad, preparation),
             cad_source_year=preparation.source_year,
-            gis_source_year=None,
         )
 
     def _run_gis_recovery(self, options: RefreshOptions) -> PropertyImportResult:
@@ -443,12 +457,13 @@ class BrazoriaPropertyImport:
         target_year = options.tax_year or (active.tax_year if active else None)
         if active is None or target_year is None:
             raise CommandError(
-                "No active Partial Brazoria property snapshot is available for GIS recovery."
+                "No active Partial Brazoria property snapshot is available for "
+                "parcel-layer recovery."
             )
         if active.tax_year != target_year or active.outcome != PropertyImportOutcome.PARTIAL:
             raise CommandError(
-                "GIS recovery requires the requested year to be the active Partial Brazoria "
-                "property snapshot."
+                "Parcel-layer recovery requires the requested year to be the active Partial "
+                "Brazoria property snapshot."
             )
         preparation = self._prepare(
             gis, replace(options, tax_year=target_year, source_year=target_year)
@@ -461,7 +476,6 @@ class BrazoriaPropertyImport:
             outcome=PropertyImportOutcome.COMPLETED,
             gis=_PreparedStage(gis, preparation),
             cad_source_year=active.cad_source_year,
-            gis_source_year=preparation.source_year,
         )
 
     def _publish(
@@ -470,9 +484,9 @@ class BrazoriaPropertyImport:
         tax_year: int,
         outcome: PropertyImportOutcome,
         cad_source_year: int,
-        gis_source_year: int | None,
         cad: _PreparedStage | None = None,
         gis: _PreparedStage | None = None,
+        warnings: tuple[str, ...] = (),
     ) -> PropertyImportResult:
         """Persist the prepared stages and publish one snapshot, under one write fence.
 
@@ -482,14 +496,14 @@ class BrazoriaPropertyImport:
         with fenced_write():
             cad_result = cad.stage.persist(cad.preparation) if cad is not None else None
             gis_result = gis.stage.persist(gis.preparation) if gis is not None else None
-            gis_payload = gis.preparation.payload if gis is not None else None
+            parcel_payload = gis.preparation.payload if gis is not None else None
+            parcelled = parcel_payload if isinstance(parcel_payload, ParcelSourcePayload) else None
             snapshot = self._publish_snapshot(
                 tax_year=tax_year,
                 outcome=outcome,
                 cad_source_year=cad_source_year,
-                gis_source_year=gis_source_year,
-                parcel_source_as_of=getattr(gis_payload, "source_as_of", None),
-                parcel_source_identity=getattr(gis_payload, "source_identity", ""),
+                parcel_source_as_of=parcelled.source_as_of if parcelled else None,
+                parcel_source_identity=parcelled.source_identity if parcelled else "",
             )
         return PropertyImportResult(
             tax_year=tax_year,
@@ -498,6 +512,7 @@ class BrazoriaPropertyImport:
             gis=gis_result,
             snapshot_id=snapshot.id,
             dry_run=False,
+            warnings=warnings,
         )
 
     @staticmethod
@@ -517,7 +532,11 @@ class BrazoriaPropertyImport:
         self._validate_source_year(target_year, preparation, "CAD")
 
     def _validate_gis(self, target_year: int, preparation: StagePreparation) -> None:
-        self._validate_source_year(target_year, preparation, "GIS")
+        if preparation.target_year != target_year:
+            raise CommandError(
+                f"Parcel layer target year {preparation.target_year} does not match requested "
+                f"year {target_year}."
+            )
 
     def _publish_snapshot(
         self,
@@ -525,7 +544,6 @@ class BrazoriaPropertyImport:
         tax_year: int,
         outcome: PropertyImportOutcome,
         cad_source_year: int,
-        gis_source_year: int | None,
         parcel_source_as_of=None,
         parcel_source_identity: str = "",
     ) -> BrazoriaPropertySnapshot:
@@ -540,7 +558,6 @@ class BrazoriaPropertyImport:
             tax_year=tax_year,
             outcome=outcome,
             cad_source_year=cad_source_year,
-            gis_source_year=gis_source_year,
             parcel_source_as_of=parcel_source_as_of,
             parcel_source_identity=parcel_source_identity,
             is_active=True,
@@ -548,14 +565,16 @@ class BrazoriaPropertyImport:
 
     def _required_gis(self) -> AnnualRefreshStage:
         if self._gis is None:
-            raise CommandError("This Brazoria property import requires a GIS source stage.")
+            raise CommandError(
+                "This Brazoria property import requires a parcel-layer source stage."
+            )
         return self._gis
 
 
 def build_default_property_import(reporter: object) -> BrazoriaPropertyImport:
     """Build the county-owned property import from its two source adapters."""
 
-    return BrazoriaPropertyImport(CadRefreshStage(reporter), GisRefreshStage(reporter))
+    return BrazoriaPropertyImport(CadRefreshStage(reporter), ParcelLayerStage(reporter))
 
 
 class BrazoriaAnnualRefresh:
@@ -574,14 +593,14 @@ class BrazoriaAnnualRefresh:
             cad=result.cad or StageResult(name=self._cad.name, metrics={}),
             gis=result.gis or StageResult(name=self._gis.name, metrics={}),
             dry_run=result.dry_run,
-            workflow_state=result.workflow_state,
+            candidate_state=result.candidate_state,
             candidate_id=str(result.candidate_id) if result.candidate_id else None,
             operation_id=str(result.operation_id) if result.operation_id else None,
         )
 
 
 def build_default_refresh(reporter: object) -> BrazoriaAnnualRefresh:
-    return BrazoriaAnnualRefresh(CadRefreshStage(reporter), GisRefreshStage(reporter))
+    return BrazoriaAnnualRefresh(CadRefreshStage(reporter), ParcelLayerStage(reporter))
 
 
 __all__ = [

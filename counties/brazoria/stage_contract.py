@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
 
 from counties.brazoria.models import SnapshotOutcome
@@ -31,7 +31,6 @@ class RefreshOptions:
     skip_download: bool = False
     skip_extract: bool = False
     dry_run: bool = False
-    keep_extracted: bool = False
 
 
 @dataclass(frozen=True)
@@ -50,7 +49,7 @@ class StageResult:
     """The observable outcome of one persisted refresh stage."""
 
     name: str
-    metrics: Mapping[str, int]
+    metrics: Mapping[str, Any]
     # For the operation's warnings. The metrics are stored as candidate evidence (ADR-0024).
     warnings: tuple[str, ...] = ()
 
@@ -66,7 +65,7 @@ class CadStagePayload:
 
 
 @dataclass(frozen=True)
-class GisSourcePayload:
+class ParcelSourcePayload:
     """The parcel shapefile a GIS preparation carries from acquisition to persistence."""
 
     shapefile_path: Path | None
@@ -131,8 +130,9 @@ class PropertyImportResult:
     snapshot_id: int | None
     dry_run: bool
     cleanup_warnings: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
     operation_id: UUID | None = None
     candidate_id: UUID | None = None
     prepared: bool = False
-    workflow_state: str = CandidateState.PUBLISHED
+    candidate_state: str = CandidateState.PUBLISHED
     already_applied: bool = False

@@ -1,11 +1,8 @@
 """BCAD PACS-format fixed-width parsers.
 
 The BCAD certified export (``APPRAISAL_*.TXT``) is fixed-width, CRLF-terminated,
-with no delimiter and no header row. Offsets below were verified against a real
-2025 certified export (see ``counties/brazoria/var/extracted/<year>/`` after running
-``load_brazoria_cad``) by scanning entire files for uniform line length, per-column
-value-frequency, and cross-file value matches — not guessed from the file
-headers a normal CSV would have. See ``counties/brazoria/tests/test_parsers.py`` for
+with no delimiter and no header row. Offsets below were verified against BCAD's
+bundled PACS 8.0.34 layout and real export rows; see the Brazoria tests for
 fixtures that pin these offsets down as regression tests.
 
 Money fields in the files read here are either whole dollars (``_money_flat``) or
@@ -139,7 +136,7 @@ def _text(raw: str) -> str:
     name components, not something worth preserving. BCAD's own live
     property search collapses it for display; matching that avoids a
     false-positive mismatch when cross-checking ingested data against it
-    (see validate_brazoria_against_source)."""
+    (see the Brazoria source tests)."""
     return _WHITESPACE_RE.sub(" ", raw.strip())
 
 
@@ -496,6 +493,7 @@ INFO_LAYOUT: tuple[FieldSpec, ...] = (
     FieldSpec("improvement_homestead_value", 1825, 1840, _money_flat),
     FieldSpec("improvement_non_homestead_value", 1840, 1855, _money_flat),
     FieldSpec("homestead_cap_amount", 1930, 1945, _money_flat),
+    FieldSpec("assessed_value", 1945, 1960, _money_flat),
     FieldSpec("total_value", 4213, 4227, _money_flat),
     FieldSpec("situs_number", 4459, 4474, _text),
     FieldSpec("situs_unit", 4474, 4479, _text),

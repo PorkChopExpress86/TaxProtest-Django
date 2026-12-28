@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
-from django.db.models import Sum
+from django.db.models import OuterRef, Subquery, Sum
 from django.urls import reverse
 
 from counties.brazoria.models import (
@@ -46,6 +46,8 @@ SORT_MAP = {
     "owner_name": "owner_name",
     "situs_city": "situs_city",
     "situs_zip": "situs_zip",
+    "land_value": "_land_total",
+    "acreage": "_acreage_total",
 }
 
 BRAZORIA_PROFILE = CountyProfile(
@@ -78,8 +80,8 @@ BRAZORIA_PROFILE = CountyProfile(
         Column("Address", "address", truncate=True),
         Column("City", "city", sort_key="situs_city"),
         Column("Zip", "zip_code", sort_key="situs_zip"),
-        Column("Land Value", "land_value", align="right", format="currency"),
-        Column("Acreage", "acreage", align="right", format="acres"),
+        Column("Land Value", "land_value", align="right", format="currency", sort_key="land_value"),
+        Column("Acreage", "acreage", align="right", format="acres", sort_key="acreage"),
     ),
     comp_columns=(
         Column("Sqft", "living_area", align="right", format="sqft"),
@@ -146,6 +148,13 @@ class BrazoriaAdapter(CountyAdapter):
 
     def search_queryset(self, params: Mapping[str, str]):
         qs = self._readiness.search_queryset()
+        land_rows = PropertyLand.objects.filter(
+            prop_id=OuterRef("prop_id"), tax_year=OuterRef("tax_year")
+        ).values("prop_id")
+        qs = qs.annotate(
+            _land_total=Subquery(land_rows.annotate(total=Sum("land_value")).values("total")[:1]),
+            _acreage_total=Subquery(land_rows.annotate(total=Sum("acreage")).values("total")[:1]),
+        )
         if params.get("owner_name"):
             qs = qs.filter(owner_name__icontains=params["owner_name"])
         if params.get("address"):
@@ -164,7 +173,7 @@ class BrazoriaAdapter(CountyAdapter):
             "dataset_notice": (
                 f"Brazoria property source year: {snapshot.tax_year}; {snapshot.outcome}. CAD "
                 f"source: {snapshot.cad_source_year}; Parcel layer: "
-                f"{snapshot.parcel_source_as_of or snapshot.gis_source_year or 'Unavailable'}."
+                f"{snapshot.parcel_source_as_of or 'Unavailable'}."
                 if snapshot
                 else "No active Brazoria property snapshot is available."
             ),

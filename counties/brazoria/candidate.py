@@ -8,9 +8,9 @@ from pathlib import Path
 from django.conf import settings
 
 from counties.brazoria.cad_refresh import CAD_LOAD_ORDER, CadRefreshStage
-from counties.brazoria.gis_refresh import GisRefreshStage
 from counties.brazoria.models import BrazoriaPropertySnapshot
-from counties.brazoria.portal import certified_archive_name, gis_archive_name
+from counties.brazoria.parcel_layer import ParcelLayerStage
+from counties.brazoria.portal import certified_archive_name, parcel_archive_name
 from counties.brazoria.property_import import (
     MODELS,
     brazoria_candidate_load,
@@ -18,8 +18,9 @@ from counties.brazoria.property_import import (
 )
 from counties.brazoria.stage_contract import (
     CadStagePayload,
-    GisSourcePayload,
+    ParcelSourcePayload,
     PropertyImportMode,
+    PropertyImportOutcome,
     PropertyImportRequest,
     RefreshOptions,
     StagePreparation,
@@ -54,14 +55,31 @@ class BrazoriaCandidatePort:
     def outcomes(self, candidate: ImportCandidate | None) -> dict[str, OutcomePopulation]:
         if candidate is None:
             return outcome_populations()
-        partial = candidate.request["mode"] == PropertyImportMode.CAD_RECOVERY.value
+        partial = (
+            candidate.request["mode"] == PropertyImportMode.CAD_RECOVERY.value
+            or candidate.evidence.get("outcome") == PropertyImportOutcome.PARTIAL.value
+        )
         return outcome_populations(claimed_gis=not partial, deliberately_absent_gis=partial)
 
     def replay(self, source: ImportCandidate, operation: ImportOperation) -> CandidateLoad:
-        partial = source.evidence["outcome"] == "partial"
+        partial = source.evidence["outcome"] == PropertyImportOutcome.PARTIAL.value
+        gis_evidence = source.evidence.get("gis") or {}
+        as_of_text = (
+            gis_evidence.get("parcel_source_as_of") if isinstance(gis_evidence, dict) else ""
+        )
+        source_as_of = date.fromisoformat(as_of_text) if as_of_text else None
+        parcel = RetainedParcelLayerStage(
+            source.sources,
+            source_identity=(
+                str(gis_evidence.get("parcel_source_identity") or "")
+                if isinstance(gis_evidence, dict)
+                else ""
+            ),
+            source_as_of=source_as_of,
+        )
         return brazoria_candidate_load(
             RetainedCadStage(source.sources),
-            None if partial else RetainedGisStage(source.sources),
+            None if partial else parcel,
             PropertyImportRequest(
                 mode=PropertyImportMode.CAD_RECOVERY if partial else PropertyImportMode.ANNUAL,
                 options=RefreshOptions(
@@ -123,19 +141,21 @@ class RetainedCadStage(CadRefreshStage):
         )
 
 
-class RetainedGisStage(GisRefreshStage):
-    """Read a candidate's retained GIS layer exactly instead of acquiring it."""
+class RetainedParcelLayerStage(ParcelLayerStage):
+    """Read a candidate's retained parcel layer exactly instead of acquiring it."""
 
-    def __init__(self, sources):
+    def __init__(self, sources, *, source_identity: str = "", source_as_of=None):
         super().__init__()
         self.sources = [item for item in sources if item.get("stage") == "gis"]
+        self.source_identity = source_identity
+        self.source_as_of = source_as_of
 
     def prepare(self, options):
         shape = next(
             (item for item in self.sources if Path(item["path"]).suffix.lower() == ".shp"), None
         )
         if shape is None:
-            raise ReplayRejected("Retained GIS layer unavailable")
+            raise ReplayRejected("Retained parcel layer unavailable")
         original = Path(shape["path"])
         year = shape["source_year"]
         extract_root = working_source_root(Path(settings.BRAZORIA_EXTRACT_DIR), extracted=True)
@@ -145,18 +165,18 @@ class RetainedGisStage(GisRefreshStage):
             path = Path(item["path"])
             if path.parent == original.parent and path.stem == original.stem:
                 copy_exact_source(item, root / path.name)
-        archive = _copy_archive(self.sources, gis_archive_name(year))
+        archive = _copy_archive(self.sources, parcel_archive_name())
         return StagePreparation(
             "gis",
             year,
             options.tax_year or year,
-            GisSourcePayload(
+            ParcelSourcePayload(
                 root / original.name,
                 root,
                 archive,
                 shape.get("source_url") or "",
-                source_identity=shape.get("path", ""),
-                source_as_of=date.fromtimestamp(original.stat().st_mtime),
+                source_identity=self.source_identity or shape.get("path", ""),
+                source_as_of=self.source_as_of or date.fromtimestamp(original.stat().st_mtime),
             ),
             (),
         )

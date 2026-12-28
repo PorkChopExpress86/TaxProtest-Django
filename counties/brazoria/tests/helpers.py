@@ -46,9 +46,10 @@ def info_line(
     homestead_cap: int = 0,
     circuit_breaker_cap: int = 0,
     property_type: str = "R",
+    assessed_value: int = 300000,
 ) -> str:
     return _line(
-        9082,
+        9714,
         {
             (0, 12): prop_id,
             (12, 17): property_type.ljust(5),
@@ -68,6 +69,7 @@ def info_line(
             (1825, 1840): f"{improvement_value:015d}",
             (1840, 1855): f"{0:015d}",
             (1930, 1945): f"{homestead_cap:015d}",
+            (1945, 1960): f"{assessed_value:015d}",
             (4213, 4227): f"{total_value:014d}",
             (4459, 4474): situs_number,
             (4474, 4479): "",

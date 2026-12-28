@@ -18,7 +18,6 @@ class BrazoriaSourceCheckTests(TestCase):
             tax_year=2025,
             outcome=SnapshotOutcome.COMPLETED,
             cad_source_year=2025,
-            gis_source_year=2025,
         )
         cad = downloads / "cad.zip"
         gis = downloads / "gis.zip"
@@ -34,8 +33,13 @@ class BrazoriaSourceCheckTests(TestCase):
             sources=[
                 {"path": str(cad), "stage": "cad"},
                 {"path": str(gis), "stage": "gis"},
-                {"path": str(rates), "stage": "rates"},
             ],
+        )
+        ImportOperation.objects.create(
+            county="brazoria",
+            intent="tax_rates",
+            status="completed",
+            evidence={"sources": [{"path": str(rates)}]},
         )
 
     def test_warns_about_newer_roll_and_changed_parcel_and_rate_workbook(self):

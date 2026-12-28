@@ -28,7 +28,6 @@ def seed_report_ready(county_subject: str = SUBJECT) -> None:
         tax_year=2025,
         outcome=SnapshotOutcome.COMPLETED,
         cad_source_year=2025,
-        gis_source_year=2025,
     )
     identities = [county_subject, "000000020001", "000000020002", "000000020003"]
     for index, prop_id in enumerate(identities):
@@ -158,3 +157,47 @@ class BrazoriaSharedPagesTests(TestCase):
             response, "Adopted 2025 rate unavailable for taxing unit GBC (Brazoria County)"
         )
         self.assertContains(response, "Missing")
+
+    def test_partial_unit_taxes_only_its_share(self):
+        import tempfile
+        from pathlib import Path
+
+        from counties.brazoria.cad_refresh import CadRefreshStage
+        from counties.brazoria.tests.helpers import entity_info_line
+        from counties.common.tax_impact import calculate_tax_impact
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "APPRAISAL_ENTITY_INFO.TXT"
+            path.write_text(
+                "\r\n".join(
+                    [
+                        entity_info_line(SUBJECT, 2025, entity_code="CAD", assessed=300000),
+                        entity_info_line(SUBJECT, 2025, entity_code="GBC", assessed=300000),
+                        entity_info_line(
+                            SUBJECT,
+                            2025,
+                            entity_id="000000000099",
+                            entity_code="U1",
+                            assessed=100000,
+                            taxable=100000,
+                        ),
+                    ]
+                )
+                + "\r\n",
+                encoding="utf-8",
+            )
+            CadRefreshStage()._load_entity_info(path, 2025)
+        base = PropertyJurisdictionExemption.objects.get(
+            county="brazoria", account_number=SUBJECT, tax_unit_code="U1", exemption_code=""
+        )
+        self.assertEqual(base.taxable_value, Decimal("100000"))
+        self.assertEqual(base.assessed_value, Decimal("300000"))
+        TaxUnitRate.objects.create(
+            county="brazoria", tax_year=2025, tax_unit_code="U1", adopted_rate=Decimal("0.01")
+        )
+        result = calculate_tax_impact(
+            SUBJECT, 2025, Decimal("250000"), county="brazoria", non_levying={"CAD": "district"}
+        )
+        unit = next(row for row in result.per_unit_breakdown if row["tax_unit_code"] == "U1")
+        self.assertEqual(unit["current_taxable_value"], Decimal("100000.00"))
+        self.assertEqual(unit["median_taxable_value"], Decimal("83333.33"))

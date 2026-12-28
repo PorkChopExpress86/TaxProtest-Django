@@ -829,7 +829,6 @@ def brazoria_search_population():
         tax_year=2025,
         outcome=SnapshotOutcome.COMPLETED,
         cad_source_year=2025,
-        gis_source_year=2025,
     )
     for prop_id, tax_year, owner_name in (
         ("000000010001", 2025, "SEARCH OWNER"),

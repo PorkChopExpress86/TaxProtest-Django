@@ -145,7 +145,6 @@ class BrazoriaCadImportTests(TestCase):
         self._review_and_apply(candidate.pk)
         snapshot = BrazoriaPropertySnapshot.objects.get(is_active=True)
         self.assertEqual(snapshot.outcome, "partial")
-        self.assertIsNone(snapshot.gis_source_year)
         account = PropertyAccount.objects.get(prop_id=PROP, tax_year=YEAR)
         self.assertIsNone(account.latitude)
         self.assertEqual(account.coordinate_source, "")
@@ -154,7 +153,7 @@ class BrazoriaCadImportTests(TestCase):
         self.assertContains(response, "TARGET OWNER")
         capabilities = self.client.get(reverse("brazoria_similar_properties", args=[PROP]))
         self.assertEqual(capabilities.status_code, 200)
-        self.assertContains(response, "Partial")
+        self.assertContains(capabilities, "Coordinates with source provenance are unavailable.")
 
     def test_missing_required_pacs_file_is_refused_before_publication(self):
         write_cad_archive(self.downloads / f"brazoria_certified_{YEAR}.zip", identities=(PROP,))
@@ -223,6 +222,9 @@ class BrazoriaCadImportTests(TestCase):
         first = ImportCandidate.objects.get(county="brazoria")
         self._review_and_apply(first.pk)
         first.refresh_from_db()
+        before = BrazoriaPropertySnapshot.objects.get(is_active=True)
+        before_as_of = before.parcel_source_as_of
+        before_identity = before.parcel_source_identity
         user = get_user_model().objects.get(username="brazoria-reviewer")
         operation = recover(
             first, user=user, reason="Restore fixture snapshot", binding=replay_binding(first)
@@ -237,4 +239,25 @@ class BrazoriaCadImportTests(TestCase):
             apply(recovery_candidate, user=user, reason="Publish recovery fixture")
         snapshot = BrazoriaPropertySnapshot.objects.get(is_active=True)
         self.assertEqual(snapshot.outcome, "completed")
+        self.assertEqual(snapshot.parcel_source_as_of, before_as_of)
+        self.assertEqual(snapshot.parcel_source_identity, before_identity)
         self.assertTrue(PropertyAccount.objects.filter(prop_id=PROP, tax_year=YEAR).exists())
+
+    def test_annual_refresh_falls_back_to_partial_when_parcel_layer_is_unavailable(self):
+        write_cad_archive(self.downloads / f"brazoria_certified_{YEAR}.zip", identities=(PROP,))
+        out = StringIO()
+        call_command(
+            "refresh_brazoria_annual",
+            "--year",
+            str(YEAR),
+            "--skip-download",
+            stdout=out,
+            stderr=out,
+        )
+        candidate = ImportCandidate.objects.get(county="brazoria")
+        self.assertEqual(candidate.state, "awaiting_review")
+        self._review_and_apply(candidate.pk)
+        snapshot = BrazoriaPropertySnapshot.objects.get(is_active=True)
+        self.assertEqual(snapshot.outcome, "partial")
+        self.assertIsNone(snapshot.parcel_source_as_of)
+        self.assertIsNone(snapshot.parcel_source_identity or None)

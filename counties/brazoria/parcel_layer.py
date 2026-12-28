@@ -32,7 +32,7 @@ from counties.brazoria.portal import (
 )
 from counties.brazoria.source_validation import retain_sources
 from counties.brazoria.stage_contract import (
-    GisSourcePayload,
+    ParcelSourcePayload,
     RefreshOptions,
     StagePreparation,
     StageResult,
@@ -86,7 +86,7 @@ def _modified_date(raw: str) -> date:
         return date.today()
 
 
-class GisRefreshStage:
+class ParcelLayerStage:
     """Prepare, persist, and clean up the parcel-layer source for one Brazoria year."""
 
     name = "gis"
@@ -127,7 +127,7 @@ class GisRefreshStage:
         source_year: int | None = None,
         source_identity: str = "",
         source_as_of: date | None = None,
-    ) -> dict[str, int]:
+    ) -> dict[str, Any]:
         import geopandas as gpd
 
         self.stdout.write(f"Reading {shapefile_path} ...")
@@ -135,11 +135,13 @@ class GisRefreshStage:
         evidence = interpret_gis_coordinates(gdf)
         coordinates = evidence.unambiguous_coordinates
 
+        layer_year = source_as_of.year if source_as_of else (source_year or tax_year)
+        repeated = set(evidence.repeated_source_ids)
         updates: dict[str, dict[str, Any]] = {}
         for row in gdf.itertuples(index=False):
             raw_prop_id = _row_value(row, "prop_id")
             prop_id = normalize_prop_id(raw_prop_id)
-            if prop_id is None:
+            if prop_id is None or prop_id in repeated:
                 continue
             latitude, longitude = coordinates.get(prop_id, (None, None))
             updates[prop_id] = {
@@ -149,9 +151,7 @@ class GisRefreshStage:
                 "latitude": latitude,
                 "longitude": longitude,
                 "coordinate_source": COORDINATE_SOURCE if latitude is not None else "",
-                "coordinate_source_year": (
-                    (source_year or tax_year) if latitude is not None else None
-                ),
+                "coordinate_source_year": layer_year if latitude is not None else None,
             }
 
         matched = 0
@@ -159,6 +159,11 @@ class GisRefreshStage:
         for account in accounts:
             fields = updates.get(account.prop_id)
             if fields is None:
+                if account.coordinate_source == COORDINATE_SOURCE:
+                    account.latitude = None
+                    account.longitude = None
+                    account.coordinate_source = ""
+                    account.coordinate_source_year = None
                 continue
             matched += 1
             if fields["latitude"] is not None:
@@ -166,6 +171,11 @@ class GisRefreshStage:
                 account.longitude = fields["longitude"]
                 account.coordinate_source = fields["coordinate_source"]
                 account.coordinate_source_year = fields["coordinate_source_year"]
+            else:
+                account.latitude = None
+                account.longitude = None
+                account.coordinate_source = ""
+                account.coordinate_source_year = None
             if fields["situs_address"] and not account.situs_address:
                 account.situs_address = fields["situs_address"]
             if fields["state_class"]:
@@ -173,17 +183,7 @@ class GisRefreshStage:
             account.situs_state = fields["situs_state"]
         if accounts:
             PropertyAccount.objects.bulk_update(
-                accounts,
-                [
-                    "situs_address",
-                    "situs_state",
-                    "state_class",
-                    "latitude",
-                    "longitude",
-                    "coordinate_source",
-                    "coordinate_source_year",
-                ],
-                batch_size=5000,
+                accounts, list(PROPERTY_FIELDS_UPDATED), batch_size=5000
             )
         unmatched = len(updates) - matched
         logger.info(
@@ -198,6 +198,8 @@ class GisRefreshStage:
             "source_records": evidence.source_records,
             "usable_coordinate_records": len(coordinates),
             "invalid_coordinate_records": evidence.invalid_coordinate_records,
+            "parcel_source_as_of": source_as_of.isoformat() if source_as_of else "",
+            "parcel_source_identity": source_identity,
         }
 
     def prepare(self, options: RefreshOptions) -> StagePreparation:
@@ -219,22 +221,28 @@ class GisRefreshStage:
             target_year = latest
 
         source_file = None
-        source_as_of = date.today()
+        source_as_of: date | None = None
         source_identity = ""
-        if options.skip_download:
-            archive = download_dir / parcel_archive_name()
-            if not archive.exists() and not options.skip_extract:
+        archive = download_dir / parcel_archive_name()
+        existing = archive.exists() and archive.stat().st_size > 0
+        use_existing = bool(not options.skip_download and existing and not options.force)
+        if options.skip_download or use_existing:
+            if not existing and not options.skip_extract:
                 raise CommandError(f"--skip-download set but archive not found: {archive}.")
-            source_year = options.source_year or target_year
+            if existing:
+                source_as_of = date.fromtimestamp(archive.stat().st_mtime)
+                source_identity = archive.name
+                source_year = source_as_of.year
+            else:
+                source_year = options.source_year or target_year
         else:
             page = fetch_page(DOWNLOAD_PAGE_URL)
             source_file = offered_parcel_layer(page, DOWNLOAD_PAGE_URL)
             source_as_of = _modified_date(source_file.modified)
             source_identity = source_file.identity
-            source_year = target_year
+            source_year = source_as_of.year
 
-        extract_dir = extract_root / "gis" / str(target_year)
-        archive = download_dir / parcel_archive_name()
+        extract_dir = extract_root / "gis" / str(source_year)
         if source_file is not None:
             chosen = fetch_pcloud_file(
                 source_file,
@@ -248,9 +256,7 @@ class GisRefreshStage:
             chosen = ChosenArchive(
                 archive, "", warn_of_newer_version(archive) if archive.exists() else None
             )
-            source_identity = archive.name
-            if archive.exists():
-                source_as_of = date.fromtimestamp(archive.stat().st_mtime)
+            source_identity = source_identity or archive.name
         if chosen.warning is not None:
             self.stdout.write(self.style.WARNING(chosen.warning))
 
@@ -271,7 +277,7 @@ class GisRefreshStage:
             name=self.name,
             source_year=source_year,
             target_year=target_year,
-            payload=GisSourcePayload(
+            payload=ParcelSourcePayload(
                 shapefile_path=shapefile_path,
                 extract_dir=extract_dir,
                 archive=archive,
@@ -284,21 +290,21 @@ class GisRefreshStage:
 
     def inspect(self, preparation: StagePreparation, operation: ImportOperation) -> StageResult:
         already_stored = len(operation.warnings)
-        result = inspect_gis(operation, preparation)
+        result = inspect_parcel_layer(operation, preparation)
         for warning in operation.warnings[already_stored:]:
             self.stdout.write(self.style.WARNING(warning))
         return result
 
     def persist(self, preparation: StagePreparation) -> StageResult:
         payload = preparation.payload
-        if not isinstance(payload, GisSourcePayload):
-            raise TypeError("GIS stage received a preparation from another adapter")
+        if not isinstance(payload, ParcelSourcePayload):
+            raise TypeError("Parcel-layer stage received a preparation from another adapter")
         if payload.shapefile_path is None:
             raise CommandError("No parcel shapefile was prepared for persistence.")
         results = self._load(
             payload.shapefile_path,
             preparation.target_year,
-            source_year=preparation.target_year,
+            source_year=preparation.source_year,
             source_identity=payload.source_identity,
             source_as_of=payload.source_as_of,
         )
@@ -327,12 +333,12 @@ def _split_parcels_warning(prop_ids: tuple[str, ...]) -> str:
     )
 
 
-def inspect_gis(operation: ImportOperation, preparation: StagePreparation) -> StageResult:
+def inspect_parcel_layer(operation: ImportOperation, preparation: StagePreparation) -> StageResult:
     import geopandas as gpd
 
     payload = preparation.payload
-    if not isinstance(payload, GisSourcePayload) or payload.shapefile_path is None:
-        raise CommandError("A validated GIS preview requires a prepared parcel shapefile.")
+    if not isinstance(payload, ParcelSourcePayload) or payload.shapefile_path is None:
+        raise CommandError("A validated parcel-layer preview requires a prepared shapefile.")
     retain_sources(operation, preparation, shapefile_files(payload.shapefile_path))
     try:
         frame = gpd.read_file(payload.shapefile_path)
@@ -343,7 +349,11 @@ def inspect_gis(operation: ImportOperation, preparation: StagePreparation) -> St
     if not coordinates:
         raise CommandError("Unusable requested parcel layer: no usable parcel coordinates.")
     if evidence.unusable_id_records:
-        raise CommandError("Invalid canonical parcel property key.")
+        count = evidence.unusable_id_records
+        parcels = "1 parcel" if count == 1 else f"{count} parcels"
+        operation.warnings.append(
+            f"Skipped {parcels} of BCAD's parcel layer with an unusable prop_id."
+        )
     if evidence.repeated_source_ids:
         operation.warnings.append(_split_parcels_warning(evidence.repeated_source_ids))
     unowned = evidence.zero_id_records
@@ -358,5 +368,6 @@ def inspect_gis(operation: ImportOperation, preparation: StagePreparation) -> St
             "source_records": evidence.source_records,
             "usable_coordinate_records": len(coordinates),
             "invalid_coordinate_records": evidence.invalid_coordinate_records,
+            "unusable_id_records": evidence.unusable_id_records,
         },
     )

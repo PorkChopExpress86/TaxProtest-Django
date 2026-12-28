@@ -97,6 +97,6 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.WARNING(
                 f"Brazoria CAD recovery published a Partial property snapshot for "
-                f"tax_year={result.tax_year}; year-matched GIS is still unavailable."
+                f"tax_year={result.tax_year}; the current parcel layer is still unavailable."
             )
         )

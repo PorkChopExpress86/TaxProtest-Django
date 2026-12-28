@@ -1,11 +1,10 @@
 """Load multi-year assessed-value history for Brazoria County from BCAD's
-certified-data-downloads archive (issue #13).
+certified-data-downloads archive.
 
-BCAD keeps roughly a decade of past certified exports available at its
-certified-data-downloads portal (``portal.BRAZORIA_PORTAL_URL``; 2016-2026 confirmed
-live as of 2026-12), each a standalone archive (``portal.certified_archive_name``)
-in the same 17-file PACS format ``load_brazoria_cad`` already parses for the current
-year.
+BCAD keeps past certified rolls available in its public pCloud folders, located
+through ``portal.DOWNLOAD_PAGE_URL``. Each year is a standalone archive
+(``portal.certified_archive_name``) in the same PACS format
+``load_brazoria_cad`` already parses for the current year.
 Unlike HCAD's ``real_acct.txt``, no file in this export carries a prior-year
 value column -- there is no "diff two years" step here. Each year's own
 ``APPRAISAL_ENTITY_INFO.TXT`` already has that year's assessed/appraised/
@@ -40,7 +39,11 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from counties.brazoria.history_year import RefusedYear, examine, settle
-from counties.brazoria.models import HistoricalCoverageFailure, PropertyAccount
+from counties.brazoria.models import (
+    BrazoriaPropertySnapshot,
+    HistoricalCoverageFailure,
+    PropertyAccount,
+)
 from counties.brazoria.portal import (
     DOWNLOAD_PAGE_URL,
     certified_archive_name,
@@ -296,8 +299,11 @@ class Command(BaseCommand):
 
         end_year = options.get("end_year")
         if end_year is None:
+            active = BrazoriaPropertySnapshot.objects.filter(is_active=True).first()
             offered = {*archives, *self._clashing_exports}
-            if offered:
+            if active is not None:
+                end_year = active.tax_year
+            elif offered:
                 end_year = max(offered)
             else:
                 raise CommandError(
