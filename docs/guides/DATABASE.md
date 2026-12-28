@@ -637,6 +637,20 @@ compare a GIS archive when the published dataset was loaded without one.
 year, and it takes only BCAD's newest GIS archive. That archive can come long after the certified export: the
 one for 2025 is dated May 2026.
 
+**When an import or a warning says that BCAD lists more than one GIS archive for a year:** no import chooses
+between them, so each import that reads the GIS page stops until BCAD lists one. To load one now, download it
+from BCAD, and the certified export of the same year too, because `--skip-download` takes both from disk. Put
+them in the download folder and run the refresh:
+
+```bash
+docker compose exec -T web sh -c 'cat > "$BCAD_DOWNLOAD_DIR"/bcad_gis_<year>.zip' < <GIS zip>
+docker compose exec -T web sh -c 'cat > "$BCAD_DOWNLOAD_DIR"/bcad_certified_<year>.zip' < <certified zip>
+docker compose exec web python manage.py refresh_brazos_annual --skip-download --year <year>
+```
+
+`load_brazos_gis` and `enrich_brazos_coordinates` need only the GIS zip. Their commands are in step 2 for
+Brazos under [Old import files](#old-import-files).
+
 ### Old import files
 
 To see each folder of kept import files, which one the next import starts from, and what to do when
