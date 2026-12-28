@@ -3,7 +3,11 @@ Similarity search algorithm for finding comparable properties.
 Uses location (lat/long), size, age, and features to find similar properties.
 """
 
+from dataclasses import dataclass
+from decimal import Decimal
 from typing import Optional
+
+from django.db.models import Q
 
 from counties.common.similarity_math import (
     AGE_CURVE,
@@ -59,6 +63,10 @@ LAND_ONLY_WEIGHTS = {
     "distance": 10.0,
 }
 
+#: The living-area window: a candidate's area as a share of the subject's, both ends included.
+MIN_AREA_SHARE = Decimal("0.5")
+MAX_AREA_SHARE = Decimal("1.5")
+
 COMPONENT_LABELS = {
     "living_area": "Living Area",
     "land_size": "Land Size",
@@ -72,6 +80,14 @@ COMPONENT_LABELS = {
     "features": "Features",
     "distance": "Distance",
 }
+
+
+def home_area(prop: PropertyRecord, building: BuildingDetail | None) -> Decimal | None:
+    """The area of all the home's buildings, because HCAD's value covers all of them.
+
+    ``building`` is the first active one. Its heated area stands in when HCAD has no total.
+    """
+    return prop.building_area or (building.heat_area if building else None) or None
 
 
 def _condition_similarity(target_code: object, candidate_code: object) -> float | None:
@@ -150,8 +166,8 @@ def calculate_similarity_details(
                     "living_area",
                     RESIDENTIAL_WEIGHTS["living_area"],
                     percentage_similarity(
-                        target_building.heat_area,
-                        candidate_building.heat_area,
+                        home_area(target_prop, target_building),
+                        home_area(candidate_prop, candidate_building),
                         LIVING_AREA_CURVE,
                     ),
                     labels=COMPONENT_LABELS,
@@ -264,6 +280,35 @@ def calculate_similarity_details(
     return score_from_components(components, is_land_only=is_land_only)
 
 
+@dataclass(frozen=True)
+class _Target:
+    """The home that the search starts from, with the facts it is compared by."""
+
+    record: PropertyRecord
+    building: BuildingDetail | None
+    features: list[ExtraFeature]
+    #: ``None`` also without an active building. Then there is no window, and any home is scored.
+    area: Decimal | None
+
+    @property
+    def window(self) -> tuple[Decimal, Decimal] | None:
+        if self.area is None:
+            return None
+        return self.area * MIN_AREA_SHARE, self.area * MAX_AREA_SHARE
+
+
+def _load_target(account_number: str) -> _Target | None:
+    """The home to search around, or ``None`` when it is unknown or has no coordinates."""
+    record = PropertyRecord.objects.queryable().filter(account_number=account_number).first()
+    if not record or not record.latitude or not record.longitude:
+        return None
+
+    building = record.buildings.filter(is_active=True).first()  # type: ignore[attr-defined]
+    features = list(record.extra_features.filter(is_active=True))  # type: ignore[attr-defined]
+    area = home_area(record, building) if building else None
+    return _Target(record, building, features, area)
+
+
 def find_similar_properties(
     account_number: str,
     max_distance_miles: float = 10.0,
@@ -274,41 +319,51 @@ def find_similar_properties(
     Find properties similar to the given account number.
     Optimized to perform distance calculation in the database.
     """
-    # Get the target property
-    target = PropertyRecord.objects.queryable().filter(account_number=account_number).first()
-    if not target:
+    target = _load_target(account_number)
+    if target is None:
         return []
+    return _ranked_matches(target, target.window, max_distance_miles, min_score)[:max_results]
 
-    # Check if target has coordinates
-    if not target.latitude or not target.longitude:
+
+def find_closest_properties(
+    account_number: str, max_distance_miles: float = 10.0, max_results: int = 50
+) -> list[dict]:
+    """The best matches whatever they score, for when ``find_similar_properties`` finds none.
+
+    Homes outside the living-area window come in only when the window holds no home at all. The
+    report must not use this: a home of twice the size can score above its minimum (#558).
+    """
+    target = _load_target(account_number)
+    if target is None:
         return []
+    matches = _ranked_matches(target, target.window, max_distance_miles, 0.0)
+    if not matches and target.window:
+        matches = _ranked_matches(target, None, max_distance_miles, 0.0)
+    return matches[:max_results]
 
-    target_lat = float(target.latitude)
-    target_lon = float(target.longitude)
 
-    # Get target building and features
-    target_building = target.buildings.filter(is_active=True).first()  # type: ignore[attr-defined]
-    target_features = list(target.extra_features.filter(is_active=True))  # type: ignore[attr-defined]
-
+def _ranked_matches(
+    target: _Target,
+    window: tuple[Decimal, Decimal] | None,
+    max_distance_miles: float,
+    min_score: float,
+) -> list[dict]:
+    """Every home in the radius and the area window that reaches ``min_score``, best first."""
     # Harris pre-filters; the shared search adds the radius, order and cap.
-    candidates = PropertyRecord.objects.queryable().exclude(account_number=account_number)
-
-    # Optional: filter by size if we have target building data
-    if target_building and target_building.heat_area:
-        min_area = float(target_building.heat_area) * 0.5
-        max_area = float(target_building.heat_area) * 1.5
-
-        # Use subquery to filter efficiently
-        matching_buildings = BuildingDetail.objects.filter(
-            is_active=True, heat_area__gte=min_area, heat_area__lte=max_area
-        ).values("account_number")
-
-        candidates = candidates.filter(account_number__in=matching_buildings)
+    candidates = PropertyRecord.objects.queryable().exclude(
+        account_number=target.record.account_number
+    )
+    if window:
+        # A candidate without a total stays in here: the loop below judges it by its first
+        # building. Reading the building table in this query made some searches slow (#558).
+        candidates = candidates.filter(
+            Q(building_area__range=window) | Q(building_area__isnull=True) | Q(building_area=0)
+        )
 
     candidate_list = nearby_properties(
         candidates,
-        latitude=target_lat,
-        longitude=target_lon,
+        latitude=float(target.record.latitude),
+        longitude=float(target.record.longitude),
         max_distance_miles=max_distance_miles,
     )
 
@@ -341,12 +396,18 @@ def find_similar_properties(
         c_building = buildings_map.get(candidate.account_number)
         c_features = features_map.get(candidate.account_number, [])
 
+        c_area = home_area(candidate, c_building)
+        if target.area is not None and (c_building is None or c_area is None):
+            continue
+        if window and c_area is not None and not window[0] <= c_area <= window[1]:
+            continue
+
         details = calculate_similarity_details(
-            target,
+            target.record,
             candidate,
-            target_building,
+            target.building,
             c_building,
-            target_features,
+            target.features,
             c_features,
             dist,
             max_distance_miles=max_distance_miles,
@@ -377,7 +438,7 @@ def find_similar_properties(
             x["property"].account_number,
         )
     )
-    return results[:max_results]
+    return results
 
 
 def format_feature_list(features: list[ExtraFeature], max_features: int = 10) -> str:

@@ -1,0 +1,316 @@
+"""A home without matches still gets comparables, on the comparables page only (issue #558).
+
+When the search finds no comparable, the page shows the closest matches with their real scores,
+says so, and gives no recommendation and no percentile, whatever they score. Harris first looks
+inside its living-area window, and outside it only when the window holds no home at all. The report,
+its CSV and its PDF show none of them.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+from decimal import Decimal
+from html import unescape
+from typing import Any
+
+from django.db import connection
+from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils.html import strip_tags
+
+from counties.brazos.models import BrazosPropertySnapshot, SnapshotOutcome
+from counties.common.tests.similarity_scenarios import (
+    BRAZOS_TAX_YEAR,
+    brazos_property,
+    harris_property,
+)
+from counties.common.tests.test_shared_route_characterization import pdf_lines
+
+NOTICE = (
+    "No comparable meets both the search limits and the minimum score of 30. "
+    "The closest matches are shown instead."
+)
+SHORTFALL = (
+    "Comparable shortfall: no comparables meet the minimum score of 70. "
+    "Lower the minimum score to find at least 3 comparables."
+)
+HARRIS_SUBJECT = "HS0000000001"
+BRAZOS_SUBJECT = "BS0000000001"
+
+#: A mansion, unlike ``PLAIN`` in every fact that is scored.
+GRAND: dict[str, Any] = {
+    "quality_code": "X",
+    "condition_code": "Excellent",
+    "year_built": 2024,
+    "effective_year": 2024,
+    "bedrooms": 12,
+    "bathrooms": Decimal("11"),
+    "stories": Decimal("4"),
+    "building_type": "GRAND",
+    "building_style": "GRAND",
+    "building_class": "GRAND",
+}
+PLAIN: dict[str, Any] = {
+    "quality_code": "D",
+    "condition_code": "Fair",
+    "year_built": 1960,
+    "effective_year": 1960,
+    "bedrooms": 2,
+    "bathrooms": Decimal("1"),
+    "stories": Decimal("1"),
+}
+
+
+def harris_home(key: str, area: int, *, miles: float = 0.0, **facts: Any) -> None:
+    harris_property(
+        key,
+        lat_offset=f"{miles / 69:.7f}",
+        land_area=Decimal(facts.pop("land_area", 9000)),
+        building={"heat_area": Decimal(area), **facts},
+    )
+
+
+def harris_mansion(area: int = 20000) -> None:
+    harris_home(HARRIS_SUBJECT, area, land_area=200000, **GRAND)
+
+
+def brazos_home(key: str, *, miles: float = 0.0, **fields: Any) -> None:
+    """A Brazos home unlike the subject in every fact that is scored."""
+    brazos_property(
+        key,
+        lat_offset=f"{miles / 69:.7f}",
+        living_area=Decimal(fields.pop("living_area", 9000)),
+        class_code="RV9",
+        year_built=1950,
+        improvements=(
+            {
+                "year_built": 1950,
+                "building": {"bedrooms": 1, "bathrooms": Decimal("9"), "exterior_wall": "ZZ"},
+            },
+        ),
+        acreage=("9.00",),
+        **fields,
+    )
+
+
+def brazos_subject() -> None:
+    BrazosPropertySnapshot.objects.create(
+        tax_year=BRAZOS_TAX_YEAR,
+        outcome=SnapshotOutcome.COMPLETED,
+        cad_source_year=BRAZOS_TAX_YEAR,
+        gis_source_year=BRAZOS_TAX_YEAR,
+    )
+    brazos_property(
+        BRAZOS_SUBJECT,
+        improvements=({"year_built": 2006, "building": {}, "second_floor": True},),
+        acreage=("0.25",),
+    )
+
+
+class ClosestComparablesTests(TestCase):
+    def get(self, name: str, key: str, **params: Any):
+        response = self.client.get(reverse(name, args=[key]), params)
+        self.assertEqual(response.status_code, 200)
+        return response
+
+    def text(self, response) -> str:
+        return " ".join(unescape(strip_tags(response.content.decode())).split())
+
+    def assert_closest(self, response, keys: list[str]) -> None:
+        """The page shows ``keys`` as the closest matches, and draws no conclusion from them."""
+        comps = response.context["comps"]
+        self.assertEqual([comp.key for comp in comps], keys)
+        text = self.text(response)
+        self.assertIn(NOTICE, text)
+        self.assertIn("Closest Matches", text)
+        self.assertNotIn("Similar Properties Found", text)
+        for comp in comps:
+            self.assertGreater(comp.similarity_score, 0)
+            self.assertIn(f"{comp.similarity_score:.1f} {comp.match_label}", text)
+        self.assertIsNone(response.context["recommendation"])
+        self.assertNotIn("Comp Median", text)
+        self.assertIn("Price per Sqft: $", text)
+        self.assertIsNone(response.context["subject_percentile"])
+        self.assertNotIn("percentile", text)
+
+    def assert_ordinary(self, response, keys: list[str]) -> None:
+        """The page shows ``keys`` as comparables that reach the minimum score."""
+        self.assertEqual([comp.key for comp in response.context["comps"]], keys)
+        text = self.text(response)
+        self.assertNotIn("closest matches", text)
+        self.assertIn("Similar Properties Found", text)
+
+    def assert_report_has_no_comparables(self, prefix: str, key: str) -> None:
+        report = self.get(f"{prefix}protest_analysis", key)
+        self.assertEqual(report.context["comps"], [])
+        self.assertIsNone(report.context["equity"].estimated_savings)
+        text = self.text(report)
+        self.assertIn(SHORTFALL, text)
+        self.assertNotIn("Estimated value reduction", text)
+        self.assertNotIn("closest matches", text)
+
+        export = self.get(f"{prefix}protest_analysis_export", key)
+        [row] = csv.DictReader(io.StringIO(export.content.decode()))
+        self.assertEqual(
+            {name: cell for name, cell in row.items() if cell}, {"comparable_shortfall": SHORTFALL}
+        )
+
+        pdf = " ".join(pdf_lines(self.get(f"{prefix}protest_analysis_pdf", key)))
+        self.assertIn(SHORTFALL, pdf)
+        self.assertNotIn("closest matches", pdf)
+
+    # -- outside the Harris window -----------------------------------------
+
+    def test_a_home_with_no_home_of_its_size_gets_the_three_closest(self):
+        harris_mansion()
+        for number, miles in enumerate((3.0, 0.5, 6.0, 1.5), start=1):
+            harris_home(f"HP000000000{number}", 2000, miles=miles, **PLAIN)
+
+        page = self.get("similar_properties", HARRIS_SUBJECT)
+
+        self.assert_closest(page, ["HP0000000002", "HP0000000004", "HP0000000001"])
+        self.assert_report_has_no_comparables("", HARRIS_SUBJECT)
+
+    def test_homes_of_another_size_are_only_closest_matches_even_above_the_minimum(self):
+        """Alike in all but size, they score above 70, and still support no conclusion."""
+        harris_home(HARRIS_SUBJECT, 2000)
+        keys = [f"HP000000000{number}" for number in range(1, 5)]
+        for number, key in enumerate(keys, start=1):
+            harris_home(key, 9000, miles=number / 2)
+
+        page = self.get("similar_properties", HARRIS_SUBJECT)
+
+        self.assert_closest(page, keys[:3])
+        self.assertGreaterEqual(page.context["comps"][-1].similarity_score, 70)
+        self.assert_report_has_no_comparables("", HARRIS_SUBJECT)
+
+    def test_one_match_inside_the_window_keeps_the_window(self):
+        harris_home(HARRIS_SUBJECT, 2000)
+        harris_home("HINSIDE", 2100, miles=1)
+        harris_home("HOUTSIDE", 3100, miles=0.5)
+
+        self.assert_ordinary(self.get("similar_properties", HARRIS_SUBJECT), ["HINSIDE"])
+
+    def test_weak_matches_inside_the_window_keep_the_window(self):
+        harris_mansion()
+        for number, miles in enumerate((3.0, 0.5, 6.0, 1.5), start=1):
+            harris_home(f"HP000000000{number}", 10500, miles=miles, **PLAIN)
+        # Alike in all but size, so it would be the best match without the window.
+        harris_home("HOUTSIDE", 9000, land_area=200000, **GRAND)
+
+        page = self.get("similar_properties", HARRIS_SUBJECT)
+
+        self.assert_closest(page, ["HP0000000002", "HP0000000004", "HP0000000001"])
+        self.assertLess(page.context["comps"][0].similarity_score, 30)
+
+    def test_the_second_search_needs_a_building_and_an_area(self):
+        harris_mansion()
+        harris_home("HPLAIN", 2000, miles=2, **PLAIN)
+        harris_property("HNOBUILDING", land_area=Decimal(200000))
+        harris_property("HNOAREA", land_area=Decimal(200000), building={"heat_area": None})
+
+        page = self.get("similar_properties", HARRIS_SUBJECT)
+
+        self.assert_closest(page, ["HPLAIN"])
+
+    def test_nothing_within_the_radius_still_finds_nothing(self):
+        harris_mansion()
+        harris_home("HFAR", 2000, miles=12, **PLAIN)
+        brazos_subject()
+        brazos_home("BFAR", miles=12)
+
+        for name, key in (
+            ("similar_properties", HARRIS_SUBJECT),
+            ("brazos_similar_properties", BRAZOS_SUBJECT),
+        ):
+            with self.subTest(key=key):
+                page = self.get(name, key)
+
+                self.assertEqual(page.context["comps"], [])
+                self.assertIn("No Similar Properties Found", self.text(page))
+                self.assertNotIn("closest matches", self.text(page))
+                self.assertIn(
+                    "No comparable home was found within 10 miles. Try a larger search radius.",
+                    self.text(page),
+                )
+                wider = "?max_distance=25&max_results=20&min_score=30"
+                self.assertContains(page, f'<a href="{wider}"')
+                self.assertTrue(self.client.get(page.request["PATH_INFO"] + wider).context["comps"])
+
+    def test_the_widest_radius_offers_no_wider_one(self):
+        harris_mansion()
+
+        page = self.get("similar_properties", HARRIS_SUBJECT, max_distance=25)
+
+        self.assertIn("No comparable home was found within 25 miles.", self.text(page))
+        self.assertNotIn("Try a larger search radius", self.text(page))
+        self.assertNotContains(page, "Search within 25 miles")
+
+    def test_the_queries_do_not_grow_with_the_candidates(self):
+        harris_mansion()
+        counts = []
+        for batch, size in enumerate((1, 30)):
+            for number in range(size):
+                harris_home(f"HP{batch}{number:09d}", 2000, miles=1, **PLAIN)
+            with CaptureQueriesContext(connection) as queries:
+                self.assertTrue(self.get("similar_properties", HARRIS_SUBJECT).context["comps"])
+            counts.append(len(queries))
+
+        self.assertEqual(counts[0], counts[1])
+
+    # -- below the minimum score, in both counties ---------------------------
+
+    def test_a_brazos_home_whose_matches_are_all_weak_gets_the_three_closest(self):
+        brazos_subject()
+        for number, miles in enumerate((3.0, 0.5, 6.0, 1.5), start=1):
+            brazos_home(f"BP000000000{number}", miles=miles)
+
+        page = self.get("brazos_similar_properties", BRAZOS_SUBJECT)
+
+        self.assert_closest(page, ["BP0000000002", "BP0000000004", "BP0000000001"])
+        self.assert_report_has_no_comparables("brazos_", BRAZOS_SUBJECT)
+
+    def test_no_more_are_shown_than_the_page_asks_for(self):
+        harris_mansion()
+        brazos_subject()
+        for number in range(1, 5):
+            harris_home(f"HP000000000{number}", 2000, miles=number, **PLAIN)
+            brazos_home(f"BP000000000{number}", miles=number)
+
+        page = self.get("similar_properties", HARRIS_SUBJECT, max_results=2)
+        self.assert_closest(page, ["HP0000000001", "HP0000000002"])
+        page = self.get("brazos_similar_properties", BRAZOS_SUBJECT, max_results=2)
+        self.assert_closest(page, ["BP0000000001", "BP0000000002"])
+
+    def test_one_match_that_reaches_the_minimum_adds_no_weaker_one(self):
+        harris_home(HARRIS_SUBJECT, 2000)
+        harris_home("HGOOD", 2000, miles=1)
+        harris_home("HWEAK", 2900, miles=0.5, land_area=90000, **PLAIN)
+        brazos_subject()
+        brazos_property(
+            "BGOOD",
+            lat_offset="0.01",
+            improvements=({"year_built": 2006, "building": {}, "second_floor": True},),
+            acreage=("0.25",),
+        )
+        brazos_home("BWEAK", miles=0.5)
+
+        for name, key, good in (
+            ("similar_properties", HARRIS_SUBJECT, "HGOOD"),
+            ("brazos_similar_properties", BRAZOS_SUBJECT, "BGOOD"),
+        ):
+            with self.subTest(key=key):
+                self.assert_ordinary(self.get(name, key, min_score=60), [good])
+
+    def test_matches_that_reach_the_minimum_keep_their_recommendation(self):
+        harris_home(HARRIS_SUBJECT, 2000)
+        for number in range(1, 4):
+            harris_home(f"HP000000000{number}", 2000, miles=number)
+
+        page = self.get("similar_properties", HARRIS_SUBJECT)
+
+        self.assertEqual(page.context["recommendation"].level, "neutral")
+        self.assertEqual(page.context["subject_percentile"], 100.0)
+        self.assertNotIn("closest matches", self.text(page))

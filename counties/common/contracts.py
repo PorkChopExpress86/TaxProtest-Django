@@ -318,6 +318,18 @@ class CountyAdapter(ABC):
     ) -> list[Comp]:
         """Comparable properties for ``key``, best match first."""
 
+    def find_closest_comps(
+        self, key: str, *, max_distance_miles: float, max_results: int
+    ) -> list[Comp]:
+        """The best matches for ``key`` whatever they score, best match first.
+
+        The comparables page asks for them when ``find_comps`` finds none; a report never does. A
+        county whose search leaves homes out before it scores them may let them in here.
+        """
+        return self.find_comps(
+            key, max_distance_miles=max_distance_miles, max_results=max_results, min_score=0.0
+        )
+
     # -- optional enrichment ------------------------------------------------
 
     def assessment_history(self, key: str, limit: int = 5) -> list[dict[str, Any]]:

@@ -220,6 +220,7 @@
       </form>
     </div>
 
+    {% if closest_matches_notice %}<p class="mb-6 rounded-lg bg-amber-50 p-4 text-sm text-amber-900">{{ closest_matches_notice }}</p>{% endif %}
     {% if comps %}
     <div class="bg-white rounded-2xl shadow-xl border border-gray-100 overflow-hidden">
       <div class="bg-gradient-to-r from-green-500 to-emerald-600 px-8 py-6">
@@ -227,10 +228,10 @@
           <svg class="w-6 h-6 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
           </svg>
-          Similar Properties Found
+          {% if closest_matches_notice %}Closest Matches{% else %}Similar Properties Found{% endif %}
         </h2>
         <p class="text-green-100 mt-1">
-          {{ comps|length }} matching propert{{ comps|length|pluralize:"y,ies" }} sorted by match score (best match first)
+          {{ comps|length }} {% if closest_matches_notice %}closest{% else %}matching{% endif %} propert{{ comps|length|pluralize:"y,ies" }} sorted by match score (best match first)
         </p>
       </div>
 
@@ -303,13 +304,15 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
       </svg>
       <h3 class="mt-4 text-lg font-medium text-gray-900">No Similar Properties Found</h3>
-      <p class="mt-2 text-gray-500">Try expanding your search radius or lowering the minimum similarity score.</p>
+      <p class="mt-2 text-gray-500">No comparable home was found within {{ max_distance|floatformat }} miles.{% if max_distance < 25 %} Try a larger search radius.{% endif %}</p>
+      {% if max_distance < 25 %}
       <div class="mt-6">
-        <a href="?max_distance=10&max_results=50&min_score=20"
+        <a href="?max_distance=25&max_results={{ max_results }}&min_score={{ min_score|floatformat }}"
            class="inline-flex items-center px-4 py-2 border border-transparent rounded-lg shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700">
-          Expand Search Parameters
+          Search within 25 miles
         </a>
       </div>
+      {% endif %}
     </div>
     {% endif %}
 

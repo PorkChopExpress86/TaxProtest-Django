@@ -37,7 +37,7 @@ Data files are distributed by HCAD as self-extracting ZIP archives:
 - `str_num`, `str`, `str_sfx`, `site_addr_1`, `site_addr_2`, `site_addr_3`: Site address fields; `site_addr_2` is the city and `site_addr_3` the ZIP code.
 - `mailto`: Owner name.
 - `tot_mkt_val`, `tot_appr_val`, `assessed_val`: Valuation figures.
-- `bld_ar`, `land_ar`: Total building and land areas in square feet.
+- `bld_ar`, `land_ar`: Building and land areas in square feet. `bld_ar` is the total of all the home's buildings.
 - `state_class`: State property classification code (e.g. `A1` single family residential).
 
 ### `building_res.txt` (Residential Buildings)
@@ -47,7 +47,7 @@ Data files are distributed by HCAD as self-extracting ZIP archives:
 - `structure`, `structure_dscr`: Structure code and its description.
 - `qa_cd`: Construction quality (`X`, `A`, `B`, `C`, `D`, `E`, `F`); `dscr` is its description (`Superior` to `Poor`).
 - `date_erected`, `yr_remodel`, `eff`: Year built, remodel year, and effective year.
-- `heat_ar`: Heated living area (sq ft).
+- `heat_ar`: Heated living area of this one building (sq ft).
 
 ### `fixtures.txt` (Room Counts, Story Height & Fixtures)
 - `acct`, `bld_num`: Account and building number.
@@ -80,6 +80,6 @@ Data files are distributed by HCAD as self-extracting ZIP archives:
 ## 4. Definitions & Business Rules
 
 - **Account Numbers:** 13-digit numeric string formatted as `XXXXXXXXXXXXX`. Stable unless a parcel is split or merged.
-- **Living Area:** `heat_ar` represents the heated/living square footage.
+- **Living Area:** The pages and the similarity score both use `bld_ar`, because the value covers all the home's buildings. `heat_ar` of the first building stands in when `bld_ar` is empty or zero.
 - **Land Use:** `1000` = Residential Vacant, `1001` = Residential Improved. Condominium land is valued proportionally (19% of total market value).
 - **Quality Codes:** `X` (Superior) > `A` (Excellent) > `B` (Good) > `C` (Average) > `D` (Low) > `E` (Very Low) > `F` (Poor).

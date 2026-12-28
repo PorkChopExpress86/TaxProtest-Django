@@ -30,6 +30,19 @@ Since ff9bb84 the subject and the candidates both use the account's active build
 id. That commit was a performance change without the approval asked for above; the decision on #477
 accepts its rule. The other differences in the list stay.
 
+**Amended 2026-12-28 (#558):** the Harris living-area window and the living-area score use the total
+area of all the home's buildings (`PropertyRecord.building_area`), for the subject and the candidates,
+because HCAD's value covers all of them. The first active building's heated area stands in when there
+is no total. The other building facts still come from the first building (#477). The window itself
+stays a county difference.
+
+A home without matches still gets comparables, on the comparables page only. When the search finds
+no comparable at the page's minimum score, the page shows the three closest matches, says so, and gives
+no recommendation and no percentile, whatever they score: this is common code, for both counties. Harris
+looks for them inside the window, and outside it only when the window holds no home at all. The protest
+report uses neither, because a home of twice the size can
+score above its minimum of 70.
+
 A shared scoring engine driven by per-county factor sets was rejected for now:
 with two counties it would move county grade and condition semantics into common
 code. Revisit it when a third county arrives or a second factor-level divergence
