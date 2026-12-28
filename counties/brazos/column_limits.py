@@ -1,7 +1,7 @@
 """Which numbers PostgreSQL stores in a column of a model, read from the model's fields.
 
-A number that it refuses ends the whole write, so the Brazos imports ask here first. What
-becomes of such a number is each import's own rule.
+A number that it refuses ends the whole write, so an import can ask here first. What becomes of
+such a number is each import's own rule.
 """
 
 from decimal import Decimal
