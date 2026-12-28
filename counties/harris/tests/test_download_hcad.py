@@ -1,6 +1,6 @@
 """What ``download_hcad`` leaves in the extract directory, and what the import then loads.
 
-Also how it and the other commands and tasks that change the HCAD files keep each other out.
+Also how it and the other commands that change the HCAD files keep each other out.
 """
 
 from __future__ import annotations
@@ -26,22 +26,16 @@ from typing import NamedTuple
 from unittest.mock import Mock, patch
 
 import requests
-from celery import Task
 from django.core.management import CommandError, call_command
 from django.test import TestCase, override_settings
 
 from counties.common.models import ImportOperation
 from counties.common.tax_models import PropertyJurisdictionExemption, TaxUnitRate
 from counties.harris.etl_pipeline.extract import ZIP_READ_ERRORS
+from counties.harris.hcad_files import DownloadInProgress, sole_download
 from counties.harris.models import DownloadRecord
 from counties.harris.source_catalog import HcadSourceId
-from counties.harris.tasks_new import (
-    DownloadInProgress,
-    download_and_extract_hcad,
-    download_hcad_data,
-    extract_hcad_data,
-    sole_download,
-)
+from counties.harris.tasks_new import download_and_extract_hcad
 from counties.harris.tests.damaged_archives import (
     add_nameless_file,
     break_checksum,
@@ -336,12 +330,10 @@ class DownloadHcadTests(DownloadHcadTestCase):
 
 
 class Change(NamedTuple):
-    """A command or task, other than ``download_hcad``, that changes the HCAD files."""
+    """A command, other than ``download_hcad``, that changes the HCAD files."""
 
-    #: Runs it. The argument is called with each line it prints or each state it sets.
+    #: Runs it. The argument is called with each line it prints.
     run: Callable[[Callable], None]
-    #: What it raises while the files are in use.
-    refusal: type[Exception]
     #: The versions of the zip and of the extracted folder that it leaves when it starts from
     #: ``_start_with_older_files``. ``None`` means there is none.
     leaves: tuple[str | None, str | None]
@@ -354,31 +346,16 @@ def _etl_pipeline(*arguments: str) -> Callable[[Callable], None]:
     return run
 
 
-def _task(task: Task, **arguments) -> Callable[[Callable], None]:
-    def run(report: Callable) -> None:
-        with patch.object(task, "update_state", side_effect=report):
-            task.run(**arguments)
-
-    return run
-
-
 CHANGES = {
     "etl_pipeline download": Change(
         _etl_pipeline("download", "--source", "Real Jur Exempt", "--year", "2026"),
-        CommandError,
         ("newer", "loaded"),
     ),
-    "etl_pipeline extract": Change(_etl_pipeline("extract"), CommandError, ("older", "older")),
-    "etl_pipeline cleanup": Change(_etl_pipeline("cleanup"), CommandError, ("older", None)),
+    "etl_pipeline extract": Change(_etl_pipeline("extract"), ("older", "older")),
+    "etl_pipeline cleanup": Change(_etl_pipeline("cleanup"), ("older", None)),
     "etl_pipeline cleanup --downloads": Change(
-        _etl_pipeline("cleanup", "--downloads"), CommandError, (None, None)
+        _etl_pipeline("cleanup", "--downloads"), (None, None)
     ),
-    "download_hcad_data": Change(
-        _task(download_hcad_data, include_optional=True, data_year=2026),
-        DownloadInProgress,
-        ("newer", "loaded"),
-    ),
-    "extract_hcad_data": Change(_task(extract_hcad_data), DownloadInProgress, ("older", "older")),
 }
 
 
@@ -494,7 +471,7 @@ class ConcurrentDownloadTests(HcadSite, DownloadHcadTestCase):
                 before = self._files()
                 report = Mock()
 
-                with sole_download(self.downloads), self.assertRaises(change.refusal) as raised:
+                with sole_download(self.downloads), self.assertRaises(CommandError) as raised:
                     change.run(report)
 
                 self.assertEqual(str(raised.exception), self._in_use())
@@ -512,7 +489,7 @@ class ConcurrentDownloadTests(HcadSite, DownloadHcadTestCase):
                 self._start_empty()
                 self.downloads.mkdir()
 
-                with sole_download(self.downloads), self.assertRaises(change.refusal):
+                with sole_download(self.downloads), self.assertRaises(CommandError):
                     change.run(Mock())
 
                 self.assertEqual(self._files(), {"downloads": None})
@@ -601,7 +578,7 @@ class ConcurrentDownloadTests(HcadSite, DownloadHcadTestCase):
                     change.run(Mock(side_effect=leave_threads_running))
 
                 for end, thread in zip(ends, threads, strict=True):
-                    with self.assertRaisesMessage(change.refusal, self._in_use()):
+                    with self.assertRaisesMessage(CommandError, self._in_use()):
                         change.run(Mock())
                     end.set()
                     thread.join(30)
@@ -631,8 +608,6 @@ class ConcurrentDownloadTests(HcadSite, DownloadHcadTestCase):
         for name, versions in {
             "etl_pipeline download": ("newer", None),
             "etl_pipeline cleanup --downloads": (None, None),
-            "download_hcad_data": ("newer", None),
-            "extract_hcad_data": (None, None),
         }.items():
             with self.subTest(change=name), self.serving():
                 self._start_empty()
@@ -716,7 +691,7 @@ class ConcurrentDownloadTests(HcadSite, DownloadHcadTestCase):
             with (
                 self.subTest(change=name),
                 self.serving(),
-                self.assertRaisesMessage(change.refusal, self._in_use()),
+                self.assertRaisesMessage(CommandError, self._in_use()),
             ):
                 change.run(Mock())
 

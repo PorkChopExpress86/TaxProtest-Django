@@ -35,9 +35,9 @@ from counties.harris.etl_pipeline import (
     resolve_data_year,
     run_harris_import,
 )
+from counties.harris.hcad_files import DownloadInProgress, ensure_download_dir, sole_download
 from counties.harris.management.commands._stored_warnings import write_stored_warnings
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG
-from counties.harris.tasks_new import DownloadInProgress, ensure_download_dir, sole_download
 
 #: The commands that change the same files as ``download_hcad``, and so take its lock.
 FILE_COMMANDS = frozenset({"download", "extract", "cleanup"})

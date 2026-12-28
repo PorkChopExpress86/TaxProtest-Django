@@ -2,7 +2,8 @@ import json
 
 from django.core.management.base import BaseCommand, CommandError
 
-from counties.harris.tasks_new import DownloadInProgress, download_and_extract_hcad
+from counties.harris.hcad_files import DownloadInProgress
+from counties.harris.tasks_new import download_and_extract_hcad
 
 
 class Command(BaseCommand):

@@ -5,20 +5,15 @@ These tasks provide async versions of the ETL pipeline operations
 for use with Celery Beat scheduling and manual triggering.
 """
 
-import fcntl
 import logging
 import os
 import shutil
-import threading
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import requests
-from celery import Task, shared_task
-from django.conf import settings
+from celery import shared_task
 
 from counties.common.import_disposition import (
     ImportDisposition,
@@ -29,6 +24,7 @@ from counties.common.import_source_digests import PART_SUFFIX
 
 from .etl_pipeline.extract import ZIP_READ_ERRORS, replace_extract
 from .etl_pipeline.import_plan import HarrisImportPlan
+from .hcad_files import ensure_download_dir, ensure_extract_dir, sole_download
 from .models import DownloadRecord
 from .source_catalog import DEFAULT_HCAD_SOURCE_CATALOG
 
@@ -94,64 +90,6 @@ def download_archive_with_fallback(
 
     logger.warning("Skipping optional archive %s after trying %s", filename, candidate_urls)
     return None, local_path
-
-
-def ensure_download_dir():
-    download_dir = Path(settings.HCAD_DOWNLOAD_DIR)
-    download_dir.mkdir(parents=True, exist_ok=True)
-    return os.fspath(download_dir)
-
-
-def ensure_extract_dir() -> str:
-    extract_dir = Path(settings.HCAD_EXTRACT_DIR)
-    extract_dir.mkdir(parents=True, exist_ok=True)
-    return os.fspath(extract_dir)
-
-
-class DownloadInProgress(RuntimeError):
-    """Another command or task is changing the HCAD files."""
-
-
-@contextmanager
-def sole_download(folder: Path) -> Iterator[None]:
-    """Hold the lock on the HCAD files for the block, or raise ``DownloadInProgress``.
-
-    ``folder`` is the download folder, also for a change to the extracted files only.
-
-    A block that Ctrl-C ends while threads it started still run keeps the lock until they have
-    ended. The system releases the lock when its process ends, however it ends, so a killed holder
-    never blocks the next one. The folder itself is locked, because a lock file in it would become
-    one of the sources that imports copy.
-    """
-    descriptor = os.open(folder, os.O_RDONLY)
-    threads_before = set(threading.enumerate())
-    left_running: set[threading.Thread] = set()
-    try:
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise DownloadInProgress(
-                f"Another command is changing the HCAD files in {folder}. "
-                "Wait for it to end, then try again."
-            ) from exc
-        yield
-    except KeyboardInterrupt:
-        # A second Ctrl-C ends the wait for the download threads, but they go on writing.
-        left_running = set(threading.enumerate()) - threads_before
-        raise
-    finally:
-        if left_running:
-            threading.Thread(
-                target=_close_after, args=(left_running, descriptor), daemon=True
-            ).start()
-        else:
-            os.close(descriptor)
-
-
-def _close_after(threads: set[threading.Thread], descriptor: int) -> None:
-    for thread in threads:
-        thread.join()
-    os.close(descriptor)
 
 
 @shared_task(bind=True)
@@ -435,120 +373,3 @@ def check_hcad_sources() -> dict[str, Any]:
         "status": operation.status.value,
         "warnings": operation.warnings,
     }
-
-
-@shared_task(bind=True)
-def download_hcad_data(self, include_optional=False, data_year=None):
-    """
-    Download HCAD data files using the new ETL pipeline.
-
-    Args:
-        include_optional: Include optional data sources
-        data_year: Override data year (default: current year)
-
-    Returns:
-        Dict with download results
-
-    Raises ``DownloadInProgress``, having written nothing, while another command or task changes
-    the HCAD files.
-    """
-    with sole_download(Path(ensure_download_dir())):
-        return _download_hcad_data(self, include_optional, data_year)
-
-
-def _download_hcad_data(
-    task: Task, include_optional: bool, data_year: int | None
-) -> dict[str, Any]:
-    from .etl_pipeline import DownloadManager, ETLConfig
-
-    logger.info("Starting HCAD download task...")
-
-    task.update_state(state="DOWNLOADING", meta={"step": "Downloading HCAD files"})
-
-    config = ETLConfig.from_env()
-    manager = DownloadManager(config, data_year=data_year)
-
-    sources = (
-        DEFAULT_HCAD_SOURCE_CATALOG.ordered_sources()
-        if include_optional
-        else DEFAULT_HCAD_SOURCE_CATALOG.required_sources()
-    )
-
-    results = manager.download_batch(sources)
-
-    success_count = sum(1 for r in results if r.success)
-    total_bytes = sum(r.bytes_downloaded for r in results)
-
-    downloaded = {
-        "sources_total": len(sources),
-        "sources_success": success_count,
-        "bytes_downloaded": total_bytes,
-        "results": [
-            {
-                "name": r.source.name,
-                "success": r.success,
-                "bytes": r.bytes_downloaded,
-                "error": r.error,
-            }
-            for r in results
-        ],
-    }
-    task.update_state(state="SUCCESS", meta={"step": "Download completed", **downloaded})
-    return downloaded
-
-
-@shared_task(bind=True)
-def extract_hcad_data(self):
-    """
-    Extract downloaded HCAD archives using the new ETL pipeline.
-
-    Returns:
-        Dict with extraction results
-
-    Raises ``DownloadInProgress``, having written nothing, while another command or task changes
-    the HCAD files.
-    """
-    with sole_download(Path(ensure_download_dir())):
-        return _extract_hcad_data(self)
-
-
-def _extract_hcad_data(task: Task) -> dict[str, Any]:
-    from .etl_pipeline import DownloadManager, ETLConfig, ExtractManager
-
-    logger.info("Starting HCAD extraction task...")
-
-    task.update_state(state="EXTRACTING", meta={"step": "Extracting HCAD archives"})
-
-    config = ETLConfig.from_env()
-
-    download_manager = DownloadManager(config)
-    extract_manager = ExtractManager(config)
-
-    # Only extract downloaded sources
-    sources = [
-        source
-        for source in DEFAULT_HCAD_SOURCE_CATALOG.ordered_sources()
-        if download_manager.is_downloaded(source)
-    ]
-
-    results = extract_manager.extract_batch(sources)
-
-    success_count = sum(1 for r in results if r.success)
-    total_files = sum(len(r.files_extracted or []) for r in results)
-
-    extracted = {
-        "archives_total": len(sources),
-        "archives_success": success_count,
-        "files_extracted": total_files,
-        "results": [
-            {
-                "name": r.source.name,
-                "success": r.success,
-                "files": len(r.files_extracted or []),
-                "error": r.error,
-            }
-            for r in results
-        ],
-    }
-    task.update_state(state="SUCCESS", meta={"step": "Extraction completed", **extracted})
-    return extracted
