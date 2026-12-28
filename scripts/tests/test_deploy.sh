@@ -198,6 +198,36 @@ test_docs_only_change_skips_rebuild_and_advances_state() {
     assert_file_contains "$CASE_PROJECT/.deploy-state/last-complete-revision" "$TARGET_REVISION"
 }
 
+test_a_change_to_only_tests_skips_rebuild() {
+    local changed_path
+    for changed_path in "conftest.py" "counties/conftest.py" "tests/test_smoke.py" \
+        "taxprotest/tests/test_views.py" "counties/harris/etl_pipeline/tests/test_copy_text.py" \
+        "counties/harris/tests/test_condition.py" \
+        "counties/common/tests/persisted_evidence/harris_checked_binding.json" "scripts/tests/test_dc.sh"; do
+        prepare_case "tests-${changed_path//\//-}" "$changed_path"
+        mkdir -p "$CASE_PROJECT/.deploy-state"
+        printf '%s\n' "$SOURCE_REVISION" > "$CASE_PROJECT/.deploy-state/last-complete-revision"
+
+        run_deploy
+
+        assert_file_does_not_contain "$CASE_LOG" " up -d --build"
+        assert_file_contains "$CASE_STATE/head" "$TARGET_REVISION"
+        assert_file_contains "$CASE_PROJECT/.deploy-state/last-complete-revision" "$TARGET_REVISION"
+    done
+}
+
+# Neither the first nor the last changed path may decide alone.
+test_a_runtime_file_among_tests_forces_full_rebuild() {
+    prepare_case "runtime-among-tests" \
+        $'conftest.py\ncounties/harris/models.py\ncounties/harris/tests/test_condition.py'
+    mkdir -p "$CASE_PROJECT/.deploy-state"
+    printf '%s\n' "$SOURCE_REVISION" > "$CASE_PROJECT/.deploy-state/last-complete-revision"
+
+    run_deploy
+
+    assert_file_contains "$CASE_LOG" "compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build"
+}
+
 test_a_failed_clean_up_does_not_fail_a_deploy() {
     prepare_case "failed-clean-up" "templates/base.html"
     touch "$CASE_STATE/prune-fails"
@@ -280,7 +310,7 @@ test_workflow_runs_the_target_revision_deployment_module() {
 
 test_crates_change_forces_full_rebuild() {
     local changed_path
-    for changed_path in "crates/hcad_fast/src/lib.rs" "crates/hcad_fast/README.md" "Cargo.toml" "Cargo.lock"; do
+    for changed_path in "crates/hcad_fast/src/lib.rs" "Cargo.toml" "Cargo.lock"; do
         prepare_case "rust-${changed_path//\//-}" "$changed_path"
         mkdir -p "$CASE_PROJECT/.deploy-state"
         printf '%s\n' "$SOURCE_REVISION" > "$CASE_PROJECT/.deploy-state/last-complete-revision"
@@ -309,7 +339,7 @@ test_developer_tooling_change_skips_rebuild() {
     for changed_path in "scripts/dc" "scripts/ci-wait" "scripts/shuffled-tests" "scripts/lock-requirements" \
         "scripts/mutants.py" "scripts/ticket" "scripts/worktree-done" "scripts/throwaway-stack" \
         "scripts/tests/test_dc.sh" "docker-compose.dc.yml" "Makefile" ".pre-commit-config.yaml" \
-        ".claude/skills/verify/scripts/verify.sh"; do
+        ".claude/skills/verify/scripts/verify.sh" "crates/hcad_fast/README.md"; do
         prepare_case "tooling-${changed_path//\//-}" "$changed_path"
         mkdir -p "$CASE_PROJECT/.deploy-state"
         printf '%s\n' "$SOURCE_REVISION" > "$CASE_PROJECT/.deploy-state/last-complete-revision"
@@ -321,11 +351,14 @@ test_developer_tooling_change_skips_rebuild() {
     done
 }
 
-# Paths that look like tooling but are part of what the stack runs.
+# Paths that the stack or the image build uses, and names that only resemble tooling or tests.
 test_runtime_script_or_compose_change_forces_full_rebuild() {
     local changed_path
     for changed_path in "scripts/deploy.sh" "scripts/entrypoint.sh" "scripts/dc-helper.py" \
-        "docker-compose.yml" "docker-compose.prod.yml"; do
+        "docker-compose.yml" "docker-compose.prod.yml" "Dockerfile" "counties/harris/models.py" \
+        "counties/harris/migrations/0001_initial.py" "taxprotest/settings.py" "templates/base.html" \
+        "static/css/site.css" "counties/harris/contests/rules.py" "counties/harris/tests.py" \
+        "counties/harris/not_conftest.py"; do
         prepare_case "runtime-${changed_path//\//-}" "$changed_path"
         mkdir -p "$CASE_PROJECT/.deploy-state"
         printf '%s\n' "$SOURCE_REVISION" > "$CASE_PROJECT/.deploy-state/last-complete-revision"
@@ -438,6 +471,8 @@ test_a_check_that_cannot_answer_does_not_stop_the_deploy() {
 
 test_missing_state_forces_full_rebuild
 test_docs_only_change_skips_rebuild_and_advances_state
+test_a_change_to_only_tests_skips_rebuild
+test_a_runtime_file_among_tests_forces_full_rebuild
 test_a_failed_clean_up_does_not_fail_a_deploy
 test_former_partial_path_now_forces_full_rebuild
 test_failed_diff_forces_full_rebuild
