@@ -1324,6 +1324,49 @@ class RerunOfALoadedYearTests(HistoryImportSequenceTestCase):
 
         self._assert_year_unavailable(operation, 2025, "entity_info_missing")
 
+    def test_a_rerun_that_cannot_read_the_entity_file_removes_the_loaded_rows(self):
+        self._stage_year(2025, [REAL_2025_ROW])
+        self._run(2025, 2025)
+        with zipfile.ZipFile(self._archive(2025), "w") as archive:
+            # A folder with the entity file's name is found like the file, and opening it fails.
+            archive.writestr(f"{ENTITY_INFO_FILENAME}/README.TXT", "not an entity file")
+        self._stage_archive(2024, [REAL_2025_ROW.replace("02025", "02024", 1)])
+
+        operation = self._run_with(2024, 2025)
+
+        self._assert_year_unavailable(operation, 2025, "entity_info_read_failed")
+        self.assertIn(
+            "  entity information could not be read for 2025: [Errno 21] Is a directory: ",
+            self.output.getvalue(),
+        )
+        self.assertEqual(operation.evidence["rows_by_year"], {"2024": 1})
+        self.assertEqual(set(operation.evidence["malformed_values_by_year"]), {"2024"})
+
+    def test_a_rerun_without_any_market_value_removes_the_loaded_rows(self):
+        self._stage_year(2025, [REAL_2025_ROW])
+        self._run(2025, 2025)
+        self._stage_archive(2025, [REAL_2025_ROW[:388] + " " * 15 + REAL_2025_ROW[403:]])
+
+        operation = self._run_with(2025, 2025)
+
+        self._assert_year_unavailable(operation, 2025, "entity_info_preflight_failed")
+        after_extraction = self.output.getvalue().split("  Extracted into ")[1].splitlines()[1:]
+        self.assertEqual(
+            after_extraction[:2],
+            ["  entity preflight failed for 2025; continuing", ""],
+        )
+        self.assertEqual(
+            [Path(source["path"]).name for source in operation.evidence["sources"]],
+            [certified_archive_name(2025), ENTITY_INFO_FILENAME],
+        )
+        self.assertEqual(
+            operation.evidence["entity_info_rejections_by_year"],
+            {"2025": {"year_mismatch": 0, "truncated": 0}},
+        )
+        self.assertEqual(operation.evidence["malformed_values_by_year"], {"2025": 0})
+        self.assertEqual(operation.warnings, ["History 2025: entity_info_preflight_failed"])
+        self.assertNotIn("rows_by_year", operation.evidence)
+
     def _assert_year_kept(self, operation: ImportOperation, year: int, category: str) -> None:
         coverage = BrazosHistoricalCoverage.objects.get(tax_year=year)
         self.assertEqual(coverage.status, HistoricalCoverageStatus.AVAILABLE)
