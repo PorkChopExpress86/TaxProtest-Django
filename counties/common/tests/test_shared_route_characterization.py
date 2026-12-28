@@ -31,6 +31,7 @@ from counties.common.contracts import Comp, CountyAdapter, ScoreComponent
 from counties.common.tax_impact import TaxImpactResult
 from counties.common.tests.test_shared_pages import (
     brazos_report_ready_subject,
+    comparables_at,
     harris_report_ready_subject,
 )
 from counties.harris.adapter import adapter as harris_adapter
@@ -816,3 +817,45 @@ class ComparableCountTests(TestCase):
                     find_comps.assert_called_once_with(
                         county.key, max_distance_miles=10.0, max_results=50, min_score=70.0
                     )
+
+
+class PercentileTextTests(TestCase):
+    """What the comparables page prints about the subject's rank by price per square foot.
+
+    Both subjects are at $150 per sqft. The page prints the percentile beside "Price per
+    Sqft" and, with at least three priced comparables, again beside "Your PPSF".
+    """
+
+    def setUp(self):
+        for county in COUNTIES:
+            county.make_subject()
+
+    def _page_text(self, county: County, key: str, comps: list[Comp]) -> str:
+        response = get(self.client, county, COMPARABLES, key, comps)
+        self.assertEqual(response.status_code, 200)
+        return " ".join(unescape(strip_tags(response.content.decode())).split())
+
+    def test_percentile_has_its_english_ending_in_both_places(self):
+        # Comparables cheaper and dearer than the subject, and the rounded percentile.
+        cases = (
+            (0, 99, "1st"),
+            (0, 49, "2nd"),
+            (0, 32, "3rd"),
+            (0, 24, "4th"),
+            (0, 8, "11th"),
+            (1, 15, "12th"),  # 11.76
+            (0, 7, "13th"),  # 12.5
+            (2, 11, "21st"),
+            (1, 7, "22nd"),
+            (1, 4, "33rd"),
+            (3, 0, "100th"),
+        )
+        for county in COUNTIES:
+            for cheaper, dearer, ordinal in cases:
+                with self.subTest(county=county.slug, percentile=ordinal):
+                    comps = comparables_at(*[100] * cheaper, *[300] * dearer)
+                    text = self._page_text(county, county.key, comps)
+
+                    self.assertIn(f"Price per Sqft: $150.00 ({ordinal} percentile)", text)
+                    self.assertIn(f"Your PPSF: $150.00 ({ordinal} percentile)", text)
+                    self.assertEqual(text.count("percentile"), 2)
