@@ -333,21 +333,19 @@ class BrazosAdapter(CountyAdapter):
     def assessment_history(self, key: str, limit: int = 5) -> list[dict[str, Any]]:
         return self._readiness.history_view(key)[:limit]
 
-    def tax_impact(self, key: str, tax_year: int | None, median_assessed_value: Decimal | None):
-        readiness = self._readiness.project(key)
-        if readiness is None or not readiness.tax_impact_ready:
-            reason = (
-                readiness.reason_for("tax")
-                if readiness is not None
-                else "No active Brazos property snapshot is available."
-            )
+    def tax_impact(
+        self,
+        subject: Subject,
+        capabilities: PropertyCapabilities,
+        median_assessed_value: Decimal | None,
+    ):
+        if not capabilities.tax_impact_ready:
             return unavailable_tax_impact(
-                readiness.tax_year if readiness else None,
-                reason or "Tax impact is unavailable.",
+                subject.tax_year, capabilities.reason_for("tax") or "Tax impact is unavailable."
             )
         return calculate_tax_impact(
-            account_number=key,
-            tax_year=readiness.tax_year,
+            account_number=subject.key,
+            tax_year=subject.tax_year,
             median_assessed_value=median_assessed_value,
             county=COUNTY_SLUG,
             non_levying=NON_LEVYING_UNITS,

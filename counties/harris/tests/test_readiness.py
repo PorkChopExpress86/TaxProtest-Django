@@ -84,6 +84,11 @@ def add_distant_report_pool(count=3):
         prop.save(update_fields=["latitude", "longitude"])
 
 
+def tax_impact(key, median):
+    """The tax impact a report asks for ``key``, at the given comparable median."""
+    return adapter.tax_impact(adapter.get_subject(key), adapter.capabilities(key), median)
+
+
 class HarrisReadinessContractTests(TestCase):
     def setUp(self):
         publish_year(2026)
@@ -194,7 +199,7 @@ class HarrisCompleteReadinessRuleTests(TestCase):
         )
         self.assertTrue(adapter.capabilities("TAX0").tax_impact_ready)
         self.assertIn("TAX0", outcome_populations(2026)["tax"].eligible)
-        tax = adapter.tax_impact("TAX0", 2026, Decimal("250000"))
+        tax = tax_impact("TAX0", Decimal("250000"))
         self.assertEqual(tax.completeness, "complete")
         self.assertEqual(tax.current_tax_owed, Decimal("2500.00"))
         zone = next(row for row in tax.per_unit_breakdown if row["tax_unit_code"] == "010")
@@ -215,7 +220,7 @@ class HarrisCompleteReadinessRuleTests(TestCase):
             )
         gap = "Adopted 2026 rate unavailable for taxing units B (HC MUD 999), C"
         self.assertEqual(adapter.capabilities("TAX0").reasons["tax"], gap)
-        tax = adapter.tax_impact("TAX0", 2026, Decimal("250000"))
+        tax = tax_impact("TAX0", Decimal("250000"))
         self.assertEqual(tax.completeness, "missing")
         self.assertEqual(tax.current_tax_owed, Decimal("0"))
         self.assertEqual(tax.warnings, [gap])
@@ -235,7 +240,7 @@ class HarrisCompleteReadinessRuleTests(TestCase):
         PropertyJurisdictionExemption.objects.filter(account_number="TAX0").update(
             taxable_value=None
         )
-        tax = adapter.tax_impact("TAX0", 2026, Decimal("400000"))
+        tax = tax_impact("TAX0", Decimal("400000"))
         self.assertEqual(tax.estimated_savings, Decimal("0"))
         self.assertEqual(tax.completeness, "partial")
         self.assertEqual(tax.current_tax_owed, Decimal("0"))
@@ -263,7 +268,7 @@ class HarrisCompleteReadinessRuleTests(TestCase):
             tax_unit_code="B",
             taxable_value=None,
         )
-        tax = adapter.tax_impact("TAX0", 2026, Decimal("400000"))
+        tax = tax_impact("TAX0", Decimal("400000"))
         self.assertEqual(tax.completeness, "partial")
         self.assertFalse(tax.may_show_totals)
         self.assertEqual(tax.current_tax_owed, Decimal("2500.00"))

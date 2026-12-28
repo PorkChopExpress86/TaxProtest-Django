@@ -69,7 +69,7 @@ class TaxImpactAdapter(FakeAdapter):
         super().__init__(**kwargs)
         self._tax_impact = tax_impact
 
-    def tax_impact(self, key, tax_year, median_assessed_value):
+    def tax_impact(self, subject, capabilities, median_assessed_value):
         return self._tax_impact
 
 

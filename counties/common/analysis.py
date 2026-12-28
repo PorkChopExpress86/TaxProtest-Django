@@ -579,7 +579,7 @@ def build_protest_dossier(
     comps = sort_comps_for_display(raw_comps)
     equity = summarize_equity(subject, comps)
     history = adapter.assessment_history(subject.key)
-    tax_impact = adapter.tax_impact(subject.key, subject.tax_year, equity.median_assessed_value)
+    tax_impact = adapter.tax_impact(subject, caps, equity.median_assessed_value)
     if tax_impact is None:
         tax_impact = unavailable_tax_impact(subject.tax_year, NO_TAX_IMPACT_REASON)
 
