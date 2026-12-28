@@ -248,7 +248,7 @@ class ClosestComparablesTests(TestCase):
                 self.assertNotIn("lowering the minimum similarity score", self.text(page))
                 self.assertTrue(self.follow_wider_search(page).context["comps"])
 
-    def test_the_wider_search_reaches_homes_that_the_result_limit_hid(self):
+    def test_homes_that_cannot_be_compared_hide_no_closest_match(self):
         brazos_subject()
         for number in range(20):  # Alike, but not comparable without a living area.
             brazos_property(f"BNOAREA{number:02d}", lat_offset="0.01", living_area=None)
@@ -256,9 +256,7 @@ class ClosestComparablesTests(TestCase):
 
         page = self.get("brazos_similar_properties", BRAZOS_SUBJECT)
 
-        self.assertEqual(page.context["comps"], [])
-        wider = self.follow_wider_search(page)
-        self.assertEqual([comp.key for comp in wider.context["comps"]], ["BELIGIBLE"])
+        self.assert_closest(page, ["BELIGIBLE"])
 
     def test_the_widest_radius_offers_no_wider_one(self):
         harris_mansion()
