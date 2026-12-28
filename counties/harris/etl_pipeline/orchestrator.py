@@ -24,12 +24,9 @@ from counties.common.candidate_lifecycle import (
     prepare,
 )
 from counties.common.candidate_staging import DeferredIndexes, defer_secondary_indexes
+from counties.common.import_source_selection import warn_of_newer_version, working_source_root
 from counties.common.import_states import CandidateState, OperationStatus
-from counties.common.import_writers import (
-    fenced_write,
-    warn_of_newer_version,
-    working_source_root,
-)
+from counties.common.import_writers import fenced_write
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 from counties.harris.readiness import published_year

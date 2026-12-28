@@ -14,14 +14,14 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from counties.common.import_audit import audited_operation
-from counties.common.import_writers import (
+from counties.common.import_source_selection import (
     read_only_source_root,
     warn_of_newer_version,
     working_source_root,
 )
 from counties.common.models import ImportAuditEntry, ImportCandidate, ImportOperation
 from counties.common.tests.fake_county import FAKE_COUNTY
-from counties.common.tests.test_import_writers import SourceVersionTestCase
+from counties.common.tests.test_import_source_selection import SourceVersionTestCase
 from counties.common.tests.test_scheduled_source_cleanup import clean_up, days_ago
 
 

@@ -99,7 +99,7 @@ from counties.brazos.stage_contract import (
     StageResult,
 )
 from counties.brazos.stage_reporting import SilentStageReporter, StageReporter
-from counties.common.import_writers import working_source_root
+from counties.common.import_source_selection import working_source_root
 from counties.common.models import ImportOperation
 
 logger = logging.getLogger("brazos_cad")

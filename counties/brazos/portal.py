@@ -54,7 +54,7 @@ from compression.zstd import ZstdError
 from django.core.management.base import CommandError
 
 from counties.common.import_source_digests import PART_SUFFIX
-from counties.common.import_writers import warn_of_newer_version
+from counties.common.import_source_selection import warn_of_newer_version
 
 logger = logging.getLogger("brazos_cad")
 
