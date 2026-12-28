@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -15,22 +14,28 @@ from django.core.management.base import CommandError
 Coordinate = tuple[Decimal, Decimal]
 
 
-def normalize_prop_id(value: Any) -> str | None:
-    """Return BCAD's canonical 12-digit property identifier, if usable."""
+def _whole_number(value: Any) -> int | None:
+    """Return the whole number that a ``PROP_ID`` holds, if it holds one.
+
+    A column of whole numbers with a blank is read as decimals, so ``10013.0`` is one as a number.
+    It is not one as text: BCAD's ids are whole numbers, so such text means a changed layout.
+    """
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, float):
-        if not math.isfinite(value) or not value.is_integer():
-            return None
-        normalized = int(value)
-    else:
-        try:
-            normalized = int(value)
-        except (TypeError, ValueError, OverflowError):
-            return None
-    if normalized <= 0 or normalized >= 10**12:
+        return int(value) if value.is_integer() else None
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
         return None
-    return str(normalized).zfill(12)
+
+
+def normalize_prop_id(value: Any) -> str | None:
+    """Return BCAD's canonical 12-digit property identifier, if usable."""
+    number = _whole_number(value)
+    if number is None or not 0 < number < 10**12:
+        return None
+    return str(number).zfill(12)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +48,10 @@ class GisCoordinateEvidence:
     distinct_source_ids: int
     duplicate_source_ids: int
     invalid_coordinate_records: int
+    #: Parcel rows that belong to no property: their ``PROP_ID`` is 0.
+    zero_id_records: int
+    #: Parcel rows whose ``PROP_ID`` is neither 0 nor usable, such as a blank or a negative number.
+    unusable_id_records: int
     #: The identifiers that more than one parcel row has, in order. ``coordinates`` has the place of
     #: the last row with usable coordinates, if any, for such a property:
     #: ``unambiguous_coordinates`` leaves it out.
@@ -69,6 +78,8 @@ def interpret_gis_coordinates(frame: Any) -> GisCoordinateEvidence:
             distinct_source_ids=0,
             duplicate_source_ids=0,
             invalid_coordinate_records=0,
+            zero_id_records=0,
+            unusable_id_records=0,
         )
 
     centroids = frame.geometry.centroid
@@ -77,10 +88,14 @@ def interpret_gis_coordinates(frame: Any) -> GisCoordinateEvidence:
 
     normalized_ids: list[str] = []
     coordinates: dict[str, Coordinate] = {}
-    invalid_coordinate_records = 0
+    invalid_coordinate_records = zero_id_records = unusable_id_records = 0
     for raw_prop_id, point in zip(frame["PROP_ID"], centroids, strict=True):
         prop_id = normalize_prop_id(raw_prop_id)
         if prop_id is None:
+            if _whole_number(raw_prop_id) == 0:
+                zero_id_records += 1
+            else:
+                unusable_id_records += 1
             continue
         normalized_ids.append(prop_id)
         if point is None or point.is_empty:
@@ -110,5 +125,7 @@ def interpret_gis_coordinates(frame: Any) -> GisCoordinateEvidence:
         distinct_source_ids=len(counts),
         duplicate_source_ids=len(repeated),
         invalid_coordinate_records=invalid_coordinate_records,
+        zero_id_records=zero_id_records,
+        unusable_id_records=unusable_id_records,
         repeated_source_ids=repeated,
     )
