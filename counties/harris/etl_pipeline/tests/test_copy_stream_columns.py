@@ -73,7 +73,8 @@ class CopyStreamColumnTests(TestCase):
     def _assert_fields(self, record: Model, expected: dict[str, object]) -> None:
         """``expected`` has every field of the model but its key and import times.
 
-        No two of its values are equal, so no two columns can change places unseen.
+        No two of its filled values are equal, so no two columns can change places unseen, except
+        two that are both empty: ``source_url`` and ``parcel_id``.
         """
         actual = {
             field.attname: getattr(record, field.attname)
