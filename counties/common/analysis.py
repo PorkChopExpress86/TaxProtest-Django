@@ -296,7 +296,7 @@ class ComparablesDossier:
     max_distance: float
     max_results: int
     min_score: float
-    #: Says that ``comps`` are only the closest matches, or ``""`` when they reach ``min_score``.
+    #: Says that ``comps`` are only the closest matches, or ``""`` when they are comparables.
     closest_matches_notice: str = ""
 
 
@@ -370,23 +370,26 @@ def build_comparables_dossier(
             max_distance_miles=effective_max_distance,
             max_results=effective_max_results,
         )
-        raw_comps = [comp for comp in found if comp.similarity_score >= effective_min_score]
-        if found and not raw_comps:
-            raw_comps = found[:MIN_COMPS_FOR_RECOMMENDATION]
+        # Whatever they score: a high score does not bring a home inside the search limits.
+        raw_comps = found[:MIN_COMPS_FOR_RECOMMENDATION]
+        if raw_comps:
             closest_matches_notice = (
-                f"No comparable reaches the minimum score of {effective_min_score:g}. "
-                "The closest matches are shown instead."
+                "No comparable meets both the search limits and the minimum score of "
+                f"{effective_min_score:g}. The closest matches are shown instead."
             )
     comps = sort_comps_for_display(raw_comps)
 
     subject_ppsf = subject.value_per_sqft
     population = [c.value_per_sqft for c in comps if c.value_per_sqft is not None]
+    if closest_matches_notice:
+        # They are not comparable enough to rank the subject among them.
+        population = []
     # Without a priced comparable the subject would be ranked against itself alone.
     if population and subject_ppsf is not None:
         population.append(subject_ppsf)
 
     history = adapter.assessment_history(key)
-    # Weak matches never support advice to protest.
+    # Closest matches never support advice to protest.
     recommendation = None if closest_matches_notice else recommend_protest(subject_ppsf, comps)
 
     dossier = ComparablesDossier(

@@ -63,9 +63,9 @@ shared one.
   window holds no home at all. A candidate still needs an active building and an area.
 - Brazos has no window, so it is the same search at a minimum score of 0.
 
-Matches that reach the page's minimum score are then ordinary comparables. When none does, the page
-shows the best three, or fewer when its own maximum is lower, with their real scores and a notice, and
-gives no recommendation. The protest report, its CSV and its PDF never ask for closest matches: they
+The page shows the best three, or fewer when its own maximum is lower, with their real scores and a
+notice, and gives no recommendation and no percentile. That holds whatever they score: a home of
+another size can score above the page's minimum and still is no comparable. The protest report, its CSV and its PDF never ask for closest matches: they
 state the comparable shortfall.
 
 Each result is a dictionary with `property`, `building`, `features`, `distance` (rounded to two

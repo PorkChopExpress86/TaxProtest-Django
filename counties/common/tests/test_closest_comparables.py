@@ -1,8 +1,9 @@
 """A home without matches still gets comparables, on the comparables page only (issue #558).
 
-When no comparable reaches the page's minimum score, the page shows the closest ones with their real
-scores, says so, and gives no recommendation. Harris first looks inside its living-area window, and
-outside it only when the window holds no home at all. The report, its CSV and its PDF show neither.
+When the search finds no comparable, the page shows the closest matches with their real scores,
+says so, and gives no recommendation and no percentile, whatever they score. Harris first looks
+inside its living-area window, and outside it only when the window holds no home at all. The report,
+its CSV and its PDF show none of them.
 """
 
 from __future__ import annotations
@@ -28,7 +29,8 @@ from counties.common.tests.similarity_scenarios import (
 from counties.common.tests.test_shared_route_characterization import pdf_lines
 
 NOTICE = (
-    "No comparable reaches the minimum score of {score}. The closest matches are shown instead."
+    "No comparable meets both the search limits and the minimum score of 30. "
+    "The closest matches are shown instead."
 )
 SHORTFALL = (
     "Comparable shortfall: no comparables meet the minimum score of 70. "
@@ -116,20 +118,22 @@ class ClosestComparablesTests(TestCase):
     def text(self, response) -> str:
         return " ".join(unescape(strip_tags(response.content.decode())).split())
 
-    def assert_closest(self, response, keys: list[str], *, score: str = "30") -> None:
+    def assert_closest(self, response, keys: list[str]) -> None:
         """The page shows ``keys`` as the closest matches, and draws no conclusion from them."""
         comps = response.context["comps"]
         self.assertEqual([comp.key for comp in comps], keys)
         text = self.text(response)
-        self.assertIn(NOTICE.format(score=score), text)
+        self.assertIn(NOTICE, text)
         self.assertIn("Closest Matches", text)
         self.assertNotIn("Similar Properties Found", text)
         for comp in comps:
             self.assertGreater(comp.similarity_score, 0)
-            self.assertLess(comp.similarity_score, float(score))
             self.assertIn(f"{comp.similarity_score:.1f} {comp.match_label}", text)
         self.assertIsNone(response.context["recommendation"])
         self.assertNotIn("Comp Median", text)
+        self.assertIn("Price per Sqft: $", text)
+        self.assertIsNone(response.context["subject_percentile"])
+        self.assertNotIn("percentile", text)
 
     def assert_ordinary(self, response, keys: list[str]) -> None:
         """The page shows ``keys`` as comparables that reach the minimum score."""
@@ -169,8 +173,8 @@ class ClosestComparablesTests(TestCase):
         self.assert_closest(page, ["HP0000000002", "HP0000000004", "HP0000000001"])
         self.assert_report_has_no_comparables("", HARRIS_SUBJECT)
 
-    def test_homes_of_another_size_that_reach_the_minimum_are_ordinary_comparables(self):
-        """Alike in all but size, they score about 76, and still never enter a report."""
+    def test_homes_of_another_size_are_only_closest_matches_even_above_the_minimum(self):
+        """Alike in all but size, they score above 70, and still support no conclusion."""
         harris_home(HARRIS_SUBJECT, 2000)
         keys = [f"HP000000000{number}" for number in range(1, 5)]
         for number, key in enumerate(keys, start=1):
@@ -178,8 +182,8 @@ class ClosestComparablesTests(TestCase):
 
         page = self.get("similar_properties", HARRIS_SUBJECT)
 
-        self.assert_ordinary(page, keys)
-        self.assertGreaterEqual(page.context["comps"][0].similarity_score, 70)
+        self.assert_closest(page, keys[:3])
+        self.assertGreaterEqual(page.context["comps"][-1].similarity_score, 70)
         self.assert_report_has_no_comparables("", HARRIS_SUBJECT)
 
     def test_one_match_inside_the_window_keeps_the_window(self):
@@ -199,6 +203,7 @@ class ClosestComparablesTests(TestCase):
         page = self.get("similar_properties", HARRIS_SUBJECT)
 
         self.assert_closest(page, ["HP0000000002", "HP0000000004", "HP0000000001"])
+        self.assertLess(page.context["comps"][0].similarity_score, 30)
 
     def test_the_second_search_needs_a_building_and_an_area(self):
         harris_mansion()
@@ -291,4 +296,5 @@ class ClosestComparablesTests(TestCase):
         page = self.get("similar_properties", HARRIS_SUBJECT)
 
         self.assertEqual(page.context["recommendation"].level, "neutral")
+        self.assertEqual(page.context["subject_percentile"], 100.0)
         self.assertNotIn("closest matches", self.text(page))

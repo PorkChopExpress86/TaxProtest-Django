@@ -36,10 +36,11 @@ because HCAD's value covers all of them. The first active building's heated area
 is no total. The other building facts still come from the first building (#477). The window itself
 stays a county difference.
 
-A home without matches still gets comparables, on the comparables page only. When no comparable reaches
-the page's minimum score, the page shows the three closest, says so, and gives no recommendation: this
-is common code, for both counties. Harris looks for them inside the window, and outside it only when
-the window holds no home at all. The protest report uses neither, because a home of twice the size can
+A home without matches still gets comparables, on the comparables page only. When the search finds
+no comparable at the page's minimum score, the page shows the three closest matches, says so, and gives
+no recommendation and no percentile, whatever they score: this is common code, for both counties. Harris
+looks for them inside the window, and outside it only when the window holds no home at all. The protest
+report uses neither, because a home of twice the size can
 score above its minimum of 70.
 
 A shared scoring engine driven by per-county factor sets was rejected for now:
