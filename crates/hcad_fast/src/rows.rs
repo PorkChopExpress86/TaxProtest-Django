@@ -1,16 +1,16 @@
 //! Streaming translators and PostgreSQL `COPY` (`FORMAT text`) UTF-8 emitters
 //! for Harris County HCAD flat files (`real_acct`, `building_res`, `extra_features`).
 //!
-//! Matches the exact semantics of `counties/harris/etl_pipeline/row_reader.py`
-//! and `CopyPersistenceAdapter._copy_value` (ADR-0026):
+//! The only translator of these files (ADR-0026). Its rules:
 //! - `latin-1` byte-to-codepoint decoding with `QUOTE_NONE` tab splitting
 //! - Exact `\r\n` / `\n` / `\r` handling (reusing `fixtures::stream_lines`)
-//! - Header normalization via `.lower()` (no `.strip()`), last-index-wins on duplicates,
-//!   first-matching-alias-wins across `*_SOURCES`
-//! - Exact Python `coerce_str`, `coerce_int` (`int(float(...))`), `coerce_decimal` (`$`/`,`)
+//! - Header names compared without case and without trimming; the last of two equal names wins,
+//!   and the first alias of a field that the header has
+//! - Text trimmed, then cut to its column; integers read as floats and truncated; `$` and `,`
+//!   dropped from decimals
 //! - Exact Python `str(float)` formatting (`.0`, `-0.0`, `[-4, 15]` fixed threshold,
 //!   2-digit scientific exponent, `nan`, `inf`, `-inf`)
-//! - Exact `CopyPersistenceAdapter._copy_value` escaping (`\\`, `\t`, `\n`, `\r`, `\N`, `t`/`f`)
+//! - `COPY` text escaping and markers (`\\`, `\t`, `\n`, `\r`, `\N`, `t`/`f`)
 //! - Direct zero-round-trip Rust borrowing of `FixturesTable` for `building_res`
 //! - Cross-file `source_ordinal` continuity across multiple `extra_features*.txt` files
 //! - Shared translation engine backing both `DatasetCopyReader` and `validate_dataset`
@@ -104,7 +104,7 @@ impl AccountMap {
     }
 }
 
-/// Canonical conflict identity matching Python tuple formatting in `source_validation.py`.
+/// The identity that two different rows of a dataset share.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConflictIdentity {
     Property(String),
@@ -136,7 +136,7 @@ pub struct FileValidation {
     pub problems: ProblemLog,
 }
 
-/// Summary returned by `validate_dataset`, mirroring `source_validation.py` counters.
+/// Summary returned by `validate_dataset`.
 #[derive(Debug)]
 pub struct ValidationResult {
     pub loaded: u64,
@@ -148,7 +148,7 @@ pub struct ValidationResult {
 }
 
 // ---------------------------------------------------------------------------
-// Source header alias layouts (exact match to row_reader.py *_SOURCES)
+// Source header alias layouts
 // ---------------------------------------------------------------------------
 
 /// A logical field's name and its header aliases, in priority order.
@@ -213,8 +213,7 @@ const EXTRA_FEATURE_ALIAS_GROUPS: [AliasGroup; 12] = [
 
 const MAX_LOGICAL_FIELDS: usize = 22;
 
-/// Fields a file must have a column for, by index into its alias groups (matching
-/// `source_validation._LAYOUTS`).
+/// Fields a file must have a column for, by index into its alias groups.
 const REAL_ACCT_REQUIRED: &[usize] = &[0, 8];
 const BUILDING_REQUIRED: &[usize] = &[0, 1];
 const EXTRA_FEATURE_REQUIRED: &[usize] = &[0, 1, 2];
@@ -239,8 +238,7 @@ impl HeaderLayout {
             DatasetKind::ExtraFeature => (&EXTRA_FEATURE_ALIAS_GROUPS, EXTRA_FEATURE_REQUIRED),
         };
 
-        // Match Python `row_reader._resolve_indices`:
-        // - `name.lower()` with NO `.strip()`
+        // - names compared without case, and NOT trimmed
         // - last header index wins on duplicate lowercased names
         // - first matching alias in `groups[field]` wins
         let mut raw_cols: Vec<&[u8]> = Vec::new();
@@ -328,7 +326,7 @@ impl RowSplitter {
 }
 
 // ---------------------------------------------------------------------------
-// Python coercers and COPY text escaping
+// Cell coercers and COPY text escaping
 // ---------------------------------------------------------------------------
 
 #[inline]
@@ -746,7 +744,6 @@ fn write_opt_f64(value: Option<f64>, out: &mut Vec<u8>) {
 }
 
 /// Escapes `latin-1` bytes into UTF-8 PostgreSQL `COPY FORMAT text` bytes.
-/// Matches `CopyPersistenceAdapter._copy_value`.
 #[inline]
 fn write_copy_latin1(bytes: &[u8], out: &mut Vec<u8>) {
     if bytes.is_empty() {
@@ -2151,7 +2148,7 @@ mod tests {
         assert_eq!(layout.field_count, 5);
         assert_eq!(layout.indices[0], Some(3)); // last `acct` wins
         assert_eq!(layout.indices[9], Some(1)); // `tot_appr_val` alias beats `mkt_val`
-        assert_eq!(layout.indices[8], None); // padded header is NOT stripped in row_reader.py
+        assert_eq!(layout.indices[8], None); // a padded header name is not trimmed
     }
 
     #[test]

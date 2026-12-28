@@ -8,6 +8,7 @@ import unittest
 import zipfile
 from dataclasses import replace
 from email.utils import formatdate
+from io import StringIO
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -20,7 +21,6 @@ from counties.harris.etl_pipeline.config import (
     DataSourceType,
     DownloadConfig,
     ETLConfig,
-    LoadConfig,
     RetryConfig,
 )
 from counties.harris.etl_pipeline.download import DownloadManager, DownloadResult
@@ -59,14 +59,14 @@ class TestETLConfig:
         data = {
             "data_year": 2024,
             "dry_run": True,
-            "load": {
-                "batch_size": 1000,
+            "download": {
+                "max_parallel": 7,
             },
         }
 
         config = ETLConfig.from_dict(data)
 
-        assert config.load.batch_size == 1000
+        assert config.download.max_parallel == 7
         assert not hasattr(config, "data_year")
 
     def test_catalog_returns_caller_owned_sources(self):
@@ -322,19 +322,6 @@ class TestRetryConfig:
         assert config.jitter is True
 
 
-class TestLoadConfig:
-    """Tests for load configuration."""
-
-    def test_default_load_config(self):
-        """Test default load values."""
-        config = LoadConfig()
-
-        assert config.batch_size == 5000
-        assert config.use_transactions is True
-        assert config.truncate_before_load is True
-        assert config.low_memory_mode is False
-
-
 class TestConditionalDownload(unittest.TestCase):
     """Tests for skip-if-unchanged download behavior."""
 
@@ -500,11 +487,14 @@ class TestAtomicDownload(unittest.TestCase):
 
 
 class EtlPipelineCliAndEnvTests(unittest.TestCase):
-    def test_from_env_rejects_invalid_or_non_positive_batch_size(self):
-        for bad_value in ("0", "-5", "abc"):
-            with unittest.mock.patch.dict(os.environ, {"ETL_BATCH_SIZE": bad_value}):
-                with self.assertRaises(ValueError):
-                    ETLConfig.from_env()
+    def test_a_command_ignores_a_batch_size_left_in_the_environment(self):
+        from django.core.management import call_command
+
+        output = StringIO()
+        with unittest.mock.patch.dict(os.environ, {"ETL_BATCH_SIZE": "abc"}):
+            call_command("etl_pipeline", "list", stdout=output)
+
+        self.assertIn("Real Account Owner", output.getvalue())
 
     def test_cli_flags_and_extract_failure_raise_command_error(self):
         from django.core.management import CommandError, call_command

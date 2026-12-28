@@ -53,10 +53,10 @@ django.setup()
 from django.db import connection, transaction  # noqa: E402
 
 from counties.common.candidate_staging import _SECONDARY_INDEXES  # noqa: E402
+from counties.harris.etl_pipeline.copy_text import escape_copy_text  # noqa: E402
 from counties.harris.etl_pipeline.gis_loader import _merged_coordinates  # noqa: E402
 from counties.harris.etl_pipeline.persistence import (  # noqa: E402
     _DATASET_CONTRACTS,
-    CopyPersistenceAdapter,
     PersistenceDataset,
 )
 from counties.harris.etl_pipeline.readiness import refresh_property_readiness  # noqa: E402
@@ -124,6 +124,16 @@ class PhaseStats:
     @property
     def maximum(self) -> float:
         return max(self.samples) if self.samples else 0.0
+
+
+@dataclass(frozen=True)
+class DrainedStream:
+    """One dataset's translated rows in a TSV file, with the columns the stream wrote."""
+
+    dataset: PersistenceDataset
+    path: Path
+    columns: tuple[str, ...]
+    stats: dict[str, int]
 
 
 def _validate_bench_schema(schema: str) -> str:
@@ -251,7 +261,7 @@ def _drain_copy_stream(
     *,
     timestamp_iso: str,
     batch_id: str,
-) -> dict[str, int]:
+) -> DrainedStream:
     """Translate one dataset by draining its Rust COPY stream into ``out_path``."""
     metadata_values: tuple[str, ...]
     if dataset is PersistenceDataset.PROPERTY:
@@ -264,17 +274,17 @@ def _drain_copy_stream(
     with open(out_path, "wb") as out_fh:
         while chunk := stream.read(CHUNK_SIZE):
             bytes_written += out_fh.write(chunk)
-    return {
-        "candidates": stream.candidates,
-        "invalid": stream.invalid,
-        "skipped": stream.skipped,
-        "bytes": bytes_written,
-    }
-
-
-def _dataset_columns(dataset: PersistenceDataset) -> list[str]:
-    contract = _DATASET_CONTRACTS[dataset]
-    return [*contract.field_order, *contract.metadata_fields]
+    return DrainedStream(
+        dataset=dataset,
+        path=out_path,
+        columns=(*stream.column_names, *_DATASET_CONTRACTS[dataset].metadata_fields),
+        stats={
+            "candidates": stream.candidates,
+            "invalid": stream.invalid,
+            "skipped": stream.skipped,
+            "bytes": bytes_written,
+        },
+    )
 
 
 def _create_preindexed_schema(schema: str) -> None:
@@ -323,21 +333,16 @@ def _create_unique_only_schema(schema: str) -> list[tuple[str, str, str]]:
     return deferred
 
 
-def _copy_tsv_to_temp(
-    cursor: Any,
-    dataset: PersistenceDataset,
-    tsv_path: Path,
-) -> tuple[str, str]:
-    columns = _dataset_columns(dataset)
-    quoted_columns = ", ".join(connection.ops.quote_name(col) for col in columns)
-    staging_table = connection.ops.quote_name(_DATASET_CONTRACTS[dataset].staging_table)
-    model_table = _table_for_dataset(dataset)
+def _copy_tsv_to_temp(cursor: Any, drained: DrainedStream) -> tuple[str, str]:
+    quoted_columns = ", ".join(connection.ops.quote_name(col) for col in drained.columns)
+    staging_table = connection.ops.quote_name(_DATASET_CONTRACTS[drained.dataset].staging_table)
+    model_table = _table_for_dataset(drained.dataset)
     cursor.execute(f"DROP TABLE IF EXISTS pg_temp.{staging_table}")
     cursor.execute(
         f"CREATE TEMPORARY TABLE {staging_table} ON COMMIT DROP AS "
         f'SELECT {quoted_columns} FROM "public"."{model_table}" WHERE FALSE'
     )
-    with open(tsv_path, "rb") as fh:
+    with open(drained.path, "rb") as fh:
         cursor.copy_expert(
             f"COPY {staging_table} ({quoted_columns}) FROM STDIN WITH (FORMAT text)",
             fh,
@@ -365,17 +370,16 @@ def _table_for_dataset(dataset: PersistenceDataset) -> str:
 
 def _stage_copy_and_insert(
     schema: str,
-    dataset: PersistenceDataset,
-    tsv_path: Path,
+    drained: DrainedStream,
     *,
     with_conflict_clause: bool = True,
 ) -> dict[str, float | int]:
     _validate_bench_schema(schema)
-    table = _table_for_dataset(dataset)
+    table = _table_for_dataset(drained.dataset)
     conflict_sql = " ON CONFLICT DO NOTHING" if with_conflict_clause else ""
     with transaction.atomic(), connection.cursor() as cursor:
         t0 = time.perf_counter()
-        staging_table, quoted_columns = _copy_tsv_to_temp(cursor, dataset, tsv_path)
+        staging_table, quoted_columns = _copy_tsv_to_temp(cursor, drained)
         t1 = time.perf_counter()
         cursor.execute(
             f'INSERT INTO "{schema}"."{table}" ({quoted_columns}) '
@@ -533,12 +537,11 @@ def _gis_db_apply_to_bench(
     tsv_path: Path,
 ) -> dict[str, float | int]:
     _validate_bench_schema(schema)
-    copy_value = CopyPersistenceAdapter._copy_value
     t0 = time.perf_counter()
     with open(tsv_path, "wb") as fh:
         for account_num, (lat, lon, parcel_id) in updates_by_account.items():
-            safe_account = copy_value(account_num)
-            safe_parcel = copy_value(parcel_id[:50])
+            safe_account = escape_copy_text(account_num)
+            safe_parcel = escape_copy_text(parcel_id[:50])
             fh.write(f"{safe_account}\t{lat}\t{lon}\t{safe_parcel}\n".encode())
     t1 = time.perf_counter()
     return {"format_s": t1 - t0, **_gis_db_copy_update(schema, tsv_path)}
@@ -724,7 +727,7 @@ def _run_benchmark(
                     phases["schema_ddl_preindexed"], lambda s=schema: _create_preindexed_schema(s)
                 )
 
-                prop_tsv_stats = _timed(
+                prop_rows: DrainedStream = _timed(
                     phases["translate_property"],
                     lambda i=idx: _drain_copy_stream(
                         PersistenceDataset.PROPERTY,
@@ -734,16 +737,16 @@ def _run_benchmark(
                         batch_id=f"bench_{i}",
                     ),
                 )
-                prop_db = _stage_copy_and_insert(schema, PersistenceDataset.PROPERTY, prop_tsv)
+                prop_db = _stage_copy_and_insert(schema, prop_rows)
                 phases["copy_property_temp"].add(float(prop_db["copy_s"]))
                 phases["insert_property_indexed"].add(float(prop_db["insert_s"]))
-                prop_skipped_conflict = prop_tsv_stats["candidates"] - int(prop_db["loaded"])
+                prop_skipped_conflict = prop_rows.stats["candidates"] - int(prop_db["loaded"])
 
                 account_map = _timed(
                     phases["load_account_map"], lambda s=schema: _load_account_map(s)
                 )
 
-                bldg_tsv_stats = _timed(
+                bldg_rows: DrainedStream = _timed(
                     phases["translate_building"],
                     lambda m=account_map, i=idx: _drain_copy_stream(
                         PersistenceDataset.BUILDING,
@@ -753,12 +756,12 @@ def _run_benchmark(
                         batch_id=f"bench_{i}",
                     ),
                 )
-                bldg_db = _stage_copy_and_insert(schema, PersistenceDataset.BUILDING, bldg_tsv)
+                bldg_db = _stage_copy_and_insert(schema, bldg_rows)
                 phases["copy_building_temp"].add(float(bldg_db["copy_s"]))
                 phases["insert_building_indexed"].add(float(bldg_db["insert_s"]))
-                bldg_skipped_conflict = bldg_tsv_stats["candidates"] - int(bldg_db["loaded"])
+                bldg_skipped_conflict = bldg_rows.stats["candidates"] - int(bldg_db["loaded"])
 
-                ef_tsv_stats = _timed(
+                ef_rows: DrainedStream = _timed(
                     phases["translate_extra_features"],
                     lambda m=account_map, i=idx: _drain_copy_stream(
                         PersistenceDataset.EXTRA_FEATURE,
@@ -770,10 +773,10 @@ def _run_benchmark(
                         batch_id=f"bench_{i}",
                     ),
                 )
-                ef_db = _stage_copy_and_insert(schema, PersistenceDataset.EXTRA_FEATURE, ef_tsv)
+                ef_db = _stage_copy_and_insert(schema, ef_rows)
                 phases["copy_extra_features_temp"].add(float(ef_db["copy_s"]))
                 phases["insert_extra_features_indexed"].add(float(ef_db["insert_s"]))
-                ef_skipped_conflict = ef_tsv_stats["candidates"] - int(ef_db["loaded"])
+                ef_skipped_conflict = ef_rows.stats["candidates"] - int(ef_db["loaded"])
 
                 analyze_timings = _analyze_tables(schema)
                 phases["analyze_all"].add(sum(analyze_timings.values()))
@@ -835,17 +838,17 @@ def _run_benchmark(
 
                 run_counts = {
                     "property": {
-                        **prop_tsv_stats,
+                        **prop_rows.stats,
                         "loaded": int(prop_db["loaded"]),
                         "conflict_skipped": prop_skipped_conflict,
                     },
                     "building": {
-                        **bldg_tsv_stats,
+                        **bldg_rows.stats,
                         "loaded": int(bldg_db["loaded"]),
                         "conflict_skipped": bldg_skipped_conflict,
                     },
                     "extra_features": {
-                        **ef_tsv_stats,
+                        **ef_rows.stats,
                         "loaded": int(ef_db["loaded"]),
                         "conflict_skipped": ef_skipped_conflict,
                     },
@@ -881,13 +884,9 @@ def _run_benchmark(
                 deferred = _create_unique_only_schema(schema)
                 ddl_s = time.perf_counter() - t0
                 heap_loads: dict[str, Any] = {}
-                for ds, tsv in (
-                    (PersistenceDataset.PROPERTY, prop_tsv),
-                    (PersistenceDataset.BUILDING, bldg_tsv),
-                    (PersistenceDataset.EXTRA_FEATURE, ef_tsv),
-                ):
-                    heap_loads[ds.value] = _stage_copy_and_insert(
-                        schema, ds, tsv, with_conflict_clause=True
+                for drained in (prop_rows, bldg_rows, ef_rows):
+                    heap_loads[drained.dataset.value] = _stage_copy_and_insert(
+                        schema, drained, with_conflict_clause=True
                     )
                 _analyze_tables(schema)
                 gis_def = _gis_db_copy_update(schema, gis_tsv)

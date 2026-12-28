@@ -137,7 +137,7 @@ class HarrisImportBoundaryTests(TestCase):
             self.assertFalse(PropertyRecord.objects.filter(account_number="P100").exists())
             self.assertTrue(source.exists())
 
-    def test_gis_preview_translates_without_calling_the_persistence_adapter(self):
+    def test_gis_preview_translates_without_loading_parcels(self):
         import geopandas as gpd
         from shapely.geometry import Point
 

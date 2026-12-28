@@ -8,7 +8,9 @@ Modules:
     config: Configuration management for data sources and settings
     download: Download manager with retry logic and validation
     extract: Archive extraction with streaming support
-    persistence: Authoritative translated-row persistence and database adapters
+    persistence: Authoritative translated-row persistence
+    header_keyed_reader: HCAD text files as rows keyed by their header, for other imports
+    copy_text: Rows built in Python as PostgreSQL COPY text
     source_pipeline: Stateless tabular transformation and persistence pipeline
     orchestrator: Deep, stateless Harris import boundary
     logging: Structured logging infrastructure

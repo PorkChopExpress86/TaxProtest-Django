@@ -20,7 +20,7 @@ from django.db import connection, transaction
 from counties.common.import_source_digests import is_source_file
 from counties.harris.models import PropertyRecord
 
-from .persistence import CopyPersistenceAdapter, _GeneratorIO
+from .copy_text import CopyTextStream, escape_copy_text
 
 logger = logging.getLogger(__name__)
 
@@ -276,14 +276,14 @@ def load_gis_parcels(
 
             def _copy_rows() -> Iterable[str]:
                 for account_num, (lat, lon, parcel_id) in updates_by_account.items():
-                    safe_account = CopyPersistenceAdapter._copy_value(account_num)
-                    safe_parcel_id = CopyPersistenceAdapter._copy_value(parcel_id[:50])
+                    safe_account = escape_copy_text(account_num)
+                    safe_parcel_id = escape_copy_text(parcel_id[:50])
                     yield f"{safe_account}\t{lat}\t{lon}\t{safe_parcel_id}\n"
 
             cursor.copy_expert(
                 "COPY _gis_staging (account_number, latitude, longitude, parcel_id) "
                 "FROM STDIN WITH (FORMAT text)",
-                _GeneratorIO(iter(_copy_rows())),
+                CopyTextStream(iter(_copy_rows())),
             )
 
             # Only overwrite parcel_id when the staged value is non-empty, preserving the

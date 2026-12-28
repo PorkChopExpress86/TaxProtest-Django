@@ -5,8 +5,6 @@ HCAD puts the story height in ``fixtures.txt``, type ``STY``, and the building t
 """
 
 from decimal import Decimal
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from counties.harris.etl_pipeline import (
     HarrisFailurePolicy,
@@ -16,10 +14,8 @@ from counties.harris.etl_pipeline import (
     run_harris_import,
 )
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
-from counties.harris.etl_pipeline.source_reading import HcadDataset, read_hcad_source
 from counties.harris.models import BuildingDetail
 from counties.harris.similarity import find_similar_properties
-from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG
 from counties.harris.tests.hcad_imports import (
     AREAS,
     BUILDINGS,
@@ -105,27 +101,6 @@ class StoriesAndBuildingTypeTests(DefaultImportYearTestCase):
         # The STY rows count as loaded, not as skipped: eight room rows and five of these.
         self.assertEqual((fixtures["loaded"], fixtures["skipped"]), (13, 0))
         self.assertEqual(self.field_warnings(result), [])
-
-    def test_the_python_rows_hold_the_same_stories_and_type(self):
-        with TemporaryDirectory() as folder:
-            for name, text in source_files().items():
-                (Path(folder) / name).write_text(text, encoding="latin-1")
-            source = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(BUILDINGS)
-            (translated,) = read_hcad_source(source, Path(folder)).translated_files(
-                HcadDataset.BUILDING
-            )
-            rows = [row.as_dict() for row in translated.rows({key: 1 for key in self.accounts})]
-
-        self.assertEqual(
-            {
-                (row["account_number"], row["building_number"]): (
-                    row["building_type"],
-                    row["stories"],
-                )
-                for row in rows
-            },
-            EXPECTED,
-        )
 
     def test_identical_homes_score_higher_once_stories_and_type_are_known(self):
         publish_baseline(self.accounts, value=VALUES[2026])
