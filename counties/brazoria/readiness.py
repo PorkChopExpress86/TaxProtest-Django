@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import NamedTuple
@@ -22,7 +22,7 @@ from counties.brazoria.models import (
     PropertyImprovement,
     PropertyLand,
 )
-from counties.brazoria.tax_units import NON_LEVYING_UNITS
+from counties.brazoria.tax_units import non_levying_units
 from counties.common.analysis import MIN_COMPS_FOR_RECOMMENDATION, assessment_history_rows
 from counties.common.contracts import ValueBasis
 from counties.common.tax_impact import taxing_units
@@ -536,9 +536,10 @@ class BrazoriaActiveSnapshotReadiness:
             )
         ):
             rows_by_prop[account_number].append(_TaxRow(*row))
+        non_levying = non_levying_units(year)
         levying = {
             row.tax_unit_code for rows in rows_by_prop.values() for row in rows if row.tax_unit_code
-        } - NON_LEVYING_UNITS.keys()
+        } - non_levying.keys()
         rated = set(
             TaxUnitRate.objects.filter(
                 county="brazoria", tax_year=year, tax_unit_code__in=levying
@@ -554,7 +555,11 @@ class BrazoriaActiveSnapshotReadiness:
         )
         return {
             prop_id: _tax_input_gap(
-                year, rows_by_prop[prop_id], rated=rated, has_assessment=prop_id in assessed
+                year,
+                rows_by_prop[prop_id],
+                rated=rated,
+                has_assessment=prop_id in assessed,
+                non_levying=non_levying,
             )
             for prop_id in prop_ids
         }
@@ -579,7 +584,12 @@ class _TaxRow(NamedTuple):
 
 
 def _tax_input_gap(
-    year: int, rows: list[_TaxRow], *, rated: set[str], has_assessment: bool
+    year: int,
+    rows: list[_TaxRow],
+    *,
+    rated: set[str],
+    has_assessment: bool,
+    non_levying: Mapping[str, str],
 ) -> str | None:
     """Name one property's missing tax inputs from its rows, ordered by unit and exemption."""
     names: dict[str, str] = {}
@@ -605,7 +615,7 @@ def _tax_input_gap(
     if unbased:
         gaps.append(f"{year} gross jurisdiction base unavailable for {units(unbased)}")
     # Units that levy no tax need no rate (ADR-0019).
-    unrated = names.keys() - NON_LEVYING_UNITS.keys() - rated
+    unrated = names.keys() - non_levying.keys() - rated
     if unrated:
         gaps.append(f"Adopted {year} rate unavailable for {units(unrated)}")
     if any(row.taxable_value is None for row in bases) and not has_assessment:

@@ -24,7 +24,7 @@ it's an id/code lookup, not an entity master.
 
 APPRAISAL_ENTITY_INFO.TXT is ingested into counties.common.tax_models.PropertyJurisdictionExemption
 (county="brazoria") -- NOT a brazoria_cad model. That table is shared with Harris
-(see wayfinder ticket #9): counties.common.tax_impact.calculate_tax_impact() is reused
+(see shared tax models): counties.common.tax_impact.calculate_tax_impact() is reused
 verbatim across counties once its three backing tables (TaxUnitRate,
 PropertyJurisdictionExemption, AssessmentHistory) carry a matching county's
 rows. Deletes here are always scoped by county="brazoria" to avoid touching
@@ -108,9 +108,8 @@ logger = logging.getLogger("brazoria_cad")
 _Record = TypeVar("_Record", bound=Mapping[str, object])
 
 
-# Only these three exemption-amount fields are ingested -- see the
-# ENTITY_INFO_LAYOUT docstring in parsers/pacs.py for why dv_amt and the
-# ab/en/fr/... block are excluded. Order controls exemption_code assignment.
+# Only these three exemption-amount fields are ingested; unverified exemption
+# fields stay unavailable. Order controls exemption_code assignment.
 EXEMPTION_AMOUNT_FIELDS: tuple[tuple[str, str], ...] = (
     ("hs_amt", "HS"),
     ("ov65_amt", "OV65"),
@@ -167,6 +166,11 @@ def _parse_bathrooms(raw: str) -> tuple[Decimal | None, int | None]:
     return None, None
 
 
+def _exemption_amounts(fields: EntityInfoRow) -> dict[str, Decimal | None]:
+    values = cast(dict[str, Decimal | None], fields)
+    return {name: values[name] for name, _ in EXEMPTION_AMOUNT_FIELDS}
+
+
 def _attr_int_or_none(raw: str) -> int | None:
     """For "Number of Bedrooms"/"Number of Rooms" -- blank or non-numeric -> None."""
     text = raw.strip()
@@ -199,6 +203,17 @@ CAD_LOAD_ORDER: tuple[PacsFileDescription, ...] = (
 )
 
 
+def _replace_year(model, instances: list, tax_year: int) -> None:
+    model.objects.filter(tax_year=tax_year).delete()
+    model.objects.bulk_create(instances, batch_size=5000)
+    logger.info(
+        "Loaded %s rows into %s (tax_year=%s)",
+        len(instances),
+        model._meta.db_table,
+        tax_year,
+    )
+
+
 class CadRefreshStage:
     """Prepare, persist, and clean up the certified CAD source for one year."""
 
@@ -213,6 +228,7 @@ class CadRefreshStage:
     def __init__(self, reporter: StageReporter | None = None):
         self._reporter = reporter or SilentStageReporter()
         self.unparseable_bathrooms = 0
+        self.unparseable_numeric_attributes = 0
 
     @property
     def stdout(self):
@@ -295,14 +311,7 @@ class CadRefreshStage:
 
         # Scoped to this tax_year (not a blind TRUNCATE) so re-running for one
         # year doesn't destroy other years' already-loaded data.
-        model.objects.filter(tax_year=tax_year).delete()
-        model.objects.bulk_create(instances, batch_size=5000)
-        logger.info(
-            "Loaded %s rows into %s (tax_year=%s)",
-            len(instances),
-            model._meta.db_table,
-            tax_year,
-        )
+        _replace_year(model, instances, tax_year)
         return len(instances)
 
     def _load_improvement_detail(self, text_file: Path, tax_year: int) -> int:
@@ -345,14 +354,7 @@ class CadRefreshStage:
             fields["source_file"] = text_file.name
             instances.append(PropertyImprovementDetail(**fields))
 
-        PropertyImprovementDetail.objects.filter(tax_year=tax_year).delete()
-        PropertyImprovementDetail.objects.bulk_create(instances, batch_size=5000)
-        logger.info(
-            "Loaded %s rows into %s (tax_year=%s)",
-            len(instances),
-            PropertyImprovementDetail._meta.db_table,
-            tax_year,
-        )
+        _replace_year(PropertyImprovementDetail, instances, tax_year)
 
         if rollup_year_built:
             improvements = [
@@ -391,7 +393,7 @@ class CadRefreshStage:
 
     def _load_entity_info(self, text_file: Path, tax_year: int) -> int:
         """Load PropertyJurisdictionExemption rows (shared with Harris, see
-        wayfinder ticket #9) from APPRAISAL_ENTITY_INFO.TXT, and roll up
+        shared tax models) from APPRAISAL_ENTITY_INFO.TXT, and roll up
         each property's assessed_value onto PropertyAccount.
 
         One source line = one (property, taxing entity) association. Always
@@ -403,26 +405,15 @@ class CadRefreshStage:
         Plus one additional row per non-zero exemption amount field.
 
         The assessed_value rollup exists because PropertyAccount.assessed_value
-        is NOT sourced from the GIS shapefile (load_brazoria_gis) -- verified
-        against BCAD's own live property search that the shapefile linked as
-        "<year> Certified" is actually a rolling current/preliminary snapshot,
-        not a frozen certified-year archive (confirmed via a real property:
-        our shapefile-derived value matched the *next* year's page, not the
-        target year's). This file's assessed_val, by contrast, is confirmed
-        genuinely tax_year-accurate (it's what the exemption-offset
-        verification in docs/research/brazoria-exemptions.md cross-checked
-        against BCAD's published exemption amounts). A taxing unit that covers
+        is NOT sourced from the parcel layer: the parcel layer's dollar values are
+        rolling current values, while this file's assessed_val is the certified
+        year's value. A taxing unit that covers
         only part of a property has only that part's value, so the figure comes
         from the row that covers the whole property (``whole_property_rank``).
         """
         instances: list[PropertyJurisdictionExemption] = []
         assessed_value_by_prop: dict[str, Decimal] = {}
         rank_by_prop: dict[str, tuple[bool, int, Decimal]] = {}
-        whole_value_by_prop: dict[str, Decimal | None] = dict(
-            PropertyAccount.objects.filter(tax_year=tax_year).values_list(
-                "prop_id", "assessed_value"
-            )
-        )
 
         for record in self._iter_year_matched_records(ENTITY_INFO_DESCRIPTION, text_file, tax_year):
             fields = cast(EntityInfoRow, record)
@@ -439,14 +430,6 @@ class CadRefreshStage:
                     rank_by_prop[prop_id] = rank
                     assessed_value_by_prop[prop_id] = assessed_value
 
-            whole_assessed = whole_value_by_prop.get(prop_id)
-            base_assessed = (
-                whole_assessed
-                if whole_assessed is not None
-                and assessed_value is not None
-                and whole_assessed >= assessed_value
-                else assessed_value
-            )
             instances.append(
                 PropertyJurisdictionExemption(
                     account_number=prop_id,
@@ -456,7 +439,7 @@ class CadRefreshStage:
                     tax_unit_name=tax_unit_name,
                     exemption_code="",
                     taxable_value=assessed_value,
-                    assessed_value=base_assessed,
+                    assessed_value=assessed_value,
                     source=text_file.name,
                 )
             )
@@ -464,11 +447,7 @@ class CadRefreshStage:
             # typed fields; look each one up by its literal key here so mypy
             # still checks it, rather than indexing `fields` with the loop's
             # dynamic `amount_field` string.
-            exemption_amounts: dict[str, Decimal | None] = {
-                "hs_amt": fields["hs_amt"],
-                "ov65_amt": fields["ov65_amt"],
-                "dp_amt": fields["dp_amt"],
-            }
+            exemption_amounts = _exemption_amounts(fields)
             verified_total = sum(amount or Decimal(0) for amount in exemption_amounts.values())
             if (
                 assessed_value is None
@@ -503,13 +482,22 @@ class CadRefreshStage:
                         exemption_code=exemption_code,
                         exemption_amount=amount,
                         taxable_value=taxable_value,
-                        assessed_value=base_assessed,
+                        assessed_value=assessed_value,
                         source=text_file.name,
                     )
                 )
 
+        # Use the whole-property row's assessed value (post-agricultural deduction)
+        # on every base row so partial units compare below the whole property.
+        for instance in instances:
+            whole = assessed_value_by_prop.get(instance.account_number)
+            if whole is not None and (
+                instance.taxable_value is None or whole >= instance.taxable_value
+            ):
+                instance.assessed_value = whole
+
         # county="brazoria" is load-bearing here: this table is shared with
-        # Harris (wayfinder ticket #9) -- an unscoped delete would also wipe
+        # Harris  -- an unscoped delete would also wipe
         # Harris's rows for the same tax_year.
         PropertyJurisdictionExemption.objects.filter(tax_year=tax_year, county="brazoria").delete()
         PropertyJurisdictionExemption.objects.bulk_create(instances, batch_size=5000)
@@ -520,20 +508,15 @@ class CadRefreshStage:
             tax_year,
         )
 
-        if assessed_value_by_prop:
-            accounts = list(
-                PropertyAccount.objects.filter(
-                    tax_year=tax_year, prop_id__in=assessed_value_by_prop.keys()
-                )
-            )
-            for account in accounts:
-                account.assessed_value = assessed_value_by_prop.get(account.prop_id)
-            PropertyAccount.objects.bulk_update(accounts, ["assessed_value"], batch_size=200)
-            logger.info(
-                "Rolled up assessed_value onto %d PropertyAccount rows (tax_year=%s)",
-                len(accounts),
-                tax_year,
-            )
+        accounts = list(PropertyAccount.objects.filter(tax_year=tax_year))
+        for account in accounts:
+            account.assessed_value = assessed_value_by_prop.get(account.prop_id)
+        PropertyAccount.objects.bulk_update(accounts, ["assessed_value"], batch_size=200)
+        logger.info(
+            "Rolled up assessed_value onto %d PropertyAccount rows (tax_year=%s)",
+            len(accounts),
+            tax_year,
+        )
 
         return len(instances)
 
@@ -549,6 +532,7 @@ class CadRefreshStage:
         wide_fields: dict[tuple[str, str], dict[str, object]] = {}
         extra_features: list[PropertyExtraFeature] = []
         unparseable_bathrooms = 0
+        unparseable_numeric = 0
 
         for fields in self._iter_year_matched_records(
             IMPROVEMENT_DETAIL_ATTR_DESCRIPTION, text_file, tax_year
@@ -578,6 +562,8 @@ class CadRefreshStage:
                     value = attribute_value
                     if model_field in ("bedrooms", "room_count"):
                         value = _attr_int_or_none(attribute_value)
+                        if value is None and attribute_value.strip():
+                            unparseable_numeric += 1
                     if value is not None and value != "":
                         row[model_field] = value
                 continue
@@ -595,11 +581,18 @@ class CadRefreshStage:
             )
 
         self.unparseable_bathrooms = unparseable_bathrooms
+        self.unparseable_numeric_attributes = unparseable_numeric
         if unparseable_bathrooms:
             logger.warning(
                 "%s: %d 'Plumbing' values didn't match any known format and were left null",
                 IMPROVEMENT_DETAIL_ATTR_DESCRIPTION.filename,
                 unparseable_bathrooms,
+            )
+        if unparseable_numeric:
+            logger.warning(
+                "%s: %d numeric building attribute values could not be parsed and were left null",
+                IMPROVEMENT_DETAIL_ATTR_DESCRIPTION.filename,
+                unparseable_numeric,
             )
 
         characteristics = [
@@ -666,8 +659,9 @@ class CadRefreshStage:
             source_year = select_offline_source_year(options.tax_year, download_dir, extract_root)
             if source_year is None:
                 raise CommandError(
-                    "Cannot determine the certified source year; use --year when --skip-download "
-                    "is set."
+                    "No retained certified archive or extracted files were found for "
+                    "--skip-download. Drop --skip-download to fetch from BCAD, or place the "
+                    "archive under the Brazoria downloads directory."
                 )
         elif use_existing:
             source_year = options.tax_year or 0
@@ -706,7 +700,7 @@ class CadRefreshStage:
         if options.skip_download and not options.skip_extract and not archive.exists():
             raise CommandError(
                 f"--skip-download set but archive not found: {archive}. "
-                "Remove --skip-download or pass --year for an archive already on disk."
+                "Remove --skip-download to download it, or place the archive there."
             )
         if chosen.warning is not None:
             self.stdout.write(self.style.WARNING(chosen.warning))
@@ -734,7 +728,6 @@ class CadRefreshStage:
                 archive=archive,
                 source_url=url or "",
             ),
-            cleanup_paths=(extract_dir,),
         )
 
     def inspect(self, preparation: StagePreparation, operation: ImportOperation) -> StageResult:
@@ -751,18 +744,25 @@ class CadRefreshStage:
             payload.text_files,
             preparation.target_year,
         )
-        warnings: tuple[str, ...] = ()
+        warnings: list[str] = []
         if self.unparseable_bathrooms:
             results["unparseable_bathrooms"] = self.unparseable_bathrooms
-            warnings = (
+            warnings.append(
                 f"{self.unparseable_bathrooms} 'Plumbing' values in "
                 f"{IMPROVEMENT_DETAIL_ATTR_DESCRIPTION.filename} were PACS codes or "
-                "unparseable and were left null.",
+                "unparseable and were left null."
+            )
+        if self.unparseable_numeric_attributes:
+            results["unparseable_numeric_attributes"] = self.unparseable_numeric_attributes
+            warnings.append(
+                f"{self.unparseable_numeric_attributes} numeric building attribute values in "
+                f"{IMPROVEMENT_DETAIL_ATTR_DESCRIPTION.filename} could not be parsed and "
+                "were left null."
             )
         self.stdout.write(self.style.SUCCESS("CAD ingest complete:"))
         for filename, count in results.items():
             self.stdout.write(f"  {filename}: {count} rows")
-        return StageResult(name=self.name, metrics=results, warnings=warnings)
+        return StageResult(name=self.name, metrics=results, warnings=tuple(warnings))
 
 
 #: Names a field of a parsed row whose number the load stores and its column cannot hold.

@@ -59,7 +59,7 @@ class AnnualRefreshResult:
     cad: StageResult
     gis: StageResult
     dry_run: bool
-    candidate_state: str = CandidateState.PUBLISHED
+    candidate_state: str | None = None
     candidate_id: str | None = None
     operation_id: str | None = None
 
@@ -102,7 +102,7 @@ def outcome_populations(
             else:
                 exclusions[name][prop_id] = [
                     projection.reason_for(name)
-                    or "GIS deliberately absent from explicit Partial candidate"
+                    or "Parcel layer deliberately absent from explicit Partial candidate"
                 ]
     structural_inputs = accounts.filter(living_area__isnull=False).exists() or bool(
         snapshot
@@ -130,8 +130,8 @@ def outcome_populations(
         "tax": tax_supported,
     }
     reasons = {
-        "search": "Active property snapshot unavailable",
-        "comparable": "GIS or structural comparable prerequisites unavailable",
+        "search": "Published property data is unavailable",
+        "comparable": "Parcel layer or structural comparable prerequisites unavailable",
         "report": "Equity facts and at least three qualifying comparables are required",
         "tax": "Complete matching-year report, jurisdiction, values and rates are required",
     }
@@ -212,7 +212,7 @@ def brazoria_candidate_load(
 
     return CandidateLoad(
         identity={"mode": request.mode.value, "tax_year": request.options.tax_year},
-        # GIS recovery keeps the published CAD rows, so inherits their sources.
+        # Parcel-layer recovery keeps the published CAD rows, so inherits their sources.
         carries_published=request.mode is PropertyImportMode.GIS_RECOVERY,
         run=run,
     )
@@ -312,7 +312,6 @@ class BrazoriaPropertyImport:
                 completed = replace(
                     prepared.result,
                     snapshot_id=None,
-                    prepared=True,
                     candidate_id=prepared.candidate.pk,
                     candidate_state=state,
                 )
@@ -323,7 +322,6 @@ class BrazoriaPropertyImport:
                         tax_year=active.tax_year,
                         outcome=PropertyImportOutcome(active.outcome),
                         snapshot_id=active.pk,
-                        prepared=False,
                     )
             result = replace(completed, operation_id=operation.pk)
             operation.status = status
@@ -380,7 +378,8 @@ class BrazoriaPropertyImport:
                 or active.outcome != PropertyImportOutcome.PARTIAL
             ):
                 raise CommandError(
-                    "GIS recovery requires the active Partial Brazoria property snapshot."
+                    "Parcel-layer recovery requires the active Partial Brazoria property "
+                    "snapshot."
                 )
         if request.mode in (PropertyImportMode.ANNUAL, PropertyImportMode.GIS_RECOVERY):
             try:
@@ -409,7 +408,6 @@ class BrazoriaPropertyImport:
             gis=gis,
             snapshot_id=None,
             dry_run=True,
-            candidate_state="validated",
         )
 
     def _run_annual(self, options: RefreshOptions) -> PropertyImportResult:
@@ -443,7 +441,7 @@ class BrazoriaPropertyImport:
         target_year = options.tax_year or preparation.target_year
         self._validate_cad(target_year, preparation)
 
-        # Explicit partial publication (ADR-0015): the parcel layer is not part of it.
+        # Explicit Partial property import (ADR-0015): the parcel layer is not part of it.
         return self._publish(
             tax_year=target_year,
             outcome=PropertyImportOutcome.PARTIAL,

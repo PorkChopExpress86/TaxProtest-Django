@@ -134,6 +134,7 @@ counties/
   harris/                 # Harris County (HCAD): models, ETL, similarity, adapter
     var/                  #   downloads, extracted source files, ETL logs, reports
   brazos/                 # Brazos County (BCAD): models, ETL, similarity, adapter
+    var/                  #   downloads, extracted source files
   brazoria/               # Brazoria County (BCAD): models, ETL, similarity, adapter
     var/                  #   downloads, extracted source files
 templates/                # HTML templates (Tailwind); counties/ holds the shared pages

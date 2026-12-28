@@ -16,9 +16,7 @@ IMPORT_MODULES = (
     "candidate.py",
 )
 
-ALLOWED: dict[tuple[str, str], int] = {
-    ("property_import.py", "validated"): 1,
-}
+ALLOWED: dict[tuple[str, str], int] = {}
 
 
 class BrazoriaImportVocabularyTests(SimpleTestCase):

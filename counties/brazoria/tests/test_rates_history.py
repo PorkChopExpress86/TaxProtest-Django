@@ -44,7 +44,7 @@ class BrazoriaTaxRatesImportTests(TestCase):
         response = Mock(content=self._workbook())
         response.raise_for_status.return_value = None
         with patch(
-            "counties.brazoria.management.commands.import_brazoria_tax_rates.requests.get",
+            "counties.brazoria.portal.requests.get",
             return_value=response,
         ):
             call_command(
@@ -65,6 +65,28 @@ class BrazoriaTaxRatesImportTests(TestCase):
             TaxUnitRate.objects.filter(county="brazoria", tax_unit_code="M38").exists()
         )
 
+    def test_invalid_rate_is_reported_with_its_code(self):
+        content = write_xlsx_bytes(
+            [
+                ["CODE", "OLD", "TAX ENTITY", "TAX ASSR-COL", "PHONE", "2026 TAX RATE"],
+                ["GBC", 1, "Brazoria County", "Kristin", None, 0.260463],
+                ["BAD", None, "Bad Unit", '"', None, "not-a-rate"],
+            ]
+        )
+        response = Mock(content=content)
+        response.raise_for_status.return_value = None
+        out = StringIO()
+        with patch("counties.brazoria.portal.requests.get", return_value=response):
+            call_command(
+                "import_brazoria_tax_rates",
+                "--year",
+                "2026",
+                "--url",
+                "https://example.test/rates.xlsx",
+                stdout=out,
+            )
+        self.assertIn("BAD", out.getvalue())
+
     def test_stale_rates_for_year_are_removed_and_dry_run_writes_nothing(self):
         TaxUnitRate.objects.create(
             county="brazoria", tax_year=2026, tax_unit_code="OLDUNIT", adopted_rate="0.01"
@@ -72,7 +94,7 @@ class BrazoriaTaxRatesImportTests(TestCase):
         response = Mock(content=self._workbook())
         response.raise_for_status.return_value = None
         with patch(
-            "counties.brazoria.management.commands.import_brazoria_tax_rates.requests.get",
+            "counties.brazoria.portal.requests.get",
             return_value=response,
         ):
             call_command(
@@ -90,7 +112,7 @@ class BrazoriaTaxRatesImportTests(TestCase):
             ).exists()
         )
         with patch(
-            "counties.brazoria.management.commands.import_brazoria_tax_rates.requests.get",
+            "counties.brazoria.portal.requests.get",
             return_value=response,
         ):
             call_command(

@@ -1,0 +1,28 @@
+{
+  "base_sources": {
+    "{root}/downloads": {},
+    "{root}/extracted": {
+      "2026/APPRAISAL_ENTITY_INFO.TXT": "a7966e91290d0be6e36844324a0c9b680a82ee7e99f92e5e4fcdd37a12a28d8a",
+      "2026/APPRAISAL_IMPROVEMENT_DETAIL.TXT": "a17901db15fef6405b9506cbe896a289ea19992cad376e80a221b54b72cb9950",
+      "2026/APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT": "f7bb08cc4458d89d1d44d217e4d0d6d810ca35150cd2c831aa117592a0258ba6",
+      "2026/APPRAISAL_IMPROVEMENT_INFO.TXT": "805209d4281a4c3fe0b0940b9bba7d101687be6b723f3af0f37b1030b3df8742",
+      "2026/APPRAISAL_INFO.TXT": "e56267818fd7297391ea6d1c341ba9f0b71ea9670432a18ae3b01741279aa7c6",
+      "2026/APPRAISAL_LAND_DETAIL.TXT": "efd1977b740cd321fc3b85b2c38878c950d4af41fd64d714d50e099f35388a3f"
+    }
+  },
+  "retained_source_digests": {
+    "{root}/downloads/.imports/{operation}": {},
+    "{root}/extracted/.imports/{operation}": {
+      "2026/APPRAISAL_ENTITY_INFO.TXT": "a7966e91290d0be6e36844324a0c9b680a82ee7e99f92e5e4fcdd37a12a28d8a",
+      "2026/APPRAISAL_IMPROVEMENT_DETAIL.TXT": "a17901db15fef6405b9506cbe896a289ea19992cad376e80a221b54b72cb9950",
+      "2026/APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT": "f7bb08cc4458d89d1d44d217e4d0d6d810ca35150cd2c831aa117592a0258ba6",
+      "2026/APPRAISAL_IMPROVEMENT_INFO.TXT": "805209d4281a4c3fe0b0940b9bba7d101687be6b723f3af0f37b1030b3df8742",
+      "2026/APPRAISAL_INFO.TXT": "e56267818fd7297391ea6d1c341ba9f0b71ea9670432a18ae3b01741279aa7c6",
+      "2026/APPRAISAL_LAND_DETAIL.TXT": "efd1977b740cd321fc3b85b2c38878c950d4af41fd64d714d50e099f35388a3f"
+    }
+  },
+  "working_sources": [
+    "{root}/downloads/.imports/{operation}",
+    "{root}/extracted/.imports/{operation}"
+  ]
+}

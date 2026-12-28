@@ -12,6 +12,7 @@ or chooses BCAD files.
 
 from __future__ import annotations
 
+import json
 import logging
 import lzma
 import re
@@ -48,6 +49,7 @@ ZIP_ENCRYPTED_FLAG = 0x1
 
 DOWNLOAD_PAGE_URL = "https://brazoriacad.org/public-gis-and-property-data-downloads/"
 RATES_HISTORICAL_URL = "https://brazoriacad.org/historical-tax-rates/"
+HOME_URL = "https://brazoriacad.org/"
 RATES_CURRENT_URL = "https://brazoriacad.org/2026-tax-rates-3/"
 PCLOUD_API = "https://api.pcloud.com"
 
@@ -89,6 +91,14 @@ def fetch_page(url: str) -> str:
         return _fetch(url).text
     except requests.RequestException as exc:
         raise CommandError(f"Failed to fetch BCAD page {url}: {exc}") from exc
+
+
+def fetch_bytes(url: str, *, timeout: int = 60) -> bytes:
+    """Fetch one workbook or other file, naming it in a CommandError on failure."""
+    try:
+        return _fetch(url, timeout=timeout).content
+    except requests.RequestException as exc:
+        raise CommandError(f"Failed to fetch BCAD file {url}: {exc}") from exc
 
 
 def fetch_pcloud_metadata(code: str) -> dict[str, Any]:
@@ -303,12 +313,30 @@ def rate_workbook_links(page: str, page_url: str) -> dict[int, list[str]]:
     return links
 
 
+def _current_rates_urls(fetch_page_text: Callable[[str], str]) -> list[str]:
+    urls: list[str] = []
+    try:
+        page = fetch_page_text(HOME_URL)
+    except (CommandError, KeyError, LookupError):
+        return [RATES_CURRENT_URL]
+    for anchor in BeautifulSoup(page, "lxml").find_all("a", href=True):
+        href = str(anchor["href"])
+        text = anchor.get_text(" ", strip=True).lower()
+        if ("tax rate" in text or "tax-rates" in href.lower()) and (
+            href.startswith("http") or href.startswith("/")
+        ):
+            address = urljoin(HOME_URL, href)
+            if address not in urls and "historical" not in address:
+                urls.append(address)
+    return urls or [RATES_CURRENT_URL]
+
+
 def offered_rate_workbooks(
     *, fetch_page_text: Callable[[str], str] = fetch_page
 ) -> dict[int, list[str]]:
     """Tax-rate workbooks from BCAD's historical and current rates pages."""
     workbooks: dict[int, list[str]] = {}
-    urls = [RATES_HISTORICAL_URL, RATES_CURRENT_URL]
+    urls = [RATES_HISTORICAL_URL, *_current_rates_urls(fetch_page_text)]
     failures: list[str] = []
     for url in urls:
         try:
@@ -363,11 +391,9 @@ def select_offline_source_year(
     requested_year: int | None,
     download_dir: Path,
     extract_root: Path,
-    *,
-    prefix: str = "brazoria_certified_",
 ) -> int | None:
     if requested_year is not None:
-        archive = download_dir / f"{prefix}{requested_year}.zip"
+        archive = download_dir / f"brazoria_certified_{requested_year}.zip"
         extracted = extract_root / str(requested_year)
         if archive.exists() or extracted.is_dir():
             return requested_year
@@ -379,8 +405,8 @@ def select_offline_source_year(
             if child.is_dir() and child.name.isdigit()
         )
     if download_dir.is_dir():
-        for archive in download_dir.glob(f"{prefix}*.zip"):
-            label = archive.stem.removeprefix(prefix)
+        for archive in download_dir.glob("brazoria_certified_*.zip"):
+            label = archive.stem.removeprefix("brazoria_certified_")
             if label.isdigit():
                 years.add(int(label))
     return max(years) if years else None
@@ -393,6 +419,34 @@ class ChosenArchive:
     warning: str | None
 
 
+def _provenance_path(archive: Path) -> Path:
+    return archive.with_name(archive.name + ".source.json")
+
+
+def write_archive_provenance(archive: Path, file: PCloudFile) -> None:
+    """Store the offered file's identity and modified time beside its archive."""
+    data = {
+        "identity": file.identity,
+        "modified": file.modified,
+        "size": file.size,
+        "fileid": file.fileid,
+    }
+    _provenance_path(archive).write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+
+
+def read_archive_provenance(archive: Path) -> tuple[str, str, int]:
+    """Read cached pCloud provenance beside an archive as (identity, modified, size)."""
+    try:
+        data = json.loads(_provenance_path(archive).read_text(encoding="utf-8"))
+        return (
+            str(data.get("identity") or archive.name),
+            str(data.get("modified") or ""),
+            int(data.get("size") or 0),
+        )
+    except (OSError, ValueError, TypeError):
+        return archive.name, "", 0
+
+
 def fetch_pcloud_file(
     file: PCloudFile,
     destination: Path,
@@ -403,19 +457,6 @@ def fetch_pcloud_file(
 ) -> ChosenArchive:
     url = fetch_pcloud_download_url(file)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    if destination.exists() and destination.stat().st_size > 0 and (dry_run or not force):
-        log(f"Archive already on disk: {destination}")
-        source = url if destination.stat().st_size == file.size else ""
-        if not source:
-            logger.warning(
-                "Using %s from disk (%s bytes), not BCAD's offered %s (%s bytes). "
-                "Run again with --force to load BCAD's file.",
-                destination.name,
-                destination.stat().st_size,
-                file.identity,
-                file.size,
-            )
-        return ChosenArchive(destination, source, warn_of_newer_version(destination))
     source = download_archive(
         url,
         destination,
@@ -424,27 +465,27 @@ def fetch_pcloud_file(
         log=log,
         expected_size=file.size,
     )
+    if not dry_run and destination.exists() and source:
+        write_archive_provenance(destination, file)
     return ChosenArchive(destination, source, warn_of_newer_version(destination))
 
 
 def _offered_size(url: str) -> int | None:
     """Ask BCAD how many bytes the file at ``url`` has. ``None`` when it does not say."""
     try:
-        # The download follows redirects, and a HEAD request does so only when told to.
         response = requests.head(
             url, headers={"User-Agent": USER_AGENT}, timeout=30, allow_redirects=True
         )
         response.raise_for_status()
         return int(response.headers.get("Content-Length", 0)) or None
-    except (OSError, ValueError):  # ``requests.RequestException`` is an OSError.
+    except (OSError, ValueError):
         return None
 
 
 def _is_offered_file(archive: Path, url: str, expected_size: int | None = None) -> bool:
     """Compare the zip on disk with the file BCAD offers, by size, and warn unless they match."""
-    size, offered = archive.stat().st_size, (
-        expected_size if expected_size is not None else _offered_size(url)
-    )
+    size = archive.stat().st_size
+    offered = expected_size if expected_size is not None else _offered_size(url)
     if offered == size:
         return True
     using = f"Using {archive.name} from disk ({size:,} bytes)"
@@ -453,7 +494,9 @@ def _is_offered_file(archive: Path, url: str, expected_size: int | None = None) 
     else:
         using += f", not the file BCAD offers now: {url} ({offered:,} bytes)."
     logger.warning(
-        "%s To load BCAD's, run this again with --force and without --skip-extract.", using
+        "%s To load BCAD's file, run this again without --dry-run or --skip-extract, "
+        "adding --force.",
+        using,
     )
     return False
 
@@ -467,12 +510,7 @@ def download_archive(
     log: Callable[[str], None],
     expected_size: int | None = None,
 ) -> str:
-    """Stream-download ``url`` to ``destination``, unless a zip is there to use.
-
-    A zip on disk is used unless ``force`` is given. With ``dry_run``, which downloads nothing, it
-    is used even then. Returns the address the zip came from: ``url``, or ``""`` when there is no
-    zip or the one on disk is not known to be BCAD's file (#369).
-    """
+    """Stream-download ``url`` to ``destination``, unless a zip is there to use."""
     parsed = urlparse(url)
     if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
         raise CommandError(f"Unsupported download URL: {url}")

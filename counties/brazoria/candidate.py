@@ -137,7 +137,6 @@ class RetainedCadStage(CadRefreshStage):
             year,
             options.tax_year or year,
             CadStagePayload(files, root, archive, self.sources[0].get("source_url") or ""),
-            (),
         )
 
 
@@ -178,5 +177,4 @@ class RetainedParcelLayerStage(ParcelLayerStage):
                 source_identity=self.source_identity or shape.get("path", ""),
                 source_as_of=self.source_as_of or date.fromtimestamp(original.stat().st_mtime),
             ),
-            (),
         )

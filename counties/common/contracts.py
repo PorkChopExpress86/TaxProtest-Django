@@ -246,6 +246,8 @@ class CountyProfile:
     history_value_kind: str = "Assessed"
     #: What that kind leaves unsaid, such as "after any cap". Shown in brackets beside it.
     history_value_note: str = ""
+    #: Whether comparable/report pages show the search context's dataset notice too.
+    dataset_notice_on_property_pages: bool = False
 
     def url_name(self, view: str) -> str:
         """Reverse-able URL name for one of this county's pages."""

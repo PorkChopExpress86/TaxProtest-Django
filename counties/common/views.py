@@ -227,7 +227,11 @@ def similar_properties(request, key, *, adapter: CountyAdapter):
         min_score=request.GET.get("min_score"),
     )
     _raise_if_not_found(outcome)
-    dataset_notice = adapter.search_context({}).get("dataset_notice", "")
+    dataset_notice = (
+        adapter.search_context({}).get("dataset_notice", "")
+        if profile.dataset_notice_on_property_pages
+        else ""
+    )
     if not outcome.is_ready:
         return render(
             request,
@@ -272,7 +276,11 @@ def protest_analysis(request, key, *, adapter: CountyAdapter):
     profile = adapter.profile
     outcome = build_protest_dossier(adapter, key, min_score=request.GET.get("min_score"))
     _raise_if_not_found(outcome)
-    dataset_notice = adapter.search_context({}).get("dataset_notice", "")
+    dataset_notice = (
+        adapter.search_context({}).get("dataset_notice", "")
+        if profile.dataset_notice_on_property_pages
+        else ""
+    )
     if not outcome.is_ready:
         return render(
             request,

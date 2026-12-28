@@ -16,9 +16,12 @@ from counties.brazoria.tests.helpers import (
     YEAR,
     entity_info_line,
     improvement_detail_line,
+    improvement_info_line,
     info_line,
     land_line,
 )
+
+PACS_DESCRIPTIONS_BY_NAME = {d.filename: d for d in PACS_FILE_DESCRIPTIONS}
 
 
 class BrazoriaPacsLayoutTests(SimpleTestCase):
@@ -45,6 +48,9 @@ class BrazoriaPacsLayoutTests(SimpleTestCase):
         self.assertEqual(parsed["assessed_value"], 275000)
         self.assertEqual(parsed["total_value"], 300000)
         self.assertEqual(parsed["situs_zip"], "77515")
+        self.assertEqual(parsed["mailing_address"], "PO BOX 1")
+        self.assertEqual(parsed["mailing_state"], "TX")
+        self.assertEqual(parsed["mailing_zip"], "77515")
 
         entity = entity_info_line(PROP, YEAR, entity_code="CAD", assessed=300000)
         self.assertEqual(len(entity), 3005)
@@ -60,5 +66,15 @@ class BrazoriaPacsLayoutTests(SimpleTestCase):
 
         land = land_line(PROP, YEAR, acreage="0.2500", land_value=50000)
         parsed_land = LAND_DETAIL_DESCRIPTION.parse_fn(land)
+        self.assertEqual(parsed_land["land_use_code"], "S1")
+        self.assertEqual(parsed_land["land_use_description"], "PRIMARY SITE")
         self.assertEqual(parsed_land["acreage"], Decimal("0.25"))
         self.assertEqual(parsed_land["land_value"], 50000)
+
+        info_source = improvement_info_line(prop_id=PROP, year=YEAR)
+        self.assertEqual(
+            PACS_DESCRIPTIONS_BY_NAME["APPRAISAL_IMPROVEMENT_INFO.TXT"].parse_fn(info_source)[
+                "improvement_type"
+            ],
+            "R",
+        )

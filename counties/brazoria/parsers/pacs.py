@@ -12,7 +12,7 @@ implied decimals. Acreage has 4 implied decimal places (``_qty4``).
 
 ``APPRAISAL_INFO.TXT`` holds the *owner's mailing* address as well as the
 property's own; do not use one for the other. The ``mailing_*`` fields below are
-the owner's (wayfinder ticket #4): that address is duplicated elsewhere in the
+the owner's: that address is duplicated elsewhere in the
 same 9,247-char record alongside owner-identifying fields, at least one sampled
 row has an internally inconsistent city/state/zip combination consistent with two
 different real-world addresses being read through the same byte range, and it
@@ -158,7 +158,11 @@ def _qty4(raw: str) -> Decimal | None:
 
 
 def _decimal_literal(raw: str) -> Decimal | None:
-    """Field already contains a literal decimal point, e.g. ``'00001800.000000'``."""
+    """Parse a numeric field; blank or invalid -> None.
+
+    Used for fields with a literal decimal point (e.g. ``'00001800.000000'``) and
+    for whole-dollar amounts such as ``'000000000075000'`` -> ``Decimal('75000')``.
+    """
     raw = raw.strip()
     if not raw:
         return None
@@ -169,21 +173,8 @@ def _decimal_literal(raw: str) -> Decimal | None:
 
 
 def _money_flat(raw: str) -> Decimal | None:
-    """Whole dollars, e.g. ``'000000000075000'`` -> ``Decimal('75000')``.
-
-    Used for land value and for every amount in APPRAISAL_INFO.TXT and
-    APPRAISAL_ENTITY_INFO.TXT. Confirmed for land value against BCAD's
-    property-level land components, for the property-level values by adding them
-    up (docs/research/brazoria-values.md), and for the entity amounts by reconciling
-    non-round-number rows against assessed_val - taxable_val
-    (docs/research/brazoria-exemptions.md)."""
-    raw = raw.strip()
-    if not raw:
-        return None
-    try:
-        return Decimal(raw)
-    except InvalidOperation:
-        return None
+    """Whole-dollar amount; shares the literal-decimal parser."""
+    return _decimal_literal(raw)
 
 
 def _int_or_none(raw: str) -> int | None:
@@ -269,15 +260,15 @@ def malformed_whole_numbers(line: str, fields: Sequence[FieldSpec]) -> list[str]
 # ---------------------------------------------------------------- APPRAISAL_LAND_DETAIL.TXT
 # 199 chars/line. -> brazoria_cad.models.PropertyLand
 # The acreage and land value offsets follow BCAD's official file layout (version
-# 8.0.34) and were checked against every row of the 2025 and 2026 exports; see
-# docs/research/brazoria-values.md. The agricultural value (170:184) is a separate
-# whole-dollar field and is not loaded. land_value stays last because it ends
-# furthest: PacsFileDescription.minimum_length reads the last field's end.
+# 8.0.34) and were checked against the real 2025 and 2026 exports. The agricultural
+# value (170:184) is a separate whole-dollar field and is not loaded. land_value
+# stays last because it ends furthest: PacsFileDescription.minimum_length reads
+# the last field's end.
 LAND_DETAIL_LAYOUT: tuple[FieldSpec, ...] = (
     FieldSpec("prop_id", 0, 12, _text),
     FieldSpec("tax_year", 12, 16, _int_or_none),
     FieldSpec("land_seq", 16, 28, _int_or_zero),
-    FieldSpec("land_use_code", 28, 32, _text),
+    FieldSpec("land_use_code", 28, 38, _text),
     FieldSpec("land_use_description", 38, 63, _text),
     FieldSpec("acreage", 69, 83, _qty4),
     FieldSpec("land_value", 140, 154, _money_flat),
@@ -290,17 +281,15 @@ def parse_land_detail_line(line: str) -> dict[str, Any]:
 
 # ------------------------------------------------------------ APPRAISAL_IMPROVEMENT_INFO.TXT
 # 114 chars/line. -> brazoria_cad.models.PropertyImprovement
-# improvement_value and square_feet are NOT populated from this file. Positions
-# below are 1-based and inclusive, as in BCAD's layout. The improvement value is
-# at 70-83, with a literal decimal point, and is above zero on nearly every row;
-# loading it is separate work. 84-98 is the homesite percentage, not square feet.
-# The field that is zero on every row is the omitted-improvement value (100-114).
+# Positions below are 1-based and inclusive, as in BCAD's layout. The improvement
+# value at 70-83 is not loaded; the field that is always zero is the
+# omitted-improvement value (100-114).
 IMPROVEMENT_INFO_LAYOUT: tuple[FieldSpec, ...] = (
     FieldSpec("prop_id", 0, 12, _text),
     FieldSpec("tax_year", 12, 16, _int_or_none),
     FieldSpec("imp_id", 16, 28, _text),
-    FieldSpec("improvement_type", 28, 31, _text),
-    FieldSpec("improvement_description", 38, 49, _text),
+    FieldSpec("improvement_type", 28, 38, _text),
+    FieldSpec("improvement_description", 38, 63, _text),
 )
 
 
@@ -335,7 +324,7 @@ def parse_improvement_detail_line(line: str) -> dict[str, Any]:
 # 87 chars/line. One row per (improvement detail, attribute) -- bedroom/
 # bathroom/room counts and construction-material codes, plus feature rows
 # (fireplace, patio, carport, pool, etc.), encoded as attribute-type/value
-# pairs rather than columns. See load_brazoria_cad.py for how these get
+# pairs rather than columns. See cad_refresh.py for how these get
 # classified/routed into PropertyBuildingCharacteristic (wide, one row per
 # improvement) vs PropertyExtraFeature (long, one row per feature).
 # `detail_seq` (28:40) verified to match PropertyImprovementDetail.detail_seq
@@ -343,9 +332,8 @@ def parse_improvement_detail_line(line: str) -> dict[str, Any]:
 # detail row, not just the improvement as a whole. The second unlabeled
 # field (40:52) was checked and is NOT a reliable unique row id (325,289
 # distinct values across 394,291 rows) -- not decoded further, not needed.
-# `attribute_value` (77:87) is only 10 chars -- confirmed BCAD genuinely
-# truncates free-text "Other Feature" values there (real sampled values:
-# "STORAGE BU", "COVERED PA", "WOOD DECK "), not a parsing artifact.
+# `attribute_value` (77:87) is only 10 chars; real exports truncate free-text
+# "Other Feature" values there (e.g. "STORAGE BU", "COVERED PA", "WOOD DECK ").
 IMPROVEMENT_DETAIL_ATTR_LAYOUT: tuple[FieldSpec, ...] = (
     FieldSpec("prop_id", 0, 12, _text),
     FieldSpec("tax_year", 12, 16, _int_or_none),
@@ -361,12 +349,10 @@ def parse_improvement_detail_attr_line(line: str) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------- APPRAISAL_ENTITY_INFO.TXT
-# 2750 chars/line. One row per (property, taxing entity, year) -- the real
+# 3005 chars/line in the 2026 export. One row per (property, taxing entity, year) -- the real
 # analog of counties.common.tax_models.PropertyJurisdictionExemption (wide: one column per
 # exemption type, needs unpivoting into that model's long per-code-row shape).
-# Offsets verified against real 2025 export bytes; see
-# docs/research/brazoria-exemptions.md for the full methodology (wayfinder tickets
-# #10, #11).
+# Offsets are the PACS 8.0.34 layout verified against the real Brazoria exports.
 #
 # Only hs_amt/ov65_amt/dp_amt are parsed here -- the only three amount fields
 # independently confirmed correct via cross-checks against freeze_exempt_type_cd
@@ -388,7 +374,7 @@ def parse_improvement_detail_attr_line(line: str) -> dict[str, Any]:
 # they do reconcile with this file. The assessed value at 1946-1960 (1-based,
 # inclusive) is before the agricultural deduction; the one at 8618-8632 is after
 # it and matches the whole-property row here on all but about 20 real properties a
-# year. Neither is loaded (see docs/research/brazoria-values.md).
+# year. Neither is loaded.
 #
 # appraised_value > assessed_value indicates a value-capping reduction
 # applied that year (unlike the entity-specific hs_amt/ov65_amt/dp_amt exemptions
@@ -412,7 +398,7 @@ ENTITY_INFO_LAYOUT: tuple[FieldSpec, ...] = (
 
 class EntityInfoRow(TypedDict):
     """One parsed line from APPRAISAL_ENTITY_INFO.TXT; field set/types mirror
-    ENTITY_INFO_LAYOUT exactly. Two independent callers (``load_brazoria_cad``'s
+    ENTITY_INFO_LAYOUT exactly. Two independent callers (``cad_refresh``'s
     ``_load_entity_info`` and ``history_year.examine``) pull fields out of this
     shape -- typing it means a field renamed here, or a typo at either call site,
     is a mypy error instead of a silent ``KeyError``/``None`` deep inside a
@@ -445,7 +431,7 @@ def parse_entity_info_line(line: str) -> EntityInfoRow:
 #
 # Certified values: whole dollars, one figure per property, at the positions in
 # BCAD's official layout (version 8.0.34), checked against every row of the 2025 and
-# 2026 exports (docs/research/brazoria-values.md).
+# 2026 exports.
 #   - total_value is market value, before the agricultural deduction.
 #   - land_value and improvement_value each add a homestead and a non-homestead
 #     component. land_value leaves out land valued for agriculture or timber, which
@@ -466,8 +452,9 @@ def parse_entity_info_line(line: str) -> EntityInfoRow:
 # as 100-A or 100 1/2. In the 2024 and 2025 exports nearly every real property has neither
 # city nor ZIP.
 #
-# latitude/longitude/living_area/year_built/class_code come from the shapefile (see
-# load_brazoria_gis), and so does state_class, although this file has state codes too:
+# latitude/longitude/state_class come from BCAD's current parcel layer; living_area,
+# year_built and class_code come from the certified improvement detail files. This file
+# has state codes too:
 # improvement, land and personal property at 2732-2761 (1-based, inclusive), 10 characters
 # each.
 #
@@ -478,9 +465,11 @@ INFO_LAYOUT: tuple[FieldSpec, ...] = (
     FieldSpec("property_type", 12, 17, _text),
     FieldSpec("tax_year", 17, 22, _int_or_none),
     FieldSpec("owner_name", 608, 678, _text),
-    FieldSpec("mailing_address", 753, 873, _text),
+    FieldSpec("mailing_line1", 693, 753, _text),
+    FieldSpec("mailing_line2", 753, 813, _text),
+    FieldSpec("mailing_line3", 813, 873, _text),
     FieldSpec("mailing_city", 873, 923, _text),
-    FieldSpec("mailing_state", 923, 925, _text),
+    FieldSpec("mailing_state", 923, 973, _text),
     FieldSpec("mailing_zip5", 978, 983, _text),
     FieldSpec("mailing_zip4", 983, 987, _text),
     FieldSpec("situs_prefix", 1039, 1049, _text),
@@ -535,6 +524,8 @@ def parse_info_line(line: str) -> dict[str, Any]:
     # Not a cast in INFO_LAYOUT: malformed_numeric_fields takes any cast but _text for a number.
     if not _KNOWN_ZIP_RE.fullmatch(data["situs_zip"]):
         data["situs_zip"] = ""
+    lines = [data.pop(name) for name in ("mailing_line1", "mailing_line2", "mailing_line3")]
+    data["mailing_address"] = " ".join(line for line in lines if line)
     zip5 = data.pop("mailing_zip5", "") or ""
     zip4 = data.pop("mailing_zip4", "") or ""
     data["mailing_zip"] = f"{zip5}-{zip4}" if zip5 and zip4 else zip5

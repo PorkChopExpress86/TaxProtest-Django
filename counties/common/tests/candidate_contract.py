@@ -10,6 +10,28 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.db import connection, connections
 
+from counties.brazoria.cad_refresh import CadRefreshStage as BrazoriaCadRefreshStage
+from counties.brazoria.models import (
+    BrazoriaPropertySnapshot,
+)
+from counties.brazoria.models import (
+    PropertyAccount as BrazoriaPropertyAccount,
+)
+from counties.brazoria.models import SnapshotOutcome as BrazoriaSnapshotOutcome
+from counties.brazoria.property_import import (
+    BrazoriaPropertyImport,
+    brazoria_candidate_load,
+)
+from counties.brazoria.property_import import (
+    PropertyImportMode as BrazoriaPropertyImportMode,
+)
+from counties.brazoria.property_import import (
+    PropertyImportRequest as BrazoriaPropertyImportRequest,
+)
+from counties.brazoria.property_import import (
+    RefreshOptions as BrazoriaRefreshOptions,
+)
+from counties.brazoria.tests.helpers import write_cad_files
 from counties.brazos.cad_refresh import CadRefreshStage
 from counties.brazos.models import BrazosPropertySnapshot, PropertyAccount, SnapshotOutcome
 from counties.brazos.property_import import (
@@ -219,3 +241,62 @@ class BrazosCandidateContract(CandidateContract):
 
     def published_keys(self):
         return sorted(PropertyAccount.objects.values_list("prop_id", flat=True))
+
+
+class BrazoriaCandidateContract(CandidateContract):
+    county = "brazoria"
+    candidate_column = ("brazoria_cad_propertyaccount", "owner_name")
+
+    def prepare(self, root):
+        write_cad_files(root / "extracted" / "2026", year=2026, identities=("000000010013",))
+        self.enterContext(
+            self.settings(
+                BRAZORIA_DOWNLOAD_DIR=str(root / "downloads"),
+                BRAZORIA_EXTRACT_DIR=str(root / "extracted"),
+            )
+        )
+        result = BrazoriaPropertyImport(BrazoriaCadRefreshStage(), None).run(
+            BrazoriaPropertyImportRequest(
+                mode=BrazoriaPropertyImportMode.CAD_RECOVERY,
+                options=BrazoriaRefreshOptions(
+                    tax_year=2026, skip_download=True, skip_extract=True
+                ),
+                prepare_only=True,
+            )
+        )
+        return ImportCandidate.objects.get(pk=result.candidate_id)
+
+    def candidate_load(self, operation):
+        return brazoria_candidate_load(
+            BrazoriaCadRefreshStage(),
+            None,
+            BrazoriaPropertyImportRequest(
+                mode=BrazoriaPropertyImportMode.CAD_RECOVERY,
+                options=BrazoriaRefreshOptions(
+                    tax_year=2026, skip_download=True, skip_extract=True
+                ),
+                prepare_only=True,
+            ),
+        )
+
+    def write_candidate_rows(self, *, ready):
+        BrazoriaPropertySnapshot.objects.update_or_create(
+            tax_year=2026,
+            defaults={
+                "cad_source_year": 2026,
+                "outcome": BrazoriaSnapshotOutcome.PARTIAL,
+                "is_active": True,
+            },
+        )
+        for number in range(4):
+            BrazoriaPropertyAccount.objects.update_or_create(
+                tax_year=2026,
+                prop_id=f"C{number}",
+                defaults={"owner_name": "Candidate owner" if ready else ""},
+            )
+
+    def add_published_record(self, key):
+        BrazoriaPropertyAccount.objects.create(tax_year=2025, prop_id=key, owner_name="Live owner")
+
+    def published_keys(self):
+        return sorted(BrazoriaPropertyAccount.objects.values_list("prop_id", flat=True))

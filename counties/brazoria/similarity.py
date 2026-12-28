@@ -9,7 +9,7 @@ pre-filters, and the pair scorer.
 
 Weighting differs from Harris's RESIDENTIAL_WEIGHTS in one structural way:
 Brazoria has no confirmed whole-building *condition* rating separate from
-*quality* (wayfinder ticket #12) -- the GIS shapefile's class_code digit is
+*quality* -- the certified class_code digit is
 a verified quality-tier signal (monotonic with $/sqft) but doesn't split
 into two independent axes the way Harris's quality_code/condition_code do.
 Their weights (10% + 6%) are combined into one 16% "quality" factor here
@@ -264,6 +264,30 @@ def load_scoring_facts(accounts: list[PropertyAccount], tax_year: int) -> dict[s
     return facts
 
 
+def _has_comparable_facts(facts: ScoringFacts) -> bool:
+    """Whether this record has two independent comparison facts, matching readiness."""
+    count = 0
+    if (facts.account.class_code or "").strip():
+        count += 1
+    if facts.account.year_built or (facts.improvement and facts.improvement.year_built):
+        count += 1
+    if facts.building is not None and (
+        facts.building.bedrooms is not None or facts.building.bathrooms is not None
+    ):
+        count += 1
+    if facts.acreage and facts.acreage > 0:
+        count += 1
+    if facts.features:
+        count += 1
+    return count >= 2
+
+
+def _residential_mode(facts: ScoringFacts) -> bool:
+    return bool(facts.account.living_area and facts.account.living_area > 0) and (
+        _has_comparable_facts(facts)
+    )
+
+
 def score_pair(
     target: ScoringFacts,
     candidate: ScoringFacts,
@@ -273,9 +297,7 @@ def score_pair(
 ) -> dict[str, object]:
     """Explainable similarity score and breakdown for one pair; never queries."""
     components: list[dict[str, object]] = []
-    target_area = target.account.living_area or 0
-    candidate_area = candidate.account.living_area or 0
-    is_land_only = not (target_area > 0 and candidate_area > 0)
+    is_land_only = not (_residential_mode(target) and _residential_mode(candidate))
     weights = LAND_ONLY_WEIGHTS if is_land_only else RESIDENTIAL_WEIGHTS
     target_building = target.building
     candidate_building = candidate.building

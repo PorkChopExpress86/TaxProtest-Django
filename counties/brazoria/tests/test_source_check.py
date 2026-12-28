@@ -4,6 +4,7 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
+from django.core.management.base import CommandError
 from django.test import TestCase
 
 from counties.brazoria.models import BrazoriaPropertySnapshot, SnapshotOutcome
@@ -87,9 +88,23 @@ class BrazoriaSourceCheckTests(TestCase):
                 operation = run_source_check(origin="test")
         warnings = " ".join(operation.warnings)
         self.assertIn("2026 certified roll", warnings)
+        self.assertIn("2026-07-23_2026_BRAZORIA_COUNTY_CERTIFIED.zip", warnings)
         self.assertIn("another current parcel layer", warnings)
+        self.assertIn("PARCELS_W_OWNER.zip", warnings)
         self.assertIn("another 2025 tax-rate workbook", warnings)
+        self.assertIn("rates.xlsx", warnings)
         self.assertEqual(BrazoriaPropertySnapshot.objects.get().tax_year, 2025)
+
+    def test_unreachable_public_downloads_becomes_a_warning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            downloads = Path(tmp)
+            self._publish_sources(downloads)
+            with patch(
+                "counties.brazoria.source_check._fetch_offered",
+                side_effect=CommandError("page unavailable"),
+            ):
+                operation = run_source_check(origin="test")
+        self.assertIn("public downloads could not be checked", " ".join(operation.warnings))
 
     def test_no_warnings_when_offered_files_match_the_published_archives(self):
         with tempfile.TemporaryDirectory() as tmp:
