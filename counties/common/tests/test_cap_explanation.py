@@ -14,6 +14,7 @@ from typing import Any
 from django.test import SimpleTestCase
 
 from counties.common.cap_explanation import CapCase, CapExplanation, explain_cap
+from counties.common.contracts import ValueBasis
 from counties.common.exports import PDF_NOTICE_WIDTH
 from counties.common.tax_impact import TaxImpactResult
 
@@ -136,7 +137,7 @@ def market_basis(**overrides: Any) -> CapExplanation:
         "target": Decimal("400000"),
         "taxed_value": Decimal("275000"),
         "market_value": Decimal("500000"),
-        "target_on_market_basis": True,
+        "value_basis": ValueBasis.MARKET,
         "tax_year": 2026,
         "history": [history_row()],
         "tax_impact": tax_impact(),
@@ -146,7 +147,7 @@ def market_basis(**overrides: Any) -> CapExplanation:
 
 def capped_basis(**overrides: Any) -> CapExplanation:
     """The same home in a county whose comparables are already on capped values."""
-    return market_basis(**{"market_value": None, "target_on_market_basis": False, **overrides})
+    return market_basis(**{"market_value": None, "value_basis": ValueBasis.CAPPED, **overrides})
 
 
 class CapExplanationTestCase(SimpleTestCase):

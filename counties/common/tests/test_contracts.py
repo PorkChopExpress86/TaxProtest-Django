@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import fields
 from inspect import getdoc
 
 from django.test import SimpleTestCase
 
 from counties.brazos.adapter import adapter as brazos_adapter
-from counties.common.contracts import CountyAdapter, ScoreComponent
+from counties.common.contracts import CountyAdapter, CountyProfile, ScoreComponent
+from counties.harris.adapter import HARRIS_PROFILE
 from counties.harris.adapter import adapter as harris_adapter
 
 
@@ -61,6 +63,15 @@ class ScoreComponentFromMappingTests(SimpleTestCase):
         )
 
         self.assertFalse(hasattr(component, "available"))
+
+
+class CountyProfileValueBasisTests(SimpleTestCase):
+    def test_a_county_that_does_not_state_its_value_basis_cannot_be_built(self):
+        stated = {f.name: getattr(HARRIS_PROFILE, f.name) for f in fields(CountyProfile)}
+        stated.pop("value_basis", None)
+
+        with self.assertRaisesRegex(TypeError, "missing 1 required .*'value_basis'"):
+            CountyProfile(**stated)
 
 
 class CountyAdapterCapabilityQuestionTests(SimpleTestCase):

@@ -149,8 +149,6 @@ def _no_limit_result(cap_type: str, increase_percent: Decimal | None) -> dict[st
 def evaluate_cap_status(
     current: AssessmentHistory,
     prior: AssessmentHistory | None = None,
-    *,
-    has_typed_cap_flag: bool | None = None,
 ) -> dict[str, Any]:
     """Evaluate assessed/appraised value increase against Texas cap thresholds.
 
@@ -168,12 +166,7 @@ def evaluate_cap_status(
     new_construction = current.new_construction_value or Decimal("0")
     increase_percent = _percent_change(current_value, prior_value)
 
-    is_typed = (
-        has_typed_cap_flag
-        if has_typed_cap_flag is not None
-        else (current.county in COUNTIES_WITH_TYPED_CAP_FLAG)
-    )
-    if not is_typed:
+    if current.county not in COUNTIES_WITH_TYPED_CAP_FLAG:
         return _no_limit_result("unknown", increase_percent)
 
     cap_type, limit_percent = _applicable_cap(current, prior_value)

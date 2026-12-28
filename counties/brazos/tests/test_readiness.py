@@ -207,8 +207,20 @@ class AdapterComparableReadingTests(TestCase):
 
         found, reads = self.snapshot_reads(lambda: adapter.get_subject(subject))
 
-        self.assertTrue(found.has_location)
+        self.assertEqual(found.key, subject)
         self.assertEqual(reads, 1)
+
+    def test_subject_lookup_does_not_judge_readiness(self):
+        """Of what a subject lookup could read, only readiness needs the home's land."""
+        subject = build_brazos_residential_scenario()
+        self.assertTrue(adapter.capabilities(subject).report_ready)
+
+        with CaptureQueriesContext(connection) as queries:
+            found = adapter.get_subject(subject)
+
+        self.assertEqual(found.key, subject)
+        table = PropertyLand._meta.db_table
+        self.assertEqual([query["sql"] for query in queries if table in query["sql"]], [])
 
     def test_comparables_lookup_reads_one_snapshot_for_subject_and_peers(self):
         subject = build_brazos_residential_scenario()
@@ -235,7 +247,7 @@ class AdapterComparableReadingTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertTrue(any(row["protest_url"] for row in response.context["results"]))
-        self.assertTrue(found.has_location)
+        self.assertEqual(found.key, subject)
 
 
 NO_FACTS = "The active property lacks enough comparable facts."

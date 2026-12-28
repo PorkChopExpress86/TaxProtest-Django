@@ -151,8 +151,9 @@ redirected with an environment variable (`HCAD_DOWNLOAD_DIR`, `BCAD_EXTRACT_DIR`
 1. Create `counties/<slug>/` as a Django app with its own models, ETL commands, and similarity scoring.
    Add it to `INSTALLED_APPS`, register the county in its `AppConfig.ready()` as
    `counties/brazos/apps.py` does, and add it to `COUNTY_RUNTIME_SPECS` in `taxprotest/runtime_paths.py`.
-2. Write `counties/<slug>/adapter.py`: a `CountyProfile` (labels, search fields, table columns) plus
-   a `CountyAdapter` translating your models into the neutral `Subject` / `Comp` records.
+2. Write `counties/<slug>/adapter.py`: a `CountyProfile` (labels, search fields, table columns, and
+   the **Value basis** of `CONTEXT.md`) plus a `CountyAdapter` translating your models into the neutral
+   `Subject` / `Comp` records.
 3. Add `counties/<slug>/urls.py` calling `county_urlpatterns(adapter)`, and include it from
    `taxprotest/urls.py`.
 
