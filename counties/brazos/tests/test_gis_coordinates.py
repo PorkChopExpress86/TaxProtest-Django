@@ -78,3 +78,31 @@ class GisCoordinateInterpretationTests(SimpleTestCase):
         self.assertEqual(set(evidence.coordinates), {"000000010013"})
         self.assertEqual(evidence.usable_coordinate_records, 1)
         self.assertEqual(evidence.invalid_coordinate_records, 1)
+
+    def test_counts_the_rows_with_id_zero_and_those_with_an_unusable_id(self):
+        import geopandas as gpd
+        from shapely.geometry import Point
+
+        nan = float("nan")
+        for name, prop_ids, zero, unusable in (
+            ("whole numbers", [10013, 0, 0, -5, 10**12, 10**12 - 1], 2, 2),
+            ("a blank among whole numbers", [10013.0, 0.0, nan, 10013.5], 1, 2),
+            ("text", ["10013", " 0010055 ", "0", "000", "", "abc"], 2, 2),
+            ("text of a decimal number", ["10013", "10013.0", "1.0013E4", "0.0"], 0, 3),
+            ("mixed", [10013, 0, None, -5, False, True, nan], 1, 5),
+        ):
+            with self.subTest(name):
+                layer = gpd.GeoDataFrame(
+                    {"PROP_ID": prop_ids},
+                    geometry=[Point(3556000, 10120000)] * len(prop_ids),
+                    crs="EPSG:2277",
+                )
+                evidence = interpret_gis_coordinates(layer)
+                self.assertEqual(
+                    (evidence.zero_id_records, evidence.unusable_id_records), (zero, unusable)
+                )
+                self.assertEqual(evidence.source_records, len(prop_ids))
+
+        empty = gpd.GeoDataFrame({"PROP_ID": []}, geometry=[], crs="EPSG:4326")
+        evidence = interpret_gis_coordinates(empty)
+        self.assertEqual((evidence.zero_id_records, evidence.unusable_id_records), (0, 0))

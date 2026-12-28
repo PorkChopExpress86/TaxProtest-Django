@@ -61,7 +61,8 @@ Pipeline:
 
 A property with several parcel rows gets no coordinates, because nothing says which
 parcel is meant, and a parcel row with PROP_ID 0 belongs to no property and is
-skipped. ``inspect_gis`` stores a warning about each (#500).
+skipped. ``inspect_gis`` stores a warning about each (#500), and refuses a layer with any
+other id that cannot be loaded.
 
 A property that the parcel layer does not have loses coordinates that
 ``enrich_brazos_coordinates`` took from an earlier year's layer, and one warning
@@ -74,7 +75,6 @@ import glob
 import logging
 import math
 import shutil
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -205,17 +205,9 @@ class GisRefreshStage:
         shapefile_path: Path,
         tax_year: int,
         *,
-        dry_run: bool,
         source_year: int | None = None,
     ) -> dict[str, int]:
         import geopandas as gpd
-
-        if dry_run:
-            self.stdout.write(
-                f"[dry-run] would read {shapefile_path}, reproject, and bulk_update "
-                f"PropertyAccount rows for tax_year={tax_year}"
-            )
-            return {"matched": 0, "unmatched": 0}
 
         self.stdout.write(f"Reading {shapefile_path} ...")
         gdf = gpd.read_file(shapefile_path)
@@ -224,11 +216,9 @@ class GisRefreshStage:
 
         updates: dict[str, dict] = {}
         for row in gdf.itertuples(index=False):
-            raw_prop_id = getattr(row, "PROP_ID", None)
-            if raw_prop_id is None or _is_nan(raw_prop_id):
-                continue
-            prop_id = normalize_prop_id(raw_prop_id)
+            prop_id = normalize_prop_id(row.PROP_ID)
             if prop_id is None:
+                # Only a row with id 0 gets here: inspection refuses any other unusable id.
                 continue
             latitude, longitude = coordinates_by_id.get(prop_id, (None, None))
 
@@ -280,10 +270,6 @@ class GisRefreshStage:
                 fields["coordinate_source"] = "bcad-certified-gis"
                 fields["coordinate_source_year"] = source_year
             updates[prop_id] = fields
-
-        if not updates:
-            logger.warning("No usable PROP_ID rows found in %s", shapefile_path)
-            return {"matched": 0, "unmatched": 0}
 
         # Fetch every PropertyAccount row for this tax_year up front and match
         # in Python, rather than prop_id__in=updates.keys() -- with ~77k
@@ -439,7 +425,6 @@ class GisRefreshStage:
         results = self._load(
             payload.shapefile_path,
             preparation.target_year,
-            dry_run=False,
             source_year=preparation.source_year,
         )
         cleared = _clear_older_coordinates(preparation.target_year, preparation.source_year)
@@ -517,27 +502,11 @@ def inspect_gis(operation: ImportOperation, preparation: StagePreparation) -> St
     coordinates = evidence.unambiguous_coordinates
     if not coordinates:
         raise CommandError("Unusable requested GIS: no usable parcel coordinates.")
-    for latitude, longitude in coordinates.values():
-        if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
-            raise CommandError("Unusable requested GIS: coordinates outside geographic bounds.")
-    unowned = 0
-    for raw in frame["PROP_ID"]:
-        try:
-            numeric = Decimal(str(raw))
-            if numeric == 0:
-                unowned += 1
-                continue
-            if (
-                not numeric.is_finite()
-                or numeric <= 0
-                or numeric >= 10**12
-                or numeric != numeric.to_integral_value()
-            ):
-                raise InvalidOperation
-        except InvalidOperation as exc:
-            raise CommandError("Invalid canonical GIS property key.") from exc
+    if evidence.unusable_id_records:
+        raise CommandError("Invalid canonical GIS property key.")
     if evidence.repeated_source_ids:
         operation.warnings.append(_split_parcels_warning(evidence.repeated_source_ids))
+    unowned = evidence.zero_id_records
     if unowned:
         parcels = "1 parcel" if unowned == 1 else f"{unowned} parcels"
         operation.warnings.append(f"Skipped {parcels} of BCAD's parcel layer whose PROP_ID is 0.")
