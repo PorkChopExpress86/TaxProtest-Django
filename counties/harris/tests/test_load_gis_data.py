@@ -2,6 +2,7 @@ import errno
 import hashlib
 import io
 import shutil
+import tarfile
 import tempfile
 import warnings
 import zipfile
@@ -283,6 +284,32 @@ class SkipDownloadTests(HcadSite, TransactionTestCase):
                 self.assertEqual(self.load("--skip-download").status, "completed")
                 self.assert_stored(NEWER)
                 PropertyRecord.objects.update(longitude=OLDER)
+
+    def test_a_url_that_serves_another_format_than_zip_keeps_the_stored_coordinates(self):
+        url = "https://example.invalid/Parcels.tar.gz"
+        PropertyRecord.objects.update(longitude=OLDER)
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w:gz") as contents:
+            for name, content in parcel_layer(NEWER).items():
+                member = tarfile.TarInfo(name)
+                member.size = len(content)
+                contents.addfile(member, io.BytesIO(content))
+        self.site[url] = archive.getvalue()
+
+        with self.assertRaises(CommandError) as raised:
+            self.load("--url", url)
+
+        self.assertEqual(str(raised.exception), "GIS extraction failed: Archive validation failed")
+        operation = ImportOperation.objects.first()
+        self.assertEqual(operation.status, "failed")
+        stored = [*operation.warnings, *operation.errors]
+        self.assertIn("Invalid ZIP file: File is not a zip file", stored)
+        self.assert_stored(OLDER)
+
+        # Only the content counts: a zip at the same address loads.
+        self.site[url] = zipped(parcel_layer(NEWER))
+        self.assertEqual(self.load("--url", url).status, "completed")
+        self.assert_stored(NEWER)
 
     def test_a_layer_added_beside_the_zip_s_own_files_is_not_loaded(self):
         # HCAD's zip holds a geodatabase, and any shapefile is preferred to one.

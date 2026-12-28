@@ -1,8 +1,7 @@
 """
 ETL Pipeline Extract Manager
 
-Provides safe and efficient archive extraction with validation,
-streaming support, and automatic cleanup.
+Provides safe extraction of zip files with validation and automatic cleanup.
 """
 
 import hashlib
@@ -10,10 +9,9 @@ import json
 import lzma
 import os
 import shutil
-import tarfile
 import zipfile
 import zlib
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
@@ -114,13 +112,10 @@ class ExtractResult:
 
 
 class ExtractManager:
-    """Manages archive extraction with validation and streaming support.
+    """Manages the extraction of zip files, the only format that HCAD's sources have.
 
     Features:
-    - Support for ZIP, TAR, TAR.GZ formats
-    - Streaming extraction for large files
     - Archive integrity validation
-    - Memory-efficient processing
     - Automatic cleanup on errors
     - Pattern-based file filtering
     """
@@ -169,20 +164,6 @@ class ExtractManager:
                 digest.update(chunk)
         return digest.hexdigest()
 
-    def _validate_tar(self, archive_path: Path) -> bool:
-        """Validate a TAR archive."""
-        try:
-            with tarfile.open(archive_path, "r:*") as tf:
-                # Just try to list members
-                tf.getmembers()
-                return True
-        except tarfile.TarError as e:
-            self.logger.error(f"Invalid TAR file: {e}")
-            return False
-        except OSError as e:
-            self.logger.error(f"Error validating TAR: {e}")
-            return False
-
     def verify_archive(self, archive_path: Path) -> bool:
         """Verify archive integrity.
 
@@ -197,12 +178,9 @@ class ExtractManager:
             return False
 
         suffix = archive_path.suffix.lower()
-        name_lower = archive_path.name.lower()
 
         if suffix == ".zip":
             return self._validate_zip(archive_path)
-        elif suffix in [".tar", ".gz"] or name_lower.endswith(".tar.gz"):
-            return self._validate_tar(archive_path)
         else:
             self.logger.warning(f"Unknown archive format: {suffix}")
             return False
@@ -288,48 +266,6 @@ class ExtractManager:
 
         return extracted_files, total_bytes
 
-    def _extract_tar(
-        self,
-        archive_path: Path,
-        dest_dir: Path,
-        patterns: list[str] | None = None,
-        progress_callback: Callable[[str, int, int], None] | None = None,
-    ) -> tuple[list[str], int]:
-        """Extract a TAR archive."""
-        extracted_files: list[str] = []
-        total_bytes = 0
-
-        with tarfile.open(archive_path, "r:*") as tf:
-            members = tf.getmembers()
-            total = len(members)
-
-            for idx, member in enumerate(members, 1):
-                if member.isdir():
-                    continue
-
-                if not self._should_extract_file(member.name, patterns):
-                    continue
-
-                # Check file size limit
-                if self.extract_config.max_file_size:
-                    if member.size > self.extract_config.max_file_size:
-                        self.logger.warning(
-                            f"Skipping large file: {member.name} " f"({member.size:,} bytes)"
-                        )
-                        continue
-
-                self._validate_member_path(dest_dir, member.name)
-
-                # Extract file
-                tf.extract(member, dest_dir, filter="data")
-                extracted_files.append(member.name)
-                total_bytes += member.size
-
-                if progress_callback:
-                    progress_callback(member.name, idx, total)
-
-        return extracted_files, total_bytes
-
     def extract_archive(
         self,
         source: DataSource,
@@ -402,14 +338,9 @@ class ExtractManager:
 
             # Extract based on format
             suffix = archive_path.suffix.lower()
-            name_lower = archive_path.name.lower()
 
             if suffix == ".zip":
                 files, bytes_extracted = self._extract_zip(
-                    archive_path, dest_dir, patterns, progress_callback
-                )
-            elif suffix in [".tar", ".gz"] or name_lower.endswith(".tar.gz"):
-                files, bytes_extracted = self._extract_tar(
                     archive_path, dest_dir, patterns, progress_callback
                 )
             else:
@@ -433,7 +364,7 @@ class ExtractManager:
                 bytes_extracted=bytes_extracted,
             )
 
-        except (OSError, ValueError, zipfile.BadZipFile, tarfile.TarError) as e:
+        except (OSError, ValueError, zipfile.BadZipFile) as e:
             self.logger.exception(f"Error extracting {source.name}")
             # Cleanup on error
             if dest_dir.exists():
@@ -542,39 +473,6 @@ class ExtractManager:
 
         return results
 
-    def stream_extract(
-        self,
-        archive_path: Path,
-        file_pattern: str | None = None,
-    ) -> Generator[tuple[str, bytes], None, None]:
-        """Stream files from an archive without full extraction.
-
-        Yields:
-            Tuple of (filename, file_contents)
-        """
-        suffix = archive_path.suffix.lower()
-
-        if suffix == ".zip":
-            with zipfile.ZipFile(archive_path, "r") as zf:
-                for member in zf.infolist():
-                    if member.is_dir():
-                        continue
-                    if file_pattern and not fnmatch(member.filename, file_pattern):
-                        continue
-                    with zf.open(member) as f:
-                        yield member.filename, f.read()
-
-        elif suffix in [".tar", ".gz"]:
-            with tarfile.open(archive_path, "r:*") as tf:
-                for member in tf.getmembers():
-                    if member.isdir():
-                        continue
-                    if file_pattern and not fnmatch(member.name, file_pattern):
-                        continue
-                    f = tf.extractfile(member)
-                    if f:
-                        yield member.name, f.read()
-
     def get_extract_path(self, source: DataSource) -> Path:
         """Get the extraction directory for a source."""
         return self._get_extract_path(source)
@@ -587,13 +485,6 @@ class ExtractManager:
         """Check if a source has been extracted."""
         extract_path = self._get_extract_path(source)
         return extract_path.exists() and any(extract_path.iterdir())
-
-    def list_extracted_files(self, source: DataSource) -> list[Path]:
-        """List all files in the extraction directory."""
-        extract_path = self._get_extract_path(source)
-        if not extract_path.exists():
-            return []
-        return list(extract_path.rglob("*"))
 
     def cleanup(
         self,
