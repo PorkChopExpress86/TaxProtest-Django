@@ -58,26 +58,42 @@ def test_buildings_take_room_counts_from_the_catalog_layout_fixtures_member(tmp_
 
     reading = read_hcad_source(REAL_BUILDING_LAND, root)
 
-    assert reading.room_counts().get_stats()["total_buildings"] == 1
+    assert reading.building_facts().get_stats()["total_buildings"] == 1
     assert _rooms(reading, {"B100": 7}) == [("B100", "3", "2.0")]
 
 
-def test_without_a_fixtures_member_buildings_have_no_room_counts(tmp_path: Path):
+def test_without_a_fixtures_member_buildings_have_no_rooms(tmp_path: Path):
     root = _building_land(tmp_path, fixtures=None)
 
     reading = read_hcad_source(REAL_BUILDING_LAND, root)
 
-    assert reading.room_counts().get_stats()["total_buildings"] == 0
+    assert reading.building_facts().get_stats()["total_buildings"] == 0
     assert _rooms(reading, {"B100": 7}) == [("B100", r"\N", r"\N")]
     absent = read_hcad_source(REAL_BUILDING_LAND, tmp_path / "absent")
-    assert absent.room_counts().get_stats()["total_buildings"] == 0
+    assert absent.building_facts().get_stats()["total_buildings"] == 0
+
+
+def test_of_several_files_of_building_facts_the_last_in_path_order_counts(tmp_path: Path):
+    conditions = "acct\tbld_num\ttype\tcategory_dscr\nB100\t1\tPCR\t"
+    root = _write(
+        _building_land(tmp_path, fixtures="B100\t1\tRMB\tRoom: Bedroom\t3.00\n"),
+        {
+            "structural_elem1.txt": conditions + "Good\n",
+            "a/fixtures.txt": FIXTURES_HEADER + "B100\t1\tRMB\tRoom: Bedroom\t2.00\n",
+            "a/structural_elem1.txt": conditions + "Poor\n",
+        },
+    )
+
+    facts = read_hcad_source(REAL_BUILDING_LAND, root).building_facts()
+
+    assert (facts.get_bedroom_count("B100", 1), facts.get_condition("B100", 1)) == (3, "Good")
 
 
 def test_room_counts_are_read_once_and_reused_by_every_later_pass(tmp_path: Path):
     root = _building_land(tmp_path, fixtures="B100\t1\tRMB\tRoom: Bedroom\t3.00\n")
     reading = read_hcad_sources([(REAL_BUILDING_LAND, root)])
 
-    reading.read_room_counts()
+    reading.sources[0].building_facts()
     (root / "fixtures.txt").unlink()
 
     # Validation's pass and the load's pass both see the counts of the one read.

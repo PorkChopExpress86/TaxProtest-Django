@@ -3,10 +3,11 @@ and the ``hcad_fast`` stream of translated rows that each dataset yields.
 
 One reading is built per import and shared by source validation and the staged load, so the
 files validation approves are the files the load reads, translated the same way with the same
-room counts. A file is matched only through the HCAD source catalog's declared member
-patterns, anywhere under the extract directory of the source that declares it and in that
-source only. What a member means to an import (its dataset) is import knowledge and lives
-here, not in the catalog. GIS sources are not read here.
+building facts: the room counts, story heights and conditions, read once. A file is matched
+only through the HCAD source catalog's declared member patterns, anywhere under the extract
+directory of the source that declares it and in that source only. What a member means to an
+import (its dataset) is import knowledge and lives here, not in the catalog. GIS sources are
+not read here.
 
 The residential account map that Building and Extra Feature rows resolve accounts through is
 an input: each consumer supplies its own.
@@ -29,8 +30,6 @@ from counties.harris.source_catalog import (
     DataSourceType,
     HcadSourceId,
 )
-
-from .fixtures_aggregator import FixturesAggregator
 
 
 class HcadDataset(StrEnum):
@@ -69,7 +68,7 @@ class TranslatedFile:
 
     path: Path
     dataset: HcadDataset
-    _room_counts: Callable[[], FixturesAggregator] = field(repr=False, compare=False)
+    _building_facts: Callable[[], hcad_fast.FixturesTable] = field(repr=False, compare=False)
 
     def copy_stream(
         self,
@@ -90,7 +89,7 @@ class TranslatedFile:
             raise ValueError(f"{self.dataset.value} rows need the residential account map")
         if self.dataset is HcadDataset.BUILDING:
             return hcad_fast.open_building_copy_stream(
-                [str(self.path)], account_map, self._room_counts().table, metadata=meta_list
+                [str(self.path)], account_map, self._building_facts(), metadata=meta_list
             )
         return hcad_fast.open_extra_feature_copy_stream(
             [str(self.path)], account_map, metadata=meta_list
@@ -129,18 +128,14 @@ class _DatasetFiles:
         """The files of ``dataset``, source by source, in path order within a source."""
         return tuple(path for _, path in self._source_files(dataset))
 
-    def fixtures_tables(self, dataset: HcadDataset) -> list[hcad_fast.FixturesTable]:
-        """The Rust room-count table for each file of ``dataset`` in ``files`` order."""
-        return [source.room_counts().table for source, _ in self._source_files(dataset)]
-
     def translated_files(self, dataset: HcadDataset) -> tuple[TranslatedFile, ...]:
         """The files of ``dataset``, as ``files`` orders them."""
         if dataset in (HcadDataset.ROOM_COUNTS, HcadDataset.CONDITION):
             raise ValueError(
-                "Room counts and conditions are not translated rows; use room_counts()"
+                "Room counts and conditions are not translated rows; use building_facts()"
             )
         return tuple(
-            TranslatedFile(path, dataset, _room_counts=source.room_counts)
+            TranslatedFile(path, dataset, _building_facts=source.building_facts)
             for source, path in self._source_files(dataset)
         )
 
@@ -162,21 +157,24 @@ class SourceReading(_DatasetFiles):
     def _source_readings(self) -> tuple[SourceReading, ...]:
         return (self,)
 
-    def room_counts(self) -> FixturesAggregator:
+    def building_facts(self) -> hcad_fast.FixturesTable:
         """This source's room counts, story heights and conditions, read on the first call only.
 
         They come from its room-count and condition members. A source without a room-count
         member has none of them. Of several files of one member, the last in path order counts.
+        Raises ``OSError`` when a file cannot be read; for conditions its text has the path.
         """
-        return self._room_counts
+        return self._building_facts
 
     @cached_property
-    def _room_counts(self) -> FixturesAggregator:
-        counts = FixturesAggregator()
-        conditions = next(reversed(self.files(HcadDataset.CONDITION)), None)
-        for path in self.files(HcadDataset.ROOM_COUNTS):
-            counts.load_fixtures_file(path, conditions)
-        return counts
+    def _building_facts(self) -> hcad_fast.FixturesTable:
+        fixtures = self.files(HcadDataset.ROOM_COUNTS)
+        if not fixtures:
+            return hcad_fast.FixturesTable.empty()
+        conditions = self.files(HcadDataset.CONDITION)
+        return hcad_fast.load_fixtures_file(
+            str(fixtures[-1]), str(conditions[-1]) if conditions else None
+        )
 
     def translated_members(self, *datasets: HcadDataset) -> tuple[TranslatedFile, ...]:
         """This source's files of ``datasets`` in path order, datasets interleaved as in
@@ -202,11 +200,6 @@ class HcadSourceReading(_DatasetFiles):
             if reading.source == source:
                 return reading
         raise LookupError(f"HCAD source reading holds no source {source.name}")
-
-    def read_room_counts(self) -> None:
-        """Read every source's room counts now, unless already read; later passes reuse them."""
-        for source in self.sources:
-            source.room_counts()
 
 
 def read_hcad_source(source: DataSource, extract_dir: Path) -> SourceReading:

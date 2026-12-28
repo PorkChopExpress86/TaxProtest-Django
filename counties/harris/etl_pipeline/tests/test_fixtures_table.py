@@ -1,7 +1,8 @@
-"""Room counts and story heights that ``hcad_fast`` reads from fixtures.txt."""
+"""The table of building facts that ``hcad_fast`` reads from fixtures.txt."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,8 +10,6 @@ from tempfile import TemporaryDirectory
 
 import hcad_fast
 from django.test import SimpleTestCase
-
-from counties.harris.etl_pipeline.fixtures_aggregator import FixturesAggregator
 
 _HEADER = "acct\tbld_num\ttype\ttype_dscr\tunits\n"
 
@@ -60,7 +59,7 @@ def _text(counts: Mapping[str, float]) -> dict[str, str]:
 
 def _assert_table(
     test: SimpleTestCase,
-    table: FixturesAggregator,
+    table: hcad_fast.FixturesTable,
     *,
     records: int,
     used: int,
@@ -71,13 +70,13 @@ def _assert_table(
     test.assertEqual(table.records_used, used)
     test.assertEqual(table.get_stats(), stats)
     test.assertEqual(
-        table.fixture_fields, {key: building.present for key, building in buildings.items()}
+        table.to_fixture_fields(), {key: building.present for key, building in buildings.items()}
     )
     test.assertEqual(
-        table.conflicting_fields,
+        table.to_conflicting_fields(),
         {key: building.conflicting for key, building in buildings.items() if building.conflicting},
     )
-    test.assertEqual(table.fixtures_cache.keys(), buildings.keys())
+    test.assertEqual(table.to_fixtures_cache().keys(), buildings.keys())
     for key, building in {**buildings, ("MISSING", 99): _Building()}.items():
         with test.subTest(building=key):
             counts = {
@@ -88,68 +87,63 @@ def _assert_table(
             }
             test.assertEqual(_text(table.get_fixtures(*key)), _text(counts))
             if key in buildings:
-                test.assertEqual(_text(table.fixtures_cache[key]), _text(counts))
+                test.assertEqual(_text(table.to_fixtures_cache()[key]), _text(counts))
             test.assertEqual(table.get_bedroom_count(*key), building.bedroom_count)
             test.assertEqual(repr(table.get_bathroom_count(*key)), repr(building.bathroom_count))
 
 
 class ConflictingRoomCountTests(SimpleTestCase):
-    def _aggregate(self, rows: str) -> FixturesAggregator:
-        aggregator = FixturesAggregator()
+    def _load(self, rows: str) -> hcad_fast.FixturesTable:
         with TemporaryDirectory() as directory:
-            aggregator.load_fixtures_file(_write_fixtures(directory, rows))
-        return aggregator
+            return hcad_fast.load_fixtures_file(str(_write_fixtures(directory, rows)))
 
     def test_a_conflicting_bedroom_count_is_unknown_and_other_counts_survive(self) -> None:
-        aggregator = self._aggregate(
+        table = self._load(
             "P1\t1\tRMB\tRoom:  Bedroom\t3.00\n"
             "P1\t1\tRMF\tRoom:  Full Bath\t2.00\n"
             "P1\t1\tRMB\tRoom:  Bedroom\t1.00\n"
             "P1\t1\tRMB\tRoom:  Bedroom\t3.00\n"
         )
 
-        self.assertEqual(aggregator.get_bedroom_count("P1", 1), 0)
-        self.assertEqual(aggregator.get_bathroom_count("P1", 1), 2.0)
-        self.assertEqual(aggregator.fixture_fields[("P1", 1)], frozenset({"full_baths"}))
+        self.assertEqual(table.get_bedroom_count("P1", 1), 0)
+        self.assertEqual(table.get_bathroom_count("P1", 1), 2.0)
+        self.assertEqual(table.to_fixture_fields()[("P1", 1)], frozenset({"full_baths"}))
 
     def test_a_conflicting_full_or_half_bath_count_makes_the_bathroom_total_unknown(self) -> None:
         for conflicting, known in (("RMF", "half_baths"), ("RMH", "full_baths")):
             with self.subTest(conflicting=conflicting):
-                aggregator = self._aggregate(
+                table = self._load(
                     "P1\t1\tRMB\tRoom:  Bedroom\t3.00\n"
                     "P1\t1\tRMF\tRoom:  Full Bath\t2.00\n"
                     "P1\t1\tRMH\tRoom:  Half Bath\t1.00\n"
                     f"P1\t1\t{conflicting}\tRoom\t4.00\n"
                 )
 
-                self.assertEqual(aggregator.get_bedroom_count("P1", 1), 3)
-                self.assertEqual(aggregator.get_bathroom_count("P1", 1), 0.0)
+                self.assertEqual(table.get_bedroom_count("P1", 1), 3)
+                self.assertEqual(table.get_bathroom_count("P1", 1), 0.0)
                 self.assertEqual(
-                    aggregator.fixture_fields[("P1", 1)], frozenset({"bedrooms", known})
+                    table.to_fixture_fields()[("P1", 1)], frozenset({"bedrooms", known})
                 )
 
     def test_a_repeated_room_count_with_the_same_units_is_kept(self) -> None:
-        aggregator = self._aggregate(
-            "P1\t1\tRMB\tRoom:  Bedroom\t3.00\n" "P1\t1\tRMB\tRoom:  Bedroom\t3\n"
-        )
+        table = self._load("P1\t1\tRMB\tRoom:  Bedroom\t3.00\n" "P1\t1\tRMB\tRoom:  Bedroom\t3\n")
 
-        self.assertEqual(aggregator.get_bedroom_count("P1", 1), 3)
+        self.assertEqual(table.get_bedroom_count("P1", 1), 3)
 
     def test_a_row_that_does_not_match_the_header_is_left_out_like_validation_does(
         self,
     ) -> None:
-        aggregator = self._aggregate(
+        table = self._load(
             "P1\t1\tRMB\tRoom:  Bedroom\t3.00\n"
             "P1\t1\tRMB\tRoom:  Bedroom\t5.00\tstray\n"
             "P2\t1\tRMB\tRoom:  Bedroom\t4.00\tstray\n"
         )
 
-        self.assertEqual(aggregator.get_bedroom_count("P1", 1), 3)
-        self.assertEqual(aggregator.conflicting_fields, {})
-        self.assertNotIn(("P2", 1), aggregator.fixture_fields)
+        self.assertEqual(table.get_bedroom_count("P1", 1), 3)
+        self.assertEqual(table.to_conflicting_fields(), {})
+        self.assertNotIn(("P2", 1), table.to_fixture_fields())
 
     def test_non_finite_units_are_rejected_and_quotes_do_not_swallow_rows(self) -> None:
-        aggregator = FixturesAggregator()
         with TemporaryDirectory() as directory:
             path = Path(directory) / "fixtures.txt"
             path.write_text(
@@ -160,12 +154,12 @@ class ConflictingRoomCountTests(SimpleTestCase):
                 + "P4\t1\tRMB\tRoom:  Bedroom\t2.00\n",
                 encoding="latin-1",
             )
-            aggregator.load_fixtures_file(path)
+            table = hcad_fast.load_fixtures_file(str(path))
 
-        self.assertEqual(aggregator.get_bedroom_count("P1", 1), 3)
-        self.assertEqual(aggregator.get_bedroom_count("P4", 1), 2)
-        self.assertNotIn(("P2", 1), aggregator.fixture_fields)
-        self.assertNotIn(("P3", 1), aggregator.fixture_fields)
+        self.assertEqual(table.get_bedroom_count("P1", 1), 3)
+        self.assertEqual(table.get_bedroom_count("P4", 1), 2)
+        self.assertNotIn(("P2", 1), table.to_fixture_fields())
+        self.assertNotIn(("P3", 1), table.to_fixture_fields())
 
 
 class FixturesTableTests(SimpleTestCase):
@@ -177,11 +171,10 @@ class FixturesTableTests(SimpleTestCase):
         used: int,
         buildings: Mapping[tuple[str, int], _Building],
         stats: dict[str, int],
-    ) -> FixturesAggregator:
+    ) -> hcad_fast.FixturesTable:
         """Read ``payload`` and return its table, which must be the expected one."""
-        actual = FixturesAggregator()
         with TemporaryDirectory() as directory:
-            actual.load_fixtures_file(_write_bytes(directory, payload))
+            actual = hcad_fast.load_fixtures_file(str(_write_bytes(directory, payload)))
         _assert_table(self, actual, records=records, used=used, buildings=buildings, stats=stats)
         return actual
 
@@ -414,51 +407,51 @@ class FixturesTableTests(SimpleTestCase):
         self.assertEqual(actual.conflict_field_count, 3)
         self.assertEqual(actual.building_count, 3)
 
-    def test_missing_file_warning_contract_and_rust_raises(self) -> None:
-        with TemporaryDirectory() as directory:
-            missing = Path(directory) / "does_not_exist.txt"
-            with self.assertRaises(FileNotFoundError):
-                hcad_fast.load_fixtures_file(str(missing))
+    def test_buildings_of_one_account_have_facts_of_their_own(self) -> None:
+        self._assert_file(
+            _HEADER.encode()
+            + b"ACC3\t1\tRMB\tRoom: Bedroom\t4.00\n"
+            + b"ACC3\t1\tRMF\tRoom: Full Bath\t2.00\n"
+            + b"ACC3\t1\tRMH\tRoom: Half Bath\t1.00\n"
+            + b"ACC3\t2\tRMB\tRoom: Bedroom\t3.00\n"
+            + b"ACC3\t2\tRMF\tRoom: Full Bath\t1.00\n",
+            records=5,
+            used=5,
+            buildings={
+                ("ACC3", 1): _Building(
+                    bedrooms=4.0,
+                    full_baths=2.0,
+                    half_baths=1.0,
+                    present=_BEDROOMS | _FULL_BATHS | _HALF_BATHS,
+                    bedroom_count=4,
+                    bathroom_count=2.5,
+                ),
+                ("ACC3", 2): _Building(
+                    bedrooms=3.0,
+                    full_baths=1.0,
+                    present=_BEDROOMS | _FULL_BATHS,
+                    bedroom_count=3,
+                    bathroom_count=1.0,
+                ),
+            },
+            stats={
+                "total_buildings": 2,
+                "with_bedrooms": 2,
+                "with_full_baths": 2,
+                "with_half_baths": 1,
+                "with_bathrooms": 2,
+                "with_both": 2,
+                "with_stories": 0,
+            },
+        )
 
-            aggregator = FixturesAggregator()
-            with self.assertLogs(
-                "counties.harris.etl_pipeline.fixtures_aggregator", level="WARNING"
-            ):
-                aggregator.load_fixtures_file(missing)
-            _assert_table(self, aggregator, records=0, used=0, buildings={}, stats=_NO_BUILDINGS)
+    def test_a_missing_file_is_an_error(self) -> None:
+        with TemporaryDirectory() as directory, self.assertRaises(FileNotFoundError):
+            hcad_fast.load_fixtures_file(str(Path(directory) / "does_not_exist.txt"))
 
-    def test_a_missing_file_of_conditions_is_the_one_that_the_warning_names(self) -> None:
+    def test_a_missing_file_of_conditions_is_the_one_that_the_error_names(self) -> None:
         with TemporaryDirectory() as directory:
-            fixtures = Path(directory) / "fixtures.txt"
-            fixtures.write_text("acct\tbld_num\ttype\tunits\n1\t1\tRMB\t3\n")
+            fixtures = _write_fixtures(directory, "1\t1\tRMB\tRoom:  Bedroom\t3\n")
             missing = Path(directory) / "structural_elem1.txt"
-            with self.assertLogs(
-                "counties.harris.etl_pipeline.fixtures_aggregator", level="WARNING"
-            ) as logs:
-                FixturesAggregator().load_fixtures_file(fixtures, missing)
-
-        self.assertIn(str(missing), logs.output[0])
-        self.assertNotIn("Fixtures file not found", logs.output[0])
-
-    def test_clear_cache_and_reload_reset_state(self) -> None:
-        aggregator = FixturesAggregator()
-        with TemporaryDirectory() as directory:
-            first = _write_fixtures(directory, "P1\t1\tRMB\tA\t3.00\n")
-            aggregator.load_fixtures_file(first)
-            self.assertEqual(aggregator.get_bedroom_count("P1", 1), 3)
-            self.assertEqual(aggregator.building_count, 1)
-
-            aggregator.clear_cache()
-            self.assertEqual(aggregator.get_bedroom_count("P1", 1), 0)
-            self.assertEqual(aggregator.building_count, 0)
-            self.assertEqual(aggregator.fixtures_cache, {})
-            self.assertEqual(aggregator.fixture_fields, {})
-            self.assertEqual(aggregator.conflicting_fields, {})
-            self.assertEqual(aggregator.get_stats()["total_buildings"], 0)
-
-            second = _write_fixtures(directory, "P2\t2\tRMF\tB\t2.00\n")
-            aggregator.load_fixtures_file(second)
-            self.assertEqual(aggregator.get_bedroom_count("P1", 1), 0)
-            self.assertEqual(aggregator.get_bathroom_count("P2", 2), 2.0)
-            self.assertEqual(aggregator.total_fixture_records, 1)
-            self.assertEqual(aggregator.records_used, 1)
+            with self.assertRaisesRegex(FileNotFoundError, re.escape(str(missing))):
+                hcad_fast.load_fixtures_file(str(fixtures), str(missing))

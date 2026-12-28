@@ -5,14 +5,12 @@ integration tests didn't yet exercise.
 These cover:
 - Condo/multifamily/auxiliary state-class exclusion (not just A1 vs F1)
 - ``refresh_property_readiness`` requiring a building with rooms, but not GIS
-- ``FixturesAggregator`` bedroom/bathroom counting + not-found tracking
 - ``load_gis_parcels`` account-map linking, non-residential exclusion,
   parcel-id clobbering, and centroid-before-reprojection CRS ordering
 """
 
 from __future__ import annotations
 
-import os
 import tempfile
 import warnings
 from decimal import Decimal
@@ -22,7 +20,6 @@ from unittest.mock import patch
 
 from django.test import TestCase
 
-from counties.harris.etl_pipeline.fixtures_aggregator import FixturesAggregator
 from counties.harris.etl_pipeline.gis_loader import load_gis_parcels
 from counties.harris.etl_pipeline.readiness import refresh_property_readiness
 from counties.harris.models import BuildingDetail, PropertyRecord
@@ -111,78 +108,6 @@ class RefreshPropertyReadinessTests(TestCase):
         self.assertTrue(ready_prop.is_data_ready)
         self.assertTrue(missing_gis_prop.is_data_ready)
         self.assertFalse(non_residential.is_data_ready)
-
-
-class FixturesAggregatorTests(TestCase):
-    """Ported from test_load_fixtures_room_counts_bulk_updates_and_not_found_tracking.
-
-    The fixtures loading logic moved from etl.py's load_fixtures_room_counts
-    to etl_pipeline/fixtures_aggregator.py's FixturesAggregator. This test
-    verifies the aggregation math (full + half baths, bedroom counts) and
-    the not-found tracking behavior.
-    """
-
-    def _create_fixtures_file(self, rows: list[str]) -> Path:
-        handle = tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8", suffix=".txt")
-        handle.write("acct\tbld_num\ttype\ttype_dscr\tunits\n")
-        for row in rows:
-            handle.write(row + "\n")
-        handle.close()
-        self.addCleanup(lambda: os.path.exists(handle.name) and os.unlink(handle.name))
-        return Path(handle.name)
-
-    def test_aggregator_counts_bedrooms_and_baths(self) -> None:
-        prop = PropertyRecord.objects.create(
-            address="3 MAIN ST",
-            city="Houston",
-            zipcode="77001",
-            account_number="ACC3",
-            state_class="A1",
-            is_residential=True,
-        )
-        BuildingDetail.objects.create(
-            property=prop,
-            account_number="ACC3",
-            building_number=1,
-            is_active=True,
-        )
-        BuildingDetail.objects.create(
-            property=prop,
-            account_number="ACC3",
-            building_number=2,
-            is_active=True,
-        )
-
-        path = self._create_fixtures_file(
-            [
-                "ACC3\t1\tRMB\tRoom: Bedroom\t4.00",
-                "ACC3\t1\tRMF\tRoom: Full Bath\t2.00",
-                "ACC3\t1\tRMH\tRoom: Half Bath\t1.00",
-                "ACC3\t2\tRMB\tRoom: Bedroom\t3.00",
-                "ACC3\t2\tRMF\tRoom: Full Bath\t1.00",
-                "NOPE\t1\tRMB\tRoom: Bedroom\t2.00",
-            ]
-        )
-
-        agg = FixturesAggregator()
-        agg.load_fixtures_file(path)
-
-        self.assertEqual(agg.get_bedroom_count("ACC3", 1), 4)
-        self.assertEqual(agg.get_bathroom_count("ACC3", 1), 2.5)
-        self.assertEqual(agg.get_fixtures("ACC3", 1)["half_baths"], 1.0)
-
-        self.assertEqual(agg.get_bedroom_count("ACC3", 2), 3)
-        self.assertEqual(agg.get_bathroom_count("ACC3", 2), 1.0)
-
-        # Account in the fixtures file but not in the DB is still cached by
-        # FixturesAggregator (it doesn't check against PropertyRecord — that
-        # filtering happens later while translated rows are persisted
-        # to BuildingDetail rows). An account not in the cache returns zeros:
-        self.assertEqual(agg.get_bedroom_count("MISSING", 1), 0)
-        self.assertEqual(agg.get_bathroom_count("MISSING", 1), 0.0)
-
-        stats = agg.get_stats()
-        self.assertEqual(stats["total_buildings"], 3)
 
 
 class LoadGisParcelsTests(TestCase):

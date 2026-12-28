@@ -8,7 +8,6 @@ from pathlib import Path
 import hcad_fast
 from django.test import SimpleTestCase, TestCase
 
-from counties.harris.etl_pipeline.fixtures_aggregator import FixturesAggregator
 from counties.harris.etl_pipeline.persistence import PersistenceDataset, UnsafeReplacementError
 from counties.harris.etl_pipeline.tests.copy_streams import persist_files
 from counties.harris.models import PropertyRecord
@@ -207,15 +206,15 @@ class HcadFastRowsParityTests(SimpleTestCase):
             fx_path = self._write_bytes(directory, "fixtures.txt", fixtures_payload)
             bld_path = self._write_bytes(directory, "building_res.txt", building_payload)
 
-            fx = FixturesAggregator()
-            fx.load_fixtures_file(
-                fx_path, self._write_bytes(directory, "structural_elem1.txt", structural_payload)
+            fixtures = hcad_fast.load_fixtures_file(
+                str(fx_path),
+                str(self._write_bytes(directory, "structural_elem1.txt", structural_payload)),
             )
 
             stream = hcad_fast.open_building_copy_stream(
                 [str(bld_path)],
                 hcad_fast.AccountMap.from_dict(account_map),
-                fx.table,
+                fixtures,
                 metadata=list(metadata),
             )
             self._assert_copy(stream, expected, (5, 2, 1))
@@ -302,12 +301,11 @@ class HcadFastRowsParityTests(SimpleTestCase):
             for acct, pid in expected_accounts.items():
                 self.assertEqual(rs_prop.account_map.get(acct), pid)
 
-            fx = FixturesAggregator()
             rs_bld = hcad_fast.validate_dataset(
                 "building_res",
                 [str(bld_path)],
                 account_map=rs_prop.account_map,
-                fixtures=[fx.table],
+                fixtures=[hcad_fast.FixturesTable.empty()],
             )
             self.assertEqual(
                 (rs_bld.loaded, rs_bld.invalid, rs_bld.skipped, rs_bld.conflicts),
@@ -405,11 +403,10 @@ class HcadFastRowsParityTests(SimpleTestCase):
         account_map = {"P1": 10}
         with tempfile.TemporaryDirectory() as directory:
             bld_path = self._write_bytes(directory, "building_res.txt", building_payload)
-            fx = FixturesAggregator()
             stream = hcad_fast.open_building_copy_stream(
                 [str(bld_path)],
                 hcad_fast.AccountMap.from_dict(account_map),
-                fx.table,
+                hcad_fast.FixturesTable.empty(),
             )
             self._assert_copy(
                 stream,
