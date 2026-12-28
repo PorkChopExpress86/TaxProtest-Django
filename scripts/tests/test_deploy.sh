@@ -339,9 +339,9 @@ test_runtime_script_or_compose_change_forces_full_rebuild() {
 # A new script is a tool or part of the stack, and only its author knows which. Without this, a
 # forgotten tool restarts the live site each time it changes.
 test_every_script_is_skipped_or_listed_as_rebuilding() {
-    # The image build, the containers or the deploy itself run the first line. No container runs the others: they can move to
+    # The containers or the deploy itself run the first line. No container runs the others: they can move to
     # SKIP_PATTERNS when somebody decides so.
-    local rebuilding=" deploy.sh entrypoint.sh build_time_download.py
+    local rebuilding=" deploy.sh entrypoint.sh
         bw_backup.py env_setup.py install-docker-ce.sh migrate_runtime_artifacts.py
         restart-openai-desktop.ps1 setup.sh "
     local script skipped

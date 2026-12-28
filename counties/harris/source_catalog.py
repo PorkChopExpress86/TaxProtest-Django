@@ -1,9 +1,9 @@
 """Authoritative HCAD source catalog and acquisition policy.
 
-This module is deliberately Django-free so build-time and runtime import paths
-can agree on source identity, archive URLs, requiredness, and fallback years.
-It also declares each archive's extracted layout (directory name and members)
-relative to whatever root a caller owns; it never reads settings or a root.
+Harris imports take source identity, archive URLs, requiredness, and fallback
+years from this module. It also declares each archive's extracted layout
+(directory name and members) relative to whatever root a caller owns; it never
+reads settings or a root.
 """
 
 from __future__ import annotations

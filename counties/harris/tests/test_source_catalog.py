@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -47,24 +45,6 @@ def test_extract_dirname_equals_every_old_stem_rule(source_id: HcadSourceId, rul
 def test_every_source_declares_its_extract_dirname_explicitly() -> None:
     for source in DEFAULT_HCAD_SOURCE_CATALOG.all_sources():
         assert source.extract_dirname, source.source_id
-
-
-def test_catalog_imports_without_django() -> None:
-    """The container build script imports the catalog before Django exists.
-
-    pytest-django has already imported Django in this process, so check a fresh one.
-    """
-    probe = (
-        "import sys, counties.harris.source_catalog; "
-        "loaded = sorted(m for m in sys.modules if m.split('.')[0] == 'django'); "
-        "sys.exit(f'django modules loaded: {loaded}' if loaded else 0)"
-    )
-
-    completed = subprocess.run(
-        [sys.executable, "-c", probe], cwd=REPO_ROOT, capture_output=True, text=True
-    )
-
-    assert completed.returncode == 0, completed.stderr
 
 
 def _persisted_harris_directory_names() -> set[str]:

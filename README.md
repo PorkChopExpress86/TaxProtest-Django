@@ -136,7 +136,7 @@ counties/
   brazos/                 # Brazos County (BCAD): models, ETL, similarity, adapter
     var/                  #   downloads, extracted source files
 templates/                # HTML templates (Tailwind); counties/ holds the shared pages
-scripts/                  # Entrypoint, build-time download, setup, deploy, dev container (dc)
+scripts/                  # Entrypoint, setup, deploy, dev container (dc)
 docker-compose.yml        # Docker services
 ```
 

@@ -47,9 +47,9 @@ _Avoid_: completeness warning, soft failure
 
 **HCAD source catalog**:
 The authoritative identity, acquisition and extracted-layout facts for HCAD
-source archives used by build-time and runtime Harris imports: each source's
-catalog id, archive, extract-directory name and declared members, relative to
-any root a caller holds. A source with no catalog id is rejected.
+source archives used by Harris imports: each source's catalog id, archive,
+extract-directory name and declared members, relative to any root a caller
+holds. A source with no catalog id is rejected.
 _Avoid_: per-caller archive manifest, hard-coded source alias, per-caller
 directory name
 

@@ -21,7 +21,7 @@ env:
 	python3 scripts/env_setup.py
 
 build:
-	SKIP_DATA_DOWNLOAD=1 docker compose build
+	docker compose build
 
 up:
 	docker compose up -d postgres web
