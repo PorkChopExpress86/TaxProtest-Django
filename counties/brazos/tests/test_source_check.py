@@ -540,6 +540,26 @@ class OpenQuestionTests(SourceCheckTestCase):
                     ],
                 )
 
+    def test_a_certified_link_with_an_address_that_cannot_be_parsed(self):
+        for page, name, text in (
+            (BCAD_PORTAL_URL, "certified data page", "Download {} Certified Data"),
+            (GIS_PORTAL_URL, "GIS page", "{} Certified Shapefiles Download"),
+        ):
+            good = self.bcad.links[page]
+            for year in (2019, YEAR, YEAR + 1):
+                with self.subTest(page=name, year=year):
+                    self.bcad.links[page] = [*good, (text.format(year), "http://[bad/x.zip")]
+
+                    self.assertEqual(
+                        self.check().warnings,
+                        [
+                            f"BCAD's {name} could not be checked: The address of the link "
+                            f'"{text.format(year)}" at {page} cannot be read: '
+                            "http://[bad/x.zip (Invalid IPv6 URL)"
+                        ],
+                    )
+            self.bcad.links[page] = good
+
     def test_a_newer_year_with_two_exports_cannot_be_loaded(self):
         self.offer(GIS, YEAR + 1, self.parcels(newer=True))
         urls = [f"https://brazoscad.org/{name}.zip" for name in ("one", "two")]

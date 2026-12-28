@@ -1,26 +1,37 @@
 """When the links of BCAD's pages stop an import, through the commands an operator runs.
 
-An import never chooses between two GIS archives of the newest year (#536).
+An import never chooses between two GIS archives of the newest year (#536), and never leaves out
+one whose address cannot be parsed, because that can be the newest (#587).
 """
 
 from __future__ import annotations
 
 from typing import Any
+from unittest.mock import patch
 
+import requests
 from django.core.management import CommandError
 
-from counties.brazos.models import BrazosPropertySnapshot, PropertyAccount, SnapshotOutcome
-from counties.brazos.portal import GIS_PORTAL_URL
+from counties.brazos.models import (
+    BrazosHistoricalCoverage,
+    BrazosPropertySnapshot,
+    PropertyAccount,
+    SnapshotOutcome,
+)
+from counties.brazos.portal import BCAD_PORTAL_URL, GIS_PORTAL_URL, USER_AGENT
 from counties.brazos.tests.test_bcad_archives import (
     APPLY,
     GIS_LINK,
     NEWER_LONGITUDE,
+    NEWER_VALUE,
     OLDER_LONGITUDE,
     PROP_ID,
     YEAR,
 )
 from counties.brazos.tests.test_offered_archive import (
     ANNUAL,
+    CERTIFIED,
+    HISTORY,
     PARCELS,
     OfferedArchiveTestCase,
     on_site,
@@ -167,3 +178,136 @@ class GisArchiveYearTests(PageLinksTestCase):
         ]
 
         self.assert_loaded(address, NEWER_LONGITUDE)
+
+
+#: An address that ``urljoin`` refuses, and why.
+BAD = "http://[bad/x.zip"
+BAD_REASON = "Invalid IPv6 URL"
+
+
+def unreadable(page: str, text: str, address: str = BAD) -> str:
+    return f'The address of the link "{text}" at {page} cannot be read: {address} ({BAD_REASON})'
+
+
+class UnreadableAddressTests(PageLinksTestCase):
+    """A bad address stops the import, whichever year its link is for."""
+
+    CERTIFIED_IMPORTS = {
+        CAD: ("--year", str(YEAR), "--force"),
+        ANNUAL: ("--year", str(YEAR), "--force"),
+    }
+
+    def test_each_import_names_the_page_the_text_and_the_address(self):
+        for page, commands, text in (
+            (BCAD_PORTAL_URL, self.CERTIFIED_IMPORTS, "Download {} Certified Data"),
+            (GIS_PORTAL_URL, GIS_IMPORTS, "{} Certified Shapefiles Download"),
+        ):
+            good = self.bcad.links[page]
+            # An older year than the one to import, the same one, and a newer one.
+            for year in (2019, YEAR, YEAR + 1):
+                bad = text.format(year)
+                for links in ([(bad, BAD), *good], [*good, (bad, BAD)]):
+                    self.bcad.links[page] = links
+                    for command, flags in commands.items():
+                        with self.subTest(command, page=page, year=year, first=links[0]):
+                            error = self.refusal(command, *flags, page=page)
+
+                            self.assertEqual(error, unreadable(page, bad))
+            self.bcad.links[page] = good
+
+    def test_a_certified_export_without_a_year_counts_too(self):
+        self.bcad.links[BCAD_PORTAL_URL].append(("Certified Data", BAD))
+
+        self.assertEqual(
+            self.refusal(CAD, page=BCAD_PORTAL_URL), unreadable(BCAD_PORTAL_URL, "Certified Data")
+        )
+
+    def test_a_gis_archive_with_its_year_in_the_file_name_counts_too(self):
+        address = "http://[bad/Parcels%202019.zip"
+        self.bcad.links[GIS_PORTAL_URL].append(("Certified Shapefiles Download", address))
+
+        self.assertEqual(
+            self.refusal(GIS, page=GIS_PORTAL_URL),
+            unreadable(GIS_PORTAL_URL, "Certified Shapefiles Download", address),
+        )
+
+    def test_a_link_that_is_no_certified_file_stops_nothing(self):
+        self.bcad.links[BCAD_PORTAL_URL] += [
+            ("2027 Certified Export Layout", BAD),
+            ("2027 maps", BAD),
+            ("2027 Certified Data", "http://[bad/x.pdf"),
+        ]
+        self.bcad.links[GIS_PORTAL_URL] += [
+            ("Brazos County Monthly Shapefiles Download 2027", BAD),
+            ("Certified Shapefiles Download", "http://[bad/2027/x.zip"),
+            ("2027 Certified Shapefiles Guide", "http://[bad/x.pdf"),
+        ]
+
+        self.assert_loaded(on_site("2026-Parcels.zip"), OLDER_LONGITUDE)
+
+        with self.bcad.online():
+            self.run_command(CAD, "--skip-ingest", "--force", download=True)
+        self.assertEqual(self.bcad.downloaded, [on_site("2026-Certified.zip")])
+
+
+class HistoryImportTests(PageLinksTestCase):
+    """The history import handles the page like any that it cannot read."""
+
+    TEXT = "Download 2019 Certified Data"
+
+    def test_an_available_year_is_kept_and_the_reason_is_printed(self):
+        self.import_from_bcad(HISTORY)
+        loaded = self.history()
+        self.assertEqual(len(loaded), 1)
+        coverage = list(BrazosHistoricalCoverage.objects.values())
+        self.offer(CERTIFIED, "2026-Certified.zip", self.newer[CERTIFIED])
+        self.bcad.links[BCAD_PORTAL_URL].append((self.TEXT, BAD))
+
+        operation = self.import_from_bcad(HISTORY, "--force")
+
+        self.assertNotEqual(loaded, [NEWER_VALUE])
+        self.assertEqual(self.history(), loaded)
+        self.assertEqual(list(BrazosHistoricalCoverage.objects.values()), coverage)
+        self.assertEqual(self.bcad.requests, [("GET", BCAD_PORTAL_URL)])
+        self.assertEqual(
+            operation.warnings, ["History 2026: source_listing_failed (kept the earlier load)"]
+        )
+        self.assertIn(
+            "BCAD source listing failed; recorded the failure for 2026-2026: "
+            + unreadable(BCAD_PORTAL_URL, self.TEXT),
+            self.output.getvalue(),
+        )
+
+    def test_a_year_that_was_never_loaded_is_recorded_as_failed(self):
+        self.bcad.links[BCAD_PORTAL_URL].append((self.TEXT, BAD))
+
+        operation = self.import_from_bcad(HISTORY)
+
+        self.assertEqual(operation.warnings, ["History 2026: source_listing_failed"])
+        self.assertEqual(self.history(), [])
+
+
+class PageRequestTests(PageLinksTestCase):
+    def test_every_request_says_who_asks(self):
+        agents: list[tuple[str, str | None]] = []
+        answer = self.bcad._send
+
+        def send(adapter: object, request: requests.PreparedRequest, **options):
+            agents.append((str(request.url), request.headers.get("User-Agent")))
+            return answer(request, **options)
+
+        with patch("requests.adapters.HTTPAdapter.send", new=send):
+            self.publish(ANNUAL, "--force", download=True)
+
+        self.assertEqual(
+            agents,
+            [
+                (address, USER_AGENT)
+                for address in (
+                    BCAD_PORTAL_URL,
+                    self.address(CERTIFIED),
+                    GIS_PORTAL_URL,
+                    self.address(PARCELS),
+                )
+            ],
+        )

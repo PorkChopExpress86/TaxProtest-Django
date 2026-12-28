@@ -94,6 +94,20 @@ def _link_year(text: str, file_name: str) -> int | None:
     return int(match.group(0)) if match else None
 
 
+def _absolute_address(page_url: str, href: str, text: str) -> str:
+    """The absolute address of a link that a rule takes, or ``CommandError`` when it has none.
+
+    Such a link is never left out: it can be the newest year's, and an import would then take an
+    older one without a word (#587).
+    """
+    try:
+        return urljoin(page_url, href)
+    except ValueError as exc:
+        raise CommandError(
+            f'The address of the link "{text}" at {page_url} cannot be read: {href} ({exc})'
+        ) from exc
+
+
 def certified_export_links(page: str, page_url: str) -> dict[int | None, list[str]]:
     """The certified exports BCAD's certified-data page lists: the addresses for each tax year.
 
@@ -106,7 +120,8 @@ def certified_export_links(page: str, page_url: str) -> dict[int | None, list[st
     page order, each listed once. A year with several is for the caller to refuse, never to choose
     from.
 
-    Raises ``CommandError`` when the page lists no certified export.
+    Raises ``CommandError`` when the page lists no certified export, or one whose address cannot
+    be parsed.
     """
     exports: dict[int | None, list[str]] = {}
     for anchor in BeautifulSoup(page, "lxml").find_all("a", href=True):
@@ -121,7 +136,7 @@ def certified_export_links(page: str, page_url: str) -> dict[int | None, list[st
         if "certif" not in label or "layout" in label:
             continue
         addresses = exports.setdefault(_link_year(text, file_name), [])
-        address = urljoin(page_url, href)
+        address = _absolute_address(page_url, href, text)
         if address not in addresses:
             addresses.append(address)
     if not exports:
@@ -143,7 +158,7 @@ def gis_archive_links(page: str, page_url: str) -> dict[int, list[str]]:
     A link without a year (``_link_year``) is not one. Addresses are absolute and in page order,
     each listed once. ``newest_gis_link`` refuses several for the newest year.
 
-    Raises ``CommandError`` when the page lists none.
+    Raises ``CommandError`` when the page lists none, or one whose address cannot be parsed.
     """
     archives: dict[int, list[str]] = {}
     for anchor in BeautifulSoup(page, "lxml").find_all("a", href=True):
@@ -155,7 +170,7 @@ def gis_archive_links(page: str, page_url: str) -> dict[int, list[str]]:
         if year is None:
             continue
         addresses = archives.setdefault(year, [])
-        address = urljoin(page_url, href)
+        address = _absolute_address(page_url, href, text)
         if address not in addresses:
             addresses.append(address)
     if not archives:
