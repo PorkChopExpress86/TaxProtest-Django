@@ -9,7 +9,7 @@ from django.conf import settings
 from counties.brazos.cad_refresh import CAD_LOAD_ORDER, CadRefreshStage
 from counties.brazos.gis_refresh import GisRefreshStage
 from counties.brazos.models import BrazosPropertySnapshot
-from counties.brazos.portal import certified_archive_name
+from counties.brazos.portal import certified_archive_name, gis_archive_name
 from counties.brazos.property_import import (
     MODELS,
     brazos_candidate_load,
@@ -144,7 +144,7 @@ class RetainedGisStage(GisRefreshStage):
             path = Path(item["path"])
             if path.parent == original.parent and path.stem == original.stem:
                 copy_exact_source(item, root / path.name)
-        archive = _copy_archive(self.sources, f"bcad_gis_{year}.zip")
+        archive = _copy_archive(self.sources, gis_archive_name(year))
         return StagePreparation(
             "gis",
             year,

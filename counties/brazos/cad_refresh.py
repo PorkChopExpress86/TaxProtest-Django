@@ -49,7 +49,6 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar, cast
 
-import requests
 from django.conf import settings
 from django.core.management.base import CommandError
 
@@ -78,12 +77,10 @@ from counties.brazos.parsers.pacs import (
 )
 from counties.brazos.portal import (
     BCAD_PORTAL_URL,
-    CERTIFIED_ARCHIVE_PREFIX,
-    USER_AGENT,
-    certified_archive_name,
-    certified_export_links,
-    download_archive,
+    CERTIFIED_PAGE,
+    choose_archive,
     extract_zip,
+    offered_files,
     resolve_timestamped_file,
     select_offline_source_year,
     several_exports_message,
@@ -97,7 +94,7 @@ from counties.brazos.stage_contract import (
 )
 from counties.brazos.stage_reporting import SilentStageReporter, StageReporter
 from counties.brazos.tax_units import whole_property_rank
-from counties.common.import_writers import warn_of_newer_version, working_source_root
+from counties.common.import_writers import working_source_root
 from counties.common.models import ImportOperation
 from counties.common.tax_models import PropertyJurisdictionExemption
 
@@ -218,25 +215,17 @@ class CadRefreshStage:
     def style(self):
         return self._reporter.style
 
-    # ------------------------------------------------------------------ scrape
+    # ------------------------------------------------------------------ choose
 
-    def _scrape_archive(self, portal_url: str, year: int | None = None) -> tuple[str, int]:
-        """Return (absolute_url, year) for a certified archive.
+    def _choose_export(self, year: int | None) -> tuple[str, int]:
+        """Return (absolute_url, year) for a certified archive that BCAD's page lists.
 
-        ``certified_export_links`` says which links count. With ``year``, take
-        the export for that year; without it, the newest dated one, or the last
-        on the page, with year 0, when none has a year. Raises ``CommandError``
-        before anything is downloaded when the page lists no certified export,
-        none for ``year``, or more than one for the year to take.
+        With ``year``, take the export for that year; without it, the newest dated
+        one, or the last on the page, with year 0, when none has a year. Raises
+        ``CommandError`` before anything is downloaded when the page lists no
+        certified export, none for ``year``, or more than one for the year to take.
         """
-        self.stdout.write(f"Scraping BCAD portal: {portal_url}")
-        try:
-            response = requests.get(portal_url, headers={"User-Agent": USER_AGENT}, timeout=30)
-            response.raise_for_status()
-        except requests.RequestException as exc:
-            raise CommandError(f"Failed to fetch BCAD portal: {exc}") from exc
-
-        exports = certified_export_links(response.text, portal_url)
+        exports = offered_files(CERTIFIED_PAGE, log=self.stdout.write)
         offered = sorted(export_year for export_year in exports if export_year is not None)
         if year is not None and year not in exports:
             raise CommandError(
@@ -251,13 +240,6 @@ class CadRefreshStage:
         wanted = "Latest" if year is None else "Requested"
         self.stdout.write(f"{wanted} archive: {absolute_url} (year={chosen_year or 'unknown'})")
         return absolute_url, chosen_year or 0
-
-    # ------------------------------------------------------------------ download
-
-    def _download(self, url: str, destination: Path, *, force: bool, dry_run: bool) -> str:
-        return download_archive(
-            url, destination, force=force, dry_run=dry_run, log=self.stdout.write
-        )
 
     # ------------------------------------------------------------------ extract
 
@@ -628,20 +610,6 @@ class CadRefreshStage:
                 results[description.filename] = special_loaders[description](text_file, tax_year)
         return results
 
-    @staticmethod
-    def _selected_offline_source_year(
-        requested_year: int | None,
-        download_dir: Path,
-        extract_root: Path,
-    ) -> int | None:
-        """Prefer a retained requested source; otherwise expose the actual newest one."""
-        return select_offline_source_year(
-            requested_year,
-            download_dir,
-            extract_root,
-            archive_prefix=CERTIFIED_ARCHIVE_PREFIX,
-        )
-
     def prepare(self, options: RefreshOptions) -> StagePreparation:
         """Stage the certified source without changing database rows.
 
@@ -651,18 +619,18 @@ class CadRefreshStage:
         download_dir = working_source_root(Path(settings.BCAD_DOWNLOAD_DIR))
         extract_root = working_source_root(Path(settings.BCAD_EXTRACT_DIR), extracted=True)
 
+        url: str | None = None
         if options.skip_download:
-            source_year = self._selected_offline_source_year(
-                options.tax_year, download_dir, extract_root
+            source_year = select_offline_source_year(
+                CERTIFIED_PAGE, options.tax_year, download_dir, extract_root
             )
             if source_year is None:
                 raise CommandError(
                     "Cannot determine the certified source year; use --year when --skip-download "
                     "is set."
                 )
-            url = ""
         else:
-            url, source_year = self._scrape_archive(BCAD_PORTAL_URL, options.tax_year)
+            url, source_year = self._choose_export(options.tax_year)
             if not source_year:
                 raise CommandError(
                     "Could not determine a tax year for any certified export at "
@@ -678,19 +646,24 @@ class CadRefreshStage:
                 )
             )
 
-        archive = download_dir / certified_archive_name(source_year)
         extract_dir = extract_root / str(source_year)
-        if options.skip_download:
-            if not archive.exists() and not options.skip_extract:
-                raise CommandError(
-                    f"--skip-download set but archive not found: {archive}. "
-                    "Remove --skip-download or pass --year for an archive already on disk."
-                )
-        else:
-            url = self._download(url, archive, force=options.force, dry_run=options.dry_run)
-        warning = warn_of_newer_version(archive)
-        if warning is not None:
-            self.stdout.write(self.style.WARNING(warning))
+        chosen = choose_archive(
+            CERTIFIED_PAGE,
+            source_year,
+            download_dir,
+            url=url,
+            force=options.force,
+            dry_run=options.dry_run,
+            log=self.stdout.write,
+        )
+        archive = chosen.path
+        if options.skip_download and not options.skip_extract and not archive.exists():
+            raise CommandError(
+                f"--skip-download set but archive not found: {archive}. "
+                "Remove --skip-download or pass --year for an archive already on disk."
+            )
+        if chosen.warning is not None:
+            self.stdout.write(self.style.WARNING(chosen.warning))
 
         if options.dry_run:
             if not options.skip_extract:
@@ -710,7 +683,10 @@ class CadRefreshStage:
             source_year=source_year,
             target_year=target_year,
             payload=CadStagePayload(
-                text_files=text_files, extract_dir=extract_dir, archive=archive, source_url=url
+                text_files=text_files,
+                extract_dir=extract_dir,
+                archive=archive,
+                source_url=chosen.url,
             ),
             cleanup_paths=(extract_dir,),
         )

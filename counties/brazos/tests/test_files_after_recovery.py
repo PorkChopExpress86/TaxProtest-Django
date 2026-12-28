@@ -26,11 +26,10 @@ from django.core.management import CommandError
 from django.utils.functional import cached_property as django_cached_property
 
 from counties.brazos.benchmark import write_complete_pacs_export
-from counties.brazos.gis_refresh import GIS_PORTAL_URL
 from counties.brazos.management.commands.import_brazos_tax_rates import BCAD_RATES_URL
 from counties.brazos.models import BrazosPropertySnapshot, PropertyAccount
 from counties.brazos.parsers.pacs import ENTITY_INFO_DESCRIPTION, INFO_DESCRIPTION
-from counties.brazos.portal import BCAD_PORTAL_URL, certified_archive_name
+from counties.brazos.portal import BCAD_PORTAL_URL, GIS_PORTAL_URL, certified_archive_name
 from counties.brazos.tests.fake_bcad import FakeBcad
 from counties.brazos.tests.test_bcad_archives import PROP_ID, BcadArchiveTestCase
 from counties.brazos.tests.test_import_brazos_assessment_history import _entity_info_line

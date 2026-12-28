@@ -11,9 +11,8 @@ from pathlib import Path
 
 import requests
 
-from counties.brazos.gis_refresh import GIS_PORTAL_URL
 from counties.brazos.models import BrazosHistoricalCoverage, PropertyAccount
-from counties.brazos.portal import BCAD_PORTAL_URL
+from counties.brazos.portal import BCAD_PORTAL_URL, GIS_PORTAL_URL
 from counties.brazos.tests.fake_bcad import FakeBcad
 from counties.brazos.tests.test_bcad_archives import (
     CAD_LINK,
