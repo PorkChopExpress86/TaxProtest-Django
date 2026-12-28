@@ -1,17 +1,14 @@
 # A `DownloadResult` that says which year's file it fetched
 
-`DownloadManager` can fetch the file of the year asked for or, after a 404, that of the year before. Its
-`DownloadResult` holds the address that it used, but not the year. The Harris import orchestrator and
-`load_gis_data` compare that address with the address of a year to find it out.
+`DownloadManager` can fetch the file of the year asked for or, after a 404, that of the year before or, for
+the parcels, one with no year in its address. Its `DownloadResult` holds the address that it used, but not
+the year. The Harris import orchestrator and `load_gis_data` compare that address with the address of a year
+to find it out.
 
 ## Why this is out of scope
 
-Both callers store the right year today, so the change would fix nothing.
-
-They also need different answers. The orchestrator stores whichever year the address belongs to. For
-`load_gis_data` only the address of the current year confirms the year of a parcel layer, and the year
-stays unknown for any other, such as one given with `--url`. A year in the result would leave that rule
-in the command.
+For every address in the HCAD source catalog both callers store the right year, or none for a file without
+one, so the change would fix nothing.
 
 Both comparisons end in stored evidence, which ADR-0024 treats as a contract. That is a risk to take for
 a fault, not for a few shorter lines.

@@ -14,6 +14,8 @@ forgets goes when the run ends. Since `dde8b01` each run has import folders of i
 forgets its folder settings does not reach those of the checkout.
 
 A helper would touch many test files, or serve a few of them and leave two ways to do the same thing.
+Moving the three helpers that `hcad_imports.py` borrows from test modules, which #552 also proposes, only
+made sense together with it.
 
 What would change this decision: a test that fails because of a schema or a file that another test left, or
 a change to how candidate schemas are named or stored that all of these places would have to follow.
