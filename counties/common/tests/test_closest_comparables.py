@@ -118,6 +118,7 @@ class ClosestComparablesTests(TestCase):
     def follow_wider_search(self, page):
         wider = "?max_distance=25&max_results=100&min_score=30"
         self.assertContains(page, f'<a href="{wider}"')
+        self.assertIn("Search within 25 miles, up to 100 results", self.text(page))
         return self.client.get(page.request["PATH_INFO"] + wider)
 
     def text(self, response) -> str:
@@ -196,7 +197,12 @@ class ClosestComparablesTests(TestCase):
         harris_home("HINSIDE", 2100, miles=1)
         harris_home("HOUTSIDE", 3100, miles=0.5)
 
-        self.assert_ordinary(self.get("similar_properties", HARRIS_SUBJECT), ["HINSIDE"])
+        page = self.get("similar_properties", HARRIS_SUBJECT)
+        self.assert_ordinary(page, ["HINSIDE"])
+        self.assertIn(
+            "Try expanding your search radius or lowering the minimum similarity score.",
+            self.text(page),
+        )
 
     def test_weak_matches_inside_the_window_keep_the_window(self):
         harris_mansion()
@@ -237,9 +243,7 @@ class ClosestComparablesTests(TestCase):
                 self.assertIn("No Similar Properties Found", self.text(page))
                 self.assertNotIn("closest matches", self.text(page))
                 self.assertIn(
-                    "This search found no comparable home within 10 miles. "
-                    "Try a larger search radius.",
-                    self.text(page),
+                    "This search found no comparable home within 10 miles.", self.text(page)
                 )
                 self.assertNotIn("lowering the minimum similarity score", self.text(page))
                 self.assertTrue(self.follow_wider_search(page).context["comps"])
@@ -262,7 +266,6 @@ class ClosestComparablesTests(TestCase):
         page = self.get("similar_properties", HARRIS_SUBJECT, max_distance=25)
 
         self.assertIn("This search found no comparable home within 25 miles.", self.text(page))
-        self.assertNotIn("Try a larger search radius", self.text(page))
         self.assertNotIn("expanding your search radius", self.text(page))
         self.assertNotContains(page, "Search within 25 miles")
 
