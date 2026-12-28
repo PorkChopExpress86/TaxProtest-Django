@@ -51,6 +51,7 @@ from typing import Any, ClassVar, TypeVar, cast
 
 from django.conf import settings
 from django.core.management.base import CommandError
+from django.db import connection, models
 
 from counties.brazos.models import (
     PropertyAccount,
@@ -711,6 +712,137 @@ class CadRefreshStage:
         return StageResult(name=self.name, metrics=results)
 
 
+#: The most decimals that PostgreSQL reads, and the exponent from which it reads no number, not
+#: even zero. Both apply before it rounds to a column's own decimals.
+_MOST_DECIMALS = 16_383
+_FIRST_UNREADABLE_EXPONENT = 1_073_741_823
+
+#: A column holds the numbers between these two, which it does not hold itself.
+_Limits = tuple[Decimal | int, Decimal | int]
+
+
+def _column_limits(model: type[models.Model]) -> dict[str, _Limits]:
+    """The limits of each number column of ``model``."""
+    limits: dict[str, _Limits] = {}
+    for field in model._meta.concrete_fields:
+        if isinstance(field, models.DecimalField):
+            # PostgreSQL rounds a half away from zero, so half of the last decimal below the
+            # next power of ten is the first number that becomes too large.
+            whole_digits = field.max_digits - field.decimal_places
+            limit = Decimal(10) ** whole_digits - Decimal(5).scaleb(-field.decimal_places - 1)
+            limits[field.name] = (-limit, limit)
+        elif isinstance(field, models.IntegerField):
+            smallest, largest = connection.ops.integer_field_range(field.get_internal_type())
+            limits[field.name] = (smallest - 1, largest + 1)
+    return limits
+
+
+def _fits(number: Decimal | int | None, limits: _Limits) -> bool:
+    """Whether PostgreSQL stores ``number`` in the column with these ``limits``."""
+    if number is None:
+        return True
+    low, high = limits
+    if not low < number < high:
+        return False
+    # adjusted() is quick, and settles every number but those with an extreme exponent.
+    return (
+        isinstance(number, int)
+        or -10_000 < number.adjusted() < 10_000
+        or -_MOST_DECIMALS <= cast(int, number.as_tuple().exponent) < _FIRST_UNREADABLE_EXPONENT
+    )
+
+
+#: Names a field of a parsed row whose number the load stores and its column cannot hold.
+_TooLargeCheck = Callable[[Mapping[str, Any]], str | None]
+
+
+def _too_large_check(description: PacsFileDescription) -> _TooLargeCheck:
+    """The check for the rows of one file, which must get them in the order of the file.
+
+    A number that the load does not store never fails it.
+    """
+    if description is ENTITY_INFO_DESCRIPTION:
+        return _entity_check()
+    if description is IMPROVEMENT_DETAIL_ATTR_DESCRIPTION:
+        return _attribute_check()
+    if description is IMPROVEMENT_DETAIL_DESCRIPTION:
+        return _plain_check(description, PropertyImprovementDetail)
+    return _plain_check(description, CadRefreshStage._PLAIN_LOAD_MODELS[description])
+
+
+def _plain_check(description: PacsFileDescription, model: type[models.Model]) -> _TooLargeCheck:
+    """For a file whose parsed fields are stored under their own names in ``model``."""
+    limits = _column_limits(model)
+    del limits["tax_year"]  # Already the year of the import, by the key and year check.
+    parsed_names = description.parse_fn(" " * description.minimum_length)
+    columns = [(name, limits[name]) for name in parsed_names if name in limits]
+
+    def check(fields: Mapping[str, Any]) -> str | None:
+        for name, column_limits in columns:
+            if not _fits(fields[name], column_limits):
+                return name
+        return None
+
+    return check
+
+
+def _entity_check() -> _TooLargeCheck:
+    """Follows ``_load_entity_info``: only a row with an exemption stores its taxable value."""
+    limits = _column_limits(PropertyJurisdictionExemption)
+
+    def check(fields: Mapping[str, Any]) -> str | None:
+        # PropertyAccount.assessed_value, which gets this number too, has the same size.
+        if not _fits(fields["assessed_value"], limits["assessed_value"]):
+            return "assessed_value"
+        has_exemption = False
+        for name, _ in EXEMPTION_AMOUNT_FIELDS:
+            if amount := fields[name]:
+                has_exemption = True
+                if not _fits(amount, limits["exemption_amount"]):
+                    return name
+        if has_exemption and not _fits(fields["taxable_value"], limits["taxable_value"]):
+            return "taxable_value"
+        return None
+
+    return check
+
+
+def _attribute_check() -> _TooLargeCheck:
+    """Follows ``_load_improvement_detail_attr``: an improvement keeps its first readable value
+    of each column, and only an extra feature stores its ``detail_seq``."""
+    limits = _column_limits(PropertyBuildingCharacteristic)
+    feature_limits = _column_limits(PropertyExtraFeature)
+    kept: set[tuple[str, str, str]] = set()
+
+    def check(fields: Mapping[str, Any]) -> str | None:
+        attribute_type = fields["attribute_type"]
+        if attribute_type == "Plumbing":
+            column = "bathrooms"
+        elif attribute_type in WIDE_ATTRIBUTE_FIELDS:
+            column = WIDE_ATTRIBUTE_FIELDS[attribute_type]
+            if column not in limits:
+                return None
+        else:
+            fits = _fits(fields["detail_seq"], feature_limits["detail_seq"])
+            return None if fits else "detail_seq"
+
+        key = (fields["prop_id"], fields["imp_id"], column)
+        if key in kept:
+            return None
+        number: Decimal | int | None
+        if column == "bathrooms":
+            # The half baths always fit: the ten characters of the value leave them eight digits.
+            number, _ = _parse_bathrooms(fields["attribute_value"])
+        else:
+            number = _attr_int_or_none(fields["attribute_value"])
+        if number is None:
+            return None
+        kept.add(key)
+        return None if _fits(number, limits[column]) else "attribute_value"
+
+    return check
+
+
 def inspect_cad(operation: ImportOperation, preparation: StagePreparation) -> StageResult:
     """Retain, preflight, and inspect the selected CAD inputs in one pass per file."""
     payload = preparation.payload
@@ -735,6 +867,8 @@ def inspect_cad(operation: ImportOperation, preparation: StagePreparation) -> St
     duplicates = {}
     for description in PACS_FILE_DESCRIPTIONS:
         filename = description.filename
+        whole_numbers = pacs.whole_number_fields(description.layout)
+        too_large = _too_large_check(description)
         seen = {}
         count = duplicate = 0
         for number, record in enumerate(iter_pacs_records(payload.text_files[filename]), 1):
@@ -766,9 +900,12 @@ def inspect_cad(operation: ImportOperation, preparation: StagePreparation) -> St
             prop_id = fields["prop_id"]
             if not prop_id.isdigit() or len(prop_id) != 12:
                 raise CommandError(f"Invalid canonical property key in {filename}, row {number}.")
-            malformed = pacs.malformed_numeric_fields(line, description.layout)
-            if malformed:
-                raise CommandError(f"Malformed numeric {malformed[0]} in {filename}, row {number}.")
+            malformed = pacs.malformed_numeric_fields(
+                line, description.layout
+            ) or pacs.malformed_whole_numbers(line, whole_numbers)
+            refused = malformed[0] if malformed else too_large(fields)
+            if refused:
+                raise CommandError(f"Malformed numeric {refused} in {filename}, row {number}.")
             key = tuple(fields[name] for name in description.identity_key)
             fingerprint = pacs.row_fingerprint(fields)
             if key in seen:

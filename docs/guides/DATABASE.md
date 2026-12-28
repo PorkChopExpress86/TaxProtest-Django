@@ -495,6 +495,11 @@ The first import of the county is always held for review. Approve and apply it
 ([Data imports](../../README.md#data-imports)) before command 3, which until then fails with
 "No PropertyAccount rows exist to scope the import to".
 
+Command 3 saves each year as soon as it has checked it. After a failed import, the good years before the
+error are loaded, and later years are as they were. Until the import is run again without an error, the
+site can show new and old years side by side. Running the same command again is safe: a good year's rows
+replace its earlier ones.
+
 BCAD can publish a rate of 0 for a unit that has not adopted its rate yet. `import_brazos_tax_rates` then
 stores no rate for that unit, removes the one stored for the same year, and names the unit in a warning:
 run it again once BCAD publishes the rate.
@@ -636,6 +641,20 @@ compare a GIS archive when the published dataset was loaded without one.
 **When a warning says that `refresh_brazos_annual` cannot load a file:** the command needs both files of one
 year, and it takes only BCAD's newest GIS archive. That archive can come long after the certified export: the
 one for 2025 is dated May 2026.
+
+**When an import or a warning says that BCAD lists more than one GIS archive for a year:** no import chooses
+between them, so each import that reads the GIS page stops until BCAD lists one. To load one now, download it
+from BCAD, and the certified export of the same year too, because `--skip-download` takes both from disk. Put
+them in the download folder and run the refresh:
+
+```bash
+docker compose exec -T web sh -c 'cat > "$BCAD_DOWNLOAD_DIR"/bcad_gis_<year>.zip' < <GIS zip>
+docker compose exec -T web sh -c 'cat > "$BCAD_DOWNLOAD_DIR"/bcad_certified_<year>.zip' < <certified zip>
+docker compose exec web python manage.py refresh_brazos_annual --skip-download --year <year>
+```
+
+`load_brazos_gis` and `enrich_brazos_coordinates` need only the GIS zip. Their commands are in step 2 for
+Brazos under [Old import files](#old-import-files).
 
 ### Old import files
 

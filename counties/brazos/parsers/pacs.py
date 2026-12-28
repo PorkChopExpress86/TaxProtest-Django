@@ -32,7 +32,7 @@ import re
 from collections import Counter, deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Context, Decimal, InvalidOperation
 from itertools import islice
 from pathlib import Path
 from typing import Any, NamedTuple, TextIO, TypedDict, cast
@@ -143,6 +143,11 @@ def _text(raw: str) -> str:
     return _WHITESPACE_RE.sub(" ", raw.strip())
 
 
+#: Gives Infinity or NaN where Decimal's own arithmetic raises, so that a parser never fails
+#: and CAD inspection can say which field is wrong.
+_UNTRAPPED = Context(traps=[])
+
+
 def _qty4(raw: str) -> Decimal | None:
     """4 implied decimal places (acreage only), e.g. ``'00000005739000'``
     -> ``Decimal('573.9000')``."""
@@ -150,7 +155,7 @@ def _qty4(raw: str) -> Decimal | None:
     if not raw:
         return None
     try:
-        return Decimal(raw) / 10000
+        return _UNTRAPPED.divide(Decimal(raw), 10000)
     except InvalidOperation:
         return None
 
@@ -239,6 +244,27 @@ def malformed_numeric_fields(line: str, layout: Sequence[FieldSpec]) -> list[str
         if not numeric.is_finite() or (
             spec.cast in (_int_or_none, _int_or_zero) and numeric != numeric.to_integral_value()
         ):
+            malformed.append(spec.name)
+    return malformed
+
+
+def whole_number_fields(layout: Sequence[FieldSpec]) -> tuple[FieldSpec, ...]:
+    """The fields of ``layout`` that hold a whole number."""
+    return tuple(spec for spec in layout if spec.cast in (_int_or_none, _int_or_zero))
+
+
+def malformed_whole_numbers(line: str, fields: Sequence[FieldSpec]) -> list[str]:
+    """Names of those ``whole_number_fields`` that hold anything but the digits 0 to 9.
+
+    A blank field is not malformed. ``malformed_numeric_fields`` also accepts a sign, ``7.0``
+    and ``2E3``. The casts store a sign as part of the number, and read the other two as None
+    or 0 without saying so.
+    """
+    malformed = []
+    for spec in fields:
+        raw = line[spec.start : spec.end].strip()
+        # Not isdigit: it also accepts the superscripts of latin-1, which int() cannot read.
+        if raw and not raw.isdecimal():
             malformed.append(spec.name)
     return malformed
 
@@ -389,10 +415,10 @@ ENTITY_INFO_LAYOUT: tuple[FieldSpec, ...] = (
 class EntityInfoRow(TypedDict):
     """One parsed line from APPRAISAL_ENTITY_INFO.TXT; field set/types mirror
     ENTITY_INFO_LAYOUT exactly. Two independent callers (``load_brazos_cad``'s
-    ``_load_entity_info`` and ``import_brazos_assessment_history``'s
-    ``_roll_up_year``) pull fields out of this shape -- typing it means a
-    field renamed here, or a typo at either call site, is a mypy error
-    instead of a silent ``KeyError``/``None`` deep inside a bulk-load loop.
+    ``_load_entity_info`` and ``history_year.examine``) pull fields out of this
+    shape -- typing it means a field renamed here, or a typo at either call site,
+    is a mypy error instead of a silent ``KeyError``/``None`` deep inside a
+    bulk-load loop.
     """
 
     prop_id: str
@@ -486,7 +512,7 @@ def _component_total(first: Decimal | None, second: Decimal | None) -> Decimal |
     """Both components added together, or None when either is missing."""
     if first is None or second is None:
         return None
-    return first + second
+    return _UNTRAPPED.add(first, second)
 
 
 #: The property's street address in INFO_LAYOUT, in the order its parts are written.

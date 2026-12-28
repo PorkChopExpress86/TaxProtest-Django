@@ -2,7 +2,7 @@
 
 Harris rows carry the Harris cap flag, HCAD's own Y/N/Pending Cap_acct: it says
 whether a cap holds the year's value down, and the value says which cap. Brazos
-rows carry a *derived* flag (see import_brazos_assessment_history's docstring)
+rows carry a *derived* flag (see counties/brazos/history_year.py's docstring)
 that no cap is chosen from. These tests pin that the two are read differently.
 """
 

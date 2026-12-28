@@ -283,13 +283,23 @@ class GisPageTests(MessageTestCase):
             with self.subTest(first=links[0]):
                 self.assert_chosen(*links, address=self.NEWEST)
 
-    def test_the_last_of_several_links_for_the_newest_year_is_chosen(self):
+    def test_several_links_for_the_newest_year_are_refused(self):
         first, second = "/uploads/a.zip", "/uploads/b.zip"
         for addresses in ((first, second), (second, first), (first, second, first)):
             with self.subTest(addresses):
-                links = [("2026 Certified Shapefiles Download", each) for each in addresses]
+                self.bcad.links[GIS_PAGE] = [
+                    ("2026 Certified Shapefiles Download", each) for each in addresses
+                ]
 
-                self.assert_chosen(*links, address=addresses[-1])
+                self.assert_fails(
+                    "BCAD lists more than one GIS archive for 2026: "
+                    f"https://brazoscad.org{addresses[0]} and "
+                    f"https://brazoscad.org{addresses[1]}",
+                    GIS,
+                )
+
+                self.assert_printed(f"Scraping BCAD GIS portal: {GIS_PAGE}")
+                self.assertEqual(self.bcad.requests, [("GET", GIS_PAGE)])
 
     def test_a_page_without_a_certified_layer_is_named(self):
         monthly, map_book = self.OTHERS

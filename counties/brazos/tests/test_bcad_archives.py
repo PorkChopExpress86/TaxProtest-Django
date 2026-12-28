@@ -26,9 +26,6 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from counties.brazos.management.commands.import_brazos_assessment_history import (
-    Command as HistoryCommand,
-)
 from counties.brazos.models import (
     BrazosPropertySnapshot,
     CoordinateEnrichmentAudit,
@@ -787,12 +784,14 @@ class ForcedDownloadTests(EnrichmentTestCase):
         self.add_an_unrelated_zip()
         before = {path for path in self.root.rglob("*") if path.is_file()}
 
-        with patch.object(HistoryCommand, "_roll_up_year", side_effect=AssertionError) as roll_up:
+        with patch(
+            "counties.brazos.history_year.iter_pacs_records", side_effect=AssertionError
+        ) as read_records:
             with self.assertRaises(AssertionError):
                 self.import_history("--all-accounts", "--dry-run")
 
         self.assertTrue(
-            str(roll_up.call_args.args[0]).endswith(
+            str(read_records.call_args.args[0]).endswith(
                 NESTED_SEPTEMBER + ENTITY_INFO_DESCRIPTION.filename
             )
         )

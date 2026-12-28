@@ -163,6 +163,27 @@ class UnrelatableTests(CapExplanationTestCase):
         self.assert_explains(market_basis(market_value=None), CapCase.MISSING, MISSING)
         self.assertNotEqual(capped_basis(market_value=None).case, CapCase.MISSING)
 
+    def test_a_market_value_of_zero_is_missing_when_the_target_is_on_a_market_basis(self):
+        for target in (Decimal("400000"), None):
+            with self.subTest(target=target):
+                self.assert_explains(
+                    market_basis(market_value=Decimal("0.00"), target=target),
+                    CapCase.MISSING,
+                    MISSING,
+                )
+
+    def test_a_market_value_of_zero_changes_nothing_on_a_capped_basis(self):
+        for target, case in (
+            (Decimal("400000"), CapCase.NOT_BELOW_TAXED_VALUE),
+            (Decimal("200000"), CapCase.DIRECT),
+            (None, CapCase.NO_TARGET),
+        ):
+            with self.subTest(target=target):
+                explanation = capped_basis(market_value=Decimal("0.00"), target=target)
+
+                self.assertEqual(explanation.case, case)
+                self.assertEqual(explanation, capped_basis(market_value=None, target=target))
+
     def test_missing_comes_before_no_target(self):
         self.assertEqual(market_basis(taxed_value=None, target=None).case, CapCase.MISSING)
 
