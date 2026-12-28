@@ -553,7 +553,7 @@ mapping there and nowhere else
 
 ### Translated-row persistence
 - Callers submit one immutable request naming the Property, Building, or Extra Feature dataset and either Replace or Add Missing intent.
-- The rows stream from `hcad_fast` through `COPY` into a temporary table, and from there into the dataset's own table. The stream names its columns; persistence adds the timestamps and the batch id.
+- The rows stream from `hcad_fast` through `COPY` into a temporary table, and from there into the dataset's own table. The stream names its columns; persistence adds the timestamps and, for buildings and extra features, the batch id.
 - One transaction covers a request. A row whose identity is already stored, or came earlier in the file, is counted as skipped and changes nothing.
 - A replacement without a loadable row is refused, and the stored rows stay.
 - Property replacement invalidates its Building and Extra Feature dependents. The Harris import rebuilds its account map before translating those datasets.
