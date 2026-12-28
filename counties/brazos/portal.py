@@ -14,6 +14,9 @@ open a zip through it (#326).
 page (``GIS_PAGE``) for every import of their files, and returns each year's addresses.
 An import decides itself what several addresses for one year mean.
 
+``choose_archive`` decides for the certified and the GIS import which zip of a year is used, the
+one on disk or a download. ``select_offline_source_year`` finds the year when no page is read.
+
 Both link rules are here too: ``certified_export_links`` says which links of the
 certified-data page are certified exports, and ``gis_archive_links`` which links of the GIS
 page are certified parcel layers. They read the text of a page, because the BCAD source
@@ -50,6 +53,7 @@ from compression.zstd import ZstdError
 from django.core.management.base import CommandError
 
 from counties.common.import_source_digests import PART_SUFFIX
+from counties.common.import_writers import warn_of_newer_version
 
 logger = logging.getLogger("brazos_cad")
 
@@ -73,13 +77,6 @@ GIS_PORTAL_URL = "https://brazoscad.org/tax-information/gis/"
 # Shapefiles Download" or "Brazos County Map Book Download" -- both real
 # links on the same page that aren't parcel-boundary data for a specific year.
 CERTIFIED_LINK_RE = re.compile(r"certified\s+shapefiles", re.IGNORECASE)
-#: Name prefix of a retained certified archive, ``<prefix><year>.zip``.
-CERTIFIED_ARCHIVE_PREFIX = "bcad_certified_"
-
-
-def certified_archive_name(year: int) -> str:
-    """File name a certified year's archive is retained under."""
-    return f"{CERTIFIED_ARCHIVE_PREFIX}{year}.zip"
 
 
 def certified_export_links(page: str, page_url: str) -> dict[int | None, list[str]]:
@@ -180,10 +177,27 @@ class PortalPage(Generic[_Year]):
     name: str
     #: The addresses for each year in the text of a page, given the page's own address too.
     links: Callable[[str, str], dict[_Year, list[str]]]
+    #: What the name of a retained archive starts with, before its year.
+    archive_prefix: str
+
+    def archive_name(self, year: int) -> str:
+        return f"{self.archive_prefix}{year}.zip"
 
 
-CERTIFIED_PAGE = PortalPage(BCAD_PORTAL_URL, "BCAD portal", certified_export_links)
-GIS_PAGE = PortalPage(GIS_PORTAL_URL, "BCAD GIS portal", gis_archive_links)
+CERTIFIED_PAGE = PortalPage(
+    BCAD_PORTAL_URL, "BCAD portal", certified_export_links, "bcad_certified_"
+)
+GIS_PAGE = PortalPage(GIS_PORTAL_URL, "BCAD GIS portal", gis_archive_links, "bcad_gis_")
+
+
+def certified_archive_name(year: int) -> str:
+    """File name a certified year's archive is retained under."""
+    return CERTIFIED_PAGE.archive_name(year)
+
+
+def gis_archive_name(year: int) -> str:
+    """File name the archive of a year's certified parcel layer is retained under."""
+    return GIS_PAGE.archive_name(year)
 
 
 def offered_files(
@@ -203,15 +217,14 @@ def offered_files(
 
 
 def select_offline_source_year(
+    page: PortalPage[_Year],
     requested_year: int | None,
     download_dir: Path,
     extract_root: Path,
-    *,
-    archive_prefix: str,
 ) -> int | None:
-    """Prefer a retained requested source; otherwise expose the newest on disk."""
+    """Prefer a retained requested source of ``page``; otherwise expose the newest on disk."""
     if requested_year is not None:
-        archive = download_dir / f"{archive_prefix}{requested_year}.zip"
+        archive = download_dir / page.archive_name(requested_year)
         extracted = extract_root / str(requested_year)
         if archive.exists() or extracted.is_dir():
             return requested_year
@@ -224,8 +237,8 @@ def select_offline_source_year(
             if child.is_dir() and child.name.isdigit()
         )
     if download_dir.is_dir():
-        for archive in download_dir.glob(f"{archive_prefix}*.zip"):
-            label = archive.stem.removeprefix(archive_prefix)
+        for archive in download_dir.glob(f"{page.archive_prefix}*.zip"):
+            label = archive.stem.removeprefix(page.archive_prefix)
             if label.isdigit():
                 years.add(int(label))
     return max(years) if years else None
@@ -305,6 +318,46 @@ def download_archive(
             raise CommandError(f"Failed to download {url}: {exc}") from exc
         raise
     return url
+
+
+@dataclass(frozen=True)
+class ChosenArchive:
+    """The zip that an import uses for a year."""
+
+    #: Where the zip is. Nothing is there after a dry run without one, or when one that was not to
+    #: be downloaded is not on disk.
+    path: Path
+    #: The address the zip came from, or ``""`` when it is not known to be BCAD's file.
+    url: str
+    #: The stored warning of a newer version or of a rejected candidate, for the caller to print.
+    warning: str | None
+
+
+def choose_archive(
+    page: PortalPage[_Year],
+    year: int,
+    download_dir: Path,
+    *,
+    url: str | None,
+    force: bool,
+    dry_run: bool,
+    log: Callable[[str], None],
+) -> ChosenArchive:
+    """Choose the zip of ``year`` for an import of ``page``'s files, downloading it if need be.
+
+    ``url`` is the address that the page lists, for ``download_archive``. ``None`` means that
+    nothing may be requested, and then a zip that is not on disk is for the caller to refuse.
+
+    A zip is checked for a newer version after a forced download too, because BCAD can deliver the
+    bytes that a rejected candidate held.
+
+    Requires an active ``county_writer(operation)`` reservation, as ``warn_of_newer_version`` does.
+    """
+    path = download_dir / page.archive_name(year)
+    source_url = ""
+    if url is not None:
+        source_url = download_archive(url, path, force=force, dry_run=dry_run, log=log)
+    return ChosenArchive(path, source_url, warn_of_newer_version(path))
 
 
 def _run_7z(action: str, archive: Path, *arguments: str) -> None:
