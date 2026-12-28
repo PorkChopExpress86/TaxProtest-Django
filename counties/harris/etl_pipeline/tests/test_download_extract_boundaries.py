@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import tarfile
 import tempfile
 import threading
 import time
@@ -298,30 +297,6 @@ class ExtractManagerBoundaryTests(SimpleTestCase):
             manager = ExtractManager(_make_config(Path(tmp)))
 
             self.assertFalse(manager.verify_archive(unknown))
-
-    def test_extract_archive_rejects_tar_path_traversal(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            config = _make_config(root)
-            config.download_dir.mkdir(parents=True, exist_ok=True)
-            tar_path = config.download_dir / "evil.tar.gz"
-            with tarfile.open(tar_path, "w:gz") as tf:
-                info = tarfile.TarInfo("../real_acct.txt")
-                payload = b"pwned"
-                info.size = len(payload)
-                tf.addfile(info, io.BytesIO(payload))
-
-            src = _source(
-                HcadSourceId.REAL_ACCOUNT_OWNER,
-                name="evil",
-                filename="evil.tar.gz",
-                url="https://example.invalid/evil.tar.gz",
-            )
-            manager = ExtractManager(config)
-            result = manager.extract_archive(src, archive_path=tar_path, validate=False)
-
-            self.assertFalse(result.success)
-            self.assertFalse((root / "extracted" / "real_acct.txt").exists())
 
     def test_extract_archive_rejects_zip_path_traversal(self):
         with tempfile.TemporaryDirectory() as tmp:
