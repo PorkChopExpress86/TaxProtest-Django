@@ -64,6 +64,10 @@ parcel is meant, and a parcel row with PROP_ID 0 belongs to no property and is
 skipped. ``inspect_gis`` stores a warning about each (#500), and refuses a layer with any
 other id that cannot be loaded.
 
+A living area, year built, state code or class code that cannot be right or does not fit
+its column is ignored, and the rest of the property loads. ``inspect_gis`` stores one
+warning that names such properties (#571).
+
 A property that the parcel layer does not have loses coordinates that
 ``enrich_brazos_coordinates`` took from an earlier year's layer, and one warning
 counts such properties (#546).
@@ -75,12 +79,16 @@ import glob
 import logging
 import math
 import shutil
+from collections.abc import Sequence
+from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.management.base import CommandError
 
+from counties.brazos.column_limits import fits_column, limits_by_column
 from counties.brazos.gis_coordinates import interpret_gis_coordinates, normalize_prop_id
 from counties.brazos.models import PropertyAccount
 from counties.brazos.portal import (
@@ -143,19 +151,83 @@ def _join_address(*parts: object) -> str:
     return " ".join(p for p in (_clean_str(part) for part in parts) if p)
 
 
-def _clean_decimal(value: Any):
-    if value is None or _is_nan(value):
-        return None
-    return value
+class _BuildingValues(NamedTuple):
+    """What to store of a parcel row's building columns."""
+
+    living_area: Decimal | None
+    year_built: int | None
+    state_class: str
+    class_code: str
+    #: Whether the row has a value that cannot be right or does not fit its column.
+    ignored: bool
 
 
-def _clean_int(value: Any) -> int | None:
-    if value is None or _is_nan(value):
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
+class _BuildingValueReader:
+    """Reads the building values of parcel rows, leaving out what cannot be stored or be right.
+
+    The inspection and the load both use it, so the warning names what the load leaves out.
+    """
+
+    #: The columns of the parcel layer that ``read`` uses.
+    COLUMNS = ("living_are", "yr_built", "yr_blt", "state_cd", "class_cd")
+
+    def __init__(self) -> None:
+        limits = limits_by_column(PropertyAccount)
+        self._area_limits = limits["living_area"]
+        self._year_limits = limits["year_built"]
+        fields = PropertyAccount._meta
+        self._area_field = fields.get_field("living_area")
+        self._state_length = fields.get_field("state_class").max_length
+        self._class_length = fields.get_field("class_code").max_length
+
+    def read(self, row: Any) -> _BuildingValues:
+        area, bad_area = self._area(getattr(row, "living_are", None))
+        # yr_built and yr_blt are NOT simple duplicates: on the real
+        # export, both are present and disagree on ~2.4% of parcels
+        # (1,503/62,058) -- always with yr_blt >= yr_built, consistent
+        # with yr_blt being an "effective" year (reset by a major
+        # renovation) rather than true original construction year. Prefer
+        # yr_built (also the more complete field: populated on 144 rows
+        # where yr_blt is 0, vs. only 1,422 the other way).
+        year, bad_year = self._year(getattr(row, "yr_built", None))
+        if not year:
+            year, bad_effective_year = self._year(getattr(row, "yr_blt", None))
+            bad_year = bad_year or bad_effective_year
+        state, bad_state = self._code(getattr(row, "state_cd", None), self._state_length)
+        code, bad_code = self._code(getattr(row, "class_cd", None), self._class_length)
+        return _BuildingValues(
+            area, year, state, code, ignored=bad_area or bad_year or bad_state or bad_code
+        )
+
+    # Each returns the value to store, and whether it ignored the one in the layer.
+
+    def _area(self, value: Any) -> tuple[Decimal | None, bool]:
+        if not _clean_str(value):
+            return None, False
+        try:
+            # As Django reads it when it stores the value. Only a finite number passes.
+            area = self._area_field.to_python(value)
+        except ValidationError:
+            return None, True
+        if area < 0 or not fits_column(area, self._area_limits):
+            return None, True
+        return area, False
+
+    def _year(self, value: Any) -> tuple[int | None, bool]:
+        if not _clean_str(value):
+            return None, False
+        try:
+            year = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return None, True
+        if year < 0 or not fits_column(year, self._year_limits):
+            return None, True
+        return year, False
+
+    @staticmethod
+    def _code(value: object, max_length: int) -> tuple[str, bool]:
+        code = _clean_str(value)
+        return ("", True) if len(code) > max_length else (code, False)
 
 
 class GisRefreshStage:
@@ -214,6 +286,7 @@ class GisRefreshStage:
         self.stdout.write(f"Loaded {len(gdf)} parcel features (CRS={gdf.crs})")
         coordinates_by_id = interpret_gis_coordinates(gdf).unambiguous_coordinates
 
+        building_values = _BuildingValueReader()
         updates: dict[str, dict] = {}
         for row in gdf.itertuples(index=False):
             prop_id = normalize_prop_id(row.PROP_ID)
@@ -232,17 +305,7 @@ class GisRefreshStage:
             if situs_unit:
                 situs_address = f"{situs_address} {situs_unit}".strip()
 
-            # yr_built and yr_blt are NOT simple duplicates: on the real
-            # export, both are present and disagree on ~2.4% of parcels
-            # (1,503/62,058) -- always with yr_blt >= yr_built, consistent
-            # with yr_blt being an "effective" year (reset by a major
-            # renovation) rather than true original construction year. Prefer
-            # yr_built (also the more complete field: populated on 144 rows
-            # where yr_blt is 0, vs. only 1,422 the other way).
-            yr_built = _clean_int(getattr(row, "yr_built", None)) or _clean_int(
-                getattr(row, "yr_blt", None)
-            )
-
+            building = building_values.read(row)
             fields = {
                 "situs_address": situs_address,
                 # No situs_city/situs_zip: the shapefile has no genuine situs
@@ -256,12 +319,12 @@ class GisRefreshStage:
                 "situs_state": "TX",
                 # total_value/land_value/improvement_value/assessed_value:
                 # deliberately NOT sourced here -- see module docstring.
-                "state_class": _clean_str(getattr(row, "state_cd", None)),
+                "state_class": building.state_class,
                 "latitude": latitude,
                 "longitude": longitude,
-                "living_area": _clean_decimal(getattr(row, "living_are", None)),
-                "year_built": yr_built,
-                "class_code": _clean_str(getattr(row, "class_cd", None)),
+                "living_area": building.living_area,
+                "year_built": building.year_built,
+                "class_code": building.class_code,
             }
             if latitude is None:
                 # The row can still name the source of the coordinates that this replaces.
@@ -475,15 +538,43 @@ def _older_coordinates_warning(count: int, layer_year: int) -> str:
     )
 
 
-def _split_parcels_warning(prop_ids: tuple[str, ...]) -> str:
-    """Name the properties that have several parcels, up to a number that can be read."""
+def _named(prop_ids: Sequence[str]) -> str:
+    """Name the properties, up to a number that can be read."""
+    count = len(prop_ids)
+    named = ", ".join(prop_ids[:NAMED_PROPERTIES])
+    return f"{named} and {count - NAMED_PROPERTIES} more" if count > NAMED_PROPERTIES else named
+
+
+def _split_parcels_warning(prop_ids: Sequence[str]) -> str:
     count = len(prop_ids)
     affected = "1 property, which gets" if count == 1 else f"{count} properties, which get"
-    named = ", ".join(prop_ids[:NAMED_PROPERTIES])
-    others = f" and {count - NAMED_PROPERTIES} more" if count > NAMED_PROPERTIES else ""
     return (
-        f"BCAD's parcel layer has several parcels for {affected} no coordinates: {named}{others}."
+        f"BCAD's parcel layer has several parcels for {affected} no coordinates: "
+        f"{_named(prop_ids)}."
     )
+
+
+def _ignored_values_warning(prop_ids: Sequence[str]) -> str:
+    count = len(prop_ids)
+    affected = "1 property" if count == 1 else f"{count} properties"
+    return (
+        "Ignored a living area, year built, state code or class code that cannot be right for "
+        f"{affected} of BCAD's parcel layer: {_named(prop_ids)}."
+    )
+
+
+def _properties_with_ignored_values(frame: Any) -> list[str]:
+    """The properties, in order, for which the load ignores a building value of ``frame``."""
+    building_values = _BuildingValueReader()
+    # Reading the other columns too would take more than twice as long.
+    columns = ["PROP_ID", *(name for name in building_values.COLUMNS if name in frame)]
+    ignored: dict[str, bool] = {}
+    for row in frame[columns].itertuples(index=False):
+        prop_id = normalize_prop_id(row.PROP_ID)
+        if prop_id is not None:
+            # The last row of a property wins, as it does in the load.
+            ignored[prop_id] = building_values.read(row).ignored
+    return sorted(prop_id for prop_id, is_ignored in ignored.items() if is_ignored)
 
 
 def inspect_gis(operation: ImportOperation, preparation: StagePreparation) -> StageResult:
@@ -510,6 +601,9 @@ def inspect_gis(operation: ImportOperation, preparation: StagePreparation) -> St
     if unowned:
         parcels = "1 parcel" if unowned == 1 else f"{unowned} parcels"
         operation.warnings.append(f"Skipped {parcels} of BCAD's parcel layer whose PROP_ID is 0.")
+    with_ignored_values = _properties_with_ignored_values(frame)
+    if with_ignored_values:
+        operation.warnings.append(_ignored_values_warning(with_ignored_values))
     return StageResult(
         name="gis",
         metrics={
