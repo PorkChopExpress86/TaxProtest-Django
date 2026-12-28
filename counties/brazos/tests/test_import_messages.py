@@ -185,7 +185,7 @@ class ArchiveNotOnDiskTests(MessageTestCase):
             GIS,
             PARCELS,
             "gis/2026",
-            "Drop --skip-download so it can be fetched, or pass --year to name an archive "
+            "Drop --skip-download so it can be fetched, or name the year of an archive "
             "already on disk.",
         )
 

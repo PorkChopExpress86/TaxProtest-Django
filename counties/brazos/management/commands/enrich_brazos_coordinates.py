@@ -27,7 +27,9 @@ class Command(BaseCommand):
             "--source-year",
             type=int,
             help=(
-                "Expected GIS source year. Required only when selecting a retained offline source."
+                "Optional GIS source year. Without it, the newest GIS year is used: the newest "
+                "that BCAD offers or, with --skip-download, the newest on disk. With it, any other "
+                "year is refused."
             ),
         )
         parser.add_argument("--force", action="store_true", help="Re-download the GIS archive.")
