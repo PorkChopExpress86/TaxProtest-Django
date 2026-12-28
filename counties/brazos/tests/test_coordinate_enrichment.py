@@ -378,6 +378,47 @@ class CoordinateEnrichmentTests(TestCase):
         self.assertLess(output.index("Coordinate enrichment applied"), output.index("WARNING"))
         self.assertIn(str(self._observed_shapefile().parent), output)
 
+    def test_command_skips_an_unusable_id_and_keeps_the_audit_as_it_was(self):
+        import geopandas as gpd
+        from shapely.geometry import Point
+
+        def write_unusable_id(path: Path) -> None:
+            gpd.GeoDataFrame(
+                {"PROP_ID": [10055, -5]},
+                geometry=[Point(3556000, 10120000), Point(3561000, 10120000)],
+                crs="EPSG:2277",
+            ).to_file(path)
+
+        self._active_partial_snapshot()
+        account = PropertyAccount.objects.create(prop_id="000000010055", tax_year=2026)
+        self._request(source_writer=write_unusable_id)
+
+        call_command(
+            "enrich_brazos_coordinates",
+            *("--year", "2026", "--source-year", "2025", "--skip-download", "--skip-extract"),
+            *("--apply", "--minimum-match-rate", "0.5"),
+            stdout=StringIO(),
+        )
+
+        account.refresh_from_db()
+        self.assertEqual(account.coordinate_source_year, 2025)
+        self.assertIsNotNone(account.latitude)
+        self.assertEqual(
+            CoordinateEnrichmentAudit.objects.get().evidence,
+            {
+                "source_records": 2,
+                "usable_coordinate_records": 1,
+                "distinct_source_ids": 1,
+                "duplicate_source_ids": 0,
+                "invalid_coordinate_records": 0,
+                "target_accounts": 1,
+                "matched_accounts": 1,
+                "unmatched_target_accounts": 0,
+                "unmatched_source_ids": 0,
+                "match_rate": 1.0,
+            },
+        )
+
     def test_command_preserves_analysis_and_rejection_output(self):
         self._active_partial_snapshot()
         PropertyAccount.objects.create(prop_id="000000010013", tax_year=2026)

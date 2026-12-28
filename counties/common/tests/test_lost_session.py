@@ -14,6 +14,7 @@ from django.db import Error, OperationalError, connection
 
 from counties.common.candidate_lifecycle import Loaded, prepare
 from counties.common.import_audit import audited_operation
+from counties.common.import_source_selection import working_source_root
 from counties.common.import_states import OperationStatus
 from counties.common.import_writers import (
     DEAD_OPERATION_ERROR,
@@ -22,7 +23,6 @@ from counties.common.import_writers import (
     fenced_write,
     operation_is_alive,
     recover_writer,
-    working_source_root,
     writer_status,
 )
 from counties.common.models import ImportOperation

@@ -34,15 +34,15 @@ from counties.common.import_review import (
     review_candidate,
 )
 from counties.common.import_source_digests import tree_digests
-from counties.common.import_source_selection import choose_sources
-from counties.common.import_states import CandidateState, LegacyOperationStatus, OperationStatus
-from counties.common.import_writers import (
-    fail_operation,
+from counties.common.import_source_selection import (
+    choose_sources,
     read_only_source_root,
     scratch_root,
     warn_of_newer_version,
     working_source_root,
 )
+from counties.common.import_states import CandidateState, LegacyOperationStatus, OperationStatus
+from counties.common.import_writers import fail_operation
 from counties.common.models import CountyWriter, ImportCandidate, ImportOperation
 from counties.common.tests.fake_county import FAKE_COUNTY, fake_county_registration
 from counties.common.tests.test_newest_copy_cleanup import NewestCopyTestCase

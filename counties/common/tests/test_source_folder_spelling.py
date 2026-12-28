@@ -14,7 +14,7 @@ from pathlib import Path
 
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.common.tests.fake_county import FAKE_COUNTY
-from counties.common.tests.test_import_writers import UNAVAILABLE
+from counties.common.tests.test_import_source_selection import UNAVAILABLE
 from counties.common.tests.test_newest_copy_cleanup import NewestCopyTestCase
 
 #: The two paths of a case, in the order in which they are first configured.

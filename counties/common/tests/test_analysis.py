@@ -166,7 +166,12 @@ class FakeAdapter(CountyAdapter):
     def assessment_history(self, key: str, limit: int = 5):
         return [{"tax_year": 2026, "assessed_value": 300000}]
 
-    def tax_impact(self, key: str, tax_year: int | None, median_assessed_value: Decimal | None):
+    def tax_impact(
+        self,
+        subject: Subject,
+        capabilities: PropertyCapabilities,
+        median_assessed_value: Decimal | None,
+    ):
         return None
 
 

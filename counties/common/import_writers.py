@@ -1,14 +1,11 @@
 """County-scoped database ownership; this module does not execute ETL."""
 
 import logging
-import shutil
-import tempfile
 from collections.abc import Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from time import sleep
-from typing import NamedTuple
 from uuid import UUID
 
 from django.core.management.base import CommandError
@@ -16,15 +13,7 @@ from django.db import DatabaseError, Error, OperationalError, connection, transa
 from django.utils import timezone
 
 from counties.common.county_registry import registration_for
-from counties.common.import_source_digests import file_digest, tree_digests
-from counties.common.import_source_selection import (
-    SourceSelection,
-    link_file,
-    recorded_as,
-    rejected_candidate_with,
-    select_sources,
-    working_root,
-)
+from counties.common.import_source_digests import tree_digests
 from counties.common.import_states import OperationStatus
 from counties.common.models import CountyWriter, ImportAuditEntry, ImportCandidate, ImportOperation
 
@@ -110,155 +99,11 @@ class RecoveryRejected(RuntimeError):
     pass
 
 
-def _active_writer() -> ImportOperation:
+def active_operation() -> ImportOperation:
     operation = _CURRENT_WRITER.get()
     if operation is None:
         raise FencedWriter("No county writer reservation is active; mutation rejected")
     return operation
-
-
-class ReusedSource(NamedTuple):
-    base_root: Path
-    prior: ImportOperation
-    working: Path
-
-    def supplied(self, path: Path) -> bool:
-        """Say whether a file in the working root is still the version ``prior`` kept.
-
-        A file the base root replaced, or the operation downloaded, is not. Nor is one that
-        is there although ``prior`` had none.
-        """
-        copy = working_root(self.base_root, self.prior.pk)
-        retained = self.prior.evidence.get("retained_source_digests", {})
-        kept = retained.get(recorded_as(copy, retained), {})
-        held = file_digest(path) if path.is_file() else None
-        return kept.get(str(path.relative_to(self.working))) == held
-
-
-def reused_source(operation: ImportOperation, working: Path) -> ReusedSource | None:
-    """Name the base root and prior operation whose retained files ``working`` copied.
-
-    ``working`` must be a working root of ``operation``, as ``working_source_root`` returns.
-    Returns ``None`` when it copied only the base root. A file of ``working`` can come from the
-    base root even so: see ``ReusedSource.supplied``.
-    """
-    base_root = working.parent.parent
-    if working != working_root(base_root, operation.pk):
-        raise ValueError(f"Not a working source root of {operation.pk}: {working}")
-    prior_id = operation.evidence.get("reused_from", {}).get(str(base_root))
-    if prior_id is None:
-        return None
-    return ReusedSource(base_root, ImportOperation.objects.get(pk=prior_id), working)
-
-
-def scratch_root(root: Path) -> Path:
-    """Name a folder under ``root`` for files that the active operation shares with no other.
-
-    It is not recorded as a working source, so no later operation starts from it and source
-    cleanup never removes it. The operation removes it itself, or leaves it for good.
-    It is where ``working_source_root`` would put its copy, so an operation uses one or the
-    other for a root, never both.
-
-    Requires an active ``county_writer(operation)`` reservation; raises ``FencedWriter`` otherwise.
-    """
-    return working_root(root, _active_writer().pk)
-
-
-def _hold(operation: ImportOperation, folder: Path, selection: SourceSelection) -> None:
-    """Remember what ``folder`` was filled from, for ``warn_of_newer_version``."""
-    operation.source_selections = {**(operation.source_selections or {}), folder: selection}
-
-
-def read_only_source_root(root: Path, *, extracted: bool = False) -> AbstractContextManager[Path]:
-    """Give the files ``working_source_root`` would copy, without copying them.
-
-    They are in the base root, another operation's retained copy or, when neither holds exactly
-    these files, a temporary folder of links to them, so the caller must not change them. The
-    operation records no working source, so no later operation reuses it.
-
-    Requires an active ``county_writer(operation)`` reservation; raises ``FencedWriter`` otherwise.
-    """
-    operation = _active_writer()
-    selection = select_sources(operation, root, extracted=extracted, fallback="read the base root")
-    return _read_in_place(operation, selection)
-
-
-@contextmanager
-def _read_in_place(operation: ImportOperation, selection: SourceSelection) -> Iterator[Path]:
-    if selection.folder is not None:
-        _hold(operation, selection.folder, selection)
-        yield selection.folder
-        return
-    with tempfile.TemporaryDirectory() as links:
-        selection.copy_to(Path(links), link_file)
-        _hold(operation, Path(links), selection)
-        yield Path(links)
-
-
-def working_source_root(root: Path, *, extracted: bool = False) -> Path:
-    """Isolate attempt-owned files, so a lost worker cannot overwrite another attempt.
-
-    It starts from the newest reusable operation's copy of ``root``, except for what changed in
-    ``root`` itself since then. For a recovery, the files of the datasets that it or an earlier
-    applied recovery replaces are left out, and the caller fills in the restored ones. Pass
-    ``extracted`` for a root whose folders hold what came out of archives, so that files of two
-    extractions are never mixed.
-
-    Requires an active ``county_writer(operation)`` reservation; raises ``FencedWriter`` otherwise.
-    """
-    operation = _active_writer()
-    working = working_root(root, operation.pk)
-    if not working.exists():
-        selection = select_sources(
-            operation, root, extracted=extracted, fallback="copied the base root"
-        )
-        working.mkdir(parents=True)
-        try:
-            selection.copy_to(working, shutil.copy2)
-        except BaseException:
-            shutil.rmtree(working, ignore_errors=True)
-            raise
-        _hold(operation, working, selection)
-        operation.evidence.setdefault("working_sources", []).append(str(working))
-    return working
-
-
-def warn_of_newer_version(archive: Path) -> str | None:
-    """Warn of a newer version of ``archive``, and of a rejected candidate that held it.
-
-    Call it with the archive an import is about to use, once any download has ended. The
-    warning is recorded on the operation and returned, so the caller can show it. One warning
-    gives each reason that applies: the version that another import downloaded later, unless
-    the file in the base root has changed since, and the candidate that
-    ``rejected_candidate_with`` finds. There is none when ``archive`` is not the version the
-    operation started from.
-
-    Requires an active ``county_writer(operation)`` reservation; raises ``FencedWriter`` otherwise.
-    """
-    operation = _active_writer()
-    for folder, selection in (operation.source_selections or {}).items():
-        if not archive.is_file() or not archive.is_relative_to(folder):
-            continue
-        path = str(archive.relative_to(folder))
-        digest = file_digest(archive)
-        if digest != selection.digest(path):
-            return None
-        newer = selection.newer_version(path)
-        rejected = rejected_candidate_with(operation.county, archive.name, digest)
-        if newer is None and rejected is None:
-            return None
-        named = archive.resolve() if archive.is_symlink() else archive
-        warning = f"Using {named} (SHA-256 {digest})"
-        if newer is not None:
-            warning += f", not {newer}"
-        if rejected is not None:
-            warning += (
-                f". Rejected candidate {rejected} held this file, and no published candidate "
-                "has since"
-            )
-        operation.warnings.append(warning)
-        return warning
-    return None
 
 
 # The text also reaches Celery results, stored errors and Django admin, so it names no command.
@@ -450,7 +295,7 @@ def county_writer(operation: ImportOperation) -> Iterator[None]:
 @contextmanager
 def fenced_write() -> Iterator[None]:
     """Hold the exact reservation while mutating, including nested persistence."""
-    operation = _active_writer()
+    operation = active_operation()
     with transaction.atomic():
         writer = CountyWriter.objects.select_for_update().get(county=operation.county)
         if writer.operation_id != operation.pk:

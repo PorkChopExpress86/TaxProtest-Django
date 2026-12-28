@@ -1,7 +1,5 @@
 """Load GIS parcel coordinates through the authoritative Harris pipeline."""
 
-import shutil
-import tempfile
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -10,12 +8,12 @@ from django.core.management.base import BaseCommand, CommandError
 
 from counties.common.import_audit import audited_operation, record_sources
 from counties.common.import_source_digests import is_source_file
-from counties.common.import_source_selection import SourceSelection, link_file
-from counties.common.import_writers import (
-    fenced_write,
+from counties.common.import_source_selection import (
+    put_back_folder,
     warn_of_newer_version,
     working_source_root,
 )
+from counties.common.import_writers import fenced_write
 from counties.harris.etl_pipeline import DownloadManager, ETLConfig, ExtractManager
 from counties.harris.etl_pipeline.extract import ExtractResult
 from counties.harris.etl_pipeline.gis_loader import (
@@ -44,26 +42,6 @@ def _extract_only(
             extract_manager.cleanup([source])
             result = extract_manager.extract_archive(source, archive)
     return result
-
-
-def _put_back_extracted(
-    extract_manager: ExtractManager, source: DataSource, selection: SourceSelection
-) -> None:
-    """Give the Import operation's own copy the extracted files that the operation started from.
-
-    The next import starts from this copy. Without them, it would find no extracted files after
-    an operator removed the archive that replaced them here.
-
-    ``selection`` is the one that filled the copy. Selecting again would record the base root as
-    it is now, and the next import would miss a file that changed there in the meantime.
-    """
-    extract_manager.cleanup([source])
-    folder = extract_manager.get_extract_path(source)
-    with tempfile.TemporaryDirectory() as links:
-        selection.copy_to(Path(links), link_file)
-        extracted = Path(links) / folder.name
-        if extracted.exists():
-            shutil.copytree(extracted, folder)
 
 
 class Command(BaseCommand):
@@ -158,8 +136,10 @@ class Command(BaseCommand):
             searched = zip_on_disk or extract_dir
             self.stdout.write(self.style.ERROR(f"No shapefile (.shp) found in {searched}"))
             if zip_on_disk is not None:
-                selection = operation.source_selections[config.extract_dir]
-                _put_back_extracted(extract_manager, source, selection)
+                # The next import starts from this copy. Without the earlier files, it would find no
+                # extracted files after an operator removed the zip that replaced them here.
+                extract_manager.cleanup([source])
+                put_back_folder(extract_dir)
             return
 
         shapefile_path = str(shapefile)

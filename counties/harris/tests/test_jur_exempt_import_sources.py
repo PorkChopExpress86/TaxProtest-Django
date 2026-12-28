@@ -17,7 +17,8 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from counties.common.import_audit import audited_operation, record_sources
-from counties.common.import_writers import FencedWriter, working_source_root
+from counties.common.import_source_selection import working_source_root
+from counties.common.import_writers import FencedWriter
 from counties.common.models import CountyWriter, ImportOperation
 from counties.common.tax_models import PropertyJurisdictionExemption
 from counties.harris.models import BuildingDetail

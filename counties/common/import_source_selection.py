@@ -1,7 +1,8 @@
 """Choose the source files an Import operation starts from, and notice any newer it leaves behind.
 
-It also names the copies that the next operation may start from, describes every copy still on disk,
-and finds the rejected candidate that held a file in use.
+It gives the active operation those files, as a working copy or to read in place. It also names the
+copies that the next operation may start from, describes every copy still on disk, and finds the
+rejected candidate that held a file in use.
 
 An operation's downloads and extractions stay in its own working copy, so the base root an
 operator fills can hold an older version of a file than an earlier operation's retained copy.
@@ -9,21 +10,29 @@ operator fills can hold an older version of a file than an earlier operation's r
 
 import os
 import shutil
+import tempfile
 import zlib
 from collections import defaultdict
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 from zipfile import BadZipFile, ZipFile
 
 from django.db.models import Case, Q, QuerySet, When
 from django.db.models.functions import Coalesce
 
-from counties.common.import_source_digests import PART_SUFFIX, carry_digests, tree_digests
+from counties.common.import_source_digests import (
+    PART_SUFFIX,
+    carry_digests,
+    file_digest,
+    tree_digests,
+)
 from counties.common.import_states import CandidateState, LegacyOperationStatus, OperationStatus
+from counties.common.import_writers import active_operation
 from counties.common.models import ImportCandidate, ImportOperation
 
 SOURCES_REUSABLE = "sources_reusable"
@@ -63,7 +72,7 @@ def recorded_as(folder: Path, recorded: Collection[str]) -> str:
     return next((path for path in recorded if Path(path).resolve() == place), own)
 
 
-def link_file(source: str | os.PathLike[str], target: str | os.PathLike[str]) -> None:
+def _link_file(source: str | os.PathLike[str], target: str | os.PathLike[str]) -> None:
     """Stand a link to ``source`` at ``target``, for a caller that only reads."""
     os.symlink(os.path.abspath(source), target)
 
@@ -643,7 +652,7 @@ def choose_sources(
     return selection
 
 
-def select_sources(
+def _select_sources(
     operation: ImportOperation, root: Path, *, extracted: bool, fallback: str
 ) -> SourceSelection:
     """Choose what ``operation`` starts from for ``root``, recording it in the evidence.
@@ -675,6 +684,177 @@ def select_sources(
         evidence.setdefault("reused_from", {})[str(root)] = str(selection.prior.operation.pk)
     evidence.setdefault("base_sources", {})[str(root)] = selection.base_digests
     return selection
+
+
+class ReusedSource(NamedTuple):
+    base_root: Path
+    prior: ImportOperation
+    working: Path
+
+    def supplied(self, path: Path) -> bool:
+        """Say whether a file in the working root is still the version ``prior`` kept.
+
+        A file the base root replaced, or the operation downloaded, is not. Nor is one that
+        is there although ``prior`` had none.
+        """
+        copy = working_root(self.base_root, self.prior.pk)
+        retained = self.prior.evidence.get("retained_source_digests", {})
+        kept = retained.get(recorded_as(copy, retained), {})
+        held = file_digest(path) if path.is_file() else None
+        return kept.get(str(path.relative_to(self.working))) == held
+
+
+def reused_source(operation: ImportOperation, working: Path) -> ReusedSource | None:
+    """Name the base root and prior operation whose retained files ``working`` copied.
+
+    ``working`` must be a working root of ``operation``, as ``working_source_root`` returns.
+    Returns ``None`` when it copied only the base root. A file of ``working`` can come from the
+    base root even so: see ``ReusedSource.supplied``.
+    """
+    base_root = working.parent.parent
+    if working != working_root(base_root, operation.pk):
+        raise ValueError(f"Not a working source root of {operation.pk}: {working}")
+    prior_id = operation.evidence.get("reused_from", {}).get(str(base_root))
+    if prior_id is None:
+        return None
+    return ReusedSource(base_root, ImportOperation.objects.get(pk=prior_id), working)
+
+
+def scratch_root(root: Path) -> Path:
+    """Name a folder under ``root`` for files that the active operation shares with no other.
+
+    It is not recorded as a working source, so no later operation starts from it and source
+    cleanup never removes it. The operation removes it itself, or leaves it for good.
+    It is where ``working_source_root`` would put its copy, so an operation uses one or the
+    other for a root, never both.
+
+    Requires an active ``county_writer(operation)`` reservation; raises ``FencedWriter`` otherwise.
+    """
+    return working_root(root, active_operation().pk)
+
+
+def _hold(operation: ImportOperation, folder: Path, selection: SourceSelection) -> None:
+    """Remember what ``folder`` was filled from.
+
+    ``put_back_folder`` and ``warn_of_newer_version`` ask for it.
+    """
+    operation.source_selections = {**(operation.source_selections or {}), folder: selection}
+
+
+def read_only_source_root(root: Path, *, extracted: bool = False) -> AbstractContextManager[Path]:
+    """Give the files ``working_source_root`` would copy, without copying them.
+
+    They are in the base root, another operation's retained copy or, when neither holds exactly
+    these files, a temporary folder of links to them, so the caller must not change them. The
+    operation records no working source, so no later operation reuses it.
+
+    Requires an active ``county_writer(operation)`` reservation; raises ``FencedWriter`` otherwise.
+    """
+    operation = active_operation()
+    selection = _select_sources(operation, root, extracted=extracted, fallback="read the base root")
+    return _read_in_place(operation, selection)
+
+
+@contextmanager
+def _read_in_place(operation: ImportOperation, selection: SourceSelection) -> Iterator[Path]:
+    if selection.folder is not None:
+        _hold(operation, selection.folder, selection)
+        yield selection.folder
+        return
+    with tempfile.TemporaryDirectory() as links:
+        selection.copy_to(Path(links), _link_file)
+        _hold(operation, Path(links), selection)
+        yield Path(links)
+
+
+def working_source_root(root: Path, *, extracted: bool = False) -> Path:
+    """Isolate attempt-owned files, so a lost worker cannot overwrite another attempt.
+
+    It starts from the newest reusable operation's copy of ``root``, except for what changed in
+    ``root`` itself since then. For a recovery, the files of the datasets that it or an earlier
+    applied recovery replaces are left out, and the caller fills in the restored ones. Pass
+    ``extracted`` for a root whose folders hold what came out of archives, so that files of two
+    extractions are never mixed.
+
+    Requires an active ``county_writer(operation)`` reservation; raises ``FencedWriter`` otherwise.
+    """
+    operation = active_operation()
+    working = working_root(root, operation.pk)
+    if not working.exists():
+        selection = _select_sources(
+            operation, root, extracted=extracted, fallback="copied the base root"
+        )
+        working.mkdir(parents=True)
+        try:
+            selection.copy_to(working, shutil.copy2)
+        except BaseException:
+            shutil.rmtree(working, ignore_errors=True)
+            raise
+        _hold(operation, working, selection)
+        operation.evidence.setdefault("working_sources", []).append(str(working))
+    return working
+
+
+def put_back_folder(folder: Path) -> None:
+    """Fill ``folder`` again with the files that the active operation started from there.
+
+    ``folder`` is directly below a working copy of that operation, which has removed it. The next
+    import starts from this copy.
+
+    The files come from where ``working_source_root`` took them, and nothing is selected or recorded
+    again. One that came from the base root is therefore put back as it is there now, and the next
+    import still sees that it changed. The folder stays absent when there is none in that place.
+
+    Requires an active ``county_writer(operation)`` reservation; raises ``FencedWriter`` otherwise.
+    """
+    selection = (active_operation().source_selections or {}).get(folder.parent)
+    if selection is None:
+        raise ValueError(f"No source files were selected for {folder.parent}")
+    if folder.exists():
+        raise FileExistsError(f"Still exists: {folder}")
+    with tempfile.TemporaryDirectory() as links:
+        selection.copy_to(Path(links), _link_file)
+        started_from = Path(links) / folder.name
+        if started_from.exists():
+            shutil.copytree(started_from, folder)
+
+
+def warn_of_newer_version(archive: Path) -> str | None:
+    """Warn of a newer version of ``archive``, and of a rejected candidate that held it.
+
+    Call it with the archive an import is about to use, once any download has ended. The
+    warning is recorded on the operation and returned, so the caller can show it. One warning
+    gives each reason that applies: the version that another import downloaded later, unless
+    the file in the base root has changed since, and the candidate that
+    ``_rejected_candidate_with`` finds. There is none when ``archive`` is not the version the
+    operation started from.
+
+    Requires an active ``county_writer(operation)`` reservation; raises ``FencedWriter`` otherwise.
+    """
+    operation = active_operation()
+    for folder, selection in (operation.source_selections or {}).items():
+        if not archive.is_file() or not archive.is_relative_to(folder):
+            continue
+        path = str(archive.relative_to(folder))
+        digest = file_digest(archive)
+        if digest != selection.digest(path):
+            return None
+        newer = selection.newer_version(path)
+        rejected = _rejected_candidate_with(operation.county, archive.name, digest)
+        if newer is None and rejected is None:
+            return None
+        named = archive.resolve() if archive.is_symlink() else archive
+        warning = f"Using {named} (SHA-256 {digest})"
+        if newer is not None:
+            warning += f", not {newer}"
+        if rejected is not None:
+            warning += (
+                f". Rejected candidate {rejected} held this file, and no published candidate "
+                "has since"
+            )
+        operation.warnings.append(warning)
+        return warning
+    return None
 
 
 @dataclass(frozen=True)
@@ -763,9 +943,9 @@ def _is_id(name: str) -> bool:
 def newest_copies(county: str) -> set[Path]:
     """Return the working copies that the county's next import may start from, resolved.
 
-    For each base root that is the copy ``select_sources`` would find first. If that import's
+    For each base root that is the copy ``_select_sources`` would find first. If that import's
     candidate is not published, it is also the copy before it, and so on. A copy that is not on
-    disk is passed over, so the copy before it is kept, even where ``select_sources`` would
+    disk is passed over, so the copy before it is kept, even where ``_select_sources`` would
     stop at the lost one and use the base root.
     """
     copies: set[Path] = set()
@@ -793,7 +973,7 @@ def newest_copies(county: str) -> set[Path]:
     return copies
 
 
-def rejected_candidate_with(county: str, archive: str, digest: str) -> UUID | None:
+def _rejected_candidate_with(county: str, archive: str, digest: str) -> UUID | None:
     """Return the rejected candidate that loaded a zip, if no candidate has published it since.
 
     ``archive`` is the zip's file name. Of the rejected and superseded candidates that had this
