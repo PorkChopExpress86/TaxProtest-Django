@@ -1,8 +1,9 @@
-"""Room counts from fixtures.txt and Rust/Python parity tests."""
+"""Room counts and story heights that ``hcad_fast`` reads from fixtures.txt."""
 
 from __future__ import annotations
 
-import math
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -10,7 +11,6 @@ import hcad_fast
 from django.test import SimpleTestCase
 
 from counties.harris.etl_pipeline.fixtures_aggregator import FixturesAggregator
-from counties.harris.etl_pipeline.tests.fixtures_oracle import PythonFixturesOracle
 
 _HEADER = "acct\tbld_num\ttype\ttype_dscr\tunits\n"
 
@@ -27,40 +27,70 @@ def _write_bytes(directory: str, payload: bytes) -> Path:
     return path
 
 
-def _assert_parity(
-    test: SimpleTestCase,
-    actual: FixturesAggregator,
-    oracle: PythonFixturesOracle,
-    extra_keys: list[tuple[str, int]] | None = None,
-) -> None:
-    test.assertEqual(actual.total_fixture_records, oracle.total_fixture_records)
-    test.assertEqual(actual.records_used, oracle.records_used)
-    test.assertEqual(actual.fixtures_cache, oracle.fixtures_cache)
-    test.assertEqual(actual.fixture_fields, oracle.fixture_fields)
-    test.assertEqual(actual.conflicting_fields, oracle.conflicting_fields)
-    test.assertEqual(actual.get_stats(), oracle.get_stats())
+@dataclass(frozen=True)
+class _Building:
+    """What the table must hold for one building; ``present`` and ``conflicting`` name fields."""
 
-    keys = list(oracle.fixtures_cache.keys()) + (extra_keys or []) + [("MISSING", 99)]
-    for acct, bnum in keys:
-        test.assertEqual(
-            actual.get_bedroom_count(acct, bnum),
-            oracle.get_bedroom_count(acct, bnum),
-            msg=f"bedroom mismatch for {(acct, bnum)!r}",
-        )
-        test.assertEqual(
-            actual.get_bathroom_count(acct, bnum),
-            oracle.get_bathroom_count(acct, bnum),
-            msg=f"bathroom mismatch for {(acct, bnum)!r}",
-        )
-        actual_fx = actual.get_fixtures(acct, bnum)
-        oracle_fx = oracle.get_fixtures(acct, bnum)
-        test.assertEqual(actual_fx, oracle_fx, msg=f"fixtures mismatch for {(acct, bnum)!r}")
-        for field in ("bedrooms", "full_baths", "half_baths", "stories"):
-            test.assertEqual(
-                math.copysign(1.0, actual_fx[field]),
-                math.copysign(1.0, oracle_fx[field]),
-                msg=f"sign mismatch for {(acct, bnum)!r}.{field}",
-            )
+    bedrooms: float = 0.0
+    full_baths: float = 0.0
+    half_baths: float = 0.0
+    stories: float = 0.0
+    present: frozenset[str] = frozenset()
+    conflicting: frozenset[str] = frozenset()
+    bedroom_count: int = 0
+    bathroom_count: float = 0.0
+
+
+_BEDROOMS = frozenset({"bedrooms"})
+_FULL_BATHS = frozenset({"full_baths"})
+_HALF_BATHS = frozenset({"half_baths"})
+_NO_BUILDINGS = {
+    "total_buildings": 0,
+    "with_bedrooms": 0,
+    "with_bathrooms": 0,
+    "with_both": 0,
+    "with_stories": 0,
+}
+
+
+def _text(counts: Mapping[str, float]) -> dict[str, str]:
+    """Counts as text, which shows the sign of a zero: ``-0.0 == 0.0``."""
+    return {field: repr(value) for field, value in counts.items()}
+
+
+def _assert_table(
+    test: SimpleTestCase,
+    table: FixturesAggregator,
+    *,
+    records: int,
+    used: int,
+    buildings: Mapping[tuple[str, int], _Building],
+    stats: dict[str, int],
+) -> None:
+    test.assertEqual(table.total_fixture_records, records)
+    test.assertEqual(table.records_used, used)
+    test.assertEqual(table.get_stats(), stats)
+    test.assertEqual(
+        table.fixture_fields, {key: building.present for key, building in buildings.items()}
+    )
+    test.assertEqual(
+        table.conflicting_fields,
+        {key: building.conflicting for key, building in buildings.items() if building.conflicting},
+    )
+    test.assertEqual(table.fixtures_cache.keys(), buildings.keys())
+    for key, building in {**buildings, ("MISSING", 99): _Building()}.items():
+        with test.subTest(building=key):
+            counts = {
+                "bedrooms": building.bedrooms,
+                "full_baths": building.full_baths,
+                "half_baths": building.half_baths,
+                "stories": building.stories,
+            }
+            test.assertEqual(_text(table.get_fixtures(*key)), _text(counts))
+            if key in buildings:
+                test.assertEqual(_text(table.fixtures_cache[key]), _text(counts))
+            test.assertEqual(table.get_bedroom_count(*key), building.bedroom_count)
+            test.assertEqual(repr(table.get_bathroom_count(*key)), repr(building.bathroom_count))
 
 
 class ConflictingRoomCountTests(SimpleTestCase):
@@ -138,17 +168,21 @@ class ConflictingRoomCountTests(SimpleTestCase):
         self.assertNotIn(("P3", 1), aggregator.fixture_fields)
 
 
-class RustFixturesParityTests(SimpleTestCase):
-    def _assert_bytes_parity(
-        self, payload: bytes, extra_keys: list[tuple[str, int]] | None = None
+class FixturesTableTests(SimpleTestCase):
+    def _assert_file(
+        self,
+        payload: bytes,
+        *,
+        records: int,
+        used: int,
+        buildings: Mapping[tuple[str, int], _Building],
+        stats: dict[str, int],
     ) -> FixturesAggregator:
+        """Read ``payload`` and return its table, which must be the expected one."""
         actual = FixturesAggregator()
-        oracle = PythonFixturesOracle()
         with TemporaryDirectory() as directory:
-            path = _write_bytes(directory, payload)
-            actual.load_fixtures_file(path)
-            oracle.load_fixtures_file(path)
-        _assert_parity(self, actual, oracle, extra_keys=extra_keys)
+            actual.load_fixtures_file(_write_bytes(directory, payload))
+        _assert_table(self, actual, records=records, used=used, buildings=buildings, stats=stats)
         return actual
 
     def test_non_ascii_latin1_and_special_whitespace(self) -> None:
@@ -159,11 +193,26 @@ class RustFixturesParityTests(SimpleTestCase):
             b"P3\t1\tRMB\tInvalid\xff\t1.00\n"
             b"\t1\tRMB\tEmpty acct\t2.00\n"
         )
-        actual = self._assert_bytes_parity(payload, extra_keys=[("CAFÉ", 1), ("", 1)])
-        self.assertEqual(actual.get_bedroom_count("CAFÉ", 1), 3)
-        self.assertEqual(actual.get_bathroom_count("P2", 2), 2.0)
-        self.assertEqual(actual.get_bedroom_count("P3", 1), 1)
-        self.assertEqual(actual.get_bedroom_count("", 1), 2)
+        self._assert_file(
+            payload,
+            records=4,
+            used=4,
+            buildings={
+                ("CAFÉ", 1): _Building(bedrooms=3.0, present=_BEDROOMS, bedroom_count=3),
+                ("P2", 2): _Building(full_baths=2.0, present=_FULL_BATHS, bathroom_count=2.0),
+                ("P3", 1): _Building(bedrooms=1.0, present=_BEDROOMS, bedroom_count=1),
+                ("", 1): _Building(bedrooms=2.0, present=_BEDROOMS, bedroom_count=2),
+            },
+            stats={
+                "total_buildings": 4,
+                "with_bedrooms": 3,
+                "with_full_baths": 1,
+                "with_half_baths": 0,
+                "with_bathrooms": 1,
+                "with_both": 0,
+                "with_stories": 0,
+            },
+        )
 
     def test_line_endings_blank_lines_and_missing_trailing_newline(self) -> None:
         payload = (
@@ -174,9 +223,26 @@ class RustFixturesParityTests(SimpleTestCase):
             b"P3\t1\tRMH\tC\t1.00\n"
             b"P4\t1\tRMB\tD\t4.00"
         )
-        actual = self._assert_bytes_parity(payload)
-        self.assertEqual(actual.total_fixture_records, 5)
-        self.assertEqual(actual.records_used, 4)
+        self._assert_file(
+            payload,
+            records=5,
+            used=4,
+            buildings={
+                ("P1", 1): _Building(bedrooms=2.0, present=_BEDROOMS, bedroom_count=2),
+                ("P2", 1): _Building(full_baths=1.0, present=_FULL_BATHS, bathroom_count=1.0),
+                ("P3", 1): _Building(half_baths=1.0, present=_HALF_BATHS, bathroom_count=0.5),
+                ("P4", 1): _Building(bedrooms=4.0, present=_BEDROOMS, bedroom_count=4),
+            },
+            stats={
+                "total_buildings": 4,
+                "with_bedrooms": 2,
+                "with_full_baths": 1,
+                "with_half_baths": 1,
+                "with_bathrooms": 2,
+                "with_both": 0,
+                "with_stories": 0,
+            },
+        )
 
     def test_quotes_are_literal_under_quote_none(self) -> None:
         payload = (
@@ -186,11 +252,26 @@ class RustFixturesParityTests(SimpleTestCase):
             b"P3\t1\tRMB\tdesc\t2.00\n"
             b"P4\t1\tRMH\t'single'\t1.00\n"
         )
-        actual = self._assert_bytes_parity(payload)
-        self.assertEqual(actual.get_bedroom_count("P1", 1), 3)
-        self.assertEqual(actual.get_bathroom_count('"P2"', 1), 0.0)
-        self.assertEqual(actual.get_bedroom_count("P3", 1), 2)
-        self.assertEqual(actual.get_bathroom_count("P4", 1), 0.5)
+        # The units of "P2" are the text "2.00" with its quotes, which is not a number.
+        self._assert_file(
+            payload,
+            records=4,
+            used=3,
+            buildings={
+                ("P1", 1): _Building(bedrooms=3.0, present=_BEDROOMS, bedroom_count=3),
+                ("P3", 1): _Building(bedrooms=2.0, present=_BEDROOMS, bedroom_count=2),
+                ("P4", 1): _Building(half_baths=1.0, present=_HALF_BATHS, bathroom_count=0.5),
+            },
+            stats={
+                "total_buildings": 3,
+                "with_bedrooms": 2,
+                "with_full_baths": 0,
+                "with_half_baths": 1,
+                "with_bathrooms": 1,
+                "with_both": 0,
+                "with_stories": 0,
+            },
+        )
 
     def test_numeric_edge_cases_and_non_finite_values(self) -> None:
         payload = (
@@ -224,7 +305,31 @@ class RustFixturesParityTests(SimpleTestCase):
             b"BAD17\t1\tRMB\tbad_under\t1__0.0\n"
             b"NONROOM\tbad\tXYZ\tother\tnot_a_float\n"
         )
-        self._assert_bytes_parity(payload)
+        self._assert_file(
+            payload,
+            records=28,
+            used=10,
+            buildings={
+                ("Z1", 1): _Building(bedrooms=0.0, present=_BEDROOMS, bedroom_count=0),
+                ("Z2", 1): _Building(bedrooms=-0.0, present=_BEDROOMS, bedroom_count=0),
+                ("NEG", 1): _Building(bedrooms=-1.0, present=_BEDROOMS, bedroom_count=-1),
+                ("SCI1", 1): _Building(bedrooms=10.0, present=_BEDROOMS, bedroom_count=10),
+                ("SCI2", 1): _Building(full_baths=0.25, present=_FULL_BATHS, bathroom_count=0.25),
+                ("UND", 10): _Building(bedrooms=10.5, present=_BEDROOMS, bedroom_count=10),
+                ("DOT1", 1): _Building(bedrooms=0.5, present=_BEDROOMS, bedroom_count=0),
+                ("DOT2", 1): _Building(bedrooms=2.0, present=_BEDROOMS, bedroom_count=2),
+                ("PLUS", 1): _Building(full_baths=3.0, present=_FULL_BATHS, bathroom_count=3.0),
+            },
+            stats={
+                "total_buildings": 9,
+                "with_bedrooms": 4,
+                "with_full_baths": 2,
+                "with_half_baths": 0,
+                "with_bathrooms": 2,
+                "with_both": 0,
+                "with_stories": 0,
+            },
+        )
 
     def test_header_variants_and_missing_required_columns(self) -> None:
         # Reordered, mixed-case, whitespace-padded, duplicate normalized header (last wins)
@@ -234,9 +339,30 @@ class RustFixturesParityTests(SimpleTestCase):
             b"8.00\tP1\tRMF\t1\t2.00\n"
             b"7.00\tP1\tRMH\t1\t1.00\n"
         )
-        actual = self._assert_bytes_parity(payload)
-        self.assertEqual(actual.get_bedroom_count("P1", 1), 3)
-        self.assertEqual(actual.get_bathroom_count("P1", 1), 2.5)
+        self._assert_file(
+            payload,
+            records=3,
+            used=3,
+            buildings={
+                ("P1", 1): _Building(
+                    bedrooms=3.0,
+                    full_baths=2.0,
+                    half_baths=1.0,
+                    present=_BEDROOMS | _FULL_BATHS | _HALF_BATHS,
+                    bedroom_count=3,
+                    bathroom_count=2.5,
+                ),
+            },
+            stats={
+                "total_buildings": 1,
+                "with_bedrooms": 1,
+                "with_full_baths": 1,
+                "with_half_baths": 1,
+                "with_bathrooms": 1,
+                "with_both": 1,
+                "with_stories": 0,
+            },
+        )
 
         for missing_header in (
             b"",
@@ -246,9 +372,9 @@ class RustFixturesParityTests(SimpleTestCase):
             b"acct\tbld_num\ttype\nP1\t1\tRMB\n",
         ):
             with self.subTest(header=missing_header):
-                actual = self._assert_bytes_parity(missing_header)
-                self.assertEqual(actual.total_fixture_records, 0)
-                self.assertEqual(actual.records_used, 0)
+                self._assert_file(
+                    missing_header, records=0, used=0, buildings={}, stats=_NO_BUILDINGS
+                )
 
     def test_wrong_column_counts_and_conflicts_including_all_conflicting_building(self) -> None:
         payload = (
@@ -265,11 +391,25 @@ class RustFixturesParityTests(SimpleTestCase):
             b"SHORT\t1\tRMB\tdesc\n"
             b"LONG\t1\tRMB\tdesc\t2.00\textra\n"
         )
-        actual = self._assert_bytes_parity(payload)
-        self.assertEqual(actual.fixture_fields[("C1", 1)], frozenset())
-        self.assertEqual(actual.conflicting_fields[("C1", 1)], frozenset({"bedrooms"}))
-        self.assertEqual(actual.conflicting_fields[("C2", 1)], frozenset({"bedrooms"}))
-        self.assertEqual(actual.get_bathroom_count("C3", 1), 0.0)
+        actual = self._assert_file(
+            payload,
+            records=11,
+            used=9,
+            buildings={
+                ("C1", 1): _Building(conflicting=_BEDROOMS),
+                ("C2", 1): _Building(conflicting=_BEDROOMS),
+                ("C3", 1): _Building(half_baths=1.0, present=_HALF_BATHS, conflicting=_FULL_BATHS),
+            },
+            stats={
+                "total_buildings": 3,
+                "with_bedrooms": 0,
+                "with_full_baths": 0,
+                "with_half_baths": 1,
+                "with_bathrooms": 1,
+                "with_both": 0,
+                "with_stories": 0,
+            },
+        )
         self.assertEqual(actual.conflict_building_count, 3)
         self.assertEqual(actual.conflict_field_count, 3)
         self.assertEqual(actual.building_count, 3)
@@ -281,13 +421,11 @@ class RustFixturesParityTests(SimpleTestCase):
                 hcad_fast.load_fixtures_file(str(missing))
 
             aggregator = FixturesAggregator()
-            oracle = PythonFixturesOracle()
             with self.assertLogs(
                 "counties.harris.etl_pipeline.fixtures_aggregator", level="WARNING"
             ):
                 aggregator.load_fixtures_file(missing)
-            oracle.load_fixtures_file(missing)
-            _assert_parity(self, aggregator, oracle)
+            _assert_table(self, aggregator, records=0, used=0, buildings={}, stats=_NO_BUILDINGS)
 
     def test_a_missing_file_of_conditions_is_the_one_that_the_warning_names(self) -> None:
         with TemporaryDirectory() as directory:

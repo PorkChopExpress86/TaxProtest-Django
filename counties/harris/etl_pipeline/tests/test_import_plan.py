@@ -79,15 +79,6 @@ class HcadSourceCatalogTests(SimpleTestCase):
             ],
         )
 
-    def test_legacy_manifest_is_derived_from_catalog_facts(self):
-        archives = DEFAULT_HCAD_SOURCE_CATALOG.legacy_archives()
-
-        self.assertEqual(
-            [archive["filename"] for archive in archives],
-            [source.filename for source in DEFAULT_HCAD_SOURCE_CATALOG.all_sources()],
-        )
-        self.assertIn("Real_jur_exempt.zip", [archive["filename"] for archive in archives])
-
     def test_catalog_returns_independent_source_copies(self):
         first = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(HcadSourceId.REAL_BUILDING_LAND)
         second = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(HcadSourceId.REAL_BUILDING_LAND)

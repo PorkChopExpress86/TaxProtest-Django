@@ -310,6 +310,13 @@ class BrazosCoordinateEnrichment:
         on_disk = payload.archive is not None and payload.archive.is_file()
         archive = payload.archive if on_disk else None
         self._record_source_evidence(operation, preparation, files, archive)
+        named_year = request.expected_source_year
+        if named_year is not None and preparation.source_year != named_year:
+            # Only --skip-download gets here: the stage itself refuses another year from the portal.
+            raise CoordinateEnrichmentSourceError(
+                f"GIS source year {named_year} was requested but is not on disk; the newest GIS "
+                f"source year there is {preparation.source_year}. No coordinates were changed."
+            )
         if preparation.source_year >= preparation.target_year:
             raise CoordinateEnrichmentSourceError(
                 "Coordinate-only enrichment requires an earlier GIS source year than "

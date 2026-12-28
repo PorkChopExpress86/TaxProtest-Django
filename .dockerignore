@@ -54,7 +54,7 @@ node_modules
 *.tmp
 *.temp
 
-# Per-county runtime data (populated inside the container at build/run time,
+# Per-county runtime data (populated inside the container at run time,
 # never needed from the host build context). The whole folder: while this named the folders
 # in it, a new one put 1 GB of old archives into every image (#502).
 counties/*/var/

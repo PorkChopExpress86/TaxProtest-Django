@@ -118,7 +118,7 @@ class Command(BaseCommand):
                 )
             )
 
-            # Check if we have the files locally (e.g. baked into image)
+            # Check if we have the files locally
             from django.conf import settings
 
             extract_dir = Path(settings.HCAD_EXTRACT_DIR)

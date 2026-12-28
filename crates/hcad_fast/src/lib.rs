@@ -238,6 +238,12 @@ pub struct PyDatasetCopyReader {
 
 #[pymethods]
 impl PyDatasetCopyReader {
+    /// The columns the stream writes, in order, without the caller's metadata columns.
+    #[getter]
+    fn column_names<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.stream.column_names())
+    }
+
     #[getter]
     fn candidates(&self) -> u64 {
         self.stream.candidates()

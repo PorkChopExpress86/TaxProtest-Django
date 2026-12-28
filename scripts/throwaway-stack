@@ -42,7 +42,7 @@ stop() {
 # Point plain `docker compose` at the copy. A value in the shell would win over the copy's .env.
 use_copy() {
   cd "$tree"
-  unset COMPOSE_PROFILES COMPOSE_ENV_FILES SKIP_DATA_DOWNLOAD
+  unset COMPOSE_PROFILES COMPOSE_ENV_FILES
   unset POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB DJANGO_SECRET_KEY
   export COMPOSE_PROJECT_NAME="$project" COMPOSE_PATH_SEPARATOR=:
   export COMPOSE_FILE="$tree/docker-compose.yml:$directory/overlay.yml"

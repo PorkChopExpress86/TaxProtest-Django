@@ -40,10 +40,6 @@ services:
     container_name: taxprotest-web
     build:
       context: .
-      args:
-        # Default 1 = skip data download (fast dev/CI builds).
-        # Set SKIP_DATA_DOWNLOAD=0 to bake HCAD data into the image (production).
-        SKIP_DATA_DOWNLOAD: ${SKIP_DATA_DOWNLOAD:-1}
     restart: unless-stopped
     user: "${UID:-1000}:${GID:-1000}"
     ports:
@@ -78,17 +74,12 @@ services:
       # single project bind-mount already persists downloaded + extracted files
       # on the host across container restarts and rebuilds.
       - .:/app
-      # /hcad_downloads_baked lives outside /app in the image so the .:/app
-      # bind-mount never touches it. The entrypoint syncs it into
-      # counties/harris/var/downloads.
 
   # Celery worker for processing background tasks
   worker:
     container_name: taxprotest-worker
     build:
       context: .
-      args:
-        SKIP_DATA_DOWNLOAD: ${SKIP_DATA_DOWNLOAD:-1}
     restart: unless-stopped
     user: "${UID:-1000}:${GID:-1000}"
     env_file:
@@ -119,8 +110,6 @@ services:
     container_name: taxprotest-beat
     build:
       context: .
-      args:
-        SKIP_DATA_DOWNLOAD: ${SKIP_DATA_DOWNLOAD:-1}
     restart: unless-stopped
     user: "${UID:-1000}:${GID:-1000}"
     env_file:
@@ -147,8 +136,7 @@ services:
     command: celery -A taxprotest beat --loglevel=info
 
   # Lightweight dev service for linting, type checking, and testing.
-  # Its image adds the development packages and never downloads HCAD data. Bypasses the
-  # entrypoint so commands run directly.
+  # Its image adds the development packages. Bypasses the entrypoint so commands run directly.
   taxprotest-dev:
     # scripts/dc names the image for its build inputs, so each checkout runs its own wheel.
     image: ${TAXPROTEST_DEV_IMAGE:-taxprotest-django-taxprotest-dev}
@@ -178,8 +166,6 @@ services:
   ingest:
     build:
       context: .
-      args:
-        SKIP_DATA_DOWNLOAD: ${SKIP_DATA_DOWNLOAD:-1}
     profiles: ["jobs"]
     env_file:
       - .env
@@ -206,8 +192,6 @@ services:
   refresh:
     build:
       context: .
-      args:
-        SKIP_DATA_DOWNLOAD: ${SKIP_DATA_DOWNLOAD:-1}
     profiles: ["jobs"]
     env_file:
       - .env
@@ -239,8 +223,6 @@ services:
   etl:
     build:
       context: .
-      args:
-        SKIP_DATA_DOWNLOAD: ${SKIP_DATA_DOWNLOAD:-1}
     profiles: ["etl"]
     env_file:
       - .env

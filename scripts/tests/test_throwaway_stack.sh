@@ -100,7 +100,7 @@ COMPOSE_PROJECT_NAME=taxprotest-django COMPOSE_FILE=docker-compose.prod.yml POST
     stack run docker compose down -v || fail "run failed"
 grep -qxF "compose down -v | $project | $tree/docker-compose.yml:$directory/overlay.yml |  | " "$DOCKER_LOG" ||
     fail "docker compose did not act on the copy: $(cat "$DOCKER_LOG")"
-COMPOSE_PROFILES=leaked COMPOSE_ENV_FILES=leaked SKIP_DATA_DOWNLOAD=leaked stack run env || fail "run env failed"
+COMPOSE_PROFILES=leaked COMPOSE_ENV_FILES=leaked stack run env || fail "run env failed"
 if grep leaked "$TEST_ROOT/output"; then fail "the shell's settings reach the copy"; fi
 stack run 'pwd && echo "one  shell" && false; echo after' && fail "run hid a failure"
 output_has "$tree"

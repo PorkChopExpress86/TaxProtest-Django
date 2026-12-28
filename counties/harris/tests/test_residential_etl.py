@@ -356,9 +356,7 @@ class ImportAllDataCommandTests(TestCase):
         mocked_execute.assert_not_called()
 
     @patch("counties.harris.management.commands.import_all_data.run_harris_import")
-    def test_import_all_data_can_skip_contract_validation_for_startup_refresh(
-        self, mocked_execute
-    ) -> None:
+    def test_import_all_data_can_skip_contract_validation(self, mocked_execute) -> None:
         mocked_execute.return_value = SimpleNamespace(
             success=True,
             status=SimpleNamespace(value="completed"),

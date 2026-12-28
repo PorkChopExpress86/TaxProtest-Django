@@ -35,9 +35,9 @@ from counties.harris.etl_pipeline import (
     resolve_data_year,
     run_harris_import,
 )
+from counties.harris.hcad_files import DownloadInProgress, ensure_download_dir, sole_download
 from counties.harris.management.commands._stored_warnings import write_stored_warnings
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG
-from counties.harris.tasks_new import DownloadInProgress, ensure_download_dir, sole_download
 
 #: The commands that change the same files as ``download_hcad``, and so take its lock.
 FILE_COMMANDS = frozenset({"download", "extract", "cleanup"})
@@ -255,11 +255,16 @@ class Command(BaseCommand):
             if result.success:
                 self.stdout.write(
                     self.style.SUCCESS(
-                        f"  ✓ {result.source.name}: {result.bytes_downloaded:,} bytes"
+                        f"  ✓ {result.source.name}: {result.bytes_downloaded:,} bytes "
+                        f"({result.source_url})"
                     )
                 )
             else:
-                self.stdout.write(self.style.ERROR(f"  ✗ {result.source.name}: {result.error}"))
+                self.stdout.write(
+                    self.style.ERROR(
+                        f"  ✗ {result.source.name}: {result.error} ({result.source_url})"
+                    )
+                )
 
         self.stdout.write("")
         self.stdout.write(

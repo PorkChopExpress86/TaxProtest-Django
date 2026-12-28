@@ -65,8 +65,9 @@ class Command(BaseCommand):
             "--skip-contract-validation",
             action="store_true",
             help=(
-                "Skip strict post-load completeness validation. Intended for automatic startup "
-                "refreshes where the app should still start after a successful data load."
+                "Skip the Harris completeness check. The other checks still decide whether the "
+                "candidate is published or held for review. Replays and recovery of the candidate "
+                "also skip the completeness check."
             ),
         )
         parser.add_argument(

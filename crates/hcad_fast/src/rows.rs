@@ -59,6 +59,15 @@ impl DatasetKind {
             Self::ExtraFeature => "extra_features",
         }
     }
+
+    /// The database columns of one COPY row, in order, without the caller's metadata columns.
+    pub fn column_names(self) -> &'static [&'static str] {
+        match self {
+            Self::Property => PROPERTY_COLUMNS,
+            Self::Building => BUILDING_COLUMNS,
+            Self::ExtraFeature => EXTRA_FEATURE_COLUMNS,
+        }
+    }
 }
 
 /// Reusable residential account-number -> property_id map for Rust translators.
@@ -792,6 +801,73 @@ pub fn escape_copy_utf8(s: &str) -> String {
 // Core row translator (single source of truth for COPY stream & validation)
 // ---------------------------------------------------------------------------
 
+/// Column of each value that `translate_property_row` writes, in that order.
+const PROPERTY_COLUMNS: &[&str] = &[
+    "account_number",
+    "address",
+    "city",
+    "zipcode",
+    "owner_name",
+    "value",
+    "assessed_value",
+    "building_area",
+    "land_area",
+    "state_class",
+    "is_residential",
+    "is_data_ready",
+    "street_number",
+    "street_name",
+    "source_url",
+    "parcel_id",
+];
+
+/// Column of each value that `translate_building_row` writes, in that order.
+const BUILDING_COLUMNS: &[&str] = &[
+    "property_id",
+    "account_number",
+    "building_number",
+    "building_type",
+    "building_style",
+    "building_class",
+    "quality_code",
+    "condition_code",
+    "year_built",
+    "year_remodeled",
+    "effective_year",
+    "heat_area",
+    "base_area",
+    "gross_area",
+    "stories",
+    "foundation_type",
+    "exterior_wall",
+    "roof_cover",
+    "roof_type",
+    "bedrooms",
+    "bathrooms",
+    "half_baths",
+    "fireplaces",
+    "is_active",
+];
+
+/// Column of each value that `translate_extra_feature_row` writes, in that order.
+const EXTRA_FEATURE_COLUMNS: &[&str] = &[
+    "property_id",
+    "account_number",
+    "feature_number",
+    "feature_code",
+    "feature_description",
+    "quantity",
+    "area",
+    "length",
+    "width",
+    "quality_code",
+    "condition_code",
+    "year_built",
+    "value",
+    "is_active",
+    "source_ordinal",
+];
+
 enum RowOutcome {
     Skipped,
     Invalid,
@@ -917,7 +993,7 @@ fn translate_property_row(
     let out = &mut scratch.row_buf;
     out.clear();
 
-    // Exact PROPERTY_FIELD_ORDER (16 cols)
+    // In the order of PROPERTY_COLUMNS
     write_copy_latin1(acct, out);
     out.push(b'\t');
     write_copy_latin1(address, out);
@@ -1062,7 +1138,7 @@ fn translate_building_row(
     let out = &mut scratch.row_buf;
     out.clear();
 
-    // Exact BUILDING_FIELD_ORDER (24 cols)
+    // In the order of BUILDING_COLUMNS
     write_i64(property_id, out);
     out.push(b'\t');
     write_copy_latin1(acct, out);
@@ -1280,7 +1356,7 @@ fn translate_extra_feature_row(
     let out = &mut scratch.row_buf;
     out.clear();
 
-    // Exact EXTRA_FEATURE_FIELD_ORDER (15 cols)
+    // In the order of EXTRA_FEATURE_COLUMNS
     write_i64(property_id, out);
     out.push(b'\t');
     write_copy_latin1(acct, out);
@@ -1528,6 +1604,10 @@ impl CopyStream {
             out_pos: 0,
             eof,
         }
+    }
+
+    pub fn column_names(&self) -> &'static [&'static str] {
+        self.dataset.column_names()
     }
 
     pub fn candidates(&self) -> u64 {

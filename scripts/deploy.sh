@@ -10,7 +10,7 @@ set -euo pipefail
 
 readonly STATE_DIRECTORY_NAME=".deploy-state"
 readonly STATE_FILE_NAME="last-complete-revision"
-# A full image with baked HCAD data can take roughly eleven minutes to start.
+# Fifteen minutes. web answers only after its migrations have run.
 readonly READINESS_ATTEMPTS=180
 readonly READINESS_DELAY_SECONDS=5
 # Ten minutes. .github/workflows/deploy.yml allows for it in timeout-minutes.

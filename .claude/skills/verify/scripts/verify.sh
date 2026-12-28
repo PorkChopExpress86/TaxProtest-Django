@@ -28,7 +28,6 @@ first_port=18020
 # checkout's real settings never reach this instance.
 export POSTGRES_USER=taxprotest POSTGRES_PASSWORD=verify POSTGRES_DB=taxprotest
 export DJANGO_SECRET_KEY=verify-only-not-a-secret
-export SKIP_DATA_DOWNLOAD=1
 
 compose() {
   docker compose -p "$project" --project-directory "$root" \
