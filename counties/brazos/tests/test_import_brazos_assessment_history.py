@@ -1030,6 +1030,7 @@ class EvaluateCapStatusIntegrationTests(TestCase):
 
     def test_prior_year_row_feeds_the_cap_calculation(self):
         from counties.common.analysis import assessment_history_rows
+        from counties.common.contracts import ValueBasis
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1063,7 +1064,9 @@ class EvaluateCapStatusIntegrationTests(TestCase):
                     "--skip-extract",
                 )
 
-        rows = assessment_history_rows("000000010013", county="brazos")
+        rows = assessment_history_rows(
+            "000000010013", county="brazos", value_basis=ValueBasis.CAPPED
+        )
         self.assertEqual([r["tax_year"] for r in rows], [2025, 2024])
         self.assertIsNotNone(rows[0]["increase_percent"])
         # cap_type stays "unknown" -- Brazos's derived flag can't tell us

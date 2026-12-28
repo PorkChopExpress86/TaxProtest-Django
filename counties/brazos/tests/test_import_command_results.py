@@ -7,6 +7,7 @@ classify through the Import disposition (ADR-0023); held imports print as warnin
 import tempfile
 from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
@@ -14,7 +15,17 @@ from django.core.management.base import CommandError
 from django.db import connection
 from django.test import TransactionTestCase
 
+from counties.brazos.cad_refresh import CadRefreshStage
+from counties.brazos.gis_refresh import GisRefreshStage
 from counties.brazos.models import BrazosPropertySnapshot, PropertyAccount, SnapshotOutcome
+from counties.brazos.portal import GIS_PORTAL_URL
+from counties.brazos.property_import import (
+    BrazosPropertyImport,
+    PropertyImportMode,
+    PropertyImportRequest,
+    RefreshOptions,
+)
+from counties.brazos.tests.fake_bcad import FakeBcad
 from counties.brazos.tests.test_property_coverage import (
     publish_annual_snapshot,
     write_gis,
@@ -273,7 +284,254 @@ class LoadBrazosGisResultTests(BrazosImportResultTestCase):
         message, output = self.call_failing("load_brazos_gis", *OFFLINE_2026)
 
         self.assertEqual(
-            message, "No active Partial Brazos property snapshot is available for GIS recovery."
+            message,
+            "GIS recovery requires an active Partial Brazos property snapshot of the requested "
+            "year.",
         )
         self.assertEqual(output, "")
         self.finished("failed", "blocked")
+
+
+class ImportSourceStepTests(BrazosImportResultTestCase):
+    """A preview and a load get their sources in one step, so they stop at the same fault (#570)."""
+
+    WRONG_YEAR = "CAD source year 2025 does not match requested year 2026."
+    NOT_RECOVERABLE = (
+        "GIS recovery requires an active Partial Brazos property snapshot of the requested year."
+    )
+
+    def write_export_in_the_folder_of_the_wrong_year(self):
+        write_pacs(self.root, ACCOUNTS, equity=True)
+        source = self.root / "extracted" / "2026"
+        source.rename(source.with_name("2025"))
+
+    def assert_both_runs_fail(self, message, *command):
+        """The dry run and the load fail with ``message``. Returns the load's operation."""
+        for flags in (("--dry-run",), ()):
+            with self.subTest(flags=flags):
+                raised, _ = self.call_failing(*command, *flags)
+                operation = ImportOperation.objects.latest("started_at")
+                self.assertEqual(raised, message)
+                self.assertEqual((operation.status, operation.errors), ("failed", [message]))
+                candidate = ImportCandidate.objects.filter(operation=operation).first()
+                self.assertEqual(candidate and candidate.state, None if flags else "blocked")
+        return operation
+
+    def test_a_wrong_cad_year_is_named_before_a_missing_gis_file(self):
+        self.write_export_in_the_folder_of_the_wrong_year()
+
+        self.assert_both_runs_fail(self.WRONG_YEAR, "refresh_brazos_annual", *OFFLINE_2026)
+
+    def test_a_wrong_cad_year_is_named_before_an_unusable_gis_file(self):
+        self.write_export_in_the_folder_of_the_wrong_year()
+        write_gis(self.root, ["0"])
+
+        self.assert_both_runs_fail(self.WRONG_YEAR, "refresh_brazos_annual", *OFFLINE_2026)
+
+    def test_a_wrong_cad_year_stops_the_load_before_it_reads_a_good_gis_file(self):
+        self.write_export_in_the_folder_of_the_wrong_year()
+        write_gis(self.root, ACCOUNTS)
+
+        operation = self.assert_both_runs_fail(
+            self.WRONG_YEAR, "refresh_brazos_annual", *OFFLINE_2026
+        )
+
+        self.assertEqual({source["stage"] for source in operation.evidence["sources"]}, {"cad"})
+        self.assertEqual(set(operation.evidence["inspection"]), {"cad"})
+
+    def test_gis_recovery_without_an_active_snapshot_is_refused(self):
+        write_gis(self.root, ACCOUNTS)
+
+        self.assert_both_runs_fail(self.NOT_RECOVERABLE, "load_brazos_gis", *OFFLINE_2026)
+
+    def test_gis_recovery_of_a_completed_snapshot_is_refused(self):
+        publish_annual_snapshot(ACCOUNTS, 2026)
+        write_gis(self.root, ACCOUNTS)
+
+        for flags in (OFFLINE_2026, OFFLINE_2026[:2]):
+            with self.subTest(flags=flags):
+                self.assert_both_runs_fail(self.NOT_RECOVERABLE, "load_brazos_gis", *flags)
+
+    def test_gis_recovery_of_a_partial_snapshot_of_another_year_is_refused(self):
+        BrazosPropertySnapshot.objects.create(
+            tax_year=2025, outcome=SnapshotOutcome.PARTIAL, cad_source_year=2025
+        )
+        write_gis(self.root, ACCOUNTS)
+
+        self.assert_both_runs_fail(self.NOT_RECOVERABLE, "load_brazos_gis", *OFFLINE_2026)
+
+    def test_only_a_load_stores_what_each_inspection_measured(self):
+        write_pacs(self.root, ACCOUNTS, equity=True)
+        write_gis(self.root, ACCOUNTS)
+
+        self.call("refresh_brazos_annual", *OFFLINE_2026, "--dry-run")
+        preview = ImportOperation.objects.latest("started_at")
+        self.call("refresh_brazos_annual", *OFFLINE_2026)
+        load = ImportOperation.objects.latest("started_at")
+
+        self.assertEqual(preview.status, "completed")
+        self.assertNotIn("inspection", preview.evidence)
+        self.assertTrue(preview.evidence["validation"]["valid"])
+        self.assertEqual(preview.evidence["capabilities"], "Year-matched GIS inspected")
+        self.assertTrue(load.evidence["validation"]["valid"])
+        self.assertEqual(sum(load.evidence["inspection"]["cad"].values()), 24)
+        self.assertEqual(
+            load.evidence["inspection"]["gis"],
+            {"source_records": 4, "usable_coordinate_records": 4, "invalid_coordinate_records": 0},
+        )
+
+    def test_a_load_without_its_gis_file_keeps_the_cad_inspection(self):
+        write_pacs(self.root, ACCOUNTS, equity=True)
+
+        self.call_failing("refresh_brazos_annual", *OFFLINE_2026)
+
+        operation, _ = self.finished("failed", "blocked")
+        self.assertEqual(set(operation.evidence["inspection"]), {"cad"})
+
+    def test_a_load_is_not_valid_until_its_rows_are_written(self):
+        write_pacs(self.root, ACCOUNTS, equity=True)
+        write_gis(self.root, ACCOUNTS)
+
+        with (
+            patch.object(GisRefreshStage, "persist", side_effect=CommandError("not written")),
+            self.assertRaisesMessage(CommandError, "not written"),
+        ):
+            self.call("refresh_brazos_annual", *OFFLINE_2026)
+
+        operation, _ = self.finished("failed", "blocked")
+        self.assertEqual(set(operation.evidence["inspection"]), {"cad", "gis"})
+        self.assertFalse(operation.evidence["validation"]["valid"])
+
+    def test_an_annual_refresh_without_a_year_takes_the_cad_year_for_both_sources(self):
+        self.publish_completed_2025_snapshot()
+        write_pacs(self.root, ACCOUNTS, equity=True)
+        write_gis(self.root, ACCOUNTS)
+
+        self.call("refresh_brazos_annual", *OFFLINE_2026[:2])
+
+        self.finished("published", "published")
+        snapshot = BrazosPropertySnapshot.objects.get(is_active=True)
+        self.assertEqual(
+            (snapshot.tax_year, snapshot.cad_source_year, snapshot.gis_source_year),
+            (2026, 2026, 2026),
+        )
+
+    def test_bcads_newest_parcels_are_refused_when_they_are_of_another_year(self):
+        bcad = FakeBcad()
+        bcad.links[GIS_PORTAL_URL] = [("2025 Certified Shapefiles Download", "/gis.zip")]
+        BrazosPropertySnapshot.objects.create(
+            tax_year=2026, outcome=SnapshotOutcome.PARTIAL, cad_source_year=2026
+        )
+
+        with bcad.online():
+            self.assert_both_runs_fail(
+                "BCAD GIS portal selected source year 2025, not requested source year 2026.",
+                "load_brazos_gis",
+            )
+        self.assertEqual(bcad.downloaded, [])
+
+    def test_gis_recovery_without_a_year_completes_the_active_partial_snapshot(self):
+        self.publish_completed_2025_snapshot()
+        write_pacs(self.root, ACCOUNTS, equity=True)
+        write_gis(self.root, ACCOUNTS)
+        self.call("load_brazos_cad", *OFFLINE_2026)
+
+        self.call("load_brazos_gis", *OFFLINE_2026[:2])
+
+        candidate = ImportCandidate.objects.latest("created_at")
+        operator = get_user_model().objects.create_superuser("operator")
+        review_candidate(
+            candidate,
+            user=operator,
+            reason="No earlier comparables",
+            decision="approved",
+            expected_binding=captured_binding(candidate),
+        )
+        apply(candidate, user=operator, reason="Publish the parcels")
+        snapshot = BrazosPropertySnapshot.objects.get(is_active=True)
+        self.assertEqual(
+            (snapshot.outcome, snapshot.cad_source_year, snapshot.gis_source_year),
+            (SnapshotOutcome.COMPLETED, 2026, 2026),
+        )
+
+    def test_an_annual_refresh_ends_well_when_only_reading_its_publication_back_fails(self):
+        self.publish_completed_2025_snapshot()
+        write_pacs(self.root, ACCOUNTS, equity=True)
+        write_gis(self.root, ACCOUNTS)
+
+        def fail_after_the_commit(execute, sql, params, many, context):
+            if (
+                connection.get_autocommit()
+                and sql.startswith("SELECT")
+                and 'FROM "brazos_cad_brazospropertysnapshot"' in sql
+                and ImportCandidate.objects.filter(state="published").exists()
+            ):
+                raise OSError("Reporting failed after commit")
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(fail_after_the_commit):
+            lines = self.call("refresh_brazos_annual", *OFFLINE_2026)
+
+        self.assertEqual(
+            lines[-1],
+            success(
+                "Brazos annual refresh complete for tax_year=2026: CAD 0 rows, GIS 0 rows enriched."
+            ),
+        )
+        operation, _ = self.finished("published", "published")
+        self.assertEqual(operation.warnings, ["Reporting failed after commit"])
+
+    def run_import(self, cad, gis, mode, *, dry_run):
+        options = RefreshOptions(
+            tax_year=2026, skip_download=True, skip_extract=True, dry_run=dry_run
+        )
+        return BrazosPropertyImport(cad, gis).run(PropertyImportRequest(mode=mode, options=options))
+
+    def test_an_import_without_the_gis_stage_it_needs_reads_no_file(self):
+        write_pacs(self.root, ACCOUNTS, equity=True)
+
+        for mode in (PropertyImportMode.ANNUAL, PropertyImportMode.GIS_RECOVERY):
+            for dry_run in (True, False):
+                with self.subTest(mode=mode, dry_run=dry_run):
+                    with self.assertRaisesMessage(CommandError, "requires a GIS source stage"):
+                        self.run_import(CadRefreshStage(), None, mode, dry_run=dry_run)
+                    operation = ImportOperation.objects.latest("started_at")
+                    self.assertFalse(operation.evidence.get("sources"))
+
+    def test_each_source_is_acquired_and_inspected_while_the_county_writer_is_held(self):
+        write_pacs(self.root, ACCOUNTS, equity=True)
+        write_gis(self.root, ACCOUNTS)
+        calls = []
+
+        def fenced(stage_class):
+            """A real stage that notes whether each step runs inside a write fence."""
+
+            class Observed(stage_class):
+                def prepare(self, options):
+                    calls.append((self.name, "prepare", connection.in_atomic_block))
+                    return super().prepare(options)
+
+                def inspect(self, preparation, operation):
+                    calls.append((self.name, "inspect", connection.in_atomic_block))
+                    return super().inspect(preparation, operation)
+
+            return Observed()
+
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run):
+                calls.clear()
+                self.run_import(
+                    fenced(CadRefreshStage),
+                    fenced(GisRefreshStage),
+                    PropertyImportMode.ANNUAL,
+                    dry_run=dry_run,
+                )
+                self.assertEqual(
+                    calls,
+                    [
+                        ("cad", "prepare", True),
+                        ("cad", "inspect", True),
+                        ("gis", "prepare", True),
+                        ("gis", "inspect", True),
+                    ],
+                )

@@ -2,9 +2,12 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from counties.brazoria.adapter import adapter
 from counties.brazoria.models import (
     BrazoriaPropertySnapshot,
     PropertyAccount,
@@ -125,6 +128,53 @@ class BrazoriaSharedPagesTests(TestCase):
         self.assertContains(response, "Brazoria County Property Tax Protest Analysis")
         self.assertContains(response, "Complete")
         self.assertNotContains(response, "missing")
+
+    def test_the_capped_value_is_the_assessed_value(self):
+        """BCAD's appraised value is before any cap, so it must not be shown as the capped one."""
+        AssessmentHistory.objects.filter(county="brazoria", account_number=SUBJECT).update(
+            appraised_value=Decimal("340000"), market_value=Decimal("350000")
+        )
+
+        response = self.client.get(
+            reverse("brazoria_protest_analysis", args=[SUBJECT]), {"min_score": "50"}
+        )
+
+        self.assertEqual(response.status_code, 200)
+        report_year = response.context["assessment_history"][0]
+        self.assertEqual(report_year["tax_year"], 2025)
+        self.assertEqual(report_year["capped_value"], Decimal("300000"))
+        self.assertNotContains(response, "340,000")
+
+    def test_an_assessed_value_stands_in_for_a_missing_unit_base(self):
+        """It is the value that owners are taxed on, unlike a county's market value."""
+        PropertyJurisdictionExemption.objects.filter(
+            county="brazoria", account_number=SUBJECT
+        ).update(taxable_value=None)
+        capabilities = adapter.capabilities(SUBJECT)
+        self.assertTrue(capabilities.tax_impact_ready)
+
+        impact = adapter.tax_impact(adapter.get_subject(SUBJECT), capabilities, Decimal("250000"))
+
+        self.assertTrue(impact.may_show_totals)
+        self.assertEqual(impact.estimated_savings, Decimal("130.23"))
+
+    def test_subject_lookup_does_not_judge_readiness(self):
+        """Of what a subject lookup could read, only readiness needs the home's land."""
+        self.assertTrue(adapter.capabilities(SUBJECT).report_ready)
+
+        with CaptureQueriesContext(connection) as queries:
+            found = adapter.get_subject(SUBJECT)
+
+        self.assertEqual(found.key, SUBJECT)
+        table = PropertyLand._meta.db_table
+        self.assertEqual([query["sql"] for query in queries if table in query["sql"]], [])
+
+    def test_no_subject_for_an_unknown_id_or_without_an_active_snapshot(self):
+        self.assertIsNone(adapter.get_subject("000000099999"))
+        BrazoriaPropertySnapshot.objects.update(is_active=False)
+        self.assertIsNone(adapter.get_subject(SUBJECT))
+        response = self.client.get(reverse("brazoria_protest_analysis", args=[SUBJECT]))
+        self.assertEqual(response.status_code, 404)
 
     def test_csv_and_pdf_exports_work(self):
         response = self.client.get(

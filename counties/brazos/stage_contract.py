@@ -86,9 +86,6 @@ class PropertyImportStage(Protocol):
     def persist(self, preparation: StagePreparation) -> StageResult: ...
 
 
-AnnualRefreshStage = PropertyImportStage
-
-
 class PropertyImportMode(StrEnum):
     """The command-adapter request kind accepted by the property import."""
 

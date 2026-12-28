@@ -6,6 +6,8 @@ from decimal import Decimal
 
 from django.test import SimpleTestCase, TestCase
 
+from counties.common.analysis import assessment_history_rows
+from counties.common.contracts import ValueBasis
 from counties.common.tax_evaluation import (
     evaluate_assessment_history,
     history_availability_notice,
@@ -105,7 +107,9 @@ class EvaluateAssessmentHistoryTests(TestCase):
             market_value=Decimal("110000"),
         )
 
-        rows = evaluate_assessment_history("harris", "ACC123", limit=5, has_typed_cap_flag=True)
+        rows = evaluate_assessment_history(
+            "harris", "ACC123", value_basis=ValueBasis.MARKET, limit=5
+        )
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]["tax_year"], 2026)
         self.assertEqual(rows[0]["increase_percent"], Decimal("10.00"))
@@ -113,31 +117,23 @@ class EvaluateAssessmentHistoryTests(TestCase):
         self.assertEqual(rows[1]["tax_year"], 2025)
         self.assertIsNone(rows[1]["increase_percent"])
 
-    def test_a_county_that_names_no_capped_value_column_gets_no_capped_value_or_change(self):
-        for tax_year, value in ((2026, "110000"), (2025, "100000")):
-            AssessmentHistory.objects.create(
-                county="harris",
-                account_number="ACC123",
-                tax_year=tax_year,
-                assessed_value=Decimal(value),
-                appraised_value=Decimal(value),
-                market_value=Decimal(value),
-            )
-
-        row = evaluate_assessment_history("harris", "ACC123")[0]
-
-        self.assertIsNone(row["capped_value"])
-        self.assertIsNone(row["capped_increase_percent"])
-        self.assertEqual(row["cap_status"]["increase_percent"], Decimal("10.00"))
+    def test_the_history_is_not_read_without_a_value_basis(self):
+        with self.assertRaisesRegex(TypeError, "missing 1 required .*'value_basis'"):
+            evaluate_assessment_history("harris", "ACC123")  # type: ignore[call-arg]
+        with self.assertRaisesRegex(TypeError, "missing 1 required .*'value_basis'"):
+            assessment_history_rows("ACC123", "harris")  # type: ignore[call-arg]
 
     def test_each_row_says_whether_the_county_reports_a_cap(self):
-        for county in ("harris", "brazos"):
+        for county, value_basis in (
+            ("harris", ValueBasis.MARKET),
+            ("brazos", ValueBasis.CAPPED),
+        ):
             for tax_year, flag in ((2026, "Y"), (2025, "N"), (2024, ""), (2023, "Pending")):
                 AssessmentHistory.objects.create(
                     county=county, account_number="ACC123", tax_year=tax_year, cap_account=flag
                 )
             with self.subTest(county=county):
-                rows = evaluate_assessment_history(county, "ACC123")
+                rows = evaluate_assessment_history(county, "ACC123", value_basis=value_basis)
 
                 self.assertEqual(
                     {row["tax_year"]: row["cap_reported"] for row in rows},

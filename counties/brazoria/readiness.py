@@ -24,12 +24,18 @@ from counties.brazoria.models import (
 )
 from counties.brazoria.tax_units import non_levying_units
 from counties.common.analysis import MIN_COMPS_FOR_RECOMMENDATION, assessment_history_rows
+from counties.common.contracts import ValueBasis
 from counties.common.tax_impact import taxing_units
 from counties.common.tax_models import AssessmentHistory, PropertyJurisdictionExemption, TaxUnitRate
 
 _CHUNK = 2000
 # The subject plus at least three other same-mode report-pool members (ADR-0020).
 REPORT_POOL_SIZE = MIN_COMPS_FOR_RECOMMENDATION + 1
+
+#: BCAD's assessed value already has any cap taken off, so it is never market value. Its
+#: appraised value is before any cap. The county's profile takes the basis from here, because
+#: the adapter imports this module.
+VALUE_BASIS = ValueBasis.CAPPED
 
 NO_EQUITY_FACTS = "Positive assessed value and living area are required for a report."
 POOL_TOO_SMALL = (
@@ -319,8 +325,7 @@ class BrazoriaActiveSnapshotReadiness:
                 prop_id,
                 county="brazoria",
                 limit=50,
-                # BCAD's appraised value is before any cap. Its assessed value is after it.
-                capped_value_field="assessed_value",
+                value_basis=VALUE_BASIS,
             )
         }
         coverage_by_year = {

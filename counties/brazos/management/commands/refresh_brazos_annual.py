@@ -2,7 +2,12 @@
 
 from django.core.management.base import BaseCommand
 
-from counties.brazos.property_import import RefreshOptions, build_default_refresh
+from counties.brazos.property_import import (
+    PropertyImportMode,
+    PropertyImportRequest,
+    RefreshOptions,
+    build_default_property_import,
+)
 from counties.common.import_disposition import ImportDispositionKind, disposition_for
 
 
@@ -56,13 +61,16 @@ class Command(BaseCommand):
                     "extracted sources, and source retention decides when they are removed."
                 )
             )
-        result = build_default_refresh(self).run(
-            RefreshOptions(
-                tax_year=options.get("year"),
-                force=options["force"],
-                skip_download=options["skip_download"],
-                skip_extract=options["skip_extract"],
-                dry_run=options["dry_run"],
+        result = build_default_property_import(self).run(
+            PropertyImportRequest(
+                mode=PropertyImportMode.ANNUAL,
+                options=RefreshOptions(
+                    tax_year=options.get("year"),
+                    force=options["force"],
+                    skip_download=options["skip_download"],
+                    skip_extract=options["skip_extract"],
+                    dry_run=options["dry_run"],
+                ),
             )
         )
         disposition = disposition_for(result.operation_id, subject="Brazos annual import")
@@ -76,10 +84,12 @@ class Command(BaseCommand):
         if disposition.kind is ImportDispositionKind.HELD:
             self.stdout.write(self.style.WARNING(disposition.notice))
             return
+        # Both are None when the publication committed and only reading it back failed.
+        cad_rows = sum(result.cad.metrics.values()) if result.cad else 0
+        gis_rows = result.gis.metrics.get("matched", 0) if result.gis else 0
         self.stdout.write(
             self.style.SUCCESS(
                 f"Brazos annual refresh complete for tax_year={result.tax_year}: "
-                f"CAD {sum(result.cad.metrics.values())} rows, "
-                f"GIS {result.gis.metrics.get('matched', 0)} rows enriched."
+                f"CAD {cad_rows} rows, GIS {gis_rows} rows enriched."
             )
         )
