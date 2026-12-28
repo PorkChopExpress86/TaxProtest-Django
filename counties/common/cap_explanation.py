@@ -170,7 +170,8 @@ def explain_cap(
     value before exemptions. ``history`` is the rows ``evaluate_assessment_history`` returns.
     """
     median, taxed, market = to_the_cent(target), to_the_cent(taxed_value), to_the_cent(market_value)
-    if taxed is None or (target_on_market_basis and market is None):
+    # A market value of 0 is a missing one: no median would ever be below it.
+    if taxed is None or (target_on_market_basis and not market):
         return _explanation(CapCase.MISSING)
     if median is None:
         return _explanation(CapCase.NO_TARGET)
