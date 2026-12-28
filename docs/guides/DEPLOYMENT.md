@@ -149,11 +149,11 @@ docker compose exec web python manage.py createsuperuser
    that delivers it. The Action starts from the fetched target module for the
    same reason, including during this rollout's bootstrap.
 5. Classifies the pair as one of:
-    - **FULL** — any change to `docker-compose.yml`, `docker-compose.prod.yml`, `Dockerfile`,
-      anything in `requirements/`, `taxprotest/settings.py`, Django migrations,
-      `counties/harris/models.py`, `counties/brazos/models.py`, templates, or static
-      files. All current ETL and parser changes also select FULL because the
-      long-lived processes can import them.
+    - **FULL** — any changed path that SKIP does not cover, such as `docker-compose.yml`,
+      `docker-compose.prod.yml`, `Dockerfile`, anything in `requirements/`,
+      `taxprotest/settings.py`, Django migrations, `counties/harris/models.py`,
+      `counties/brazos/models.py`, templates, or static files. ETL and parser code is
+      FULL too, because the long-lived processes can import it.
     - **SKIP** — every changed path matches `SKIP_PATTERNS` in `scripts/deploy.sh`.
       No container restart. `SKIP_PATTERNS` covers `docs/`, Markdown files anywhere,
       every `tests/` folder and `conftest.py` at any depth, `.github/`, `.claude/`,

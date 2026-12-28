@@ -19,8 +19,8 @@ readonly IMPORT_CHECK_DELAY_SECONDS=30
 # What check_running_imports exits with while an import is running.
 readonly IMPORT_RUNNING_STATUS=3
 
-# Only paths with no runtime effect can skip a rebuild. All former PARTIAL
-# paths are deliberately FULL until process ownership can be proven exactly.
+# Only paths with no runtime effect can skip a rebuild. ETL and parser code is not among them:
+# the long-lived processes can import it.
 # A path that no pattern matches is FULL. No second list guards against a pattern that is too wide.
 SKIP_PATTERNS=(
     '\.md$'
