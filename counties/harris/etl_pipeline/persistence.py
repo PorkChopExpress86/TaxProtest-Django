@@ -507,8 +507,6 @@ class CopyPersistenceAdapter:
             if dataset is PersistenceDataset.PROPERTY
             else (BuildingDetail if dataset is PersistenceDataset.BUILDING else ExtraFeature)
         )
-        columns = (*contract.field_order, *contract.metadata_fields)
-        quoted_columns = ", ".join(connection.ops.quote_name(column) for column in columns)
         table = connection.ops.quote_name(model_class._meta.db_table)
         staging_table = connection.ops.quote_name(contract.staging_table)
         timestamp = metadata.timestamp.isoformat()
@@ -519,6 +517,8 @@ class CopyPersistenceAdapter:
             metadata_values = (timestamp, metadata.batch_id, timestamp, timestamp)
 
         stream = source.open_stream(metadata_values)
+        columns = (*stream.column_names, *contract.metadata_fields)
+        quoted_columns = ", ".join(connection.ops.quote_name(column) for column in columns)
         with transaction.atomic(), connection.cursor() as cursor:
             if write_mode is PersistenceWriteMode.REPLACE:
                 cursor.execute(f"TRUNCATE TABLE {table} RESTART IDENTITY CASCADE")
