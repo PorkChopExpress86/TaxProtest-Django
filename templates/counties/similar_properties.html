@@ -220,6 +220,7 @@
       </form>
     </div>
 
+    {% if closest_matches_notice %}<p class="mb-6 rounded-lg bg-amber-50 p-4 text-sm text-amber-900">{{ closest_matches_notice }}</p>{% endif %}
     {% if comps %}
     <div class="bg-white rounded-2xl shadow-xl border border-gray-100 overflow-hidden">
       <div class="bg-gradient-to-r from-green-500 to-emerald-600 px-8 py-6">
@@ -227,10 +228,10 @@
           <svg class="w-6 h-6 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path>
           </svg>
-          Similar Properties Found
+          {% if closest_matches_notice %}Closest Matches{% else %}Similar Properties Found{% endif %}
         </h2>
         <p class="text-green-100 mt-1">
-          {{ comps|length }} matching propert{{ comps|length|pluralize:"y,ies" }} sorted by match score (best match first)
+          {{ comps|length }} {% if closest_matches_notice %}closest{% else %}matching{% endif %} propert{{ comps|length|pluralize:"y,ies" }} sorted by match score (best match first)
         </p>
       </div>
 

@@ -31,7 +31,12 @@ from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 from counties.harris.query import build_property_search_queryset
 from counties.harris.readiness import HarrisReadinessProjection
 from counties.harris.readiness import published_year as harris_published_year
-from counties.harris.similarity import find_similar_properties, format_feature_list, home_area
+from counties.harris.similarity import (
+    find_closest_properties,
+    find_similar_properties,
+    format_feature_list,
+    home_area,
+)
 from counties.harris.tax_units import NON_LEVYING_UNITS
 
 COUNTY_SLUG = "harris"
@@ -241,7 +246,20 @@ class HarrisAdapter(CountyAdapter):
             max_results=max_results,
             min_score=min_score,
         )
+        return self._comps(results)
 
+    def find_closest_comps(
+        self, key: str, *, max_distance_miles: float, max_results: int
+    ) -> list[Comp]:
+        results = find_closest_properties(
+            account_number=key,
+            max_distance_miles=max_distance_miles,
+            max_results=max_results,
+        )
+        return self._comps(results)
+
+    @staticmethod
+    def _comps(results: Sequence[Mapping[str, Any]]) -> list[Comp]:
         comps = []
         for result in results:
             prop = result["property"]

@@ -245,6 +245,7 @@ def similar_properties(request, key, *, adapter: CountyAdapter):
         "county": profile,
         "subject": dossier.subject,
         "comps": dossier.comps,
+        "closest_matches_notice": dossier.closest_matches_notice,
         "columns": profile.comp_columns,
         "subject_percentile": dossier.subject_percentile,
         "assessment_history": dossier.history,

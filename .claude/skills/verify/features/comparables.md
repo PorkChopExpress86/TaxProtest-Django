@@ -9,7 +9,9 @@ can widen or narrow the search with radius, minimum score and result-count setti
 - `comps-ranking`: comparables are sorted by match score, best first, with ties broken by
   distance, then value per square foot, then account key.
 - `comps-exclusion`: candidates that are too small, out of radius, below the minimum score, or
-  ineligible never appear.
+  ineligible do not appear.
+- `comps-closest`: when no comparable reaches the minimum score, up to three appear anyway, under
+  "Closest Matches" with a notice and without a recommendation.
 - `comps-settings`: "Search Radius", "Min Match Score" and "Max Results" with "Update Search"
   re-run the query.
 - `comps-score-details`: each row has an expandable "Score Details" breakdown.
@@ -47,6 +49,9 @@ Preconditions:
 - **Settings.** `browser_select_option` on `role=combobox[name="Min Match Score"]` with `70+`,
   then `browser_click` with target `role=button[name="Update Search"]`. The URL carries
   `min_score=70` and 4 comparables remain; `HC0000000002` (54.6) is gone.
+- **Closest matches.** Open `/similar/HT0000000001/?min_score=99`. The page says "No comparable reaches
+  the minimum score of 99. The closest matches are shown instead." The heading is "Closest Matches", the
+  rows are 97.2, 81.1 and 81.1, and there is no verdict.
 - **Score details.** `browser_click` on the first row's "Score Details". The breakdown shows
   per-factor scores such as "Living Area" and "Distance".
 - **History notice.** Under the subject card, the page shows "Assessment history unavailable.

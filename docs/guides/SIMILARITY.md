@@ -56,6 +56,18 @@ shared one.
    county key (Harris `account_number`, Brazos `prop_id`), and truncated to `max_results`. The
    shared web layer owns display order.
 
+**No match on the comparables page.** When `find_comps` returns nothing, the page asks the adapter for
+`find_closest_comps`: the best matches at any score.
+
+- Harris (`find_closest_properties`) searches the window again, and searches without it only when the
+  window holds no home at all. A candidate still needs an active building and an area.
+- Brazos has no window, so it is the same search at a minimum score of 0.
+
+Matches that reach the page's minimum score are then ordinary comparables. When none does, the page
+shows the best three, or fewer when its own maximum is lower, with their real scores and a notice, and
+gives no recommendation. The protest report, its CSV and its PDF never ask for closest matches: they
+state the comparable shortfall.
+
 Each result is a dictionary with `property`, `building`, `features`, `distance` (rounded to two
 decimals), `similarity_score` and `score_breakdown`. Brazos results also carry `acreage`.
 
@@ -154,7 +166,8 @@ Missing data therefore lowers a score by up to 20% instead of inflating confiden
 | below 36 | Broad match |
 
 The comparables page defaults to `min_score=30`, so Broad matches from 30 up are shown. The
-protest report defaults to a minimum score of 70.
+protest report defaults to a minimum score of 70. The page shows a lower score than its minimum only
+under the notice that these are the closest matches.
 
 ---
 
@@ -220,4 +233,6 @@ The shared web surface reaches the search through each county's `CountyAdapter`:
   county scoring through each county's public search.
 - `counties/harris/tests/test_total_home_area.py`: homes with several buildings, in the Harris search
   and on the pages.
+- `counties/common/tests/test_closest_comparables.py`: both counties' pages for a home without
+  matches, and the report that stays empty.
 - `counties/common/tests/test_similarity_boundary.py`: no module imports a private similarity name.
