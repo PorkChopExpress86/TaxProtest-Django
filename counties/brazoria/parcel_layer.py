@@ -29,6 +29,7 @@ from counties.brazoria.portal import (
     fetch_pcloud_file,
     offered_parcel_layer,
     parcel_archive_name,
+    read_archive_provenance,
 )
 from counties.brazoria.source_validation import retain_sources
 from counties.brazoria.stage_contract import (
@@ -43,7 +44,7 @@ from counties.common.models import ImportOperation
 
 logger = logging.getLogger("brazoria_cad")
 
-NAMED_PROPERTIES = 100
+NAMED_PROPERTY_LIMIT = 100
 
 PROPERTY_FIELDS_UPDATED = (
     "situs_address",
@@ -79,11 +80,11 @@ def _row_value(row: Any, name: str) -> Any:
     return None
 
 
-def _modified_date(raw: str) -> date:
+def _modified_date(raw: str) -> date | None:
     try:
         return parsedate_to_datetime(raw).date()
     except (TypeError, ValueError, OverflowError):
-        return date.today()
+        return None
 
 
 class ParcelLayerStage:
@@ -215,8 +216,8 @@ class ParcelLayerStage:
             )
             if latest is None:
                 raise CommandError(
-                    "No PropertyAccount rows exist yet -- run load_brazoria_cad first, "
-                    "or pass --year explicitly."
+                    "No PropertyAccount rows exist yet -- run load_brazoria_cad and apply "
+                    "its candidate in Django admin, or pass --year explicitly."
                 )
             target_year = latest
 
@@ -230,8 +231,11 @@ class ParcelLayerStage:
             if not existing and not options.skip_extract:
                 raise CommandError(f"--skip-download set but archive not found: {archive}.")
             if existing:
-                source_as_of = date.fromtimestamp(archive.stat().st_mtime)
-                source_identity = archive.name
+                cached_identity, cached_modified, _ = read_archive_provenance(archive)
+                source_identity = cached_identity
+                source_as_of = _modified_date(cached_modified)
+                if source_as_of is None:
+                    source_as_of = date.fromtimestamp(archive.stat().st_mtime)
                 source_year = source_as_of.year
             else:
                 source_year = options.source_year or target_year
@@ -240,7 +244,7 @@ class ParcelLayerStage:
             source_file = offered_parcel_layer(page, DOWNLOAD_PAGE_URL)
             source_as_of = _modified_date(source_file.modified)
             source_identity = source_file.identity
-            source_year = source_as_of.year
+            source_year = source_as_of.year if source_as_of else target_year
 
         extract_dir = extract_root / "gis" / str(source_year)
         if source_file is not None:
@@ -285,7 +289,6 @@ class ParcelLayerStage:
                 source_identity=source_identity,
                 source_as_of=source_as_of,
             ),
-            cleanup_paths=(extract_dir,),
         )
 
     def inspect(self, preparation: StagePreparation, operation: ImportOperation) -> StageResult:
@@ -326,8 +329,8 @@ def shapefile_files(shapefile_path: Path) -> list[Path]:
 def _split_parcels_warning(prop_ids: tuple[str, ...]) -> str:
     count = len(prop_ids)
     affected = "1 property, which gets" if count == 1 else f"{count} properties, which get"
-    named = ", ".join(prop_ids[:NAMED_PROPERTIES])
-    others = f" and {count - NAMED_PROPERTIES} more" if count > NAMED_PROPERTIES else ""
+    named = ", ".join(prop_ids[:NAMED_PROPERTY_LIMIT])
+    others = f" and {count - NAMED_PROPERTY_LIMIT} more" if count > NAMED_PROPERTY_LIMIT else ""
     return (
         f"BCAD's parcel layer has several parcels for {affected} no coordinates: {named}{others}."
     )

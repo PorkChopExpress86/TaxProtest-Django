@@ -24,7 +24,7 @@ from counties.brazoria.models import (
 )
 from counties.brazoria.readiness import BrazoriaActiveSnapshotReadiness, BrazoriaReadinessProjection
 from counties.brazoria.similarity import find_similar_properties, primary_improvement
-from counties.brazoria.tax_units import NON_LEVYING_UNITS
+from counties.brazoria.tax_units import non_levying_units
 from counties.common.contracts import (
     Column,
     Comp,
@@ -63,11 +63,12 @@ BRAZORIA_PROFILE = CountyProfile(
     ),
     search_notice=(
         "Partial data: Brazoria County coverage may be smaller than Harris County's. Property "
-        "values, owner, situs address, city, ZIP, living area, year built, class code and building "
-        "counts come from BCAD's certified export. Location comes from BCAD's current monthly "
-        "parcel layer, which is not a tax-year-certified archive and does not cover every "
-        "property. Comparable and report links are only shown for properties with the evidence a "
-        "comparison needs."
+        "values, owner, city, ZIP, living area, year built, class code and building counts come "
+        "from BCAD's certified export. Situs address comes from the export where present and "
+        "from BCAD's current monthly parcel layer where it is not; location and state class come "
+        "from that current layer, which is not a tax-year-certified archive and does not cover "
+        "every property. Comparable and report links are only shown for properties with the "
+        "evidence a comparison needs."
     ),
     search_fields=(
         SearchField("owner_name", "Owner Name", placeholder="Smith"),
@@ -93,6 +94,7 @@ BRAZORIA_PROFILE = CountyProfile(
     export_zip_filter="zip_code",
     # BCAD's assessed value already has any cap taken off, so it is never market value.
     history_value_note="after any cap",
+    dataset_notice_on_property_pages=True,
 )
 
 
@@ -205,7 +207,7 @@ class BrazoriaAdapter(CountyAdapter):
         rows = []
         for account in records:
             land = land_by_prop.get(account.prop_id, {})
-            has_location = account.prop_id in comparable_ready
+            has_comparables = account.prop_id in comparable_ready
             rows.append(
                 {
                     "prop_id": account.prop_id,
@@ -217,12 +219,12 @@ class BrazoriaAdapter(CountyAdapter):
                     "acreage": land.get("total_acreage"),
                     "similar_url": (
                         reverse("brazoria_similar_properties", args=[account.prop_id])
-                        if has_location
+                        if has_comparables
                         else None
                     ),
                     "protest_url": (
                         reverse("brazoria_protest_analysis", args=[account.prop_id])
-                        if has_location
+                        if has_comparables
                         else None
                     ),
                 }
@@ -356,7 +358,7 @@ class BrazoriaAdapter(CountyAdapter):
             tax_year=subject.tax_year,
             median_assessed_value=median_assessed_value,
             county=COUNTY_SLUG,
-            non_levying=NON_LEVYING_UNITS,
+            non_levying=non_levying_units(subject.tax_year),
             # BCAD's assessed value is after any cap.
             assessed_value_is_taxed_basis=True,
         )

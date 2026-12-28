@@ -13,7 +13,7 @@ export; see ``counties/brazoria/parsers/pacs.py`` for the fixed-width field layo
     PropertyExtraFeature (fireplaces/patios/carports/pools/etc, one row per
     feature) — see both models' docstrings for why the split
   - APPRAISAL_ENTITY_INFO.TXT        -> counties.common.tax_models.PropertyJurisdictionExemption
-    (NOT a brazoria_cad model — shared with Harris, see wayfinder ticket #9);
+    (NOT a brazoria_cad model — shared with Harris, see );
     also rolls up PropertyAccount.assessed_value (see below)
 
 PropertyAccount.latitude/longitude/state_class come from BCAD's current parcel
@@ -21,15 +21,14 @@ layer (``load_brazoria_gis``), which is a monthly layer rather than a certified
 year archive; its provenance is recorded on the snapshot. Living area, year
 built and class code come from the certified roll's improvement details.
 
-PropertyAccount.assessed_value is rolled up in ``load_brazoria_cad``'s
+PropertyAccount.assessed_value is rolled up in ``cad_refresh``'s
 entity-info step from APPRAISAL_ENTITY_INFO.TXT, which is tax-year-accurate,
 using the row that covers the whole property (``tax_units.whole_property_rank``).
 total_value/land_value/improvement_value and the two cap amounts are certified
 values from APPRAISAL_INFO.TXT. None of these are taken from the parcel layer.
 
-``is_residential`` is derived from ``state_class`` at GIS-ingest time only
-once that mapping has been verified for Brazoria's own code vocabulary — not
-yet done, so it remains at its default (False) for now.
+Residential readiness is derived from the shared outcome facts rather than a
+separate ``is_residential`` flag.
 """
 
 from __future__ import annotations
@@ -129,29 +128,28 @@ class PropertyAccount(models.Model):
     tax_year = models.PositiveIntegerField(db_index=True)
     property_type = models.CharField(max_length=8, blank=True, db_default="")
 
-    # True physical (situs) location. situs_address, situs_city and situs_zip come from
-    # the property's own address in APPRAISAL_INFO.TXT, via load_brazoria_cad. Where that
-    # file has no street address, the GIS stage fills situs_address from the parcel
-    # shapefile's situs_num/situs_stre/situs_st_1/situs_st_2/situs_unit fields. That stage
-    # also sets situs_state, which is empty until it has run for this tax_year.
+    # True physical (situs) location. situs_city and situs_zip come from the
+    # property's own address in APPRAISAL_INFO.TXT. Where that file has no street
+    # address, the parcel layer fills situs_address from situs_disp. That stage also
+    # sets situs_state, which is empty until it has run for this tax_year.
     situs_address = models.CharField(max_length=255, blank=True)
     situs_city = models.CharField(max_length=100, blank=True)
     situs_state = models.CharField(max_length=2, blank=True)
     situs_zip = models.CharField(max_length=10, blank=True)
 
     # The owner's mailing address, sourced from APPRAISAL_INFO.TXT's owner address
-    # block via load_brazoria_cad -- confirmed NOT the property's physical
+    # block via cad_refresh -- confirmed NOT the property's physical
     # location (cross-checked against the shapefile's separate mailing-address
-    # fields, wayfinder ticket #4).
+    # fields.
     mailing_address = models.CharField(max_length=255, blank=True)
     mailing_city = models.CharField(max_length=100, blank=True)
-    mailing_state = models.CharField(max_length=2, blank=True)
+    mailing_state = models.CharField(max_length=50, blank=True)
     mailing_zip = models.CharField(max_length=10, blank=True)
 
     owner_name = models.CharField(max_length=255, blank=True, db_index=True)
 
-    # Certified values from APPRAISAL_INFO.TXT, loaded by load_brazoria_cad (see
-    # docs/research/brazoria-values.md). Do not fill them from the GIS shapefile:
+    # Certified values from APPRAISAL_INFO.TXT, loaded by CadRefreshStage. Do not fill
+    # them from the parcel layer:
     # its market/Land_Val/Imprv_Val fields are current/preliminary, not
     # certified-year -- see module docstring.
     # total_value is market value, before the agricultural deduction. land_value
@@ -168,17 +166,14 @@ class PropertyAccount(models.Model):
     circuit_breaker_cap_amount = models.DecimalField(
         max_digits=14, decimal_places=2, null=True, blank=True
     )
-    # Rolled up in load_brazoria_cad's entity-info step from
+    # Rolled up in cad_refresh's entity-info step from
     # APPRAISAL_ENTITY_INFO.TXT's assessed_val (genuinely tax_year-accurate)
-    # -- NOT from the GIS shapefile. See module docstring.
+    # -- NOT from the parcel layer. See module docstring.
     assessed_value = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
 
-    # state_class ("state_cd" in the shapefile) is sourced but is_residential
-    # is deliberately NOT derived from it yet -- doing so needs the same kind
-    # of code-vocabulary verification data/residential.py did for HCAD's own
-    # codes, not yet done for Brazoria's. See module docstring.
+    # state_class ("state_cd" in the parcel layer) is source-backed but the
+    # shared readiness rules use comparison facts rather than a residential flag.
     state_class = models.CharField(max_length=10, blank=True, db_index=True)
-    is_residential = models.BooleanField(default=False, db_index=True, db_default=False)
 
     # Coordinates come from BCAD's current parcel layer X_COORD/Y_COORD
     # longitude/latitude attributes (WGS84 degrees), with retrieval provenance;
@@ -259,18 +254,9 @@ class PropertyImprovement(models.Model):
 
     improvement_type = models.CharField(max_length=16, blank=True, db_index=True)
     improvement_description = models.CharField(max_length=128, blank=True)
-    # Not populated by load_brazoria_cad; loading it is separate work. The value is
-    # in APPRAISAL_IMPROVEMENT_INFO.TXT at positions 70-83 (1-based, inclusive),
-    # with a literal decimal point, and is above zero on nearly every row. The
-    # field that is always zero is the omitted-improvement value at 100-114.
-    improvement_value = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
-    # Not present in APPRAISAL_IMPROVEMENT_INFO.TXT — populated via a
-    # post-ingest rollup from PropertyImprovementDetail.year_built (the detail
-    # row with the largest detail_value per (prop_id, imp_id)), not sourced directly.
+    # Populated via a post-ingest rollup from PropertyImprovementDetail.year_built
+    # (the detail row with the largest detail_value per (prop_id, imp_id)).
     year_built = models.PositiveIntegerField(null=True, blank=True, db_index=True)
-    # Not populated. Positions 84-98 of APPRAISAL_IMPROVEMENT_INFO.TXT, once
-    # suspected to hold this, are the homesite percentage, not square feet.
-    square_feet = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
 
     source_file = models.CharField(max_length=255, blank=True, db_default="")
     ingested_at = models.DateTimeField(auto_now_add=True, db_default=Now())
@@ -339,7 +325,7 @@ class PropertyBuildingCharacteristic(models.Model):
     (see counties/brazoria/parsers/pacs.py) into one row per improvement -- wide/
     column-shaped, matching Harris's counties.harris.models.BuildingDetail, since the
     source file is attribute-pair shaped (long) but comps-similarity
-    scoring needs columns to compare (wayfinder ticket #9).
+    scoring needs columns to compare.
 
     When multiple detail rows within one improvement carry the same
     attribute type -- rare, ~500/94,291 improvements, excluding the
@@ -349,9 +335,9 @@ class PropertyBuildingCharacteristic(models.Model):
     year_built's highest-detail_value pick on PropertyImprovement.
 
     No bedroom/bathroom-adjacent "quality" or "condition" rating exists
-    here -- see PropertyAccount.class_code (GIS-sourced) as the closest
-    available proxy, and docs/guides/SIMILARITY.md for how Harris's own
-    quality_code/condition_code are used.
+    here -- see PropertyAccount.class_code (certified-roll sourced) as the
+    closest available proxy, and docs/guides/SIMILARITY.md for how Harris's
+    own quality_code/condition_code are used.
     """
 
     prop_id = models.CharField(max_length=32, db_index=True)

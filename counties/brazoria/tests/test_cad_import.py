@@ -16,6 +16,7 @@ from counties.brazoria.models import (
     PropertyImprovementDetail,
 )
 from counties.brazoria.parsers.pacs import IMPROVEMENT_DETAIL_ATTR_DESCRIPTION
+from counties.brazoria.portal import PCloudFile, write_archive_provenance
 from counties.brazoria.tests.helpers import (
     PROP,
     YEAR,
@@ -261,3 +262,38 @@ class BrazoriaCadImportTests(TestCase):
         self.assertEqual(snapshot.outcome, "partial")
         self.assertIsNone(snapshot.parcel_source_as_of)
         self.assertIsNone(snapshot.parcel_source_identity or None)
+
+    def test_cached_parcel_archive_keeps_its_pcloud_provenance(self):
+        write_cad_archive(self.downloads / f"brazoria_certified_{YEAR}.zip", identities=(PROP,))
+        parcel = write_parcel_zip(
+            self.downloads / "brazoria_parcels_w_owner.zip",
+            [{"prop_id": int(PROP), "longitude": -95.43, "latitude": 29.17}],
+        )
+        write_archive_provenance(
+            parcel,
+            PCloudFile(
+                "PARCELS_W_OWNER.zip",
+                1,
+                parcel.stat().st_size,
+                "Thu, 27 Aug 2026 21:21:10 +0000",
+                "(A) PARCEL LAYERS",
+                "PARCELS",
+            ),
+        )
+        out = StringIO()
+        call_command(
+            "refresh_brazoria_annual",
+            "--year",
+            str(YEAR),
+            "--skip-download",
+            stdout=out,
+            stderr=out,
+        )
+        candidate = ImportCandidate.objects.get(county="brazoria")
+        self._review_and_apply(candidate.pk)
+        snapshot = BrazoriaPropertySnapshot.objects.get(is_active=True)
+        self.assertEqual(snapshot.parcel_source_as_of.isoformat(), "2026-08-27")
+        self.assertEqual(
+            snapshot.parcel_source_identity,
+            "(A) PARCEL LAYERS/PARCELS_W_OWNER.zip",
+        )

@@ -32,7 +32,7 @@ itself, because each county keeps its values in its own columns. Harris has one;
 Brazos has none.
 
 Writer lock keys are declared, unique, and frozen (742101 for Harris, 742102 for
-Brazos); they are never derived from the slug. Warning logger names and
+Brazos, 742103 for Brazoria); they are never derived from the slug. Warning logger names and
 retention's deletion reach stay as they are: retention still deletes only
 attempt-owned sources under each county's configured roots. `property_source_year`
 stays an optional shared evidence key read by review and recovery, with its byte
@@ -40,7 +40,9 @@ shape unchanged.
 
 Not everything derives from the registration: county choices frozen in
 migrations, installed apps, runtime path specs, URLs, navigation, and the
-deployment gate's core-table list stay static until a third county exists.
+deployment gate's core-table list were held static until a third county existed.
+The third county (Brazoria) added its entries to those static lists; the list is
+kept as a small explicit set rather than an open registry.
 Warning capture stays one named logger per county. Rejected: widening the
 candidate port, a second operation port, an open facet registry, and a shared
 enumerated config module.

@@ -3,6 +3,11 @@
 from django.core.management.base import BaseCommand
 
 from counties.brazoria.cad_refresh import CadRefreshStage
+from counties.brazoria.management.commands._shared import (
+    add_keep_extracted_argument,
+    report_preview_or_held,
+    warn_keep_extracted,
+)
 from counties.brazoria.property_import import (
     PropertyImportMode,
     PropertyImportRequest,
@@ -10,7 +15,7 @@ from counties.brazoria.property_import import (
     build_default_property_import,
 )
 from counties.common.import_audit import audited_operation
-from counties.common.import_disposition import ImportDispositionKind, disposition_for
+from counties.common.import_disposition import disposition_for
 
 
 class Command(BaseCommand):
@@ -40,29 +45,17 @@ class Command(BaseCommand):
         parser.add_argument(
             "--skip-ingest",
             action="store_true",
-            help="Skip the database COPY step (download + extract only).",
+            help="Skip database staging (download + extract only).",
         )
         parser.add_argument(
             "--dry-run",
             action="store_true",
             help="Log every action without writing to disk or the database.",
         )
-        parser.add_argument(
-            "--keep-extracted",
-            action="store_true",
-            help=(
-                "Accepted for compatibility; has no effect (a successful apply keeps its sources)."
-            ),
-        )
+        add_keep_extracted_argument(parser)
 
     def handle(self, *args, **options):
-        if options["keep_extracted"]:
-            self.stderr.write(
-                self.style.WARNING(
-                    "--keep-extracted has no effect: a successful apply always keeps its "
-                    "extracted sources, and source retention decides when they are removed."
-                )
-            )
+        warn_keep_extracted(self, options)
         stage = CadRefreshStage(self)
         refresh_options = RefreshOptions(
             tax_year=options.get("year"),
@@ -84,15 +77,11 @@ class Command(BaseCommand):
             PropertyImportRequest(mode=PropertyImportMode.CAD_RECOVERY, options=refresh_options)
         )
         disposition = disposition_for(result.operation_id, subject="Brazoria CAD import")
-        if disposition.kind is ImportDispositionKind.PREVIEWED:
-            self.stdout.write(
-                self.style.SUCCESS(
-                    f"[dry-run] Brazoria CAD recovery validated for tax_year={result.tax_year}."
-                )
-            )
-            return
-        if disposition.kind is ImportDispositionKind.HELD:
-            self.stdout.write(self.style.WARNING(disposition.notice))
+        if report_preview_or_held(
+            self,
+            disposition,
+            f"[dry-run] Brazoria CAD recovery validated for tax_year={result.tax_year}.",
+        ):
             return
         self.stdout.write(
             self.style.WARNING(

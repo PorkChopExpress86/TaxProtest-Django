@@ -166,13 +166,16 @@ class BrazoriaSharedPagesTests(TestCase):
         from counties.brazoria.tests.helpers import entity_info_line
         from counties.common.tax_impact import calculate_tax_impact
 
+        PropertyAccount.objects.filter(prop_id=SUBJECT, tax_year=2025).update(
+            assessed_value=Decimal("300000")
+        )
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "APPRAISAL_ENTITY_INFO.TXT"
             path.write_text(
                 "\r\n".join(
                     [
-                        entity_info_line(SUBJECT, 2025, entity_code="CAD", assessed=300000),
-                        entity_info_line(SUBJECT, 2025, entity_code="GBC", assessed=300000),
+                        entity_info_line(SUBJECT, 2025, entity_code="CAD", assessed=280000),
+                        entity_info_line(SUBJECT, 2025, entity_code="GBC", assessed=280000),
                         entity_info_line(
                             SUBJECT,
                             2025,
@@ -187,11 +190,13 @@ class BrazoriaSharedPagesTests(TestCase):
                 encoding="utf-8",
             )
             CadRefreshStage()._load_entity_info(path, 2025)
+        account = PropertyAccount.objects.get(prop_id=SUBJECT, tax_year=2025)
+        self.assertEqual(account.assessed_value, Decimal("280000"))
         base = PropertyJurisdictionExemption.objects.get(
             county="brazoria", account_number=SUBJECT, tax_unit_code="U1", exemption_code=""
         )
         self.assertEqual(base.taxable_value, Decimal("100000"))
-        self.assertEqual(base.assessed_value, Decimal("300000"))
+        self.assertEqual(base.assessed_value, Decimal("280000"))
         TaxUnitRate.objects.create(
             county="brazoria", tax_year=2025, tax_unit_code="U1", adopted_rate=Decimal("0.01")
         )
@@ -200,4 +205,4 @@ class BrazoriaSharedPagesTests(TestCase):
         )
         unit = next(row for row in result.per_unit_breakdown if row["tax_unit_code"] == "U1")
         self.assertEqual(unit["current_taxable_value"], Decimal("100000.00"))
-        self.assertEqual(unit["median_taxable_value"], Decimal("83333.33"))
+        self.assertEqual(unit["median_taxable_value"], Decimal("89285.71"))

@@ -1,15 +1,22 @@
 from __future__ import annotations
 
+import tempfile
+from pathlib import Path
+
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase
 
 from counties.brazoria.portal import (
+    PCloudFile,
     download_links,
     offered_certified_rolls,
     offered_parcel_layer,
+    preferred_certified_rolls,
     rate_workbook_links,
+    read_archive_provenance,
     select_certified_roll,
     select_rate_workbook,
+    write_archive_provenance,
 )
 
 PAGE_URL = "https://brazoriacad.org/public-gis-and-property-data-downloads/"
@@ -194,6 +201,39 @@ class PortalTests(SimpleTestCase):
         links = rate_workbook_links(page, "https://brazoriacad.org/historical-tax-rates/")
         self.assertEqual(len(links[2025]), 1)
         self.assertTrue(links[2025][0].endswith(".xlsx"))
+
+    def test_preferred_certified_rolls_prefers_all_property_variant(self):
+        all_roll = PCloudFile("2026_BRAZORIA_COUNTY_CERTIFIED_ALL.zip", 1, 1, "", "", "C")
+        real = PCloudFile("2026_BRAZORIA_COUNTY_CERTIFIED.zip", 2, 1, "", "", "C")
+        self.assertEqual(preferred_certified_rolls([real, all_roll]), [all_roll])
+
+    def test_parcel_layer_falls_back_to_plain_parcels_zip(self):
+        page = '<a href="https://u.pcloud.link/publink/show?code=PARCELS">PARCELS</a>'
+        metadata = {"PARCELS": folder("root", [{"name": "PARCELS.zip", "id": 5, "size": 10}])}
+        parcel = offered_parcel_layer(
+            page,
+            PAGE_URL,
+            fetch_metadata=lambda code: metadata[code],
+        )
+        self.assertEqual(parcel.name, "PARCELS.zip")
+
+    def test_archive_provenance_round_trips(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "parcels.zip"
+            archive.write_bytes(b"zip")
+            file = PCloudFile(
+                "PARCELS_W_OWNER.zip",
+                42,
+                3,
+                "Thu, 27 Aug 2026 21:21:10 +0000",
+                "(A) PARCEL LAYERS",
+                "PARCELS",
+            )
+            write_archive_provenance(archive, file)
+            identity, modified, size = read_archive_provenance(archive)
+        self.assertEqual(identity, "(A) PARCEL LAYERS/PARCELS_W_OWNER.zip")
+        self.assertEqual(modified, "Thu, 27 Aug 2026 21:21:10 +0000")
+        self.assertEqual(size, 3)
 
     def test_select_rate_workbook_refuses_multiple_xlsx_and_missing_year(self):
         with self.assertRaisesRegex(CommandError, "no tax-rate workbook for 2030"):

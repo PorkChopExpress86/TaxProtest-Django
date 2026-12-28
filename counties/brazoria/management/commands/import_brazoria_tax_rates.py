@@ -16,11 +16,11 @@ import hashlib
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-import requests
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from counties.brazoria.portal import (
+    fetch_bytes,
     offered_rate_workbooks,
     select_rate_workbook,
     tax_rate_workbook_name,
@@ -52,16 +52,7 @@ class Command(BaseCommand):
             self._handle(operation, **options)
 
     def _fetch_workbook(self, url: str) -> bytes:
-        try:
-            response = requests.get(
-                url,
-                headers={"User-Agent": "TaxProtest-Django/1.0 (+brazoria_cad loader)"},
-                timeout=60,
-            )
-            response.raise_for_status()
-        except requests.RequestException as exc:
-            raise CommandError(f"Failed to fetch BCAD tax-rate workbook {url}: {exc}") from exc
-        return response.content
+        return fetch_bytes(url)
 
     def _handle(self, operation, **options):
         dry_run = bool(options["dry_run"])
@@ -112,6 +103,7 @@ class Command(BaseCommand):
 
         parsed: dict[str, tuple[str, Decimal]] = {}
         not_adopted: dict[str, str] = {}
+        invalid_rows: list[str] = []
         skipped = 0
         for row in rows[1:]:
             if len(row) <= max(code_col, name_col, rate_col):
@@ -133,6 +125,7 @@ class Command(BaseCommand):
                 fraction = value / Decimal(100)
             except (InvalidOperation, ValueError):
                 skipped += 1
+                invalid_rows.append(f"{code}: {raw_rate!r}")
                 continue
             if not fraction.is_finite() or fraction < 0 or fraction >= 1:
                 raise CommandError(f"Out-of-range tax rate {raw_rate!r} for {code}")
@@ -142,8 +135,13 @@ class Command(BaseCommand):
                 not_adopted[code] = name
 
         if skipped:
-            operation.warnings.append(f"Skipped {skipped} source rows")
-            self.stdout.write(self.style.WARNING(f"Skipped {skipped} row(s)."))
+            detail = ", ".join(invalid_rows[:10])
+            operation.warnings.append(
+                f"Skipped {skipped} source rows with invalid rates"
+                + (f": {detail}" if detail else "")
+            )
+            operation.evidence["invalid_rate_rows"] = invalid_rows
+            self.stdout.write(self.style.WARNING(f"Skipped {skipped} row(s): {detail}"))
         if not parsed and not not_adopted:
             raise CommandError("No jurisdiction rows parsed; the workbook layout may have changed.")
         operation.evidence.update(

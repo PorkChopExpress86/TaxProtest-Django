@@ -35,6 +35,7 @@ from counties.common.import_retention import baseline_sources
 from counties.common.import_review import captured_binding, checked_binding
 from counties.common.models import CountyWriter, ImportAuditEntry, ImportCandidate, ImportOperation
 from counties.common.tests.candidate_contract import (
+    BrazoriaCandidateContract,
     BrazosCandidateContract,
     HarrisCandidateContract,
 )
@@ -173,6 +174,18 @@ class HarrisPersistedEvidenceTests(
         self.assertIn('"property_source_year":2026', self.pinned("checked_binding.json"))
 
 
+class BrazoriaPersistedEvidenceTests(
+    PersistedEvidencePins, BrazoriaCandidateContract, TransactionTestCase
+):
+    def test_partial_candidate_coverage_records_parcel_layer_as_deliberately_absent(self):
+        outcomes = json.loads(self.pinned("checked_binding.json"))["coverage"]["outcomes"]
+        self.assertEqual(self.candidate.evidence["coverage"]["outcomes"], outcomes)
+        self.assertEqual(
+            {name: outcome["deliberately_absent"] for name, outcome in outcomes.items()},
+            {"search": False, "comparable": True, "report": True, "tax": True},
+        )
+
+
 class BrazosPersistedEvidenceTests(
     PersistedEvidencePins, BrazosCandidateContract, TransactionTestCase
 ):
@@ -304,7 +317,7 @@ class CountyWriterLockKeyTests(TransactionTestCase):
             return cursor.fetchall()
 
     def test_each_county_reserves_its_writer_under_its_pinned_lock_key(self):
-        for county, key in (("harris", 742101), ("brazos", 742102)):
+        for county, key in (("harris", 742101), ("brazos", 742102), ("brazoria", 742103)):
             with self.subTest(county=county):
                 with connection.cursor() as cursor:
                     cursor.execute("SELECT pg_backend_pid()")

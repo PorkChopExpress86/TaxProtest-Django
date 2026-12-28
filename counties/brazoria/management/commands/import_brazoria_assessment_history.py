@@ -51,6 +51,7 @@ from counties.brazoria.portal import (
     fetch_page,
     fetch_pcloud_file,
     offered_certified_rolls,
+    preferred_certified_rolls,
 )
 from counties.common.import_audit import audited_operation
 from counties.common.import_source_selection import (
@@ -174,9 +175,14 @@ class Command(BaseCommand):
                 "The portal layout may have changed."
             )
         self._log(f"  found {len(dated)} certified years: {min(dated)}-{max(dated)}")
-        self._clashing_exports = {year: files for year, files in dated.items() if len(files) > 1}
+        preferred = {year: preferred_certified_rolls(files) for year, files in dated.items()}
+        self._clashing_exports = {
+            year: files for year, files in preferred.items() if len(files) > 1
+        }
         return {
-            year: files[0] for year, files in dated.items() if year not in self._clashing_exports
+            year: files[0]
+            for year, files in preferred.items()
+            if year not in self._clashing_exports
         }
 
     # ------------------------------------------------------------------ download/extract
@@ -328,7 +334,8 @@ class Command(BaseCommand):
             if not accounts:
                 raise CommandError(
                     "No PropertyAccount rows exist to scope the import to. Run "
-                    "load_brazoria_cad first, or pass --all-accounts."
+                    "load_brazoria_cad and apply its candidate in Django admin, or "
+                    "pass --all-accounts."
                 )
 
         total_written = 0

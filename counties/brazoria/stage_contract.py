@@ -17,7 +17,6 @@ from typing import Any, Protocol
 from uuid import UUID
 
 from counties.brazoria.models import SnapshotOutcome
-from counties.common.import_states import CandidateState
 from counties.common.models import ImportOperation
 
 
@@ -41,7 +40,6 @@ class StagePreparation:
     source_year: int
     target_year: int
     payload: object
-    cleanup_paths: tuple[Path, ...]
 
 
 @dataclass(frozen=True)
@@ -133,6 +131,5 @@ class PropertyImportResult:
     warnings: tuple[str, ...] = ()
     operation_id: UUID | None = None
     candidate_id: UUID | None = None
-    prepared: bool = False
-    candidate_state: str = CandidateState.PUBLISHED
+    candidate_state: str | None = None
     already_applied: bool = False

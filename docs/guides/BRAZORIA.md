@@ -8,14 +8,16 @@ mounted at `/brazoria/`. Its county-owned package is `counties/brazoria/` (Djang
 
 BCAD's public downloads page, <https://brazoriacad.org/public-gis-and-property-data-downloads/>,
 links to public pCloud folders. The Brazoria portal resolves those folders through the public
-pCloud API and selects:
+pCloud API (`https://api.pcloud.com/showpublink`, `getpublinkdownload`) and selects:
 
 - the main certified appraisal roll for the requested year (PACS 8.0.34 fixed-width exports).
   Preliminary exports, supplements, the separate mineral roll and legacy CSV-only copies are
   ignored. When BCAD lists several full-roll variants for one year, the portal uses the full
   `CERTIFIED_ALL`/`BRAZORIA_COUNTY_CERTIFIED` archive and refuses an ambiguous choice;
 - the current owner-joined parcel layer (`PARCELS_W_OWNER.zip`, excluding the old-files folder);
-- the annual adopted tax-rate workbook from BCAD's current and historical tax-rate pages.
+- the annual adopted tax-rate workbook from BCAD's current tax-rate page
+  (<https://brazoriacad.org/2026-tax-rates-3/>) and historical tax-rate page
+  (<https://brazoriacad.org/historical-tax-rates/>).
 
 The parcel layer is a **monthly current layer**, not a tax-year-certified GIS archive. Its
 coordinates, site-address and state-class fields are used for location and class evidence with
@@ -61,10 +63,9 @@ python manage.py import_brazoria_assessment_history --start-year 2022 --end-year
 python manage.py import_brazoria_tax_rates --year 2026
 ```
 
-The property-import commands support `--skip-download`, `--skip-extract`, `--force` where
-applicable and report the shared Import disposition (`previewed`, `published`, `already applied`,
-`held`, `failed`/`incomplete`). The tax-rate and assessment-history commands record their own Import
-operations and print their own summaries. A first property import into an empty database is held for
+The property-import commands accept `--skip-download`, `--skip-extract` and `--force`, and report
+the shared Import disposition from `counties/common/import_disposition.py` (ADR-0023). The tax-rate
+and assessment-history commands record their own Import operations and print their own summaries. A first property import into an empty database is held for
 review: open Django admin, review the candidate, approve it, and apply it. Later imports can be
 reviewed the same way, and a material drop in outcome-ready coverage requires the shared coverage
 exception before it can publish.
@@ -79,7 +80,7 @@ exception before it can publish.
   evidence-backed non-levying list includes the appraisal district, TIF zones and units marked
   “Will not Collect” (reviewed against the published workbook).
 - **Assessment history** is imported per certified year with a durable coverage row; unavailable
-  older years do not block the active snapshot and a refused year removes stale history rows.
+  older years do not block the active snapshot and a refused year removes earlier rows for that year.
 - **Mineral roll** and mineral/utility protest analysis are out of scope for this county intake.
 - The scheduled `counties.brazoria.tasks.check_brazoria_sources` task warns when BCAD offers a newer
   roll, changed parcel layer or changed tax-rate workbook, without loading data. Shared source

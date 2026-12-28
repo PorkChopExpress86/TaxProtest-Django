@@ -313,6 +313,43 @@ class BrazosFoundButUnavailableTests(FoundButUnavailableMixin, TestCase):
         )
 
 
+class BrazoriaFoundButUnavailableTests(FoundButUnavailableMixin, TestCase):
+    """Brazoria accounts in the active snapshot that are not comparable- or report-ready."""
+
+    def setUp(self):
+        brazoria_report_ready_subject()
+
+    def test_account_that_is_not_comparable_ready_is_unavailable_on_all_four_routes(self):
+        add_brazoria_account("000000010098", located=False)
+        self.assert_routes(
+            BRAZORIA,
+            "000000010098",
+            comparable_reason="Coordinates with source provenance are unavailable.",
+            report_reason="Coordinates with source provenance are unavailable.",
+        )
+
+    def test_account_without_equity_facts_has_comparables_but_no_report(self):
+        add_brazoria_account("000000010097", equity=False)
+        self.assert_routes(
+            BRAZORIA,
+            "000000010097",
+            comparable_reason=None,
+            report_reason="Positive assessed value and living area are required for a report.",
+        )
+
+    def test_account_without_a_report_pool_has_comparables_but_no_report(self):
+        BrazoriaPropertyAccount.objects.filter(prop_id__startswith="0000000200").delete()
+        self.assert_routes(
+            BRAZORIA,
+            "000000010013",
+            comparable_reason=None,
+            report_reason=(
+                "At least three same-mode comparable-ready properties with equity facts "
+                "are required."
+            ),
+        )
+
+
 # --------------------------------------------------------------------------- evidence fixtures
 
 

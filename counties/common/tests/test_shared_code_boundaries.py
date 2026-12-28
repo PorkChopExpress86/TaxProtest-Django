@@ -34,8 +34,8 @@ ROOT = Path(__file__).resolve().parents[3]
 COMMON = ROOT / "counties" / "common"
 PRODUCTION_PACKAGES = ("counties", "taxprotest")
 
-# check_deployment_readiness.py is not scanned: its core-table list stays static by
-# decision until a third county exists (ADR-0022).
+# check_deployment_readiness.py is not scanned: its core-table list is a small static
+# list maintained explicitly for each registered county (ADR-0022).
 SHARED_MODULES = (
     *sorted(COMMON.glob("import_*.py")),
     *sorted(COMMON.glob("candidate_*.py")),
