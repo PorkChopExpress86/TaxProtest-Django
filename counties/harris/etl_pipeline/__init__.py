@@ -7,7 +7,7 @@ for processing Harris County Appraisal District property data.
 Modules:
     config: Configuration management for data sources and settings
     download: Download manager with retry logic and validation
-    extract: Archive extraction with streaming support
+    extract: Safe extraction of zip files
     persistence: Authoritative translated-row persistence
     header_keyed_reader: HCAD text files as rows keyed by their header, for other imports
     copy_text: Rows built in Python as PostgreSQL COPY text
