@@ -44,6 +44,11 @@ FAILED_CHECKS = "BCAD's records for this year did not pass data checks."
 UNVERIFIED = "Records for this year could not be verified."
 
 
+def tax_impact(key, median):
+    """The tax impact a report asks for ``key``, at the given comparable median."""
+    return adapter.tax_impact(adapter.get_subject(key), adapter.capabilities(key), median)
+
+
 class ActiveSnapshotReadTests(TestCase):
     def test_projection_uses_the_published_snapshot_not_the_latest_account_row(self):
         prior = BrazosPropertySnapshot.objects.create(
@@ -768,7 +773,7 @@ class BrazosTaxReadinessTests(TestCase):
         self.assertTrue(readiness.project(TARGET).tax_impact_ready)
 
         # BCAD's assessed value is after any cap, so it can stand in for the base.
-        tax = adapter.tax_impact(TARGET, 2025, Decimal("250000"))
+        tax = tax_impact(TARGET, Decimal("250000"))
         self.assertEqual(tax.completeness, "complete")
         self.assertEqual(tax.current_tax_owed, Decimal("3300.00"))
         self.assertEqual(tax.median_tax_owed, Decimal("2750.00"))
@@ -840,7 +845,7 @@ class BrazosTaxReadinessTests(TestCase):
         self.unit("TZ21B", "BRYAN TAX INCREMENT ZONE #21")
         projection = BrazosActiveSnapshotReadiness().project(TARGET)
         self.assertTrue(projection.tax_impact_ready, projection.reason_for("tax"))
-        tax = adapter.tax_impact(TARGET, 2025, Decimal("250000"))
+        tax = tax_impact(TARGET, Decimal("250000"))
         self.assertEqual(tax.completeness, "complete")
         self.assertEqual(tax.current_tax_owed, Decimal("3300.00"))
         warnings = {row["tax_unit_code"]: row["warning"] for row in tax.per_unit_breakdown}
@@ -876,13 +881,16 @@ class BrazosTaxReadinessTests(TestCase):
     def test_unavailable_tax_impact_has_the_shared_unavailable_shape(self):
         gap = "No 2025 jurisdiction and exemption rows for this property"
         self.assertEqual(
-            adapter.tax_impact(TARGET, 2025, Decimal("250000")),
+            tax_impact(TARGET, Decimal("250000")),
             unavailable_tax_impact(2025, gap),
         )
 
-    def test_without_an_active_snapshot_tax_impact_says_so(self):
+    def test_without_an_active_snapshot_there_is_no_report_to_price(self):
         BrazosPropertySnapshot.objects.update(is_active=False)
+        self.assertIsNone(adapter.get_subject(TARGET))
         self.assertEqual(
-            adapter.tax_impact(TARGET, 2025, Decimal("250000")),
-            unavailable_tax_impact(None, "No active Brazos property snapshot is available."),
+            adapter.capabilities(TARGET).reason_for("tax"),
+            "No active detailed Brazos property record is available for this property.",
         )
+        response = self.client.get(reverse("brazos_protest_analysis", args=[TARGET]))
+        self.assertEqual(response.status_code, 404)

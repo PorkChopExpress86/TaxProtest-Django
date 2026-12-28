@@ -253,6 +253,8 @@ class PropertyCapabilities:
     report_ready: bool = True
     tax_impact_ready: bool = True
     reasons: Mapping[str, str] = field(default_factory=dict)
+    #: Each tax reason by itself, for a county that can give several. ``reasons`` joins them.
+    tax_reasons: tuple[str, ...] = ()
 
     def reason_for(self, capability: str) -> str | None:
         return self.reasons.get(capability)
@@ -340,10 +342,18 @@ class CountyAdapter(ABC):
         """
         return []
 
-    def tax_impact(self, key: str, tax_year: int | None, median_assessed_value: Decimal | None):
+    def tax_impact(
+        self,
+        subject: Subject,
+        capabilities: PropertyCapabilities,
+        median_assessed_value: Decimal | None,
+    ):
         """Estimated tax impact, or ``None`` when the county cannot compute one.
 
-        The dossier reports ``None`` as an unavailable tax impact with a reason.
+        ``subject`` and ``capabilities`` are of the same home, as ``get_subject`` and
+        ``capabilities`` gave them. For a home that is not tax-ready, the county returns an
+        unavailable tax impact with its reasons. The dossier reports ``None`` as an unavailable
+        tax impact with a reason.
         """
         return None
 
