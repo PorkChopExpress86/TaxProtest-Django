@@ -173,6 +173,8 @@ class BrazoriaSharedPagesTests(TestCase):
         self.assertIsNone(adapter.get_subject("000000099999"))
         BrazoriaPropertySnapshot.objects.update(is_active=False)
         self.assertIsNone(adapter.get_subject(SUBJECT))
+        response = self.client.get(reverse("brazoria_protest_analysis", args=[SUBJECT]))
+        self.assertEqual(response.status_code, 404)
 
     def test_csv_and_pdf_exports_work(self):
         response = self.client.get(
