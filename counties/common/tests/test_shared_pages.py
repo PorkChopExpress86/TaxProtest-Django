@@ -22,6 +22,14 @@ from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import NoReverseMatch, resolve, reverse
 
+from counties.brazoria.adapter import adapter as brazoria_adapter
+from counties.brazoria.models import (
+    BrazoriaPropertySnapshot,
+)
+from counties.brazoria.models import (
+    PropertyAccount as BrazoriaPropertyAccount,
+)
+from counties.brazoria.tests.test_pages import seed_report_ready as brazoria_report_ready_subject
 from counties.brazos.adapter import adapter as brazos_adapter
 from counties.brazos.models import (
     BrazosPropertySnapshot,
@@ -37,7 +45,7 @@ from counties.harris.adapter import adapter as harris_adapter
 from counties.harris.models import BuildingDetail, PropertyRecord
 from counties.harris.tests.test_readiness import add_distant_report_pool
 
-ADAPTERS = (harris_adapter, brazos_adapter)
+ADAPTERS = (harris_adapter, brazos_adapter, brazoria_adapter)
 
 
 def brazos_report_ready_subject():
@@ -117,6 +125,7 @@ def harris_report_ready_subject():
 REPORT_READY_SUBJECTS = (
     (harris_adapter, "SHARED001", harris_report_ready_subject),
     (brazos_adapter, "000000010013", brazos_report_ready_subject),
+    (brazoria_adapter, "000000010013", brazoria_report_ready_subject),
 )
 
 
@@ -415,6 +424,7 @@ class NavigationAndFooterTests(TestCase):
             ("Home Values", "/"),
             ("Harris County", "/"),
             ("Brazos County", "/brazos/"),
+            ("Brazoria County", "/brazoria/"),
             ("About", "/about/"),
         ]
         for url, page in self._pages().items():
@@ -445,7 +455,11 @@ class PageCursorTests(TestCase):
     """
 
     #: A search that finds each county's report-ready subject.
-    SEARCHES = {"harris": {"street_name": "Shared"}, "brazos": {"owner_name": "TARGET"}}
+    SEARCHES = {
+        "harris": {"street_name": "Shared"},
+        "brazos": {"owner_name": "TARGET"},
+        "brazoria": {"owner_name": "TARGET"},
+    }
 
     def test_no_page_opens_a_cursor_over_other_properties(self):
         for adapter, key, make_subject in REPORT_READY_SUBJECTS:
@@ -523,6 +537,7 @@ class PpsfDistributionCardTests(TestCase):
         subjects = {
             "harris": PropertyRecord.objects.filter(account_number=key),
             "brazos": PropertyAccount.objects.filter(prop_id=key),
+            "brazoria": BrazoriaPropertyAccount.objects.filter(prop_id=key, tax_year=2025),
         }
         self.assertEqual(subjects[adapter.profile.slug].update(assessed_value=ppsf * 2000), 1)
 
@@ -808,6 +823,24 @@ def harris_search_population():
     return "77001", "QUERYABLE1", ("UNREADY001", "NONRESID01")
 
 
+def brazoria_search_population():
+    """One searchable Brazoria record, one outside the active year, one with no identity."""
+    BrazoriaPropertySnapshot.objects.create(
+        tax_year=2025,
+        outcome=SnapshotOutcome.COMPLETED,
+        cad_source_year=2025,
+    )
+    for prop_id, tax_year, owner_name in (
+        ("000000010001", 2025, "SEARCH OWNER"),
+        ("000000090001", 2024, "SEARCH OWNER"),
+        ("000000090002", 2025, ""),
+    ):
+        BrazoriaPropertyAccount.objects.create(
+            prop_id=prop_id, tax_year=tax_year, owner_name=owner_name, situs_zip="77515"
+        )
+    return "77515", "000000010001", ("000000090001", "000000090002")
+
+
 def brazos_search_population():
     """One searchable Brazos record, one outside the active year, one with no identity."""
     BrazosPropertySnapshot.objects.create(
@@ -834,6 +867,7 @@ class SearchListsOnlyQueryableRecordsTests(TestCase):
     POPULATIONS = {
         harris_adapter.profile.slug: harris_search_population,
         brazos_adapter.profile.slug: brazos_search_population,
+        brazoria_adapter.profile.slug: brazoria_search_population,
     }
 
     def test_every_county_declares_a_search_population(self):

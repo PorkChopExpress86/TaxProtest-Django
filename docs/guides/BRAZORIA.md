@@ -1,0 +1,92 @@
+# Brazoria County (BCAD)
+
+Brazoria County is the third county on the shared search, comparables and protest-report surface,
+mounted at `/brazoria/`. Its county-owned package is `counties/brazoria/` (Django app label
+`brazoria_cad`, table prefix `brazoria_cad_`).
+
+## Sources
+
+BCAD's public downloads page, <https://brazoriacad.org/public-gis-and-property-data-downloads/>,
+links to public pCloud folders. The Brazoria portal resolves those folders through the public
+pCloud API and selects:
+
+- the main certified appraisal roll for the requested year (PACS 8.0.34 fixed-width exports).
+  Preliminary exports, supplements, the separate mineral roll and legacy CSV-only copies are
+  ignored. When BCAD lists several full-roll variants for one year, the portal uses the full
+  `CERTIFIED_ALL`/`BRAZORIA_COUNTY_CERTIFIED` archive and refuses an ambiguous choice;
+- the current owner-joined parcel layer (`PARCELS_W_OWNER.zip`, excluding the old-files folder);
+- the annual adopted tax-rate workbook from BCAD's current and historical tax-rate pages.
+
+The parcel layer is a **monthly current layer**, not a tax-year-certified GIS archive. Its
+coordinates, site-address and state-class fields are used for location and class evidence with
+the snapshot's parcel as-of provenance; its rolling dollar values are never used as certified
+values. Living area, year built, quality/class, bedrooms/bathrooms/rooms, construction attributes and
+extra features come from the certified roll's improvement detail and attribute files.
+
+## Runtime configuration
+
+Brazoria uses its own runtime directories under `counties/brazoria/var/`:
+
+| Variable | Purpose |
+| --- | --- |
+| `BRAZORIA_DOWNLOAD_DIR` | Downloaded source archives and workbooks |
+| `BRAZORIA_EXTRACT_DIR` | Extracted source files |
+| `BRAZORIA_LOG_DIR` | County import logs |
+| `BRAZORIA_REPORT_DIR` | Generated reports |
+
+`BRAZORIA_*` is used instead of the district's common `BCAD` abbreviation so it never collides
+with Brazos County's existing `BCAD_*` variables. The warning logger is `brazoria_cad`.
+
+## Operator commands
+
+Run commands inside the project environment (in Docker, use `docker compose exec web ...`):
+
+```bash
+# Annual certified roll + current parcel refresh (first run is held for review)
+python manage.py refresh_brazoria_annual --year 2026
+
+# CAD-only stage (publishes an explicit Partial snapshot while parcel evidence is absent)
+python manage.py load_brazoria_cad --year 2026
+
+# Parcel-layer recovery for an active Partial snapshot
+python manage.py load_brazoria_gis --year 2026
+
+# Preview validation without publishing
+python manage.py refresh_brazoria_annual --year 2026 --dry-run
+
+# Five-year assessment history (2022-2026 is available from BCAD today)
+python manage.py import_brazoria_assessment_history --start-year 2022 --end-year 2026
+
+# Adopted tax rates for one year
+python manage.py import_brazoria_tax_rates --year 2026
+```
+
+The property-import commands support `--skip-download`, `--skip-extract`, `--force` where
+applicable and report the shared Import disposition (`previewed`, `published`, `already applied`,
+`held`, `failed`/`incomplete`). The tax-rate and assessment-history commands record their own Import
+operations and print their own summaries. A first property import into an empty database is held for
+review: open Django admin, review the candidate, approve it, and apply it. Later imports can be
+reviewed the same way, and a material drop in outcome-ready coverage requires the shared coverage
+exception before it can publish.
+
+## Data notes and limitations
+
+- **Exemption/jurisdiction rows** come from the certified `APPRAISAL_ENTITY_INFO.TXT`. Brazoria's
+  whole-property rows rank the appraisal district (`CAD`) first and Brazoria County (`GBC`) second;
+  partial units cover only their share. Only source-verified exemption amounts are stored.
+- **Tax rates** are published as dollars per $100 and stored as fractions. Blank, unadopted and
+  “Will not Collect” entries are not stored as zero and remove stale rates for that year. The
+  evidence-backed non-levying list includes the appraisal district, TIF zones and units marked
+  “Will not Collect” (reviewed against the published workbook).
+- **Assessment history** is imported per certified year with a durable coverage row; unavailable
+  older years do not block the active snapshot and a refused year removes stale history rows.
+- **Mineral roll** and mineral/utility protest analysis are out of scope for this county intake.
+- The scheduled `counties.brazoria.tasks.check_brazoria_sources` task warns when BCAD offers a newer
+  roll, changed parcel layer or changed tax-rate workbook, without loading data. Shared source
+  cleanup retains and removes files only under Brazoria's registered runtime roots.
+
+## Review and release
+
+The county uses the shared County registration (writer lock key `742103`), Candidate lifecycle,
+Import operation audit, source retention and Django admin review/apply. A code change to stored
+import evidence follows ADR-0024: inspect open candidates on the deployment host before merging.

@@ -4,6 +4,7 @@ from pathlib import Path
 
 from django.test import SimpleTestCase
 
+from counties.brazoria.candidate import BrazoriaCandidatePort
 from counties.brazos.candidate import BrazosCandidatePort
 from counties.common.county_registry import (
     InvalidRegistration,
@@ -64,9 +65,17 @@ class BrazosRegistrationTests(CountyRegistrationShape, SimpleTestCase):
     settings_prefix = "BCAD"
 
 
+class BrazoriaRegistrationTests(CountyRegistrationShape, SimpleTestCase):
+    slug = "brazoria"
+    port_type = BrazoriaCandidatePort
+    lock_key = 742103
+    warning_logger = "brazoria_cad"
+    settings_prefix = "BRAZORIA"
+
+
 class RegistryTests(SimpleTestCase):
-    def test_both_counties_register_from_their_app_configuration(self):
-        self.assertEqual(registered_slugs(), ("brazos", "harris"))
+    def test_all_counties_register_from_their_app_configuration(self):
+        self.assertEqual(registered_slugs(), ("brazoria", "brazos", "harris"))
 
     def test_only_harris_checks_its_history_after_a_publication(self):
         self.assertIsNotNone(registration_for("harris").history_check)
@@ -83,14 +92,14 @@ class RegistryTests(SimpleTestCase):
             with self.assertRaises(InvalidRegistration):
                 register(fake_county_registration(writer_lock_key=harris.writer_lock_key))
 
-            self.assertEqual(registered_slugs(), ("brazos", "harris"))
+            self.assertEqual(registered_slugs(), ("brazoria", "brazos", "harris"))
 
     def test_a_valid_new_county_registers_without_shared_code_edits(self):
         with isolated_registrations():
             register(fake_county_registration())
 
             self.assertEqual(registration_for(FAKE_COUNTY).writer_lock_key, FAKE_LOCK_KEY)
-        self.assertEqual(registered_slugs(), ("brazos", "harris"))
+        self.assertEqual(registered_slugs(), ("brazoria", "brazos", "harris"))
 
 
 class MalformedRegistrationTests(SimpleTestCase):

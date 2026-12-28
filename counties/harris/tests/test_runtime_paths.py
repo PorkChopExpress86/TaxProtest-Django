@@ -129,8 +129,8 @@ class MigrateRuntimeArtifactsTests(SimpleTestCase):
     def test_noops_when_runtime_directories_are_already_migrated(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            resolve_runtime_paths(root, env={})["harris"].ensure()
-            resolve_runtime_paths(root, env={})["brazos"].ensure()
+            for county in resolve_runtime_paths(root, env={}):
+                county.ensure()
 
             result = migrate_runtime_artifacts(root, env={})
 

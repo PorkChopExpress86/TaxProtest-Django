@@ -25,11 +25,15 @@ from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils.html import strip_tags
 
+from counties.brazoria.adapter import adapter as brazoria_adapter
+from counties.brazoria.models import PropertyAccount as BrazoriaPropertyAccount
+from counties.brazoria.models import PropertyLand as BrazoriaPropertyLand
 from counties.brazos.adapter import adapter as brazos_adapter
 from counties.brazos.models import PropertyAccount, PropertyLand
 from counties.common.contracts import Comp, CountyAdapter, ScoreComponent
 from counties.common.tax_impact import TaxImpactResult
 from counties.common.tests.test_shared_pages import (
+    brazoria_report_ready_subject,
     brazos_report_ready_subject,
     comparables_at,
     harris_report_ready_subject,
@@ -57,7 +61,8 @@ class County(NamedTuple):
 
 HARRIS = County(harris_adapter, "SHARED001", harris_report_ready_subject, "NOSUCH001")
 BRAZOS = County(brazos_adapter, "000000010013", brazos_report_ready_subject, "000000099999")
-COUNTIES = (HARRIS, BRAZOS)
+BRAZORIA = County(brazoria_adapter, "000000010013", brazoria_report_ready_subject, "000000099999")
+COUNTIES = (HARRIS, BRAZOS, BRAZORIA)
 
 
 def get(
@@ -166,6 +171,28 @@ def add_brazos_account(prop_id: str, *, located: bool = True, equity: bool = Tru
         class_code="RV3",
     )
     PropertyLand.objects.create(prop_id=prop_id, tax_year=2025, land_seq=1, acreage=Decimal("0.25"))
+
+
+def add_brazoria_account(prop_id: str, *, located: bool = True, equity: bool = True) -> None:
+    """A Brazoria account in the active snapshot of ``brazoria_report_ready_subject``."""
+    BrazoriaPropertyAccount.objects.create(
+        prop_id=prop_id,
+        tax_year=2025,
+        owner_name="OTHER OWNER",
+        situs_address="300 OAK ST",
+        situs_zip="77515",
+        latitude=Decimal("29.1800000") if located else None,
+        longitude=Decimal("-95.4400000") if located else None,
+        coordinate_source="brazoria-cad-parcel" if located else "",
+        coordinate_source_year=2025 if located else None,
+        living_area=Decimal("2000") if equity else None,
+        assessed_value=Decimal("300000") if equity else None,
+        class_code="4",
+        year_built=1980,
+    )
+    BrazoriaPropertyLand.objects.create(
+        prop_id=prop_id, tax_year=2025, land_seq=1, acreage=Decimal("0.25")
+    )
 
 
 class FoundButUnavailableMixin:
@@ -427,6 +454,7 @@ HISTORY_UNAVAILABLE = (
 CSV_TAIL = {
     "harris": f"Not recorded,{HISTORY_UNAVAILABLE},",
     "brazos": f"2025,{HISTORY_UNAVAILABLE},",
+    "brazoria": f"2025,{HISTORY_UNAVAILABLE},",
 }
 #: Ticket #293: the last CSV column and the PDF lines. The Harris fixture records no taxed value,
 #: and the Brazos median of ``evidence_comps``, $260,000, is below the subject's $300,000.
@@ -436,6 +464,10 @@ CAP_EXPLANATION = {
         "record has no market or taxed value.",
     ],
     "brazos": [
+        "A win at the comparable median would lower the taxable value for this year,",
+        "before exemptions.",
+    ],
+    "brazoria": [
         "A win at the comparable median would lower the taxable value for this year,",
         "before exemptions.",
     ],
@@ -462,6 +494,7 @@ CSV_TAX = {
             "matching-year tax impact is unavailable."
         ),
         "brazos": "2025,missing,,,,No 2025 jurisdiction and exemption rows for this property",
+        "brazoria": "2025,missing,,,,No 2025 jurisdiction and exemption rows for this property",
     },
 }
 
@@ -503,6 +536,23 @@ PDF_HEAD = {
     ],
     "brazos": [
         "Brazos County Property Tax Protest Evidence Report",
+        "Property ID: 000000010013",
+        "Property: 100 MAIN ST",
+        "Assessed Value: $300,000",
+        "Living Area: 2,000 sqft",
+        "Subject Value/Sqft: $150.00",
+        "Property Source Year: 2025",
+        HISTORY_UNAVAILABLE,
+        "",
+        "Assessment History (assessed value is after any cap)",
+        "2025: Not yet assessed",
+        "2024: Not yet assessed",
+        "2023: Not yet assessed",
+        "2022: Not yet assessed",
+        "2021: Not yet assessed",
+    ],
+    "brazoria": [
+        "Brazoria County Property Tax Protest Evidence Report",
         "Property ID: 000000010013",
         "Property: 100 MAIN ST",
         "Assessed Value: $300,000",
@@ -566,6 +616,13 @@ PDF_TAX = {
             *PDF_TAX_UNAVAILABLE,
             "Warnings: No 2025 jurisdiction and exemption rows for this property",
         ],
+        "brazoria": [
+            "",
+            "Tax Impact (Estimated)",
+            "Tax Year Used: 2025 (missing)",
+            *PDF_TAX_UNAVAILABLE,
+            "Warnings: No 2025 jurisdiction and exemption rows for this property",
+        ],
     },
 }
 
@@ -591,6 +648,7 @@ PAGE_TAX_WARNINGS = {
             "matching-year tax impact is unavailable."
         ],
         "brazos": ["No 2025 jurisdiction and exemption rows for this property"],
+        "brazoria": ["No 2025 jurisdiction and exemption rows for this property"],
     },
 }
 COMPLETENESS = ("complete", "partial", "missing")

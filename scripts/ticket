@@ -123,7 +123,7 @@ confirm() {
   # fetch fails. The pages are checked anyway.
   fetch || true
   "$root/scripts/ci-wait" "$1" --deploy || failed=1
-  for page in /healthz/ / /brazos/; do
+  for page in /healthz/ / /brazos/ /brazoria/; do
     status="$(curl -s -o /dev/null -m 30 -w '%{http_code}' "$site$page" || true)"
     echo "$page $status"
     [ "$status" = 200 ] || failed=1

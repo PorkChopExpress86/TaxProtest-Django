@@ -227,6 +227,7 @@ def similar_properties(request, key, *, adapter: CountyAdapter):
         min_score=request.GET.get("min_score"),
     )
     _raise_if_not_found(outcome)
+    dataset_notice = adapter.search_context({}).get("dataset_notice", "")
     if not outcome.is_ready:
         return render(
             request,
@@ -236,6 +237,7 @@ def similar_properties(request, key, *, adapter: CountyAdapter):
                 "subject": outcome.subject,
                 "error": outcome.error,
                 "subject_key": key,
+                "dataset_notice": dataset_notice,
             },
         )
     dossier = outcome.dossier
@@ -257,6 +259,7 @@ def similar_properties(request, key, *, adapter: CountyAdapter):
         "min_score": dossier.min_score,
         "search_url": _county_url(adapter, "index"),
         "protest_url": _county_url(adapter, "protest_analysis", dossier.subject.key),
+        "dataset_notice": dataset_notice,
     }
     return render(request, "counties/similar_properties.html", context)
 
@@ -269,6 +272,7 @@ def protest_analysis(request, key, *, adapter: CountyAdapter):
     profile = adapter.profile
     outcome = build_protest_dossier(adapter, key, min_score=request.GET.get("min_score"))
     _raise_if_not_found(outcome)
+    dataset_notice = adapter.search_context({}).get("dataset_notice", "")
     if not outcome.is_ready:
         return render(
             request,
@@ -278,6 +282,7 @@ def protest_analysis(request, key, *, adapter: CountyAdapter):
                 "subject": outcome.subject,
                 "error": outcome.error,
                 "subject_key": key,
+                "dataset_notice": dataset_notice,
             },
         )
     dossier = outcome.dossier
@@ -306,6 +311,7 @@ def protest_analysis(request, key, *, adapter: CountyAdapter):
         "back_label": "Back to Similar Properties",
         "export_url": _county_url(adapter, "protest_analysis_export", dossier.subject.key),
         "pdf_url": _county_url(adapter, "protest_analysis_pdf", dossier.subject.key),
+        "dataset_notice": dataset_notice,
     }
     return render(request, "counties/protest_analysis.html", context)
 

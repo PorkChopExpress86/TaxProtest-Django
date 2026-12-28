@@ -73,12 +73,14 @@ class ScheduleTests(TestCase):
                         "HCAD_EXTRACT_DIR",
                         "BCAD_DOWNLOAD_DIR",
                         "BCAD_EXTRACT_DIR",
+                        "BRAZORIA_DOWNLOAD_DIR",
+                        "BRAZORIA_EXTRACT_DIR",
                     )
                 }
             )
         )
         self.assertEqual(app.conf.timezone, "America/Chicago")
-        for county in ("harris", "brazos"):
+        for county in ("harris", "brazos", "brazoria"):
             with self.subTest(county):
                 entry = app.conf.beat_schedule[f"clean-up-{county}-import-sources-monthly"]
                 self.assertEqual(entry["schedule"], crontab(day_of_month="1", hour=4, minute=0))
@@ -94,6 +96,18 @@ class ScheduleTests(TestCase):
         output = StringIO()
         call_command("check_deployment_readiness", stdout=output)
         self.assertIn("[OK] Celery beat schedule verified", output.getvalue())
+
+    def test_beat_checks_brazoria_sources_weekly(self):
+        from django.utils.module_loading import import_string
+
+        from taxprotest.celery import app
+
+        app.loader.import_default_modules()
+        entry = app.conf.beat_schedule["check-brazoria-sources-weekly"]
+        self.assertEqual(entry["task"], "counties.brazoria.tasks.check_brazoria_sources")
+        self.assertEqual(entry["schedule"], crontab(day_of_week="monday", hour=6, minute=0))
+        self.assertEqual(entry["options"], {"expires": 24 * 60 * 60})
+        self.assertTrue(callable(import_string(entry["task"])))
 
 
 def days_ago(days: int) -> datetime:

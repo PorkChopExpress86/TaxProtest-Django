@@ -1,0 +1,202 @@
+from __future__ import annotations
+
+from django.core.management.base import CommandError
+from django.test import SimpleTestCase
+
+from counties.brazoria.portal import (
+    download_links,
+    offered_certified_rolls,
+    offered_parcel_layer,
+    rate_workbook_links,
+    select_certified_roll,
+    select_rate_workbook,
+)
+
+PAGE_URL = "https://brazoriacad.org/public-gis-and-property-data-downloads/"
+
+
+def page_html() -> str:
+    return """
+    <a href="https://u.pcloud.link/publink/show?code=CERT">2026 Certified Roll Data</a>
+    <a href="https://u.pcloud.link/publink/show?code=HIST">Historic Years 1998-2021</a>
+    <a href="https://u.pcloud.link/publink/show?code=PARCELS">PARCELS</a>
+    """
+
+
+def folder(name: str, files: list[dict], subfolders: list[dict] | None = None) -> dict:
+    return {
+        "name": name,
+        "isfolder": True,
+        "contents": [
+            *(
+                {
+                    "name": f["name"],
+                    "isfile": True,
+                    "fileid": f["id"],
+                    "size": f["size"],
+                    "modified": f.get("modified", "Thu, 27 Aug 2026 21:21:10 +0000"),
+                }
+                for f in files
+            ),
+            *(subfolders or []),
+        ],
+    }
+
+
+def metadata_for() -> dict[str, dict]:
+    return {
+        "CERT": folder(
+            "current",
+            [],
+            [
+                folder(
+                    "2026_CERTIFIED_ROLL",
+                    [
+                        {
+                            "name": "2026-07-23_2026_BRAZORIA_COUNTY_CERTIFIED.zip",
+                            "id": 1,
+                            "size": 200,
+                        },
+                        {"name": "2026_Certified_Mineral_Roll.zip", "id": 2, "size": 5},
+                    ],
+                ),
+                folder(
+                    "OLD FILES",
+                    [
+                        {
+                            "name": "2025-07-25_2025_BRAZORIA_COUNTY_CERTIFIED.zip",
+                            "id": 3,
+                            "size": 162,
+                        },
+                        {
+                            "name": "2024-07-25_2024_BRAZORIA_COUNTY_CERTIFIED_ALL.zip",
+                            "id": 4,
+                            "size": 123,
+                        },
+                    ],
+                ),
+            ],
+        ),
+        "HIST": folder(
+            "historic",
+            [],
+            [
+                folder(
+                    "2023",
+                    [
+                        {
+                            "name": "2023-08-03_2023_BRAZORIA_COUNTY_CERTIFIED_ALL.zip",
+                            "id": 5,
+                            "size": 120,
+                        },
+                        {
+                            "name": "2023-08-03_2023_BRAZORIA_COUNTY_CERTIFIED_REAL.zip",
+                            "id": 6,
+                            "size": 100,
+                        },
+                        {
+                            "name": "2023-08-03_2023_BRAZORIA_COUNTY_CERTIFIED_R_&_MH.zip",
+                            "id": 7,
+                            "size": 101,
+                        },
+                    ],
+                ),
+                folder(
+                    "2022",
+                    [
+                        {
+                            "name": "2022-07-23_2022_BRAZORIA_COUNTY_CERTIFIED_ALL.zip",
+                            "id": 8,
+                            "size": 116,
+                        },
+                        {"name": "2022_Certified_Mineral_Roll.zip", "id": 9, "size": 4},
+                        {"name": "2022_Certified_Roll_CSV_Converted.zip", "id": 10, "size": 138},
+                    ],
+                ),
+                folder(
+                    "2026",
+                    [
+                        {"name": "2026_BRAZORIA_COUNTY_PRELIM_ALL.zip", "id": 11, "size": 171},
+                    ],
+                ),
+            ],
+        ),
+        "PARCELS": folder(
+            "(A) PARCEL LAYERS",
+            [
+                {"name": "PARCELS_W_OWNER.zip", "id": 20, "size": 125},
+            ],
+            [
+                folder(
+                    "old files",
+                    [
+                        {"name": "PARCELS_W_OWNER.zip", "id": 21, "size": 130},
+                    ],
+                )
+            ],
+        ),
+    }
+
+
+class PortalTests(SimpleTestCase):
+    def test_download_links_reads_only_pcloud_links(self):
+        links = download_links(page_html(), PAGE_URL)
+        self.assertIn("parcels", links)
+        self.assertIn("2026 certified roll data", links)
+
+    def test_offered_certified_rolls_keeps_full_rolls_and_skips_variants(self):
+        metadata = metadata_for()
+        rolls = offered_certified_rolls(
+            page_html(), PAGE_URL, fetch_metadata=lambda code: metadata[code]
+        )
+        self.assertEqual(set(rolls), {2022, 2023, 2024, 2025, 2026})
+        names = {file.name for file in rolls[2023]}
+        self.assertEqual(names, {"2023-08-03_2023_BRAZORIA_COUNTY_CERTIFIED_ALL.zip"})
+        self.assertNotIn("2026_Certified_Mineral_Roll.zip", {f.name for f in rolls[2026]})
+        self.assertNotIn("2026_BRAZORIA_COUNTY_PRELIM_ALL.zip", {f.name for f in rolls[2026]})
+
+    def test_select_certified_roll_chooses_requested_or_latest(self):
+        metadata = metadata_for()
+        rolls = offered_certified_rolls(
+            page_html(), PAGE_URL, fetch_metadata=lambda code: metadata[code]
+        )
+        chosen, year = select_certified_roll(rolls, None, log=lambda _: None)
+        self.assertEqual(year, 2026)
+        self.assertIn("2026_BRAZORIA_COUNTY_CERTIFIED.zip", chosen.name)
+        chosen, year = select_certified_roll(rolls, 2024, log=lambda _: None)
+        self.assertEqual(year, 2024)
+        self.assertIn("CERTIFIED_ALL", chosen.name)
+        with self.assertRaisesRegex(CommandError, "no full certified roll for 2030"):
+            select_certified_roll(rolls, 2030, log=lambda _: None)
+
+    def test_select_certified_roll_refuses_ambiguous_year(self):
+        metadata = metadata_for()
+        rolls = offered_certified_rolls(
+            page_html(), PAGE_URL, fetch_metadata=lambda code: metadata[code]
+        )
+        rolls[2026].append(rolls[2026][0])
+        with self.assertRaisesRegex(CommandError, "more than one full certified roll"):
+            select_certified_roll(rolls, 2026, log=lambda _: None)
+
+    def test_offered_parcel_layer_prefers_current_root_not_old_files(self):
+        metadata = metadata_for()
+        parcel = offered_parcel_layer(
+            page_html(), PAGE_URL, fetch_metadata=lambda code: metadata[code]
+        )
+        self.assertEqual(parcel.fileid, 20)
+        self.assertEqual(parcel.name, "PARCELS_W_OWNER.zip")
+
+    def test_rate_workbook_links_finds_xlsx_not_pdf(self):
+        page = """
+        <a href="/uploads/2025-Tax-Rates-Spreadsheet.xlsx">2025_Tax Rates.xlsx</a>
+        <a href="/uploads/2025-Tax-Rates.pdf">2025_Tax Rates.pdf</a>
+        """
+        links = rate_workbook_links(page, "https://brazoriacad.org/historical-tax-rates/")
+        self.assertEqual(len(links[2025]), 1)
+        self.assertTrue(links[2025][0].endswith(".xlsx"))
+
+    def test_select_rate_workbook_refuses_multiple_xlsx_and_missing_year(self):
+        with self.assertRaisesRegex(CommandError, "no tax-rate workbook for 2030"):
+            select_rate_workbook({2025: ["https://a/2025.xlsx"]}, 2030)
+        with self.assertRaisesRegex(CommandError, "more than one tax-rate workbook"):
+            select_rate_workbook({2025: ["https://a/2025-a.xlsx", "https://b/2025-b.xlsx"]}, 2025)

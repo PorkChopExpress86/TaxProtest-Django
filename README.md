@@ -1,7 +1,7 @@
 # TaxProtest-Django
 
 A Django web app for property tax analysis and comparison across Texas appraisal districts.
-Harris County (HCAD) and Brazos County (BCAD) are supported today.
+Harris County (HCAD), Brazos County (BCAD) and Brazoria County (BCAD) are supported today.
 
 Each county brings its own ETL — different source files, different record layouts — but every
 county gets the *same* three pages: property search, comparable properties, and an ARB protest
@@ -134,6 +134,7 @@ counties/
   harris/                 # Harris County (HCAD): models, ETL, similarity, adapter
     var/                  #   downloads, extracted source files, ETL logs, reports
   brazos/                 # Brazos County (BCAD): models, ETL, similarity, adapter
+  brazoria/               # Brazoria County (BCAD): models, ETL, similarity, adapter
     var/                  #   downloads, extracted source files
 templates/                # HTML templates (Tailwind); counties/ holds the shared pages
 scripts/                  # Entrypoint, setup, deploy, dev container (dc)
@@ -212,6 +213,7 @@ These run against a development Postgres of their own, never the running stack's
 - `docs/guides/SETUP.md` — installation and configuration
 - `docs/guides/DEPLOYMENT.md` — production deployment, GitHub Actions, and reverse proxy setup
 - `docs/guides/DATABASE.md` — database schemas, imports, and ETL processes (Harris & Brazos)
+- `docs/guides/BRAZORIA.md` — Brazoria County sources, commands, runtime config and limitations
 - `docs/guides/GIS.md` — GIS data handling and location features
 - `docs/guides/SIMILARITY.md` — similarity scoring algorithm and pure-math curves
 - `docs/hcad_docs/HCAD_DATA_REFERENCE.md` — HCAD data archives, codebooks, and definitions
