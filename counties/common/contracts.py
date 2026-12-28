@@ -351,7 +351,7 @@ class CountyAdapter(ABC):
         """Estimated tax impact, or ``None`` when the county cannot compute one.
 
         ``subject`` and ``capabilities`` are of the same home, as ``get_subject`` and
-        ``capabilities`` gave them. For a home that is not tax-ready, the county returns an
+        ``capabilities`` gave them. For a home that is not tax-impact-ready, the county returns an
         unavailable tax impact with its reasons. The dossier reports ``None`` as an unavailable
         tax impact with a reason.
         """
