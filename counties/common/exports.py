@@ -11,14 +11,8 @@ from typing import Any
 
 from django.http import HttpResponse
 
-from counties.common.analysis import (
-    ComparableShortfall,
-    ProtestCompRow,
-    ProtestEvidenceDossier,
-)
-from counties.common.cap_explanation import CapExplanation
-from counties.common.contracts import Column, CountyProfile, Subject
-from counties.common.tax_impact import TaxImpactResult
+from counties.common.analysis import ProtestEvidenceDossier
+from counties.common.contracts import Column, CountyProfile
 
 #: Leading characters a spreadsheet would evaluate as a formula.
 CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
@@ -102,14 +96,10 @@ def render_search_csv(
     )
 
 
-def _build_protest_csv_doc(
-    subject: Subject,
-    comp_rows: Sequence[ProtestCompRow],
-    tax_impact: TaxImpactResult,
-    history_warning: str = "",
-    comparable_shortfall: ComparableShortfall | None = None,
-    cap_explanation: CapExplanation | None = None,
-) -> ExportDocument:
+def render_protest_csv(dossier: ProtestEvidenceDossier) -> ExportDocument:
+    """Render a completed protest evidence dossier to a CSV ExportDocument."""
+    subject = dossier.subject
+    tax_impact = dossier.tax_impact
     buffer = io.StringIO()
     writer = csv.writer(buffer)
 
@@ -141,9 +131,9 @@ def _build_protest_csv_doc(
         "cap_explanation",
     ]
     writer.writerow(header)
-    shortfall_text = comparable_shortfall.message if comparable_shortfall else ""
+    shortfall_text = dossier.comparable_shortfall.message if dossier.comparable_shortfall else ""
 
-    for entry in comp_rows:
+    for entry in dossier.comp_rows:
         comp = entry.comp
         ppsf = entry.value_per_sqft
         delta = entry.delta
@@ -170,12 +160,12 @@ def _build_protest_csv_doc(
             f"{float(tax_impact.estimated_savings):.2f}" if tax_impact.may_show_totals else "",
             " | ".join(tax_impact.warnings),
             subject.tax_year or "Not recorded",
-            csv_safe_text(history_warning),
+            csv_safe_text(dossier.history_notice),
             shortfall_text,
-            cap_explanation.text if cap_explanation else "",
+            dossier.cap_explanation.text if dossier.cap_explanation else "",
         ]
         writer.writerow(row)
-    if not comp_rows and comparable_shortfall:
+    if not dossier.comp_rows and dossier.comparable_shortfall:
         # One notice-only row, so a file with no comparables still states the shortfall.
         writer.writerow(
             [shortfall_text if name == "comparable_shortfall" else "" for name in header]
@@ -186,18 +176,6 @@ def _build_protest_csv_doc(
         filename=f"protest_analysis_{safe_key}.csv",
         content_type="text/csv",
         payload=buffer.getvalue().encode("utf-8"),
-    )
-
-
-def render_protest_csv(dossier: ProtestEvidenceDossier) -> ExportDocument:
-    """Render a completed protest evidence dossier to a CSV ExportDocument."""
-    return _build_protest_csv_doc(
-        subject=dossier.subject,
-        comp_rows=dossier.comp_rows,
-        tax_impact=dossier.tax_impact,
-        history_warning=dossier.history_notice,
-        comparable_shortfall=dossier.comparable_shortfall,
-        cap_explanation=dossier.cap_explanation,
     )
 
 
@@ -373,18 +351,13 @@ def _history_year_lines(profile: CountyProfile, row: Mapping[str, Any]) -> list[
     return [f"{year}: {first}, {capped}, {cap_text}"]
 
 
-def _build_protest_pdf_doc(
+def render_protest_pdf(
     profile: CountyProfile,
-    subject: Subject,
-    comp_rows: Sequence[ProtestCompRow],
-    history_rows: Sequence[Mapping[str, Any]],
-    tax_impact: TaxImpactResult,
-    comparable_count: int,
-    tax_totals_notice: str,
-    comparable_shortfall: ComparableShortfall | None = None,
-    history_notice: str = "",
-    cap_explanation: CapExplanation | None = None,
+    dossier: ProtestEvidenceDossier,
 ) -> ExportDocument:
+    """Render a completed protest evidence dossier to a PDF ExportDocument."""
+    subject = dossier.subject
+    tax_impact = dossier.tax_impact
     assessed = subject.assessed_value
     lines = [
         f"{profile.display_name} Property Tax Protest Evidence Report",
@@ -397,25 +370,28 @@ def _build_protest_pdf_doc(
         if subject.value_per_sqft is not None:
             lines.append(f"Subject Value/Sqft: ${subject.value_per_sqft:,.2f}")
     lines.append(f"Property Source Year: {subject.tax_year or 'Not recorded'}")
-    if history_notice:
-        lines.extend(_notice_lines(history_notice))
+    if dossier.history_notice:
+        lines.extend(_notice_lines(dossier.history_notice))
 
-    if history_rows:
+    if dossier.history:
         lines.append("")
         lines.append(_history_heading(profile))
-        for row in history_rows:
+        for row in dossier.history:
             lines.extend(_history_year_lines(profile, row))
 
-    if comp_rows or comparable_shortfall:
+    if dossier.comp_rows or dossier.comparable_shortfall:
         lines.append("")
         lines.append("Comparable Evidence")
-        if comparable_shortfall:
-            lines.extend([comparable_shortfall.headline, comparable_shortfall.guidance])
-        if comparable_count > PDF_COMPARABLE_CAP:
-            lines.append(
-                f"Showing the {PDF_COMPARABLE_CAP} closest of {comparable_count} comparables"
+        if dossier.comparable_shortfall:
+            lines.extend(
+                [dossier.comparable_shortfall.headline, dossier.comparable_shortfall.guidance]
             )
-        for entry in comp_rows[:PDF_COMPARABLE_CAP]:
+        if dossier.comparable_count > PDF_COMPARABLE_CAP:
+            lines.append(
+                f"Showing the {PDF_COMPARABLE_CAP} closest "
+                f"of {dossier.comparable_count} comparables"
+            )
+        for entry in dossier.comp_rows[:PDF_COMPARABLE_CAP]:
             comp = entry.comp
             ppsf = entry.value_per_sqft
             ppsf_text = f", ${ppsf:,.2f}/sqft" if ppsf is not None else ""
@@ -437,9 +413,9 @@ def _build_protest_pdf_doc(
             ]
         )
     else:
-        lines.extend(_notice_lines(tax_totals_notice))
-    if cap_explanation:
-        lines.extend(_notice_lines(cap_explanation.text))
+        lines.extend(_notice_lines(dossier.tax_totals_notice))
+    if dossier.cap_explanation:
+        lines.extend(_notice_lines(dossier.cap_explanation.text))
     if tax_impact.warnings:
         lines.extend(_notice_lines(f"Warnings: {' | '.join(tax_impact.warnings)}"))
 
@@ -449,23 +425,4 @@ def _build_protest_pdf_doc(
         filename=f"protest_analysis_{safe_key}.pdf",
         content_type="application/pdf",
         payload=pdf_bytes,
-    )
-
-
-def render_protest_pdf(
-    profile: CountyProfile,
-    dossier: ProtestEvidenceDossier,
-) -> ExportDocument:
-    """Render a completed protest evidence dossier to a PDF ExportDocument."""
-    return _build_protest_pdf_doc(
-        profile=profile,
-        subject=dossier.subject,
-        comp_rows=dossier.comp_rows,
-        history_rows=dossier.history,
-        tax_impact=dossier.tax_impact,
-        comparable_count=dossier.comparable_count,
-        tax_totals_notice=dossier.tax_totals_notice,
-        comparable_shortfall=dossier.comparable_shortfall,
-        history_notice=dossier.history_notice,
-        cap_explanation=dossier.cap_explanation,
     )

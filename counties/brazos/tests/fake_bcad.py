@@ -9,8 +9,7 @@ from unittest.mock import patch
 
 import requests
 
-from counties.brazos.gis_refresh import GIS_PORTAL_URL
-from counties.brazos.portal import BCAD_PORTAL_URL
+from counties.brazos.portal import BCAD_PORTAL_URL, GIS_PORTAL_URL
 
 
 class FakeBcad:
@@ -18,7 +17,8 @@ class FakeBcad:
 
     ``links`` holds each page's links as text and address, ``files`` the content of each address.
     ``heads`` replaces the answer to HEAD of an address: an error to raise, or a status and headers.
-    ``pages`` replaces the answer of a page: an error to raise, or a status.
+    ``pages`` replaces the answer of a page: an error to raise, or a status. ``failed_downloads``
+    does the same for the download of a file, and leaves its HEAD alone.
     """
 
     def __init__(self) -> None:
@@ -26,6 +26,7 @@ class FakeBcad:
         self.files: dict[str, bytes] = {}
         self.heads: dict[str, Exception | tuple[int, dict[str, str]]] = {}
         self.pages: dict[str, Exception | int] = {}
+        self.failed_downloads: dict[str, Exception | int] = {}
         self.requests: list[tuple[str, str]] = []
 
     @property
@@ -47,11 +48,12 @@ class FakeBcad:
         self.requests.append((method, url))
         if timeout is None:
             raise AssertionError(f"{method} {url} has no timeout")
-        if url in self.pages:
-            page = self.pages[url]
-            if isinstance(page, Exception):
-                raise page
-            return self._response(request, page, b"")
+        failures = self.pages if method == "HEAD" else {**self.failed_downloads, **self.pages}
+        if url in failures:
+            failure = failures[url]
+            if isinstance(failure, Exception):
+                raise failure
+            return self._response(request, failure, b"")
         if url in self.links:
             links = (f'<a href="{address}">{text}</a>' for text, address in self.links[url])
             return self._response(request, 200, "\n".join(links).encode())

@@ -250,7 +250,7 @@ def validate_harris_sources(
             _check_archive_inputs(archive, [path], operation, result)
 
     # Always run the Rust pass on readable sources so even failed imports record counts.
-    # Read each source's fixtures once; single-file sources reuse source_reading.room_counts()
+    # Read each source's fixtures once; single-file sources reuse source_reading.building_facts()
     # so the load shares the same FixturesTable, while multi-fixtures sources load each file
     # once for its counts and pass an empty table to building_res validation.
     multi_source_ids = {source.source_id for source, _ in multi_fixtures_sources}
@@ -271,7 +271,7 @@ def validate_harris_sources(
                     result.errors.append(f"{path.name}: unreadable source: {exc}")
         else:
             try:
-                table = source_reading.room_counts().table
+                table = source_reading.building_facts()
             except OSError as exc:
                 # Either file can be the unreadable one; the error names the file of conditions.
                 name = f"{source_reading.source.name}: {fixtures_files[0].name}"

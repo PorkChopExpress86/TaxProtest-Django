@@ -31,7 +31,7 @@ import io
 import os
 import tempfile
 import zipfile
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime
 from email.utils import format_datetime
@@ -148,17 +148,33 @@ def structural_elements(rows: Iterable[tuple[str, int, str, str]]) -> str:
     )
 
 
-def building_files(year: int, account: str = ACCOUNT, *others: str) -> dict[str, str]:
-    accounts = (account, *others)
+def building_texts(
+    accounts: Sequence[str],
+    *,
+    area: int = AREAS[2026],
+    bedrooms: int = 3,
+    feature: str = "GAR",
+    condition: str = "Average",
+) -> dict[str, str]:
+    """Return the text of each building source file, by name, with one building for each account.
+
+    A new fact that every import reads goes here, because an import warns when no home has it.
+    """
     return {
-        "building_res.txt": "acct\tbld_num\timpr_tp\theat_ar\n"
-        + "".join(f"{key}\t1\t1001\t{AREAS[year]}\n" for key in accounts),
+        "building_res.txt": "acct\tbld_num\timpr_tp\tqa_cd\theat_ar\n"
+        + "".join(f"{key}\t1\t1001\tC\t{area}\n" for key in accounts),
         "fixtures.txt": "acct\tbld_num\ttype\tunits\n"
-        + "".join(f"{key}\t1\tRMB\t3\n{key}\t1\tRMF\t2\n{key}\t1\tSTY\t1\n" for key in accounts),
+        + "".join(
+            f"{key}\t1\tRMB\t{bedrooms}\n{key}\t1\tRMF\t2\n{key}\t1\tSTY\t1\n" for key in accounts
+        ),
         "extra_features.txt": "acct\tbld_num\tcd\n"
-        + "".join(f"{key}\t1\tGAR\n" for key in accounts),
-        "structural_elem1.txt": structural_elements((key, 1, "PCR", "Average") for key in accounts),
+        + "".join(f"{key}\t1\t{feature}\n" for key in accounts),
+        "structural_elem1.txt": structural_elements((key, 1, "PCR", condition) for key in accounts),
     }
+
+
+def building_files(year: int, account: str = ACCOUNT, *others: str) -> dict[str, str]:
+    return building_texts((account, *others), area=AREAS[year])
 
 
 def buildings_zip(year: int, *accounts: str) -> bytes:

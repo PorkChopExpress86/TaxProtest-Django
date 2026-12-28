@@ -19,12 +19,13 @@ from zoneinfo import ZoneInfo
 import requests
 from django.core.management.base import CommandError
 
-from counties.brazos.gis_refresh import GIS_PORTAL_URL, newest_gis_archive
 from counties.brazos.models import BrazosPropertySnapshot, SnapshotOutcome
 from counties.brazos.portal import (
     BCAD_PORTAL_URL,
+    GIS_PORTAL_URL,
     USER_AGENT,
     certified_export_links,
+    newest_gis_archive,
     several_exports_message,
 )
 from counties.common.import_audit import audited_operation

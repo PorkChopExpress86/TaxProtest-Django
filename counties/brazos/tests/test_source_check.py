@@ -28,10 +28,9 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils.html import strip_tags
 
-from counties.brazos.gis_refresh import GIS_PORTAL_URL
 from counties.brazos.models import BrazosPropertySnapshot, PropertyAccount
 from counties.brazos.parsers.pacs import ENTITY_INFO_DESCRIPTION
-from counties.brazos.portal import BCAD_PORTAL_URL
+from counties.brazos.portal import BCAD_PORTAL_URL, GIS_PORTAL_URL
 from counties.brazos.tasks import check_bcad_sources
 from counties.brazos.tests.fake_bcad import FakeBcad
 from counties.brazos.tests.test_bcad_archives import (

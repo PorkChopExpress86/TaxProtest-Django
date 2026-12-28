@@ -36,6 +36,11 @@ and recovery; the crate owns only pure file parsing, fixture aggregation, and
   image on `python:3.14-slim`.
 - `scripts/deploy.sh` adds `^crates/` to `FULL_PATTERNS` so crate edits trigger image
   rebuilds, and CI runs `cargo fmt --check`, `cargo clippy`, and `cargo test`.
+
+  **Amended 2026-12-28 (#549):** `FULL_PATTERNS` is gone. Crate edits still trigger image rebuilds,
+  because `SKIP_PATTERNS` does not match them. Markdown files and `tests/` folders under `crates/` do
+  not.
+
 - v1 covers Harris `FixturesAggregator` and `row_reader` (`real_acct`, `building_res`,
   `extra_features`) emitting `COPY`-ready UTF-8 bytes only. Brazos (`pacs.py`), GIS
   (`Parcels.gdb`), and web similarity stay out of scope until measured separately.

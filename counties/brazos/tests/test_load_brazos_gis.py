@@ -1,12 +1,5 @@
 """Tests for the load_brazos_gis management command.
 
-ScrapeGisArchiveTests uses a fixture mirroring the real
-brazoscad.org/tax-information/gis/ page, which lists several .zip links that
-are NOT parcel-boundary data for a given year (a "Monthly Shapefiles"
-variant, map-book downloads) alongside the real "<year> Certified
-Shapefiles Download" links -- the regression this test guards is picking the
-wrong link, not just finding *a* .zip.
-
 LoadGisDataTests builds a real, tiny shapefile via geopandas/shapely (not a
 mock) so the actual CRS reprojection and centroid-computation code path runs
 end-to-end, matching the project's convention elsewhere of testing against
@@ -20,7 +13,6 @@ import warnings
 from decimal import Decimal
 from io import StringIO
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 from zipfile import ZipFile
 
 from django.contrib.auth import get_user_model
@@ -33,52 +25,6 @@ from counties.brazos.models import BrazosPropertySnapshot, PropertyAccount, Snap
 from counties.brazos.property_import import RefreshOptions
 from counties.common.import_writers import county_writer
 from counties.common.models import ImportCandidate, ImportOperation
-
-# Real page structure (see docs/research/brazos-gis-parcel-shapefile.md):
-# certified-year links, a non-year-labeled monthly variant, and unrelated
-# map-book downloads all coexist as plain .zip links on the same page.
-GIS_PORTAL_FIXTURE_HTML = """
-<html><body>
-<a href="/wp-content/uploads/2026/05/BrazosCADParcels_20260422.zip">2025 Certified Shapefiles Download</a>
-<a href="/wp-content/uploads/2024/08/Public_Parcel_Boundary_certified.zip">2024 Certified Shapefiles Download</a>
-<a href="/wp-content/uploads/2024/03/PUBLIC_PARCEL_BOUNDARY.zip">Brazos County Monthly Shapefiles Download</a>
-<a href="/wp-content/uploads/2023/08/Map_Books-08-02-19.zip">Brazos County Map Book Download</a>
-</body></html>
-"""  # noqa: E501
-
-
-def _mock_response(html: str) -> MagicMock:
-    resp = MagicMock()
-    resp.text = html
-    resp.raise_for_status = MagicMock()
-    return resp
-
-
-class ScrapeGisArchiveTests(TestCase):
-    def test_picks_latest_certified_year_not_monthly_or_map_book(self):
-        with patch(
-            "counties.brazos.gis_refresh.requests.get",
-            return_value=_mock_response(GIS_PORTAL_FIXTURE_HTML),
-        ):
-            url, year = GisRefreshStage()._scrape_archive(
-                "https://brazoscad.org/tax-information/gis/"
-            )
-
-        self.assertTrue(url.endswith("BrazosCADParcels_20260422.zip"))
-        self.assertEqual(year, 2025)
-
-    def test_raises_when_no_certified_link_found(self):
-        html = """
-        <html><body>
-        <a href="/files/Map_Books.zip">Brazos County Map Book Download</a>
-        </body></html>
-        """
-        with patch(
-            "counties.brazos.gis_refresh.requests.get",
-            return_value=_mock_response(html),
-        ):
-            with self.assertRaises(CommandError):
-                GisRefreshStage()._scrape_archive("https://brazoscad.org/tax-information/gis/")
 
 
 def write_fixture_shapefile(path: Path, *, east_feet: int = 0) -> None:

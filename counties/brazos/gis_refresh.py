@@ -72,26 +72,22 @@ from __future__ import annotations
 import glob
 import logging
 import math
-import re
 import shutil
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin
 
-import requests
-from bs4 import BeautifulSoup
 from django.conf import settings
 from django.core.management.base import CommandError
 
 from counties.brazos.gis_coordinates import interpret_gis_coordinates, normalize_prop_id
 from counties.brazos.models import PropertyAccount
 from counties.brazos.portal import (
-    USER_AGENT,
-    YEAR_RE,
-    ZIP_RE,
-    download_archive,
+    GIS_PAGE,
+    choose_archive,
     extract_zip,
+    newest_gis_link,
+    offered_files,
     select_offline_source_year,
 )
 from counties.brazos.source_validation import retain_sources
@@ -102,17 +98,10 @@ from counties.brazos.stage_contract import (
     StageResult,
 )
 from counties.brazos.stage_reporting import SilentStageReporter, StageReporter
-from counties.common.import_writers import warn_of_newer_version, working_source_root
+from counties.common.import_writers import working_source_root
 from counties.common.models import ImportOperation
 
 logger = logging.getLogger("brazos_cad")
-
-GIS_PORTAL_URL = "https://brazoscad.org/tax-information/gis/"
-
-# Matches "2025 Certified Shapefiles Download" but not "Brazos County Monthly
-# Shapefiles Download" or "Brazos County Map Book Download" -- both real
-# links on the same page that aren't parcel-boundary data for a specific year.
-CERTIFIED_LINK_RE = re.compile(r"certified\s+shapefiles", re.IGNORECASE)
 
 #: How many properties a stored warning names, before it only counts them.
 NAMED_PROPERTIES = 100
@@ -168,33 +157,6 @@ def _clean_int(value: Any) -> int | None:
         return None
 
 
-def newest_gis_archive(page: str, page_url: str) -> tuple[str, int]:
-    """Return (absolute_url, year) for the newest certified shapefile archive BCAD's page lists.
-
-    Raises ``CommandError`` when the page lists none.
-    """
-    candidates: list[tuple[int, str]] = []
-    for anchor in BeautifulSoup(page, "lxml").find_all("a", href=True):
-        href = str(anchor["href"])
-        text = anchor.get_text(" ", strip=True)
-        if not ZIP_RE.search(href) or not CERTIFIED_LINK_RE.search(text):
-            continue
-        year_match = YEAR_RE.search(text) or YEAR_RE.search(href)
-        if not year_match:
-            continue
-        candidates.append((int(year_match.group(0)), href))
-
-    if not candidates:
-        raise CommandError(
-            f"No 'Certified Shapefiles Download' .zip link found at {page_url}. "
-            "The portal layout may have changed."
-        )
-
-    candidates.sort(key=lambda pair: pair[0])
-    year, href = candidates[-1]
-    return urljoin(page_url, href), year
-
-
 class GisRefreshStage:
     """Prepare, persist, and clean up the GIS source for one Brazos year."""
 
@@ -211,25 +173,7 @@ class GisRefreshStage:
     def style(self):
         return self._reporter.style
 
-    def _scrape_archive(self, portal_url: str) -> tuple[str, int]:
-        """Return (absolute_url, year) for the latest certified shapefile archive."""
-        self.stdout.write(f"Scraping BCAD GIS portal: {portal_url}")
-        try:
-            response = requests.get(portal_url, headers={"User-Agent": USER_AGENT}, timeout=30)
-            response.raise_for_status()
-        except requests.RequestException as exc:
-            raise CommandError(f"Failed to fetch BCAD GIS portal: {exc}") from exc
-
-        absolute_url, year = newest_gis_archive(response.text, portal_url)
-        self.stdout.write(f"Latest GIS archive: {absolute_url} (year={year})")
-        return absolute_url, year
-
-    # ------------------------------------------------------------------ download / extract
-
-    def _download(self, url: str, destination: Path, *, force: bool, dry_run: bool) -> str:
-        return download_archive(
-            url, destination, force=force, dry_run=dry_run, log=self.stdout.write
-        )
+    # ------------------------------------------------------------------ extract
 
     def _extract(self, archive: Path, extract_dir: Path, *, dry_run: bool) -> None:
         extract_zip(archive, extract_dir, dry_run=dry_run, log=self.stdout.write)
@@ -384,20 +328,6 @@ class GisRefreshStage:
 
     # ------------------------------------------------------------------ main
 
-    @staticmethod
-    def _selected_offline_source_year(
-        requested_year: int | None,
-        download_dir: Path,
-        extract_root: Path,
-    ) -> int | None:
-        """Prefer a retained requested source; otherwise expose the actual newest one."""
-        return select_offline_source_year(
-            requested_year,
-            download_dir,
-            extract_root,
-            archive_prefix="bcad_gis_",
-        )
-
     def prepare(self, options: RefreshOptions) -> StagePreparation:
         """Stage a parcel shapefile without changing database rows.
 
@@ -407,9 +337,10 @@ class GisRefreshStage:
         download_dir = working_source_root(Path(settings.BCAD_DOWNLOAD_DIR))
         extract_root = working_source_root(Path(settings.BCAD_EXTRACT_DIR), extracted=True) / "gis"
 
+        url: str | None = None
         if options.skip_download:
-            source_year = self._selected_offline_source_year(
-                options.source_year or options.tax_year, download_dir, extract_root
+            source_year = select_offline_source_year(
+                GIS_PAGE, options.source_year or options.tax_year, download_dir, extract_root
             )
             if source_year is None:
                 raise CommandError(
@@ -418,29 +349,35 @@ class GisRefreshStage:
                     "Drop --skip-download so the archive can be fetched, or pass --year "
                     "to name one explicitly."
                 )
-            url = ""
         else:
-            url, source_year = self._scrape_archive(GIS_PORTAL_URL)
+            archives = offered_files(GIS_PAGE, log=self.stdout.write)
+            url, source_year = newest_gis_link(archives)
+            self.stdout.write(f"Latest GIS archive: {url} (year={source_year})")
             if options.source_year is not None and source_year != options.source_year:
                 raise CommandError(
                     f"BCAD GIS portal selected source year {source_year}, not requested "
                     f"source year {options.source_year}."
                 )
 
-        archive = download_dir / f"bcad_gis_{source_year}.zip"
         extract_dir = extract_root / str(source_year)
-        if options.skip_download:
-            if not archive.exists() and not options.skip_extract:
-                raise CommandError(
-                    f"--skip-download set but archive not found: {archive}. "
-                    "Drop --skip-download so it can be fetched, or pass --year to name "
-                    "an archive already on disk."
-                )
-        else:
-            url = self._download(url, archive, force=options.force, dry_run=options.dry_run)
-        warning = warn_of_newer_version(archive)
-        if warning is not None:
-            self.stdout.write(self.style.WARNING(warning))
+        chosen = choose_archive(
+            GIS_PAGE,
+            source_year,
+            download_dir,
+            url=url,
+            force=options.force,
+            dry_run=options.dry_run,
+            log=self.stdout.write,
+        )
+        archive = chosen.path
+        if options.skip_download and not options.skip_extract and not archive.exists():
+            raise CommandError(
+                f"--skip-download set but archive not found: {archive}. "
+                "Drop --skip-download so it can be fetched, or pass --year to name "
+                "an archive already on disk."
+            )
+        if chosen.warning is not None:
+            self.stdout.write(self.style.WARNING(chosen.warning))
 
         if options.dry_run:
             if not options.skip_extract:
@@ -477,7 +414,7 @@ class GisRefreshStage:
                 shapefile_path=shapefile_path,
                 extract_dir=extract_dir,
                 archive=archive,
-                source_url=url,
+                source_url=chosen.url,
             ),
             cleanup_paths=(extract_dir,),
         )

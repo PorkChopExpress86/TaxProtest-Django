@@ -1,14 +1,16 @@
 """One HCAD source reading serves both source validation and the staged load (#178).
 
 The test calls the import's single entry point against real temporary files and observes how
-often the fixtures member is read into room counts and what the load staged from it.
+often the fixtures member is read into building facts and what the load staged from it.
 """
 
 from __future__ import annotations
 
 import tempfile
+from pathlib import Path
 from unittest.mock import patch
 
+import hcad_fast
 from django.test import TestCase, override_settings
 
 from counties.common.candidate_staging import switch_search_path
@@ -21,7 +23,6 @@ from counties.harris.etl_pipeline import (
     HarrisPrepare,
     run_harris_import,
 )
-from counties.harris.etl_pipeline.fixtures_aggregator import FixturesAggregator
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
 from counties.harris.etl_pipeline.tests.test_harris_import import (
     _runtime_settings,
@@ -47,10 +48,8 @@ class RoomCountsReadOnceTests(TestCase):
                 "F100\t1\tRMF\tRoom: Full Bath\t2.00\n",
                 encoding="utf-8",
             )
-            real_read = FixturesAggregator.load_fixtures_file
-
             with patch.object(
-                FixturesAggregator, "load_fixtures_file", autospec=True, side_effect=real_read
+                hcad_fast, "load_fixtures_file", side_effect=hcad_fast.load_fixtures_file
             ) as read:
                 result = run_harris_import(
                     HarrisImportRequest(
@@ -67,7 +66,7 @@ class RoomCountsReadOnceTests(TestCase):
         self.assertTrue(result.stages[HarrisImportPhase.LOAD].success, result.errors)
         # The import reads a working copy of the extract; the one read is its fixtures member.
         self.assertEqual(
-            [call.args[1].parts[-2:] for call in read.call_args_list], [fixtures.parts[-2:]]
+            [Path(call.args[0]).parts[-2:] for call in read.call_args_list], [fixtures.parts[-2:]]
         )
         with switch_search_path(ImportCandidate.objects.get(pk=result.candidate_id).storage_schema):
             rooms = BuildingDetail.objects.values_list("bedrooms", "bathrooms").get(
