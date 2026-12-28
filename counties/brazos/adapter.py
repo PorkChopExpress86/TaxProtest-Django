@@ -22,7 +22,11 @@ from counties.brazos.models import (
     PropertyExtraFeature,
     PropertyLand,
 )
-from counties.brazos.readiness import BrazosActiveSnapshotReadiness, BrazosReadinessProjection
+from counties.brazos.readiness import (
+    VALUE_BASIS,
+    BrazosActiveSnapshotReadiness,
+    BrazosReadinessProjection,
+)
 from counties.brazos.similarity import find_similar_properties, primary_improvement
 from counties.brazos.tax_units import NON_LEVYING_UNITS
 from counties.common.contracts import (
@@ -88,9 +92,9 @@ BRAZOS_PROFILE = CountyProfile(
         Column("Class", "quality_code", align="center"),
         Column("Assessed Value", "assessed_value", align="right", format="currency"),
     ),
+    value_basis=VALUE_BASIS,
     export_text_filters=("owner_name", "address"),
     export_zip_filter="zip_code",
-    # BCAD's assessed value already has any cap taken off, so it is never market value.
     history_value_note="after any cap",
 )
 
@@ -347,8 +351,7 @@ class BrazosAdapter(CountyAdapter):
             median_assessed_value=median_assessed_value,
             county=COUNTY_SLUG,
             non_levying=NON_LEVYING_UNITS,
-            # BCAD's assessed value is after any cap.
-            assessed_value_is_taxed_basis=True,
+            value_basis=self.profile.value_basis,
         )
 
     def capabilities(self, key: str) -> PropertyCapabilities:

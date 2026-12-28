@@ -18,6 +18,7 @@ from counties.common.contracts import (
     CountyProfile,
     PropertyCapabilities,
     Subject,
+    ValueBasis,
 )
 
 
@@ -134,6 +135,7 @@ class FakeAdapter(CountyAdapter):
         search_fields=(),
         search_columns=(),
         comp_columns=(),
+        value_basis=ValueBasis.CAPPED,
     )
 
     def __init__(

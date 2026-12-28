@@ -132,11 +132,17 @@ and points to lowering the minimum score instead of presenting a thin estimate
 as complete.
 _Avoid_: not report-ready, empty report, one-comparable estimate
 
+**Value basis**:
+Whether a county's assessed value, on the property, its comparables and its
+assessment history, is market value or already after any cap: market for Harris,
+capped for Brazos. Each county states it once.
+_Avoid_: taxed basis, assessed value as one meaning for every county
+
 **Capped value**:
 A year's value after any cap and before exemptions, shown beside the cap status
-in the assessment history. It is the appraised value for Harris and the assessed
-value for Brazos, whose appraised value is before any cap. A year without one
-shows a dash, never market value.
+in the assessment history. The value basis says where it is: the appraised value
+for Harris, and the assessed value for Brazos, whose appraised value is before
+any cap. A year without one shows a dash, never market value.
 _Avoid_: taxable value, appraised value for every county
 
 **Harris cap flag**:

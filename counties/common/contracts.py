@@ -16,7 +16,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any
+from enum import StrEnum
+from typing import Any, Literal
 
 # --------------------------------------------------------------------------- display specs
 
@@ -130,9 +131,6 @@ class Subject:
     market_value: Decimal | float | None = None
     #: The value the property is taxed on, after any cap and before exemptions.
     taxed_value: Decimal | float | None = None
-    #: Whether ``assessed_value`` here and on the comparables is market value, which puts the
-    #: comparable median on a market basis. Otherwise both are values after any cap.
-    target_on_market_basis: bool = False
     #: Extra labelled values for the subject card, in display order.
     detail_rows: list[DetailRow] = field(default_factory=list)
 
@@ -187,6 +185,22 @@ class Comp:
 # --------------------------------------------------------------------------- county description
 
 
+class ValueBasis(StrEnum):
+    """What a county's assessed value is: market value, or a value already after any cap.
+
+    It is about the assessed value of the property record, of the comparables and of the
+    assessment-history rows alike.
+    """
+
+    MARKET = "market"
+    CAPPED = "capped"
+
+    @property
+    def capped_value_field(self) -> Literal["appraised_value", "assessed_value"]:
+        """The assessment-history column that holds the value after any cap."""
+        return "appraised_value" if self is ValueBasis.MARKET else "assessed_value"
+
+
 @dataclass(frozen=True)
 class CountyProfile:
     """Everything the shared pages need to know about how a county presents itself."""
@@ -208,6 +222,10 @@ class CountyProfile:
     search_fields: Sequence[SearchField]
     search_columns: Sequence[Column]
     comp_columns: Sequence[Column]
+
+    #: Whether this county's assessed value is market value or already after any cap. Required,
+    #: because a wrong guess would misstate caps and savings without an error.
+    value_basis: ValueBasis
 
     #: Columns for the search-results CSV. Defaults to ``search_columns``; declare
     #: this when the export should be wider or more explicitly labelled than the

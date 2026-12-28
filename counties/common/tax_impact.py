@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
 
+from counties.common.contracts import ValueBasis
 from counties.common.tax_models import AssessmentHistory, PropertyJurisdictionExemption, TaxUnitRate
 
 MONEY_QUANT = Decimal("0.01")
@@ -243,7 +244,7 @@ def calculate_tax_impact(
     median_assessed_value: Decimal | float | int | None,
     county: str = "harris",
     non_levying: Mapping[str, str] | None = None,
-    assessed_value_is_taxed_basis: bool = False,
+    value_basis: ValueBasis = ValueBasis.MARKET,
     published_value: Decimal | None = None,
 ) -> TaxImpactResult:
     """Compute current-vs-median annual tax impact from imported tax data.
@@ -256,11 +257,10 @@ def calculate_tax_impact(
     ``non_levying`` maps the county's units that levy no ad valorem tax to the
     reason shown for them (ADR-0019); they need no rate and add no tax.
 
-    ``assessed_value_is_taxed_basis`` says whether the county's
-    ``AssessmentHistory.assessed_value`` is the value its owners are taxed on, after
-    any cap. Only then does it stand in for a unit's missing base. Otherwise that
-    unit's inputs are missing and the result is partial, because market value would
-    show savings that a capped owner cannot get.
+    ``value_basis`` is the county's own. Only on a capped basis does the year's
+    ``AssessmentHistory.assessed_value`` stand in for a unit's missing base. On a market
+    basis, the default, that unit's inputs are missing and the result is partial, because
+    market value would show savings that a capped owner cannot get.
 
     A unit that covers part of the property has a base row whose ``assessed_value``, the
     whole property's value, is above its ``taxable_value``, the part the unit covers. Its
@@ -388,7 +388,7 @@ def calculate_tax_impact(
         known_units += 1
 
         taxable_base = _to_decimal(unit.taxable_value)
-        if taxable_base is None and assessed_value_is_taxed_basis:
+        if taxable_base is None and value_basis is ValueBasis.CAPPED:
             taxable_base = current_assessed_value
 
         if taxable_base is None:

@@ -24,6 +24,7 @@ from counties.common.contracts import (
     ScoreComponent,
     SearchField,
     Subject,
+    ValueBasis,
 )
 from counties.common.similarity_math import get_similarity_label
 from counties.common.tax_impact import calculate_tax_impact, unavailable_tax_impact
@@ -110,9 +111,10 @@ HARRIS_PROFILE = CountyProfile(
         Column("Qual", "quality_code", align="center", format="quality"),
         Column("Assessed Value", "assessed_value", align="right", format="currency"),
     ),
+    # HCAD's assessed value is market value. Its appraised value is after any cap.
+    value_basis=ValueBasis.MARKET,
     export_text_filters=("first_name", "last_name", "address", "street_name"),
     export_zip_filter="zip_code",
-    # HCAD's assessed value is market value, before any cap.
     history_value_kind="Market",
 )
 
@@ -234,7 +236,6 @@ class HarrisAdapter(CountyAdapter):
             tax_year=self.published_year(),
             market_value=prop.assessed_value,
             taxed_value=prop.value,
-            target_on_market_basis=True,
         )
 
     def find_comps(
@@ -299,8 +300,7 @@ class HarrisAdapter(CountyAdapter):
             key,
             county=COUNTY_SLUG,
             limit=limit,
-            # HCAD's appraised value is after any cap. Its assessed value is market value.
-            capped_value_field="appraised_value",
+            value_basis=self.profile.value_basis,
         )
 
     def tax_impact(
@@ -317,8 +317,7 @@ class HarrisAdapter(CountyAdapter):
             median_assessed_value=median_assessed_value,
             county=COUNTY_SLUG,
             non_levying=NON_LEVYING_UNITS,
-            # HCAD's assessed value is market value, before any cap.
-            assessed_value_is_taxed_basis=False,
+            value_basis=self.profile.value_basis,
             published_value=subject.taxed_value,
         )
 

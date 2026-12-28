@@ -14,6 +14,7 @@ from enum import StrEnum
 from typing import Any
 
 from counties.common.cap_status import circuit_breaker_in_force
+from counties.common.contracts import ValueBasis
 from counties.common.tax_impact import TaxImpactResult
 
 CENT = Decimal("0.01")
@@ -157,25 +158,25 @@ def explain_cap(
     target: Decimal | float | None,
     taxed_value: Decimal | float | None,
     market_value: Decimal | float | None,
-    target_on_market_basis: bool,
+    value_basis: ValueBasis,
     tax_year: int | None,
     history: Sequence[Mapping[str, Any]],
     tax_impact: TaxImpactResult,
 ) -> CapExplanation:
     """The first case that matches, in the order below, with its text.
 
-    ``target`` is the comparable median value. It is on a market basis when the county's
-    comparables carry market values, and on a capped basis when they carry values after any
-    cap; only a market-basis target is compared with ``market_value``. ``taxed_value`` is the
-    value before exemptions. ``history`` is the rows ``evaluate_assessment_history`` returns.
+    ``target`` is the comparable median value, which is on the county's ``value_basis`` as its
+    comparables are; only a target on a market basis is compared with ``market_value``.
+    ``taxed_value`` is the value before exemptions. ``history`` is the rows
+    ``evaluate_assessment_history`` returns.
     """
     median, taxed, market = to_the_cent(target), to_the_cent(taxed_value), to_the_cent(market_value)
     # A market value of 0 is a missing one: no median would ever be below it.
-    if taxed is None or (target_on_market_basis and not market):
+    if taxed is None or (value_basis is ValueBasis.MARKET and not market):
         return _explanation(CapCase.MISSING)
     if median is None:
         return _explanation(CapCase.NO_TARGET)
-    if target_on_market_basis and market is not None and median >= market:
+    if value_basis is ValueBasis.MARKET and market is not None and median >= market:
         return _explanation(CapCase.ALREADY_BELOW)
     if median < taxed:
         no_saving = tax_impact.may_show_totals and tax_impact.estimated_savings == 0
@@ -189,7 +190,7 @@ def explain_cap(
     )
     median_tax_note = [_MEDIAN_TAX_IGNORES_THIS] if median_tax_rises else []
     row = _report_year_row(history, tax_year)
-    if not target_on_market_basis:
+    if value_basis is ValueBasis.CAPPED:
         cap_note = [_COUNTY_REPORTS_CAP] if row.get("cap_reported") else []
         return _explanation(CapCase.NOT_BELOW_TAXED_VALUE, *cap_note, *median_tax_note)
 

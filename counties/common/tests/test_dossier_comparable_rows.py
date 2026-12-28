@@ -33,6 +33,7 @@ from counties.common.contracts import (
     ScoreComponent,
     SearchField,
     Subject,
+    ValueBasis,
 )
 from counties.common.exports import render_protest_csv, render_protest_pdf
 from counties.common.tax_impact import unavailable_tax_impact
@@ -66,6 +67,7 @@ PROFILE = CountyProfile(
     search_fields=[SearchField(name="q", label="Search")],
     search_columns=[Column(label="Address", key="address")],
     comp_columns=[Column(label="Address", key="address")],
+    value_basis=ValueBasis.CAPPED,
 )
 
 

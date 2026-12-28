@@ -21,6 +21,7 @@ from counties.common.contracts import (
     CountyProfile,
     SearchField,
     Subject,
+    ValueBasis,
 )
 from counties.common.exports import (
     ExportDocument,
@@ -59,6 +60,7 @@ class RenderExportsTests(SimpleTestCase):
             search_fields=[SearchField(name="q", label="Search")],
             search_columns=[Column(label="Address", key="address")],
             comp_columns=[Column(label="Address", key="address")],
+            value_basis=ValueBasis.CAPPED,
         )
         self.subject = Subject(
             key="ACC001",
