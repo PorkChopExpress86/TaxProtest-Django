@@ -8,6 +8,9 @@ Each county mounts the same set of pages from ``counties.common.urls``:
     /brazos/                   Brazos County search        (name: brazos_index)
     /brazos/similar/<id>/      Brazos comparables          (name: brazos_similar_properties)
     /brazos/protest/<id>/      Brazos protest report       (name: brazos_protest_analysis)
+    /brazoria/                 Brazoria County search      (name: brazoria_index)
+    /brazoria/similar/<id>/    Brazoria comparables        (name: brazoria_similar_properties)
+    /brazoria/protest/<id>/    Brazoria protest report     (name: brazoria_protest_analysis)
 
 plus each county's ``export/``, ``protest/<key>/export/``, and
 ``protest/<key>/pdf/`` routes. Site-wide pages live in ``taxprotest.views``.
@@ -24,6 +27,7 @@ urlpatterns = [
     path("healthz/", healthz, name="healthz"),
     path("readiness/", readiness, name="readiness"),
     path("brazos/", include("counties.brazos.urls")),
+    path("brazoria/", include("counties.brazoria.urls")),
     # Harris is mounted last because it owns the site root.
     path("", include("counties.harris.urls")),
 ]

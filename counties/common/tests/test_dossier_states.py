@@ -12,6 +12,7 @@ from django.test import TestCase
 
 from counties.common.analysis import DossierStatus
 from counties.common.tests.test_shared_route_characterization import (
+    BRAZORIA,
     BRAZOS,
     COMPARABLES,
     COUNTIES,
@@ -19,6 +20,7 @@ from counties.common.tests.test_shared_route_characterization import (
     HARRIS,
     PDF,
     REPORT,
+    add_brazoria_account,
     add_brazos_account,
     get,
 )
@@ -42,6 +44,11 @@ KEYS = {
         DossierStatus.UNAVAILABLE: "000000010098",
         DossierStatus.NOT_FOUND: BRAZOS.unknown_key,
     },
+    BRAZORIA.slug: {
+        DossierStatus.READY: BRAZORIA.key,
+        DossierStatus.UNAVAILABLE: "000000010098",
+        DossierStatus.NOT_FOUND: BRAZORIA.unknown_key,
+    },
 }
 
 
@@ -51,6 +58,7 @@ class DossierStateResponseTests(TestCase):
             county.make_subject()
         harris_property(KEYS[HARRIS.slug][DossierStatus.UNAVAILABLE], located=False)
         add_brazos_account(KEYS[BRAZOS.slug][DossierStatus.UNAVAILABLE], located=False)
+        add_brazoria_account(KEYS[BRAZORIA.slug][DossierStatus.UNAVAILABLE], located=False)
 
     def test_each_state_maps_to_its_response_on_every_route(self):
         for county in COUNTIES:

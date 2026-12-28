@@ -1,7 +1,7 @@
 # TaxProtest-Django
 
 TaxProtest-Django analyzes Texas property-tax protests across county-owned ETL
-paths and a shared web surface.
+paths and a shared web surface for Harris, Brazos and Brazoria counties.
 
 ## Deployment
 
@@ -381,6 +381,21 @@ The county-owned rule that judges one Harris record's facts against dataset
 facts. Coverage qualification applies it to every record; the Harris web surface
 applies it to one property with bounded queries, so both give the same answer.
 _Avoid_: view-specific capability check, second readiness query
+
+## Brazoria County intake
+
+**Brazoria parcel-layer as-of provenance**:
+The retrieval date and source identity recorded for BCAD's monthly current parcel
+layer, which is not a tax-year-certified GIS archive. It qualifies location and
+class evidence without claiming year-matched certified GIS.
+_Avoid_: certified GIS year, rolling value year
+
+**Brazoria annual refresh**:
+A qualified Brazoria certified-roll replacement combined with the current parcel
+layer's location evidence, or an explicit Partial property import when that layer
+is unavailable. Its certified property values and building facts come only from
+the roll.
+_Avoid_: GIS refresh, annual GIS match
 
 ## Operational risk verification
 

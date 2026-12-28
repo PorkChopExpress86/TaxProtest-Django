@@ -30,11 +30,12 @@ class AppLabelTests(SimpleTestCase):
         self.assertEqual(
             {
                 label: apps.get_app_config(label).name
-                for label in ("data", "brazos_cad", "counties_common")
+                for label in ("data", "brazos_cad", "brazoria_cad", "counties_common")
             },
             {
                 "data": "counties.harris",
                 "brazos_cad": "counties.brazos",
+                "brazoria_cad": "counties.brazoria",
                 "counties_common": "counties.common",
             },
         )

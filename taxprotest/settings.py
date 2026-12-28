@@ -53,6 +53,13 @@ BCAD_EXTRACT_DIR = BRAZOS_PATHS.extract_dir
 BCAD_LOG_DIR = BRAZOS_PATHS.log_dir
 BCAD_REPORT_DIR = BRAZOS_PATHS.report_dir
 
+# Brazoria County (BCAD): counties/brazoria/var/ unless BRAZORIA_*_DIR overrides it.
+BRAZORIA_PATHS = COUNTY_PATHS["brazoria"]
+BRAZORIA_DOWNLOAD_DIR = BRAZORIA_PATHS.download_dir
+BRAZORIA_EXTRACT_DIR = BRAZORIA_PATHS.extract_dir
+BRAZORIA_LOG_DIR = BRAZORIA_PATHS.log_dir
+BRAZORIA_REPORT_DIR = BRAZORIA_PATHS.report_dir
+
 
 def _env_bool(name: str, default: bool = False) -> bool:
     value = os.environ.get(name)
@@ -118,6 +125,7 @@ INSTALLED_APPS = [
     "counties.common",
     "counties.harris",
     "counties.brazos",
+    "counties.brazoria",
 ]
 
 MIDDLEWARE = [
@@ -303,6 +311,7 @@ LOGGING = {
         "django": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False},
         "counties": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False},
         "brazos_cad": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False},
+        "brazoria_cad": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False},
         "taxprotest.request": {
             "handlers": ["console"],
             "level": LOG_LEVEL,

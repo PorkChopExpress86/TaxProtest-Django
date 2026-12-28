@@ -22,6 +22,7 @@ from django.db import models
 COUNTY_CHOICES = [
     ("harris", "Harris"),
     ("brazos", "Brazos"),
+    ("brazoria", "Brazoria"),
 ]
 
 

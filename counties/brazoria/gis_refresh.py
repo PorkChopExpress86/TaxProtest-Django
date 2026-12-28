@@ -1,0 +1,362 @@
+"""Parcel-layer source stage for a Brazoria annual property refresh.
+
+BCAD's current parcel layer is a monthly owner-joined shapefile, not a
+tax-year-certified archive. This stage records its retrieval/as-of provenance,
+uses its coordinates and verified site/state-class fields, and never writes
+rolling dollar values or certified living-area/year-built/class facts.
+"""
+
+from __future__ import annotations
+
+import glob
+import logging
+import math
+from datetime import date
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from typing import Any
+
+from django.conf import settings
+from django.core.management.base import CommandError
+
+from counties.brazoria.gis_coordinates import interpret_gis_coordinates, normalize_prop_id
+from counties.brazoria.models import PropertyAccount
+from counties.brazoria.portal import (
+    DOWNLOAD_PAGE_URL,
+    ChosenArchive,
+    extract_zip,
+    fetch_page,
+    fetch_pcloud_file,
+    offered_parcel_layer,
+    parcel_archive_name,
+)
+from counties.brazoria.source_validation import retain_sources
+from counties.brazoria.stage_contract import (
+    GisSourcePayload,
+    RefreshOptions,
+    StagePreparation,
+    StageResult,
+)
+from counties.brazoria.stage_reporting import SilentStageReporter, StageReporter
+from counties.common.import_source_selection import warn_of_newer_version, working_source_root
+from counties.common.models import ImportOperation
+
+logger = logging.getLogger("brazoria_cad")
+
+NAMED_PROPERTIES = 100
+
+PROPERTY_FIELDS_UPDATED = (
+    "situs_address",
+    "situs_state",
+    "state_class",
+    "latitude",
+    "longitude",
+    "coordinate_source",
+    "coordinate_source_year",
+)
+
+COORDINATE_SOURCE = "brazoria-cad-parcel"
+
+
+def _is_nan(value: object) -> bool:
+    try:
+        return math.isnan(value)  # type: ignore[arg-type]
+    except TypeError:
+        return False
+
+
+def _clean_str(value: object) -> str:
+    if value is None or _is_nan(value):
+        return ""
+    text = str(value).strip()
+    return "" if text.upper() in {"NULL", "NONE"} else text
+
+
+def _row_value(row: Any, name: str) -> Any:
+    for attr in (name, name.lower(), name.upper()):
+        if hasattr(row, attr):
+            return getattr(row, attr)
+    return None
+
+
+def _modified_date(raw: str) -> date:
+    try:
+        return parsedate_to_datetime(raw).date()
+    except (TypeError, ValueError, OverflowError):
+        return date.today()
+
+
+class GisRefreshStage:
+    """Prepare, persist, and clean up the parcel-layer source for one Brazoria year."""
+
+    name = "gis"
+
+    def __init__(self, reporter: StageReporter | None = None):
+        self._reporter = reporter or SilentStageReporter()
+
+    @property
+    def stdout(self):
+        return self._reporter.stdout
+
+    @property
+    def style(self):
+        return self._reporter.style
+
+    def _extract(self, archive: Path, extract_dir: Path, *, dry_run: bool) -> None:
+        extract_zip(archive, extract_dir, dry_run=dry_run, log=self.stdout.write)
+
+    @staticmethod
+    def _find_shapefile(extract_dir: Path) -> Path | None:
+        matches = sorted(
+            path
+            for path in extract_dir.rglob("*.shp")
+            if path.is_file() and not path.name.startswith("._")
+        )
+        if len(matches) > 1:
+            names = ", ".join(str(path.relative_to(extract_dir)) for path in matches)
+            raise CommandError(
+                f"Expected one shapefile under {extract_dir}, found {len(matches)}: {names}"
+            )
+        return matches[0] if matches else None
+
+    def _load(
+        self,
+        shapefile_path: Path,
+        tax_year: int,
+        *,
+        source_year: int | None = None,
+        source_identity: str = "",
+        source_as_of: date | None = None,
+    ) -> dict[str, int]:
+        import geopandas as gpd
+
+        self.stdout.write(f"Reading {shapefile_path} ...")
+        gdf = gpd.read_file(shapefile_path)
+        evidence = interpret_gis_coordinates(gdf)
+        coordinates = evidence.unambiguous_coordinates
+
+        updates: dict[str, dict[str, Any]] = {}
+        for row in gdf.itertuples(index=False):
+            raw_prop_id = _row_value(row, "prop_id")
+            prop_id = normalize_prop_id(raw_prop_id)
+            if prop_id is None:
+                continue
+            latitude, longitude = coordinates.get(prop_id, (None, None))
+            updates[prop_id] = {
+                "situs_address": _clean_str(_row_value(row, "situs_disp")),
+                "situs_state": "TX",
+                "state_class": _clean_str(_row_value(row, "state_cd")),
+                "latitude": latitude,
+                "longitude": longitude,
+                "coordinate_source": COORDINATE_SOURCE if latitude is not None else "",
+                "coordinate_source_year": (
+                    (source_year or tax_year) if latitude is not None else None
+                ),
+            }
+
+        matched = 0
+        accounts = list(PropertyAccount.objects.filter(tax_year=tax_year))
+        for account in accounts:
+            fields = updates.get(account.prop_id)
+            if fields is None:
+                continue
+            matched += 1
+            if fields["latitude"] is not None:
+                account.latitude = fields["latitude"]
+                account.longitude = fields["longitude"]
+                account.coordinate_source = fields["coordinate_source"]
+                account.coordinate_source_year = fields["coordinate_source_year"]
+            if fields["situs_address"] and not account.situs_address:
+                account.situs_address = fields["situs_address"]
+            if fields["state_class"]:
+                account.state_class = fields["state_class"]
+            account.situs_state = fields["situs_state"]
+        if accounts:
+            PropertyAccount.objects.bulk_update(
+                accounts,
+                [
+                    "situs_address",
+                    "situs_state",
+                    "state_class",
+                    "latitude",
+                    "longitude",
+                    "coordinate_source",
+                    "coordinate_source_year",
+                ],
+                batch_size=5000,
+            )
+        unmatched = len(updates) - matched
+        logger.info(
+            "Parcel layer updated %d PropertyAccount rows (tax_year=%s); %d parcel ids unmatched",
+            matched,
+            tax_year,
+            unmatched,
+        )
+        return {
+            "matched": matched,
+            "unmatched": max(0, unmatched),
+            "source_records": evidence.source_records,
+            "usable_coordinate_records": len(coordinates),
+            "invalid_coordinate_records": evidence.invalid_coordinate_records,
+        }
+
+    def prepare(self, options: RefreshOptions) -> StagePreparation:
+        download_dir = working_source_root(Path(settings.BRAZORIA_DOWNLOAD_DIR))
+        extract_root = working_source_root(Path(settings.BRAZORIA_EXTRACT_DIR), extracted=True)
+
+        target_year = options.tax_year
+        if target_year is None:
+            latest = (
+                PropertyAccount.objects.order_by("-tax_year")
+                .values_list("tax_year", flat=True)
+                .first()
+            )
+            if latest is None:
+                raise CommandError(
+                    "No PropertyAccount rows exist yet -- run load_brazoria_cad first, "
+                    "or pass --year explicitly."
+                )
+            target_year = latest
+
+        source_file = None
+        source_as_of = date.today()
+        source_identity = ""
+        if options.skip_download:
+            archive = download_dir / parcel_archive_name()
+            if not archive.exists() and not options.skip_extract:
+                raise CommandError(f"--skip-download set but archive not found: {archive}.")
+            source_year = options.source_year or target_year
+        else:
+            page = fetch_page(DOWNLOAD_PAGE_URL)
+            source_file = offered_parcel_layer(page, DOWNLOAD_PAGE_URL)
+            source_as_of = _modified_date(source_file.modified)
+            source_identity = source_file.identity
+            source_year = target_year
+
+        extract_dir = extract_root / "gis" / str(target_year)
+        archive = download_dir / parcel_archive_name()
+        if source_file is not None:
+            chosen = fetch_pcloud_file(
+                source_file,
+                archive,
+                force=options.force,
+                dry_run=options.dry_run,
+                log=self.stdout.write,
+            )
+            source_identity = source_identity or source_file.identity
+        else:
+            chosen = ChosenArchive(
+                archive, "", warn_of_newer_version(archive) if archive.exists() else None
+            )
+            source_identity = archive.name
+            if archive.exists():
+                source_as_of = date.fromtimestamp(archive.stat().st_mtime)
+        if chosen.warning is not None:
+            self.stdout.write(self.style.WARNING(chosen.warning))
+
+        if options.dry_run:
+            if not options.skip_extract:
+                self.stdout.write(f"[dry-run] would extract {archive} -> {extract_dir}")
+            shapefile_path = None
+        else:
+            if not options.skip_extract:
+                self._extract(archive, extract_dir, dry_run=False)
+            shapefile_path = self._find_shapefile(extract_dir)
+            if shapefile_path is None:
+                raise CommandError(
+                    f"No .shp file found under {extract_dir}. Did extraction succeed?"
+                )
+
+        return StagePreparation(
+            name=self.name,
+            source_year=source_year,
+            target_year=target_year,
+            payload=GisSourcePayload(
+                shapefile_path=shapefile_path,
+                extract_dir=extract_dir,
+                archive=archive,
+                source_url=chosen.url,
+                source_identity=source_identity,
+                source_as_of=source_as_of,
+            ),
+            cleanup_paths=(extract_dir,),
+        )
+
+    def inspect(self, preparation: StagePreparation, operation: ImportOperation) -> StageResult:
+        already_stored = len(operation.warnings)
+        result = inspect_gis(operation, preparation)
+        for warning in operation.warnings[already_stored:]:
+            self.stdout.write(self.style.WARNING(warning))
+        return result
+
+    def persist(self, preparation: StagePreparation) -> StageResult:
+        payload = preparation.payload
+        if not isinstance(payload, GisSourcePayload):
+            raise TypeError("GIS stage received a preparation from another adapter")
+        if payload.shapefile_path is None:
+            raise CommandError("No parcel shapefile was prepared for persistence.")
+        results = self._load(
+            payload.shapefile_path,
+            preparation.target_year,
+            source_year=preparation.target_year,
+            source_identity=payload.source_identity,
+            source_as_of=payload.source_as_of,
+        )
+        self.stdout.write(
+            self.style.SUCCESS(
+                f"Parcel layer load complete for tax_year={preparation.target_year}: "
+                f"{results['matched']} PropertyAccount rows updated, "
+                f"{results['unmatched']} parcel features had no match."
+            )
+        )
+        return StageResult(name=self.name, metrics=results)
+
+
+def shapefile_files(shapefile_path: Path) -> list[Path]:
+    beside = shapefile_path.parent.glob(glob.escape(shapefile_path.stem) + ".*")
+    return sorted(path for path in beside if path.is_file())
+
+
+def _split_parcels_warning(prop_ids: tuple[str, ...]) -> str:
+    count = len(prop_ids)
+    affected = "1 property, which gets" if count == 1 else f"{count} properties, which get"
+    named = ", ".join(prop_ids[:NAMED_PROPERTIES])
+    others = f" and {count - NAMED_PROPERTIES} more" if count > NAMED_PROPERTIES else ""
+    return (
+        f"BCAD's parcel layer has several parcels for {affected} no coordinates: {named}{others}."
+    )
+
+
+def inspect_gis(operation: ImportOperation, preparation: StagePreparation) -> StageResult:
+    import geopandas as gpd
+
+    payload = preparation.payload
+    if not isinstance(payload, GisSourcePayload) or payload.shapefile_path is None:
+        raise CommandError("A validated GIS preview requires a prepared parcel shapefile.")
+    retain_sources(operation, preparation, shapefile_files(payload.shapefile_path))
+    try:
+        frame = gpd.read_file(payload.shapefile_path)
+        evidence = interpret_gis_coordinates(frame)
+    except Exception as exc:
+        raise CommandError(f"Unusable requested parcel layer: {exc}") from exc
+    coordinates = evidence.unambiguous_coordinates
+    if not coordinates:
+        raise CommandError("Unusable requested parcel layer: no usable parcel coordinates.")
+    if evidence.unusable_id_records:
+        raise CommandError("Invalid canonical parcel property key.")
+    if evidence.repeated_source_ids:
+        operation.warnings.append(_split_parcels_warning(evidence.repeated_source_ids))
+    unowned = evidence.zero_id_records
+    if unowned:
+        parcels = "1 parcel" if unowned == 1 else f"{unowned} parcels"
+        operation.warnings.append(
+            f"Skipped {parcels} of BCAD's parcel layer whose prop_id is empty or 0."
+        )
+    return StageResult(
+        name="gis",
+        metrics={
+            "source_records": evidence.source_records,
+            "usable_coordinate_records": len(coordinates),
+            "invalid_coordinate_records": evidence.invalid_coordinate_records,
+        },
+    )

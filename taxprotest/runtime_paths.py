@@ -47,6 +47,7 @@ class CountyRuntimeSpec:
 COUNTY_RUNTIME_SPECS: tuple[CountyRuntimeSpec, ...] = (
     CountyRuntimeSpec(slug="harris", package_dirname="harris", env_prefix="HCAD"),
     CountyRuntimeSpec(slug="brazos", package_dirname="brazos", env_prefix="BCAD"),
+    CountyRuntimeSpec(slug="brazoria", package_dirname="brazoria", env_prefix="BRAZORIA"),
 )
 
 
@@ -88,6 +89,10 @@ class RuntimePaths:
     @property
     def brazos(self) -> CountyRuntimePaths:
         return self.counties["brazos"]
+
+    @property
+    def brazoria(self) -> CountyRuntimePaths:
+        return self.counties["brazoria"]
 
 
 def _resolve_env_path(

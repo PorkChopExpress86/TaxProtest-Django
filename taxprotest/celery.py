@@ -82,6 +82,17 @@ app.conf.beat_schedule = {
             "expires": 3600 * 24,  # Task expires after 24 hours if not executed
         },
     },
+    "check-brazoria-sources-weekly": {
+        "task": "counties.brazoria.tasks.check_brazoria_sources",
+        "schedule": crontab(
+            day_of_week="monday",
+            hour=6,
+            minute=0,
+        ),
+        "options": {
+            "expires": 3600 * 24,
+        },
+    },
     "clean-up-harris-import-sources-monthly": {
         "task": "counties.common.tasks.cleanup_import_sources",
         "kwargs": {
@@ -100,6 +111,20 @@ app.conf.beat_schedule = {
         "task": "counties.common.tasks.cleanup_import_sources",
         "kwargs": {
             "county": "brazos",
+        },
+        "schedule": crontab(
+            day_of_month="1",  # 1st day of the month
+            hour=4,  # 4 AM
+            minute=0,  # At the top of the hour
+        ),
+        "options": {
+            "expires": 3600 * 12,  # Task expires after 12 hours if not executed
+        },
+    },
+    "clean-up-brazoria-import-sources-monthly": {
+        "task": "counties.common.tasks.cleanup_import_sources",
+        "kwargs": {
+            "county": "brazoria",
         },
         "schedule": crontab(
             day_of_month="1",  # 1st day of the month

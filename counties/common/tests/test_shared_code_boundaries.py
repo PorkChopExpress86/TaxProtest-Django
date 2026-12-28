@@ -48,7 +48,7 @@ SHARED_MODULES = (
 
 # Source abbreviations used for county identifiers; the fake third county's slug is
 # included so no shared file can be edited to make the fake county work.
-COUNTY_ALIASES = ("hcad", "bcad")
+COUNTY_ALIASES = ("hcad", "bcad", "brazoria_cad")
 
 VOCABULARIES = (OperationStatus, LegacyOperationStatus, CandidateState)
 STATUS_VOCABULARY = frozenset(member.value for vocabulary in VOCABULARIES for member in vocabulary)

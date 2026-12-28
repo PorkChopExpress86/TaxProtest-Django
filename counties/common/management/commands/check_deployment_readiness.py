@@ -19,6 +19,7 @@ CORE_TABLES = (
     "auth_user",
     "data_propertyrecord",
     "brazos_cad_propertyaccount",
+    "brazoria_cad_propertyaccount",
     "data_importoperation",
     "data_importcandidate",
 )
