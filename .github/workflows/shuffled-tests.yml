@@ -29,7 +29,6 @@ jobs:
       POSTGRES_PASSWORD: taxprotest
       POSTGRES_DB: taxprotest
       DJANGO_SECRET_KEY: ci-test-secret-key-not-for-production
-      SKIP_DATA_DOWNLOAD: "1"
       SEED: ${{ inputs.seed || github.run_id }}
 
     steps:

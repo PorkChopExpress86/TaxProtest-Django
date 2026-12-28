@@ -102,7 +102,6 @@ jobs:
       POSTGRES_PASSWORD: taxprotest
       POSTGRES_DB: taxprotest
       DJANGO_SECRET_KEY: ci-test-secret-key-not-for-production
-      SKIP_DATA_DOWNLOAD: "1"
 
     steps:
       - name: Checkout code
@@ -172,7 +171,7 @@ jobs:
       # is missing from the runtime lock. This image holds its own copy of the code: no mount.
       # The packages include hcad_fast, which the Rust image builds and the Python image must load.
       - name: Build production image
-        run: docker build --build-arg SKIP_DATA_DOWNLOAD=1 -t production-check .
+        run: docker build -t production-check .
 
       - name: Check that the production image has every package the application needs
         run: |

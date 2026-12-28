@@ -83,22 +83,8 @@ COPY --chown=django:django . /app/
 RUN DJANGO_SECRET_KEY=dummy python manage.py collectstatic --noinput || true \
     && chown -R django:django /app/staticfiles
 
-# Download and extract data during build.
-# Set SKIP_DATA_DOWNLOAD=1 (via --build-arg or docker-compose build.args) to skip
-# for faster dev/CI builds. Production builds should leave this at 0.
-ARG SKIP_DATA_DOWNLOAD=0
-RUN if [ "$SKIP_DATA_DOWNLOAD" = "0" ]; then \
-        python scripts/build_time_download.py && \
-        cp -r /app/counties/harris/var/downloads /hcad_downloads_baked && \
-        date -u +%Y%m%dT%H%M%SZ > /hcad_downloads_baked/.build_stamp; \
-    fi
-
 # Expose port
 EXPOSE 8000
-
-# /app is already owned by django via COPY --chown above; only the build-baked
-# archives (written by root in the RUN above) still need their ownership fixed.
-RUN if [ -d /hcad_downloads_baked ]; then chown -R django:django /hcad_downloads_baked; fi
 
 # Switch to the non-root user
 USER django

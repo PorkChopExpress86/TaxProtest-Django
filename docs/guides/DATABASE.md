@@ -244,8 +244,8 @@ imported as.
 With `--skip-download`, an import uses the files on disk. Only an import records the year of a file it
 downloads, and a later `--skip-download` import of another year then refuses that file. Any other
 building or parcels file has no recorded year: one placed in the download folder by hand, by
-`etl_pipeline download` or by `download_hcad`, one that `load_gis_data` downloaded, or one built into
-the image. The import takes it as the year above and stores a warning that names the file. An undated
+`etl_pipeline download` or by `download_hcad`, or one that `load_gis_data` downloaded. The
+import takes it as the year above and stores a warning that names the file. An undated
 `Parcels.zip` that an import downloaded has no year to compare either, so it is only marked
 ([GIS.md](GIS.md#harris-county-hcad)).
 
