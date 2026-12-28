@@ -76,7 +76,6 @@ class TaxImpactAdapter(FakeAdapter):
 SUBJECT = Subject(
     key="1",
     address_line="123 Main",
-    has_location=True,
     assessed_value=Decimal("300000"),
     living_area=2000,
     tax_year=2026,

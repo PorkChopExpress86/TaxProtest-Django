@@ -27,9 +27,8 @@ from counties.common.charts import (
     ppsf_distribution_chart,
     score_breakdown_summary,
 )
-from counties.common.contracts import Comp, CountyAdapter, Subject
+from counties.common.contracts import Comp, CountyAdapter, Subject, ValueBasis
 from counties.common.tax_evaluation import (
-    CappedValueField,
     evaluate_assessment_history,
     history_availability_notice,
     history_difference_notice,
@@ -222,12 +221,10 @@ def assessment_history_rows(
     county: str = "harris",
     limit: int = 5,
     *,
-    capped_value_field: CappedValueField | None = None,
+    value_basis: ValueBasis,
 ) -> list[dict[str, Any]]:
     """Per-year assessed and capped values, newest first, with YoY changes and cap status."""
-    return evaluate_assessment_history(
-        county, account_number, limit=limit, capped_value_field=capped_value_field
-    )
+    return evaluate_assessment_history(county, account_number, limit=limit, value_basis=value_basis)
 
 
 # --------------------------------------------------------------------------- outcome states
@@ -603,7 +600,7 @@ def build_protest_dossier(
             target=equity.median_assessed_value,
             taxed_value=subject.taxed_value,
             market_value=subject.market_value,
-            target_on_market_basis=subject.target_on_market_basis,
+            value_basis=adapter.profile.value_basis,
             tax_year=subject.tax_year,
             history=history,
             tax_impact=tax_impact,
