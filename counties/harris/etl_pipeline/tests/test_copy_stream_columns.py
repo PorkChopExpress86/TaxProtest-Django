@@ -16,11 +16,11 @@ from django.test import TestCase
 
 from counties.harris.etl_pipeline.persistence import (
     CopyStreamSource,
+    HarrisPersistence,
     PersistenceDataset,
     PersistenceRequest,
     PersistenceResult,
     PersistenceWriteMode,
-    persistence_for_connection,
 )
 from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 
@@ -60,7 +60,7 @@ class CopyStreamColumnTests(TestCase):
         dataset: PersistenceDataset,
         open_stream: Callable[[tuple[str, ...]], hcad_fast.DatasetCopyReader],
     ) -> PersistenceResult:
-        result = persistence_for_connection().persist(
+        result = HarrisPersistence().persist(
             PersistenceRequest(
                 dataset=dataset,
                 rows=CopyStreamSource(open_stream=open_stream),

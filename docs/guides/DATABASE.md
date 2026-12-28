@@ -32,7 +32,7 @@ TaxProtest-Django supports multiple Texas appraisal districts. Each county bring
 counties/
 ├── harris/               # App label: 'data' (table prefix: data_*)
 │   ├── models.py         # HCAD PropertyRecord, BuildingDetail, ExtraFeature
-│   ├── etl_pipeline/     # RowReader, HarrisPersistence, GISLoader, Readiness
+│   ├── etl_pipeline/     # HarrisPersistence, GISLoader, Readiness
 │   ├── similarity.py     # Harris similarity scoring implementation
 │   └── adapter.py        # Neutral Subject/Comp adapter
 ├── brazos/               # App label: 'brazos_cad' (table prefix: brazos_cad_*)
@@ -54,7 +54,8 @@ Database tables use the `data_` prefix (app label `data`):
 #### `PropertyRecord` (`data_propertyrecord`)
 - `account_number` (unique `CharField(20)`): 13-digit HCAD account identifier.
 - `owner_name`, `address`, `city`, `zipcode`, `street_number`, `street_name`.
-- `assessed_value`, `building_area`, `land_area`.
+- `assessed_value`, `land_area`.
+- `building_area`: Total area of all the home's buildings (sq ft).
 - `state_class`: Property use classification (e.g. `A1` single-family residential).
 - `is_residential` (`BooleanField`): Filtered flag derived from residential state classes.
 - `is_data_ready` (`BooleanField`): `True` when residential building and room-count facts are populated. Coordinates are not required; a property without them is searchable, and its comparables and report say it lacks location data.
@@ -69,7 +70,7 @@ Database tables use the `data_` prefix (app label `data`):
 - `quality_code`: Ranked rating (`X`, `A`, `B`, `C`, `D`, `E`, `F`).
 - `condition_code`: Physical condition, as HCAD's word: `Excellent`, `Very Good`, `Good`, `Average`, `Fair`, `Poor`, `Very Poor` or `Unsound`. It comes from the `PCR` rows of `structural_elem1.txt`; empty when a building has no such row, another word, or two different ones.
 - `year_built`, `year_remodeled`, `effective_year` (empty, see below).
-- `heat_area`: Heated living area (sq ft).
+- `heat_area`: Heated living area of this one building (sq ft).
 - `stories`: Story height from the `STY` rows of `fixtures.txt`; empty when HCAD has no row, gives 0, or gives two different values.
 - `bedrooms`, `bathrooms`, `half_baths`, `fireplaces` (empty, see below).
 - `is_active` (`BooleanField`): Active record flag.
@@ -537,7 +538,7 @@ Source Files (.txt / .gdb)
           ▼
 ┌──────────────────┐
 │ persistence.py   │  One Property / Building / Extra Feature contract;
-└─────────┬────────┘  PostgreSQL COPY or portable ORM selected internally.
+└─────────┬────────┘  streams the rows into PostgreSQL with COPY.
           │
           ▼
 ┌──────────────────┐
@@ -546,15 +547,16 @@ Source Files (.txt / .gdb)
 ```
 
 ### Row translation
-On PostgreSQL, which production uses, the rows come from `crates/hcad_fast/`. `row_reader.py` holds the same
-mappings in Python and translates rows only on another database. Change a mapping in both
+`crates/hcad_fast/` is the only translator of the Property, Building and Extra Feature files. Change a
+mapping there and nowhere else
 ([ADR-0026](../adr/0026-harris-etl-rust-pyo3-boundary.md),
 [ADR-0028](../adr/0028-harris-translator-is-single-authority-on-source-cells.md)).
 
 ### Translated-row persistence
 - Callers submit one immutable request naming the Property, Building, or Extra Feature dataset and either Replace or Add Missing intent.
-- PostgreSQL uses a streaming temporary-table COPY adapter; other supported databases use bounded ORM batches.
-- Both adapters enforce the same row schema, complete identity, duplicate accounting, replacement safety, transaction, and result contracts.
+- The rows stream from `hcad_fast` through `COPY` into a temporary table, and from there into the dataset's own table. The stream names its columns; persistence adds the timestamps and, for buildings and extra features, the batch id.
+- One transaction covers a request. A row whose identity is already stored, or came earlier in the file, is counted as skipped and changes nothing.
+- A replacement without a loadable row is refused, and the stored rows stay.
 - Property replacement invalidates its Building and Extra Feature dependents. The Harris import rebuilds its account map before translating those datasets.
 
 ### Extra Feature Detail Ingestion

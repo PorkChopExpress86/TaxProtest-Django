@@ -50,6 +50,8 @@ class StageResult:
 
     name: str
     metrics: Mapping[str, int]
+    # For the operation's warnings. The metrics are stored as candidate evidence (ADR-0024).
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -95,11 +95,12 @@ class FixturesAggregator:
             logger.warning(f"Fixtures not loaded from {file_path}: {exc}")
             return
 
+        # Kept when it lacks columns, so that source validation sees the flag and the import stops.
+        self._table = table
         if table.missing_required_columns:
             logger.warning("Fixtures file has no usable columns: %s", file_path)
             return
 
-        self._table = table
         logger.info(
             f"Loaded fixtures for {table.building_count:,} buildings "
             f"from {table.total_fixture_records:,} lines "

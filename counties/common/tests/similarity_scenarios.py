@@ -49,6 +49,7 @@ def harris_property(
     features: tuple[str, ...] = (),
     **overrides,
 ) -> PropertyRecord:
+    """Write one Harris home. Its total area is its building's, as HCAD has it for one building."""
     fields = {
         "address": f"{account_number} Golden St",
         "city": "Houston",
@@ -58,7 +59,7 @@ def harris_property(
         "street_number": account_number[-3:],
         "street_name": "Golden St",
         "assessed_value": Decimal("350000"),
-        "building_area": Decimal("2200"),
+        "building_area": (building or {}).get("heat_area", Decimal("2200")),
         "land_area": Decimal("9000"),
         "latitude": HARRIS_LAT + Decimal(lat_offset),
         "longitude": HARRIS_LON + Decimal(lon_offset),
@@ -178,7 +179,7 @@ def build_harris_residential_scenario() -> str:
         },
         features=("BARN",),
     )
-    # Outside the living-area window (50%-150% of the subject's heated area).
+    # Outside the living-area window (50%-150% of the subject's area).
     harris_property("HX0000000001", lat_offset="0.001", building={"heat_area": Decimal("1000")})
     # Not data-ready, and not residential.
     harris_property("HX0000000002", lat_offset="0.001", is_data_ready=False, building={})

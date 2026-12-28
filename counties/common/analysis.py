@@ -46,7 +46,8 @@ NO_TAX_IMPACT_REASON = "No tax impact estimate is available from this county."
 MIN_COMPS_FOR_RECOMMENDATION = 3
 
 # Policy sentences. Each is stated here once and every surface reads it from the dossier
-# layer; the shortfall wording is ``ComparableShortfall``, the history notice is
+# layer; the shortfall wording is ``ComparableShortfall``, the closest-matches notice is
+# ``ComparablesDossier.closest_matches_notice``, the history notice is
 # ``history_notice`` on both dossiers, the withheld-totals sentence is
 # ``ProtestEvidenceDossier.tax_totals_notice`` and the cap explanation is
 # ``ProtestEvidenceDossier.cap_explanation``.
@@ -194,7 +195,8 @@ def sort_comps_for_display(comps: Sequence[Comp]) -> list[Comp]:
     the protest report call this on whatever ``adapter.find_comps()`` returns,
     so a homeowner comparing the two pages for the same property sees comps in
     the same relative order on both — a stable order that reads the way a
-    homeowner scans the table.
+    homeowner scans the table. The Similar Properties page also calls it on the
+    closest matches, which the report never shows.
     """
     return sorted(
         comps,
@@ -295,6 +297,8 @@ class ComparablesDossier:
     max_distance: float
     max_results: int
     min_score: float
+    #: Says that ``comps`` are only the closest matches, or ``""`` when they are comparables.
+    closest_matches_notice: str = ""
 
 
 @dataclass(frozen=True)
@@ -360,15 +364,34 @@ def build_comparables_dossier(
         max_results=effective_max_results,
         min_score=effective_min_score,
     )
+    closest_matches_notice = ""
+    if not raw_comps:
+        found = adapter.find_closest_comps(
+            key,
+            max_distance_miles=effective_max_distance,
+            max_results=effective_max_results,
+        )
+        # Whatever they score: a high score does not bring a home inside the search limits.
+        raw_comps = found[:MIN_COMPS_FOR_RECOMMENDATION]
+        if raw_comps:
+            closest_matches_notice = (
+                "No comparable meets both the search limits and the minimum score of "
+                f"{effective_min_score:g}. The closest matches are shown instead."
+            )
     comps = sort_comps_for_display(raw_comps)
 
     subject_ppsf = subject.value_per_sqft
     population = [c.value_per_sqft for c in comps if c.value_per_sqft is not None]
-    if subject_ppsf is not None:
+    if closest_matches_notice:
+        # They are not comparable enough to rank the subject among them.
+        population = []
+    # Without a priced comparable the subject would be ranked against itself alone.
+    if population and subject_ppsf is not None:
         population.append(subject_ppsf)
 
     history = adapter.assessment_history(key)
-    recommendation = recommend_protest(subject_ppsf, comps)
+    # Closest matches never support advice to protest.
+    recommendation = None if closest_matches_notice else recommend_protest(subject_ppsf, comps)
 
     dossier = ComparablesDossier(
         subject=subject,
@@ -381,6 +404,7 @@ def build_comparables_dossier(
         max_distance=effective_max_distance,
         max_results=effective_max_results,
         min_score=effective_min_score,
+        closest_matches_notice=closest_matches_notice,
     )
     return ComparablesDossierOutcome(status=DossierStatus.READY, dossier=dossier, subject=subject)
 

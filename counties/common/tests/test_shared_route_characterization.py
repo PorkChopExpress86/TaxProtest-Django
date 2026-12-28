@@ -31,6 +31,7 @@ from counties.common.contracts import Comp, CountyAdapter, ScoreComponent
 from counties.common.tax_impact import TaxImpactResult
 from counties.common.tests.test_shared_pages import (
     brazos_report_ready_subject,
+    comparables_at,
     harris_report_ready_subject,
 )
 from counties.harris.adapter import adapter as harris_adapter
@@ -816,3 +817,96 @@ class ComparableCountTests(TestCase):
                     find_comps.assert_called_once_with(
                         county.key, max_distance_miles=10.0, max_results=50, min_score=70.0
                     )
+
+
+class PercentileTextTests(TestCase):
+    """What the comparables page prints about the subject's rank by price per square foot.
+
+    Both subjects are at $150 per sqft. The page prints the percentile beside "Price per
+    Sqft" and, with at least three priced comparables, again beside "Your PPSF".
+    """
+
+    def setUp(self):
+        for county in COUNTIES:
+            county.make_subject()
+
+    def _page_text(self, county: County, key: str, comps: list[Comp]) -> str:
+        response = get(self.client, county, COMPARABLES, key, comps)
+        self.assertEqual(response.status_code, 200)
+        return " ".join(unescape(strip_tags(response.content.decode())).split())
+
+    def test_percentile_has_its_english_ending_in_both_places(self):
+        # Comparables cheaper and dearer than the subject, and the rounded percentile.
+        cases = (
+            (0, 99, "1st"),
+            (0, 49, "2nd"),
+            (0, 32, "3rd"),
+            (0, 24, "4th"),
+            (0, 8, "11th"),
+            (1, 15, "12th"),  # 11.76
+            (0, 7, "13th"),  # 12.5
+            (2, 11, "21st"),
+            (1, 7, "22nd"),
+            (1, 4, "33rd"),
+            (3, 0, "100th"),
+        )
+        for county in COUNTIES:
+            for cheaper, dearer, ordinal in cases:
+                with self.subTest(county=county.slug, percentile=ordinal):
+                    comps = comparables_at(*[100] * cheaper, *[300] * dearer)
+                    text = self._page_text(county, county.key, comps)
+
+                    self.assertIn(f"Price per Sqft: $150.00 ({ordinal} percentile)", text)
+                    self.assertIn(f"Your PPSF: $150.00 ({ordinal} percentile)", text)
+                    self.assertEqual(text.count("percentile"), 2)
+
+    @staticmethod
+    def _unpriced_comps() -> list[Comp]:
+        """Comparables without a price per sqft: no area, an area of 0, and no value."""
+        value = Decimal("300000")
+        return [
+            Comp("NOAREA", "1 Unpriced Ln", 88.0, "Highly similar", assessed_value=value),
+            Comp(
+                "ZEROAREA",
+                "2 Unpriced Ln",
+                88.0,
+                "Highly similar",
+                assessed_value=value,
+                living_area=0.0,
+            ),
+            Comp("NOVALUE", "3 Unpriced Ln", 88.0, "Highly similar", living_area=2000.0),
+        ]
+
+    def test_no_percentile_when_no_comparable_has_a_price_per_sqft(self):
+        """Issue #561: the subject was ranked against itself, as "100th percentile"."""
+        for county in COUNTIES:
+            for name, comps in (("none", []), ("unpriced", self._unpriced_comps())):
+                with self.subTest(county=county.slug, comparables=name):
+                    text = self._page_text(county, county.key, comps)
+
+                    self.assertIn("Price per Sqft: $150.00", text)
+                    self.assertNotIn("percentile", text)
+
+    def test_percentile_counts_the_subject_beside_priced_comparables_only(self):
+        for county in COUNTIES:
+            for name, others in (("alone", []), ("with unpriced", self._unpriced_comps())):
+                with self.subTest(county=county.slug, comparables=name):
+                    text = self._page_text(county, county.key, [*comparables_at(200), *others])
+
+                    self.assertIn("Price per Sqft: $150.00 (50th percentile)", text)
+            with self.subTest(county=county.slug, comparables="three"):
+                text = self._page_text(county, county.key, comparables_at(200, 200, 200))
+
+                self.assertIn("Price per Sqft: $150.00 (25th percentile)", text)
+                self.assertIn("Your PPSF: $150.00 (25th percentile)", text)
+
+    def test_no_percentile_for_a_subject_without_a_price_per_sqft(self):
+        harris_property("NOEQUITY1", equity=False)
+        add_brazos_account("000000010097", equity=False)
+        for county, key in ((HARRIS, "NOEQUITY1"), (BRAZOS, "000000010097")):
+            for name, comps in (("none", []), ("three", comparables_at(200, 200, 200))):
+                with self.subTest(county=county.slug, comparables=name):
+                    text = self._page_text(county, key, comps)
+
+                    self.assertNotIn("Price per Sqft:", text)
+                    self.assertNotIn("percentile", text)

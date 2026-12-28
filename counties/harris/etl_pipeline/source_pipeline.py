@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import hcad_fast
-from django.db import DatabaseError, connection
+from django.db import DatabaseError
 
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
 
@@ -15,13 +15,12 @@ from .config import DataSource
 from .logging import ETLLogger
 from .persistence import (
     CopyStreamSource,
+    HarrisPersistence,
     PersistenceDataset,
     PersistenceRequest,
     PersistenceWriteMode,
     UnsafeReplacementError,
-    persistence_for_connection,
 )
-from .row_reader import RowResult
 from .source_reading import (
     HcadDataset,
     HcadSourceReading,
@@ -130,24 +129,6 @@ class HarrisSourcePipeline:
                     f"{stats['with_stories']:,} with stories"
                 )
 
-    def _build_payload(
-        self,
-        open_copy_stream: Callable[
-            [hcad_fast.AccountMap | None, tuple[str, ...]], hcad_fast.DatasetCopyReader
-        ],
-        iter_rows: Callable[[dict[str, int] | None], Iterator[RowResult]],
-        *,
-        needs_account_map: bool,
-    ) -> Iterator[RowResult] | CopyStreamSource:
-        if connection.vendor == "postgresql":
-            rust_account_map = self.get_rust_account_map() if needs_account_map else None
-            return CopyStreamSource(
-                open_stream=lambda meta: open_copy_stream(rust_account_map, meta)
-            )
-        # The staged table holds no property row to map until the property persist.
-        account_map = self.get_account_to_property_map() if needs_account_map else None
-        return iter_rows(account_map)
-
     def process_data_file(
         self,
         translated: TranslatedFile,
@@ -161,19 +142,20 @@ class HarrisSourcePipeline:
             self.logger.info(f"Processing {file_path.name} with schema {dataset.value}")
 
         if dataset in {HcadDataset.PROPERTY, HcadDataset.BUILDING}:
-            payload = self._build_payload(
-                lambda rust_map, meta: translated.copy_stream(account_map=rust_map, metadata=meta),
-                translated.rows,
-                needs_account_map=dataset is not HcadDataset.PROPERTY,
-            )
-            persisted = persistence_for_connection().persist(
+            # The staged table holds no property row to map until the property persist.
+            account_map = None if dataset is HcadDataset.PROPERTY else self.get_rust_account_map()
+            persisted = HarrisPersistence().persist(
                 PersistenceRequest(
                     dataset=(
                         PersistenceDataset.PROPERTY
                         if dataset is HcadDataset.PROPERTY
                         else PersistenceDataset.BUILDING
                     ),
-                    rows=payload,
+                    rows=CopyStreamSource(
+                        open_stream=lambda metadata: translated.copy_stream(
+                            account_map, metadata=metadata
+                        )
+                    ),
                     write_mode=(
                         PersistenceWriteMode.REPLACE
                         if truncate
@@ -194,25 +176,15 @@ class HarrisSourcePipeline:
 
     def process_extra_feature_files(self, files: Sequence[TranslatedFile]) -> SourceFileCounts:
         """Persist every selected Extra Feature source as one logical dataset."""
-
-        def translated_rows(py_map: dict[str, int] | None) -> Iterator[RowResult]:
-            for translated in files:
-                yield from translated.rows(py_map)
-
-        payload = self._build_payload(
-            lambda rust_map, meta: open_extra_feature_copy_stream(
-                files,
-                rust_map if rust_map is not None else {},
-                metadata=meta,
-            ),
-            translated_rows,
-            needs_account_map=True,
-        )
-
-        persisted = persistence_for_connection().persist(
+        account_map = self.get_rust_account_map()
+        persisted = HarrisPersistence().persist(
             PersistenceRequest(
                 dataset=PersistenceDataset.EXTRA_FEATURE,
-                rows=payload,
+                rows=CopyStreamSource(
+                    open_stream=lambda metadata: open_extra_feature_copy_stream(
+                        files, account_map, metadata=metadata
+                    )
+                ),
                 write_mode=PersistenceWriteMode.REPLACE,
             )
         )

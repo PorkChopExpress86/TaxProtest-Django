@@ -148,7 +148,7 @@ class NearbyPropertiesCapTests(TestCase):
             street_number=account_number[-3:],
             street_name="Cap St",
             assessed_value=Decimal("350000"),
-            building_area=Decimal("2200"),
+            building_area=heat_area,
             land_area=Decimal("9000"),
             latitude=Decimal("29.8000000") + Decimal(lat_offset),
             longitude=Decimal("-95.5000000"),

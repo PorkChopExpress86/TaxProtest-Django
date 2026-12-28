@@ -132,7 +132,9 @@ parcels.
 
 `load_brazos_gis` loads the shapefile alone. It is for recovery only, and refuses to run unless the
 published snapshot is Partial, that is, was loaded without GIS data
-([DATABASE.md](DATABASE.md#brazos-county-production-path)).
+([DATABASE.md](DATABASE.md#brazos-county-production-path)). If `enrich_brazos_coordinates` gave a
+property coordinates from an earlier year's file and the new file does not have that property, the
+command removes them. One warning counts these properties, which then have no comparables and no report.
 
 ---
 

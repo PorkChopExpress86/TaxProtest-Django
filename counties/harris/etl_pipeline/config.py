@@ -57,18 +57,6 @@ class ExtractConfig:
 
 
 @dataclass
-class LoadConfig:
-    """Configuration for load operations."""
-
-    batch_size: int = 5000
-    use_transactions: bool = True
-    truncate_before_load: bool = True
-    checkpoint_interval: int = 10000
-    max_retries_per_batch: int = 2
-    low_memory_mode: bool = False
-
-
-@dataclass
 class LoggingConfig:
     """Configuration for logging behavior."""
 
@@ -94,7 +82,6 @@ class ETLConfig:
     # Component configs
     download: DownloadConfig = field(default_factory=DownloadConfig)
     extract: ExtractConfig = field(default_factory=ExtractConfig)
-    load: LoadConfig = field(default_factory=LoadConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
 
     def __post_init__(self):
@@ -121,22 +108,6 @@ class ETLConfig:
         if os.getenv("ETL_FORCE_DOWNLOAD", "").lower() in ("true", "1", "yes"):
             config.download.skip_if_unchanged = False
 
-        batch_size = os.getenv("ETL_BATCH_SIZE")
-        if batch_size:
-            try:
-                parsed_batch_size = int(batch_size)
-            except ValueError as exc:
-                raise ValueError(
-                    f"ETL_BATCH_SIZE must be a positive integer: {batch_size}"
-                ) from exc
-            if parsed_batch_size <= 0:
-                raise ValueError(f"ETL_BATCH_SIZE must be a positive integer: {parsed_batch_size}")
-            config.load.batch_size = parsed_batch_size
-
-        if os.getenv("ETL_LOW_MEMORY", "").lower() in ("true", "1", "yes"):
-            config.load.low_memory_mode = True
-            config.load.batch_size = min(config.load.batch_size, 1000)
-
         log_level = os.getenv("ETL_LOG_LEVEL")
         if log_level:
             config.logging.level = log_level
@@ -159,11 +130,6 @@ class ETLConfig:
             for k, v in data["download"].items():
                 if hasattr(config.download, k):
                     setattr(config.download, k, v)
-
-        if "load" in data:
-            for k, v in data["load"].items():
-                if hasattr(config.load, k):
-                    setattr(config.load, k, v)
 
         return config
 
