@@ -49,9 +49,9 @@ shared one.
    features, acreage, stories) with a fixed number of queries, keyed by property and improvement
    identifier together because BCAD repeats `imp_id` across properties. Neither county queries
    per pair.
-5. **Scoring.** With a window, Harris first drops each candidate that has no active building, and
-   each one without a total whose first active building is outside the window. These have used a place
-   in the cap. Each remaining pair is scored in Python. Results below `min_score` are dropped.
+5. **Scoring.** With a window, Harris first drops each candidate that has no active building or no
+   area, and each one without a total whose first active building is outside the window. These have used
+   a place in the cap. Each remaining pair is scored in Python. Results below `min_score` are dropped.
 6. **Selection.** Results are sorted by score descending, then distance ascending, then the
    county key (Harris `account_number`, Brazos `prop_id`), and truncated to `max_results`. The
    shared web layer owns display order.

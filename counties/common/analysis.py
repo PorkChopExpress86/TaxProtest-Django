@@ -195,7 +195,8 @@ def sort_comps_for_display(comps: Sequence[Comp]) -> list[Comp]:
     the protest report call this on whatever ``adapter.find_comps()`` returns,
     so a homeowner comparing the two pages for the same property sees comps in
     the same relative order on both — a stable order that reads the way a
-    homeowner scans the table.
+    homeowner scans the table. The Similar Properties page also calls it on the
+    closest matches, which the report never shows.
     """
     return sorted(
         comps,

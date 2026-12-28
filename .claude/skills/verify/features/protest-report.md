@@ -58,8 +58,8 @@ Preconditions:
 - **CSV.** In the snapshot, the "Download CSV" link URL is `/protest/HT0000000001/export/?min_score=70`.
   `curl -s -D "$dir/protest.headers" -o "$dir/protest.csv" "http://127.0.0.1:18020/protest/HT0000000001/export/?min_score=70"`.
   The response is `200 text/csv`. The header row starts
-  `address,similarity_score,similarity_label`, and the 4 data rows are 001, 003, 004 and 005
-  Golden St with scores 97.2, 81.1, 81.1 and 79.4.
+  `address,similarity_score,similarity_label`, and the 4 data rows are 001, 005, 003 and 004
+  Golden St with scores 97.2, 81.7, 81.1 and 81.1.
 - **PDF.** Fetch the "Download PDF" link URL (`/protest/HT0000000001/pdf/?min_score=70`) with
   `-D`/`-o "$dir/protest.pdf"`. The response is `200 application/pdf`, and the file starts with
   `%PDF`.

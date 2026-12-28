@@ -40,9 +40,9 @@ Preconditions:
   properties sorted by match score (best match first)". After the "YOUR PROPERTY" row, the rows
   are in this order:
   - `97.2 Best match` (Owner HC0000000001)
+  - `81.7 Highly similar` (HC0000000005)
   - `81.1 Highly similar` (HC0000000003)
   - `81.1 Highly similar` (HC0000000004)
-  - `79.4 Highly similar` (HC0000000005)
   - `54.6 Good match` (HC0000000002)
 - **Exclusion.** No row for `HC0000000006`, `HX0000000001`, `HX0000000002`, `HX0000000003` or
   `HX0000000004`.
@@ -51,7 +51,7 @@ Preconditions:
   `min_score=70` and 4 comparables remain; `HC0000000002` (54.6) is gone.
 - **Closest matches.** Open `/similar/HT0000000001/?min_score=99`. The page says "No comparable meets
   both the search limits and the minimum score of 99. The closest matches are shown instead." The heading is "Closest Matches", the
-  rows are 97.2, 81.1 and 81.1, and there is no verdict and no percentile.
+  rows are 97.2, 81.7 and 81.1, and there is no verdict and no percentile.
 - **Score details.** `browser_click` on the first row's "Score Details". The breakdown shows
   per-factor scores such as "Living Area" and "Distance".
 - **History notice.** Under the subject card, the page shows "Assessment history unavailable.
