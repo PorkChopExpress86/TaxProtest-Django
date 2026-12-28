@@ -515,6 +515,49 @@ class UnavailableArchiveTests(DownloadHcadTestCase):
         self.assertEqual((self.extracted / FOLDER / VALUE_MEMBER).read_text(), "newer")
 
 
+class PrintedAddressTests(DownloadHcadTestCase):
+    """``etl_pipeline download`` prints where each file came from (#530)."""
+
+    def _line(self, *, fails: bool = False) -> str:
+        """Download the tax archive of 2026 and return the line of its result."""
+        output = io.StringIO()
+        with self.serving(), self.assertRaises(CommandError) if fails else nullcontext():
+            call_command(
+                "etl_pipeline",
+                *("download", "--source", "Real Jur Exempt", "--year", "2026"),
+                stdout=output,
+            )
+        (line,) = [line for line in output.getvalue().splitlines() if "Real Jur Exempt" in line]
+        return line
+
+    def test_a_downloaded_and_then_unchanged_file_shows_its_address(self):
+        url = self.url(2026, TAX)
+        self.site[url] = make_zip_bytes()
+        self.dated[url] = datetime(2026, 7, 1, tzinfo=UTC)
+
+        self.assertIn(url, self._line())
+        self.methods.clear()
+
+        self.assertIn(url, self._line())
+        self.assertEqual(set(self.methods), {"HEAD"})
+
+    def test_the_address_is_the_year_befores_when_hcad_does_not_have_the_years(self):
+        self.site[self.url(2025, TAX)] = make_zip_bytes()
+
+        line = self._line()
+
+        self.assertIn(self.url(2025, TAX), line)
+        self.assertNotIn(self.url(2026, TAX), line)
+
+    def test_a_failed_file_shows_its_address_beside_the_error(self):
+        self.during_request = Mock(side_effect=requests.ConnectionError("connection refused"))
+
+        line = self._line(fails=True)
+
+        self.assertIn(self.url(2026, TAX), line)
+        self.assertIn("connection refused", line)
+
+
 class Change(NamedTuple):
     """A command, other than ``download_hcad``, that changes the HCAD files."""
 

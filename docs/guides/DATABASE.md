@@ -328,8 +328,8 @@ instead, and check the url that this command prints:
 docker compose exec web python manage.py etl_pipeline download --source "Real Jur Exempt" --year 2026
 ```
 
-When it logs that the file is `unchanged`, it prints no url. Move the zip out of the download folder and
-run the command again to see it.
+It prints the url for an unchanged file too. Check its year here as well: when HCAD does not have the
+file of the year you asked for, this command also falls back to the year before.
 
 Then load the tax rows:
 

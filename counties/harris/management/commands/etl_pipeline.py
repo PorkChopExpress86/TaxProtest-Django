@@ -255,11 +255,16 @@ class Command(BaseCommand):
             if result.success:
                 self.stdout.write(
                     self.style.SUCCESS(
-                        f"  ✓ {result.source.name}: {result.bytes_downloaded:,} bytes"
+                        f"  ✓ {result.source.name}: {result.bytes_downloaded:,} bytes "
+                        f"({result.source_url})"
                     )
                 )
             else:
-                self.stdout.write(self.style.ERROR(f"  ✗ {result.source.name}: {result.error}"))
+                self.stdout.write(
+                    self.style.ERROR(
+                        f"  ✗ {result.source.name}: {result.error} ({result.source_url})"
+                    )
+                )
 
         self.stdout.write("")
         self.stdout.write(
