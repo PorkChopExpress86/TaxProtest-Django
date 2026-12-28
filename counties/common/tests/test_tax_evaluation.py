@@ -105,7 +105,7 @@ class EvaluateAssessmentHistoryTests(TestCase):
             market_value=Decimal("110000"),
         )
 
-        rows = evaluate_assessment_history("harris", "ACC123", limit=5, has_typed_cap_flag=True)
+        rows = evaluate_assessment_history("harris", "ACC123", limit=5)
         self.assertEqual(len(rows), 2)
         self.assertEqual(rows[0]["tax_year"], 2026)
         self.assertEqual(rows[0]["increase_percent"], Decimal("10.00"))

@@ -111,7 +111,6 @@ def evaluate_assessment_history(
     account_number: str,
     *,
     limit: int = 5,
-    has_typed_cap_flag: bool | None = None,
     capped_value_field: CappedValueField | None = None,
 ) -> list[dict[str, Any]]:
     """Per-year assessed and capped values, newest first, with YoY changes and cap status.
@@ -130,7 +129,7 @@ def evaluate_assessment_history(
         prior = history[index + 1] if index + 1 < len(history) else None
         if prior is not None and prior.tax_year != entry.tax_year - 1:
             prior = None
-        cap_status = evaluate_cap_status(entry, prior, has_typed_cap_flag=has_typed_cap_flag)
+        cap_status = evaluate_cap_status(entry, prior)
         rows.append(
             {
                 "tax_year": entry.tax_year,

@@ -237,11 +237,7 @@ class BuildProtestDossierTests(SimpleTestCase):
         self.assertEqual(adapter.calls, ["get_subject", "capabilities"])
 
     def test_not_report_ready_returns_unavailable_with_reason(self):
-        subject = Subject(
-            key="1",
-            address_line="123 Main",
-            has_location=True,
-        )
+        subject = Subject(key="1", address_line="123 Main")
         caps = PropertyCapabilities(report_ready=False, reasons={"report": "Need 3 comps"})
         adapter = FakeAdapter(subject=subject, caps=caps)
 
@@ -254,9 +250,7 @@ class BuildProtestDossierTests(SimpleTestCase):
         self.assertIsNone(outcome.dossier)
 
     def test_report_capability_alone_gates_the_dossier(self):
-        # Location is asked once, through capabilities; the subject's own
-        # location flag is not a second gate.
-        subject = Subject(key="1", address_line="123 Main", has_location=False)
+        subject = Subject(key="1", address_line="123 Main")
         adapter = FakeAdapter(subject=subject, caps=PropertyCapabilities(report_ready=True))
 
         outcome = build_protest_dossier(adapter, "1")
@@ -332,7 +326,6 @@ class BuildProtestDossierTests(SimpleTestCase):
         subject = Subject(
             key="1",
             address_line="123 Main",
-            has_location=True,
             assessed_value=Decimal("300000"),
             living_area=2000,
             tax_year=2026,
@@ -393,7 +386,7 @@ class BuildComparablesDossierTests(SimpleTestCase):
         self.assertEqual(adapter.calls, ["get_subject", "capabilities"])
 
     def test_not_comparable_ready_returns_unavailable(self):
-        subject = Subject(key="1", address_line="123 Main", has_location=True)
+        subject = Subject(key="1", address_line="123 Main")
         caps = PropertyCapabilities(comparable_ready=False, reasons={"comparable": "No location"})
         adapter = FakeAdapter(subject=subject, caps=caps)
 
@@ -425,7 +418,6 @@ class BuildComparablesDossierTests(SimpleTestCase):
         subject = Subject(
             key="1",
             address_line="123 Main",
-            has_location=True,
             assessed_value=Decimal("300000"),
             living_area=2000,
             tax_year=2026,

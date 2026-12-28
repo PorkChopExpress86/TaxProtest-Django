@@ -231,7 +231,6 @@ class HarrisAdapter(CountyAdapter):
             year_built=building.year_built if building else None,
             quality_code=building.quality_code if building else None,
             features=format_feature_list(features),
-            has_location=bool(prop.latitude and prop.longitude),
             tax_year=self.published_year(),
             market_value=prop.assessed_value,
             taxed_value=prop.value,

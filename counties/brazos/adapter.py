@@ -237,10 +237,9 @@ class BrazosAdapter(CountyAdapter):
         return snapshot, account, reading
 
     def get_subject(self, key: str) -> Subject | None:
-        subject = self._comparable_reading(key)
-        if subject is None:
+        account = self._readiness.account(key)
+        if account is None:
             return None
-        _, account, readiness = subject
 
         year = account.tax_year
         improvement, building = primary_improvement(key, year)
@@ -270,7 +269,6 @@ class BrazosAdapter(CountyAdapter):
             bathrooms=building.bathrooms if building else None,
             year_built=year_built,
             features=_format_feature_list(features),
-            has_location=readiness.comparable_ready,
             tax_year=year,
             taxed_value=account.assessed_value,
             detail_rows=detail_rows,

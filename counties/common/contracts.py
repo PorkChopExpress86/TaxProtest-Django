@@ -125,7 +125,6 @@ class Subject:
     year_built: int | None = None
     quality_code: str | None = None
     features: str = ""
-    has_location: bool = True
     tax_year: int | None = None
     #: The property's market value, when the county records one beside the taxed value.
     market_value: Decimal | float | None = None
@@ -224,8 +223,6 @@ class CountyProfile:
     export_zip_filter: str | None = None
     #: Whether this county can export the full search result set to CSV.
     supports_search_export: bool = True
-    #: Whether this county's source data distinguishes typed statutory caps (e.g. Harris).
-    has_typed_cap_flag: bool = False
     #: The word before "Value" that says what this county's assessed value is in the assessment
     #: history. "Market" where it is market value.
     history_value_kind: str = "Assessed"
