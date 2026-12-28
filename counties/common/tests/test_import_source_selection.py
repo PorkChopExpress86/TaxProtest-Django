@@ -1,10 +1,12 @@
 """The source files an import starts from, through real operations over folders on disk."""
 
+import copy
 import hashlib
 import shutil
 import tempfile
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -20,6 +22,7 @@ from django.utils import timezone
 from counties.common.import_audit import audited_operation
 from counties.common.import_source_selection import (
     _reusable_operations,
+    put_back_folder,
     read_only_source_root,
     reused_source,
     scratch_root,
@@ -44,6 +47,21 @@ class UnreservedSourceTests(TransactionTestCase):
         for resolve in (read_only_source_root, scratch_root):
             with self.subTest(resolve=resolve.__name__), self.assertRaises(FencedWriter):
                 resolve(Path("unused"))
+
+    def test_each_function_for_an_import_s_files_says_that_no_county_is_reserved(self):
+        for function in (
+            working_source_root,
+            read_only_source_root,
+            scratch_root,
+            warn_of_newer_version,
+            put_back_folder,
+        ):
+            with self.subTest(function.__name__), self.assertRaises(FencedWriter) as refused:
+                function(Path("unused"))
+            self.assertEqual(
+                str(refused.exception),
+                "No county writer reservation is active; mutation rejected",
+            )
 
 
 class WorkingSourceRootTests(TransactionTestCase):
@@ -399,6 +417,100 @@ class ExtractedFolderTests(SourceVersionTestCase):
 
                 self.assertEqual(self.contents(self.copy_of(operation)), expected)
                 self.assertEqual(operation.warnings, [])
+
+
+class PutBackFolderTests(SourceVersionTestCase):
+    """An import that emptied a folder of its working copy can fill it as it was."""
+
+    @contextmanager
+    def after_a_change_in_the_base_root(
+        self, changes: dict[str, str | None]
+    ) -> Iterator[tuple[ImportOperation, Path]]:
+        """Start an import, change the base root, and check that the block records nothing."""
+        with audited_operation(FAKE_COUNTY, "fixture") as operation:
+            working = working_source_root(self.root, extracted=True)
+            self.write(self.root, changes)
+            recorded = copy.deepcopy((operation.evidence, operation.warnings))
+            yield operation, working
+            self.assertEqual((operation.evidence, operation.warnings), recorded)
+
+    def test_the_files_of_an_earlier_import_come_back_as_real_files(self):
+        self.use_new_root(**{"2025/x.txt": "base"})
+        self.run_import({"2024/x.txt": "kept", "2024/below/y.txt": "kept too"}, extracted=True)
+
+        with self.after_a_change_in_the_base_root({"2024/x.txt": "placed since"}) as (_, working):
+            shutil.rmtree(working / "2024")
+            put_back_folder(working / "2024")
+
+            self.assertEqual(
+                self.contents(working),
+                {"2024/x.txt": "kept", "2024/below/y.txt": "kept too", "2025/x.txt": "base"},
+            )
+            self.assertEqual([path for path in working.rglob("*") if path.is_symlink()], [])
+
+    def test_a_base_file_changed_since_the_start_reaches_the_next_import(self):
+        self.use_new_root(**{"2025/x.txt": "older"})
+        lost = self.run_import(extracted=True)
+        shutil.rmtree(self.copy_of(lost))
+
+        with self.after_a_change_in_the_base_root({"2025/x.txt": "newer"}) as (operation, working):
+            shutil.rmtree(working / "2025")
+            put_back_folder(working / "2025")
+
+            self.assertEqual(self.contents(working), {"2025/x.txt": "newer"})
+            self.assertFalse((working / "2025" / "x.txt").is_symlink())
+        self.assertEqual(
+            operation.warnings,
+            [f"Retained sources of {lost.pk} are unavailable; copied the base root"],
+        )
+
+        self.assertEqual(
+            self.contents(self.copy_of(self.run_import(extracted=True))), {"2025/x.txt": "newer"}
+        )
+
+    def test_a_folder_that_the_import_started_without_stays_absent(self):
+        self.use_new_root(**{"2025/x.txt": "base"})
+
+        with self.after_a_change_in_the_base_root({}) as (_, working):
+            put_back_folder(working / "2024")
+
+            self.assertEqual(self.contents(working), {"2025/x.txt": "base"})
+            self.assertFalse((working / "2024").exists())
+
+    def test_a_folder_that_still_exists_is_refused_and_keeps_its_files(self):
+        self.use_new_root(**{"2025/x.txt": "base"})
+
+        with self.after_a_change_in_the_base_root({}) as (_, working):
+            left = {"2024/x.txt": "extracted since", "2025/x.txt": "extracted since"}
+            self.write(working, left)
+            for folder in (working / "2024", working / "2025"):
+                with (
+                    self.subTest(folder.name),
+                    self.assertRaisesMessage(FileExistsError, f"Still exists: {folder}"),
+                ):
+                    put_back_folder(folder)
+
+            self.assertEqual(self.contents(working), left)
+
+    def test_a_folder_outside_the_working_copy_is_refused(self):
+        self.use_new_root(**{"2025/x.txt": "base"})
+        message = "No source files were selected for {}"
+        elsewhere = self.temp / "elsewhere" / "2025"
+
+        with (
+            audited_operation(FAKE_COUNTY, "fixture"),
+            self.assertRaisesMessage(ValueError, message.format(elsewhere.parent)),
+        ):
+            put_back_folder(elsewhere)
+
+        with self.after_a_change_in_the_base_root({}) as (_, working):
+            for folder in (elsewhere, working / "2025" / "below"):
+                with (
+                    self.subTest(folder.name),
+                    self.assertRaisesMessage(ValueError, message.format(folder.parent)),
+                ):
+                    put_back_folder(folder)
+                self.assertFalse(folder.exists())
 
 
 class PriorImportStatusTests(SourceVersionTestCase):

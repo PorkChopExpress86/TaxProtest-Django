@@ -72,7 +72,7 @@ def recorded_as(folder: Path, recorded: Collection[str]) -> str:
     return next((path for path in recorded if Path(path).resolve() == place), own)
 
 
-def link_file(source: str | os.PathLike[str], target: str | os.PathLike[str]) -> None:
+def _link_file(source: str | os.PathLike[str], target: str | os.PathLike[str]) -> None:
     """Stand a link to ``source`` at ``target``, for a caller that only reads."""
     os.symlink(os.path.abspath(source), target)
 
@@ -734,7 +734,10 @@ def scratch_root(root: Path) -> Path:
 
 
 def _hold(operation: ImportOperation, folder: Path, selection: SourceSelection) -> None:
-    """Remember what ``folder`` was filled from, for ``warn_of_newer_version``."""
+    """Remember what ``folder`` was filled from.
+
+    ``put_back_folder`` and ``warn_of_newer_version`` ask for it.
+    """
     operation.source_selections = {**(operation.source_selections or {}), folder: selection}
 
 
@@ -759,7 +762,7 @@ def _read_in_place(operation: ImportOperation, selection: SourceSelection) -> It
         yield selection.folder
         return
     with tempfile.TemporaryDirectory() as links:
-        selection.copy_to(Path(links), link_file)
+        selection.copy_to(Path(links), _link_file)
         _hold(operation, Path(links), selection)
         yield Path(links)
 
@@ -790,6 +793,30 @@ def working_source_root(root: Path, *, extracted: bool = False) -> Path:
         _hold(operation, working, selection)
         operation.evidence.setdefault("working_sources", []).append(str(working))
     return working
+
+
+def put_back_folder(folder: Path) -> None:
+    """Fill ``folder`` again with the files that the active operation started from there.
+
+    ``folder`` is directly below a working copy of that operation, which has removed it. The next
+    import starts from this copy.
+
+    The files come from where ``working_source_root`` took them, and nothing is selected or recorded
+    again. One that came from the base root is therefore put back as it is there now, and the next
+    import still sees that it changed. The folder stays absent when there is none in that place.
+
+    Requires an active ``county_writer(operation)`` reservation; raises ``FencedWriter`` otherwise.
+    """
+    selection = (active_operation().source_selections or {}).get(folder.parent)
+    if selection is None:
+        raise ValueError(f"No source files were selected for {folder.parent}")
+    if folder.exists():
+        raise FileExistsError(f"Still exists: {folder}")
+    with tempfile.TemporaryDirectory() as links:
+        selection.copy_to(Path(links), _link_file)
+        started_from = Path(links) / folder.name
+        if started_from.exists():
+            shutil.copytree(started_from, folder)
 
 
 def warn_of_newer_version(archive: Path) -> str | None:
