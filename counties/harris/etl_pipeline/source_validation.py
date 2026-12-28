@@ -366,6 +366,9 @@ def validate_harris_sources(
         )
         if table.missing_required_columns:
             result.errors.append(f"{path.name}: invalid layout; missing required columns")
+        rows = table.total_fixture_records - table.blank
+        if rows and table.misaligned == rows:
+            result.errors.append(f"{path.name}: no row matches the header layout")
         _append_problems(result, path.name, table.problems)
     # Nothing in this optional file stops an import: what it does not tell is unknown.
     result.files.extend(condition_files)

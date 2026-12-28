@@ -34,6 +34,10 @@ validation gate's cell rules, source-year row check, and per-file row counts:
    `extra_features` headers resolve lowercase without trimming; missing required
    columns and duplicate columns that resolve to the same logical field fail.
    `fixtures.txt` keeps its trimmed header resolution for legacy parity.
+
+   **Noted 2026-12-28 (#544):** source validation also refuses a `fixtures.txt` that lacks a required
+   column, or in which no row matches the header layout, as it does the other files. Its header is
+   still read with spaces trimmed.
 5. **Single count set per file.** `operation.evidence["validation"]` drops
    `translated` and keeps `{"valid", "errors", "files", "database_publication"}`.
    Each `files[]` entry reports `path`, `schema`, `records`, `loaded`,

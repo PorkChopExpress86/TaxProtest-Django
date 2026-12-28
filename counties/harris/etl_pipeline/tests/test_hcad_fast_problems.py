@@ -116,6 +116,27 @@ class ValidateDatasetProblemsTests(SimpleTestCase):
         )
         self.assertEqual(table.get_fixtures("P3", 1)["stories"], 1.5)
 
+    def test_fixtures_table_counts_shifted_rows_and_blank_lines(self) -> None:
+        header = "acct\tbld_num\ttype\tunits\n"
+        good, shifted = "P1\t1\tRMB\t3\n", "P1\t\t1\tRMF\t2\n"
+        for text, shape, stored in (
+            # (misaligned, blank), (total_fixture_records, records_used, invalid, skipped)
+            (header + good + shifted + "\n" + "   \n", (1, 2), (4, 1, 2, 1)),
+            # As wide as the header, but without a value.
+            (header + "\t\t\t\n", (0, 1), (1, 0, 0, 1)),
+            (header, (0, 0), (0, 0, 0, 0)),
+            # The rows of a file without the columns are not counted.
+            ("acct\tbld_num\ttype\n" + good, (0, 0), (0, 0, 0, 0)),
+        ):
+            with self.subTest(text):
+                table = hcad_fast.load_fixtures_file(self._write("fixtures.txt", text))
+
+                self.assertEqual((table.misaligned, table.blank), shape)
+                self.assertEqual(
+                    (table.total_fixture_records, table.records_used, table.invalid, table.skipped),
+                    stored,
+                )
+
     def test_expected_year_and_row_shape_counters(self) -> None:
         path = self._write(
             "real_acct.txt",
