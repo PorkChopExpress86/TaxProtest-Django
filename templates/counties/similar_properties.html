@@ -126,6 +126,12 @@
             {% elif level == 'moderate' %}text-amber-900
             {% elif level == 'low' %}text-green-900
             {% else %}text-gray-900{% endif %}">{{ recommendation.headline }}</h3>
+          {% if recommendation.is_weak_evidence %}
+          <p class="mt-2 rounded-lg border border-amber-300 bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-900">
+            Weak evidence: these homes are poor matches (average match score {{ recommendation.average_score|floatformat:1 }}).
+            A higher minimum score{% if max_distance < 25 %} or a larger radius{% endif %} may find better ones.
+          </p>
+          {% endif %}
           <p class="mt-2 text-sm
             {% if level == 'strong' %}text-red-800
             {% elif level == 'moderate' %}text-amber-800

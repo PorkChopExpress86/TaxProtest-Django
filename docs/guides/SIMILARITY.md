@@ -170,6 +170,10 @@ protest report defaults to a minimum score of 70. The page shows a lower score t
 under the notice that these are the closest matches. Each of those has the label "Closest match" in
 place of its band, whatever it scores (`build_comparables_dossier`).
 
+A visitor can lower the minimum score until weak comparables support a recommendation. When the average
+score of those with a $/sqft is below 50, the page warns next to the verdict that it is weak evidence
+(`ProtestRecommendation.is_weak_evidence`). The verdict stays.
+
 ---
 
 ## 6. Recorded county differences

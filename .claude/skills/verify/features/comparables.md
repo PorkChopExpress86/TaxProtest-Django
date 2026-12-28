@@ -12,6 +12,9 @@ can widen or narrow the search with radius, minimum score and result-count setti
   ineligible do not appear.
 - `comps-closest`: when the search finds no comparable, up to three homes appear anyway, under
   "Closest Matches" with a notice and without a recommendation or a percentile.
+- `comps-weak-evidence`: a verdict that rests on comparables with an average score below 50 has the
+  warning "Weak evidence: these homes are poor matches…" under it. No seeded home shows it: it takes
+  three such weak comparables and a low "Min Match Score".
 - `comps-settings`: "Search Radius", "Min Match Score" and "Max Results" with "Update Search"
   re-run the query.
 - `comps-score-details`: each row has an expandable "Score Details" breakdown.

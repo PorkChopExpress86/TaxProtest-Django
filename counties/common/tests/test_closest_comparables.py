@@ -1,9 +1,12 @@
-"""A home without matches still gets comparables, on the comparables page only (issue #558).
+"""A home without good matches still gets comparables, on the comparables page only (issue #558).
 
 When the search finds no comparable, the page shows the closest matches with their real scores,
 says so, and gives no recommendation and no percentile, whatever they score. Harris first looks
 inside its living-area window, and outside it only when the window holds no home at all. The report,
 its CSV and its PDF show none of them.
+
+Weak comparables that reach a low minimum score are ordinary ones: they support a recommendation,
+and the page warns that it is weak evidence (issue #578).
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from django.utils.html import strip_tags
 from counties.brazoria.models import PropertyAccount as BrazoriaPropertyAccount
 from counties.brazoria.tests.test_pages import SUBJECT as BRAZORIA_SUBJECT
 from counties.brazoria.tests.test_pages import seed_report_ready as seed_brazoria
-from counties.brazos.models import BrazosPropertySnapshot, SnapshotOutcome
+from counties.brazos.models import BrazosPropertySnapshot, PropertyAccount, SnapshotOutcome
 from counties.common.tests.similarity_scenarios import (
     BRAZOS_TAX_YEAR,
     brazos_property,
@@ -34,6 +37,10 @@ from counties.common.tests.test_shared_route_characterization import pdf_lines
 NOTICE = (
     "No comparable meets both the search limits and the minimum score of {}. "
     "The closest matches are shown instead."
+)
+WEAK_EVIDENCE = (
+    "Weak evidence: these homes are poor matches (average match score {}). "
+    "A higher minimum score{} may find better ones."
 )
 BAND_LABELS = ("Best match", "Highly similar", "Good match", "OK match", "Broad match")
 SHORTFALL = (
@@ -94,7 +101,7 @@ def brazos_home(key: str, *, miles: float = 0.0, **fields: Any) -> None:
                 "building": {"bedrooms": 1, "bathrooms": Decimal("9"), "exterior_wall": "ZZ"},
             },
         ),
-        acreage=("9.00",),
+        acreage=fields.pop("acreage", ("9.00",)),
         **fields,
     )
 
@@ -147,6 +154,7 @@ class ClosestComparablesTests(TestCase):
         for label in BAND_LABELS:
             self.assertNotIn(label, text)
         self.assertIsNone(response.context["recommendation"])
+        self.assertNotIn("Weak evidence", text)
         self.assertNotIn("Comp Median", text)
         self.assertIn("Price per Sqft: $", text)
         self.assertIsNone(response.context["subject_percentile"])
@@ -408,7 +416,49 @@ class ClosestComparablesTests(TestCase):
                 text = self.text(self.get(name, HARRIS_SUBJECT))
                 self.assertIn("Best match", text)
                 self.assertNotIn("closest match", text.lower())
+                self.assertNotIn("Weak evidence", text)
         # The PDF prints scores without a label.
         pdf = " ".join(pdf_lines(self.get("protest_analysis_pdf", HARRIS_SUBJECT)))
         self.assertIn("002 Golden St: score 98.5", pdf)
         self.assertNotIn("closest match", pdf.lower())
+        self.assertNotIn("Weak evidence", pdf)
+
+    # -- weak comparables behind a recommendation ----------------------------
+
+    def test_a_brazos_recommendation_from_weak_matches_has_a_warning_at_every_verdict(self):
+        brazos_subject()
+        for number in range(1, 5):  # At $71.43 per sqft; the subject has 2,200 sqft.
+            brazos_home(f"BWEAK{number}", miles=number / 4, living_area=4200, acreage=("0.25",))
+
+        for assessed, verdict in (
+            (300000, "Recommend protesting"),
+            (180000, "Consider protesting"),
+            (157000, "Borderline – depends on other factors"),
+            (110000, "Protest not recommended"),
+        ):
+            with self.subTest(verdict=verdict):
+                PropertyAccount.objects.filter(prop_id=BRAZOS_SUBJECT).update(
+                    assessed_value=assessed
+                )
+                page = self.get("brazos_similar_properties", BRAZOS_SUBJECT, min_score=10)
+
+                self.assert_ordinary(page, ["BWEAK1", "BWEAK2", "BWEAK3", "BWEAK4"])
+                warning = WEAK_EVIDENCE.format("16.6", " or a larger radius")
+                self.assertIn(f"{verdict} {warning} Your price per sqft", self.text(page))
+                self.assertIn("percentile", self.text(page))
+
+    def test_a_harris_recommendation_from_weak_matches_has_a_warning(self):
+        harris_mansion()
+        for number in range(1, 5):
+            harris_home(f"HP000000000{number}", 10500, miles=number, **PLAIN)
+
+        for radius, average, larger in ((10, "6.8", " or a larger radius"), (25, "7.4", "")):
+            with self.subTest(radius=radius):
+                page = self.get(
+                    "similar_properties", HARRIS_SUBJECT, min_score=0, max_distance=radius
+                )
+
+                text = self.text(page)
+                self.assertIn(
+                    f"Protest not recommended {WEAK_EVIDENCE.format(average, larger)}", text
+                )

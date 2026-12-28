@@ -44,6 +44,9 @@ NO_TAX_IMPACT_REASON = "No tax impact estimate is available from this county."
 #: A recommendation needs at least this many comparables with usable $/sqft.
 MIN_COMPS_FOR_RECOMMENDATION = 3
 
+#: A recommendation from comparables with a lower average score than this is weak evidence.
+WEAK_EVIDENCE_AVERAGE_SCORE = 50.0
+
 #: What a closest match is labelled in place of its score band, which would call it similar.
 CLOSEST_MATCH_LABEL = "Closest match"
 
@@ -129,6 +132,11 @@ class ProtestRecommendation:
     maximum: float
     comparable_count: int
     average_score: float
+
+    @property
+    def is_weak_evidence(self) -> bool:
+        """Whether the comparables behind the verdict are, on average, poor matches."""
+        return self.average_score < WEAK_EVIDENCE_AVERAGE_SCORE
 
 
 def recommend_protest(
