@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from pathlib import Path
 
 import requests
@@ -36,9 +37,10 @@ class DownloadResult:
     bytes_downloaded: int = 0
     duration: float = 0.0
     checksum_verified: bool = False
+    # Counts the attempts at ``source_url`` only.
     attempts: int = 1
     source_url: str | None = None
-    # The download failed because the server answered 404: it does not hold the file.
+    # The download failed because the server answered 404 at every address: it holds no such file.
     not_found: bool = False
 
     def __str__(self) -> str:
@@ -211,6 +213,9 @@ class DownloadManager:
     ) -> DownloadResult:
         """Download a single file with retry logic.
 
+        A 404 leads to the catalog's next address at once. Any other failure is retried at the
+        same address and never leads to the next one.
+
         Args:
             source: Data source configuration
             dest_path: Destination path (default: download_dir/filename)
@@ -219,12 +224,38 @@ class DownloadManager:
         Returns:
             DownloadResult with download status and metadata
         """
-        url = self._resolve_download_url(source)
-
+        candidate_urls = self._resolve_download_urls(source)
         dest_path = dest_path or self.get_local_path(source)
-
         start_time = time.time()
 
+        for url, next_url in pairwise(candidate_urls):
+            result = self._download_from(
+                url, source, dest_path, progress_callback, start_time, retry_not_found=False
+            )
+            if not result.not_found:
+                return result
+            self._warn_of_fallback(url, next_url)
+
+        return self._download_from(
+            candidate_urls[-1],
+            source,
+            dest_path,
+            progress_callback,
+            start_time,
+            retry_not_found=not self.exact_year,
+        )
+
+    def _download_from(
+        self,
+        url: str,
+        source: DataSource,
+        dest_path: Path,
+        progress_callback: Callable[[int, int], None] | None,
+        start_time: float,
+        *,
+        retry_not_found: bool,
+    ) -> DownloadResult:
+        """Download ``source`` from ``url``, or keep the local copy when it is unchanged there."""
         # Skip the transfer entirely when the local copy already matches the
         # remote (same size + Last-Modified). Big speed/bandwidth win for the
         # large archives that rarely change between scheduled runs.
@@ -257,7 +288,7 @@ class DownloadManager:
             except requests.exceptions.RequestException as e:
                 last_error = str(e)
                 not_found = e.response is not None and e.response.status_code == 404
-                if not_found and self.exact_year:
+                if not_found and not retry_not_found:
                     self.logger.info(f"{source.name} is not at {url}")
                     break
                 self.logger.warning(f"Download attempt {attempt + 1} failed for {source.name}: {e}")
@@ -286,13 +317,18 @@ class DownloadManager:
             not_found=not_found,
         )
 
-    def _resolve_download_url(self, source: DataSource) -> str:
-        """Choose the first available URL using the catalog's fallback policy."""
+    def _warn_of_fallback(self, url: str, next_url: str) -> None:
+        self.logger.warning(f"URL {url} returned 404. Falling back to {next_url}")
+
+    def _resolve_download_urls(self, source: DataSource) -> list[str]:
+        """Return the catalog's URLs in order, without the leading ones that answer 404.
+
+        The last URL is always kept, also when it answers 404.
+        """
         if self.exact_year:
-            return source.get_url(self.data_year)
+            return [source.get_url(self.data_year)]
 
         candidate_urls = DEFAULT_HCAD_SOURCE_CATALOG.candidate_urls(source, self.data_year)
-        url = candidate_urls[0]
 
         for index, candidate_url in enumerate(candidate_urls):
             try:
@@ -304,22 +340,18 @@ class DownloadManager:
                 )
             # This is only an optimization for selecting the current versus
             # prior-year archive.  If the probe itself is unavailable for any
-            # reason, preserve the existing behavior and let the real download
-            # request decide whether the current URL works.
+            # reason, let the real download request decide whether the current
+            # URL works.
             except requests.RequestException as exc:
                 self.logger.debug(f"Pre-download check failed for {candidate_url}: {exc}")
-                return candidate_url
+                return candidate_urls[index:]
 
             if head_response.status_code != 404:
-                return candidate_url
+                return candidate_urls[index:]
             if index + 1 < len(candidate_urls):
-                self.logger.warning(
-                    f"URL {candidate_url} returned 404. "
-                    f"Falling back to {candidate_urls[index + 1]}"
-                )
-            url = candidate_url
+                self._warn_of_fallback(candidate_url, candidate_urls[index + 1])
 
-        return url
+        return candidate_urls[-1:]
 
     def _download_with_progress(
         self,
