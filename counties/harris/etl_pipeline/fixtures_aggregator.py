@@ -3,8 +3,8 @@ Fixtures aggregator for bedroom and bathroom counts, story heights and condition
 
 Delegates streaming ``fixtures.txt`` and ``structural_elem1.txt`` parsing and
 aggregation to the mandatory ``hcad_fast`` Rust PyO3 extension (ADR-0026). There is
-no silent Python fallback; the pure-Python reference oracle for ``fixtures.txt``
-lives under ``tests/fixtures_oracle.py``.
+no silent Python fallback. ``tests/test_fixtures_aggregator.py`` holds the expected
+tables as literals.
 """
 
 from __future__ import annotations

@@ -11,7 +11,6 @@ import hcad_fast
 from django.test import SimpleTestCase
 
 from counties.harris.etl_pipeline.fixtures_aggregator import FixturesAggregator
-from counties.harris.etl_pipeline.tests.fixtures_oracle import PythonFixturesOracle
 
 _HEADER = "acct\tbld_num\ttype\ttype_dscr\tunits\n"
 
@@ -61,7 +60,7 @@ def _text(counts: Mapping[str, float]) -> dict[str, str]:
 
 def _assert_table(
     test: SimpleTestCase,
-    table: FixturesAggregator | PythonFixturesOracle,
+    table: FixturesAggregator,
     *,
     records: int,
     used: int,
@@ -179,18 +178,11 @@ class FixturesTableTests(SimpleTestCase):
         buildings: Mapping[tuple[str, int], _Building],
         stats: dict[str, int],
     ) -> FixturesAggregator:
-        """Rust and the Python oracle both read the expected table from ``payload``."""
+        """Read ``payload`` and return its table, which must be the expected one."""
         actual = FixturesAggregator()
-        oracle = PythonFixturesOracle()
         with TemporaryDirectory() as directory:
-            path = _write_bytes(directory, payload)
-            actual.load_fixtures_file(path)
-            oracle.load_fixtures_file(path)
-        for table in (actual, oracle):
-            with self.subTest(table=type(table).__name__):
-                _assert_table(
-                    self, table, records=records, used=used, buildings=buildings, stats=stats
-                )
+            actual.load_fixtures_file(_write_bytes(directory, payload))
+        _assert_table(self, actual, records=records, used=used, buildings=buildings, stats=stats)
         return actual
 
     def test_non_ascii_latin1_and_special_whitespace(self) -> None:
@@ -429,14 +421,11 @@ class FixturesTableTests(SimpleTestCase):
                 hcad_fast.load_fixtures_file(str(missing))
 
             aggregator = FixturesAggregator()
-            oracle = PythonFixturesOracle()
             with self.assertLogs(
                 "counties.harris.etl_pipeline.fixtures_aggregator", level="WARNING"
             ):
                 aggregator.load_fixtures_file(missing)
-            oracle.load_fixtures_file(missing)
-            for table in (aggregator, oracle):
-                _assert_table(self, table, records=0, used=0, buildings={}, stats=_NO_BUILDINGS)
+            _assert_table(self, aggregator, records=0, used=0, buildings={}, stats=_NO_BUILDINGS)
 
     def test_a_missing_file_of_conditions_is_the_one_that_the_warning_names(self) -> None:
         with TemporaryDirectory() as directory:
