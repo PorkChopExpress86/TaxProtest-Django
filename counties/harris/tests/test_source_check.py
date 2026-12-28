@@ -68,8 +68,8 @@ NOT_CHECKED = "HCAD's property file could not be checked: "
 class DatedHcadSite(HcadSite):
     """The fake HCAD site, which also says when each file was posted.
 
-    It dates every file, on ``POSTED`` unless ``dated`` has it, and does not call ``during_request``.
-    ``site`` can hold an exception too, which the request then raises.
+    It dates every file, on ``POSTED`` unless ``dated`` has it, and does not call
+    ``during_request``. ``site`` can hold an exception too, which the request then raises.
     """
 
     def setUp(self):
