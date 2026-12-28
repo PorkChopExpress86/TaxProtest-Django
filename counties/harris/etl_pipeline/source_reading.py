@@ -1,5 +1,5 @@
 """HCAD source reading: which extracted HCAD tabular files feed which dataset of an import,
-and the translated rows each dataset yields.
+and the ``hcad_fast`` stream of translated rows that each dataset yields.
 
 One reading is built per import and shared by source validation and the staged load, so the
 files validation approves are the files the load reads, translated the same way with the same
@@ -14,7 +14,7 @@ an input: each consumer supplies its own.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from fnmatch import fnmatch
@@ -31,13 +31,6 @@ from counties.harris.source_catalog import (
 )
 
 from .fixtures_aggregator import FixturesAggregator
-from .row_reader import (
-    FixtureLookup,
-    RowResult,
-    iter_building_rows,
-    iter_extra_feature_rows,
-    iter_property_rows,
-)
 
 
 class HcadDataset(StrEnum):
@@ -70,36 +63,13 @@ class ReadMember:
     dataset: HcadDataset
 
 
-# Extra Feature ordinals: loadable rows seen per (account, code, number) in one pass.
-_Ordinals = dict[tuple[str, str, int], int]
-
-
 @dataclass(frozen=True)
 class TranslatedFile:
-    """One selected file of a dataset, and the translated rows it yields.
-
-    The files of one ``translated_files`` call share that pass's Extra Feature ordinals, so
-    a feature's ``source_ordinal`` continues across them: consume each file's rows before
-    the next file's.
-    """
+    """One selected file of a dataset, and the stream of its translated rows."""
 
     path: Path
     dataset: HcadDataset
-    _room_counts: Callable[[], FixtureLookup] = field(repr=False, compare=False)
-    _ordinals: _Ordinals = field(repr=False, compare=False)
-
-    def rows(self, account_map: Mapping[str, int] | None = None) -> Iterator[RowResult]:
-        """Translate the file; Building and Extra Feature rows resolve through ``account_map``.
-
-        Property rows need no account map; one given is not used.
-        """
-        if self.dataset is HcadDataset.PROPERTY:
-            return iter_property_rows(self.path)
-        if account_map is None:
-            raise ValueError(f"{self.dataset.value} rows need the residential account map")
-        if self.dataset is HcadDataset.BUILDING:
-            return iter_building_rows(self.path, account_map, self._room_counts())
-        return iter_extra_feature_rows(self.path, account_map, ordinals=self._ordinals)
+    _room_counts: Callable[[], FixturesAggregator] = field(repr=False, compare=False)
 
     def copy_stream(
         self,
@@ -107,18 +77,20 @@ class TranslatedFile:
         *,
         metadata: Sequence[str] = (),
     ) -> hcad_fast.DatasetCopyReader:
-        """Return a Rust ``DatasetCopyReader`` emitting COPY FORMAT text UTF-8 bytes."""
+        """Return a Rust ``DatasetCopyReader`` emitting COPY FORMAT text UTF-8 bytes.
+
+        Building and Extra Feature rows resolve through ``account_map``; Property rows need none.
+        The ordinals of an Extra Feature stream start at 1, so open the files of one dataset
+        together, with ``open_extra_feature_copy_stream``.
+        """
         meta_list = list(metadata)
         if self.dataset is HcadDataset.PROPERTY:
             return hcad_fast.open_property_copy_stream([str(self.path)], metadata=meta_list)
         if account_map is None:
             raise ValueError(f"{self.dataset.value} rows need the residential account map")
         if self.dataset is HcadDataset.BUILDING:
-            room_counts = self._room_counts()
-            if not isinstance(room_counts, FixturesAggregator):
-                raise TypeError("Rust building copy stream requires FixturesAggregator")
             return hcad_fast.open_building_copy_stream(
-                [str(self.path)], account_map, room_counts.table, metadata=meta_list
+                [str(self.path)], account_map, self._room_counts().table, metadata=meta_list
             )
         return hcad_fast.open_extra_feature_copy_stream(
             [str(self.path)], account_map, metadata=meta_list
@@ -162,14 +134,13 @@ class _DatasetFiles:
         return [source.room_counts().table for source, _ in self._source_files(dataset)]
 
     def translated_files(self, dataset: HcadDataset) -> tuple[TranslatedFile, ...]:
-        """The files of ``dataset``, as ``files`` orders them, as one translation pass."""
+        """The files of ``dataset``, as ``files`` orders them."""
         if dataset in (HcadDataset.ROOM_COUNTS, HcadDataset.CONDITION):
             raise ValueError(
                 "Room counts and conditions are not translated rows; use room_counts()"
             )
-        ordinals: _Ordinals = {}
         return tuple(
-            TranslatedFile(path, dataset, _room_counts=source.room_counts, _ordinals=ordinals)
+            TranslatedFile(path, dataset, _room_counts=source.room_counts)
             for source, path in self._source_files(dataset)
         )
 
@@ -209,10 +180,10 @@ class SourceReading(_DatasetFiles):
 
     def translated_members(self, *datasets: HcadDataset) -> tuple[TranslatedFile, ...]:
         """This source's files of ``datasets`` in path order, datasets interleaved as in
-        ``members``; each dataset's files are one translation pass of their own."""
-        passes = {dataset: iter(self.translated_files(dataset)) for dataset in datasets}
+        ``members``."""
+        files = {dataset: iter(self.translated_files(dataset)) for dataset in datasets}
         return tuple(
-            next(passes[member.dataset]) for member in self.members if member.dataset in passes
+            next(files[member.dataset]) for member in self.members if member.dataset in files
         )
 
 

@@ -1,6 +1,6 @@
 //! Streaming parser and aggregator for HCAD `fixtures.txt` (ADR-0026).
 //!
-//! Matches the exact semantics of the legacy Python `FixturesAggregator`:
+//! Its rules:
 //! - `latin-1` byte-to-codepoint decoding (never rejects invalid UTF-8)
 //! - `csv.reader(..., delimiter="\t", quoting=csv.QUOTE_NONE)` line/field splitting
 //! - Header normalization via `.strip().lower()` with last-index-wins on duplicates
@@ -224,7 +224,7 @@ pub struct ConditionCounts {
     pub skipped: u64,
 }
 
-/// Summary statistics matching Python `FixturesAggregator.get_stats()`.
+/// Summary statistics of a table.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FixtureStats {
     pub total_buildings: usize,

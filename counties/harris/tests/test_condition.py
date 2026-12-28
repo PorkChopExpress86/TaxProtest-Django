@@ -9,7 +9,6 @@ from __future__ import annotations
 import csv
 from io import StringIO
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import patch
 
@@ -18,10 +17,10 @@ from django.urls import reverse
 from counties.common.models import ImportOperation
 from counties.harris.etl_pipeline import HarrisImportResult, source_reading
 from counties.harris.etl_pipeline.fixtures_aggregator import FixturesAggregator
-from counties.harris.etl_pipeline.source_reading import HcadDataset, read_hcad_source
+from counties.harris.etl_pipeline.source_reading import HcadDataset
 from counties.harris.models import BuildingDetail
 from counties.harris.similarity import CONDITION_RANK, find_similar_properties
-from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, DataSource
+from counties.harris.source_catalog import DataSource
 from counties.harris.tests.hcad_imports import (
     AREAS,
     BUILDING_RUN,
@@ -157,24 +156,6 @@ class ImportedConditionTests(ConditionTestCase):
         return {
             key: metrics[key] for key in ("records_loaded", "records_invalid", "records_skipped")
         }
-
-    def test_the_python_rows_hold_the_same_condition(self):
-        with TemporaryDirectory() as folder:
-            for name, text in source_files().items():
-                (Path(folder) / name).write_text(text, encoding="latin-1")
-            source = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(BUILDINGS)
-            (translated,) = read_hcad_source(source, Path(folder)).translated_files(
-                HcadDataset.BUILDING
-            )
-            rows = [row.as_dict() for row in translated.rows({key: 1 for key in self.accounts})]
-
-        self.assertEqual(
-            {
-                (row["account_number"], row["building_number"]): row["condition_code"]
-                for row in rows
-            },
-            EXPECTED,
-        )
 
     def test_every_ranked_word_is_imported(self):
         words = [

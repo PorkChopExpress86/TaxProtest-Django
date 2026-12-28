@@ -1,8 +1,7 @@
 """The translated rows an HCAD source reading yields per dataset, from temporary trees (#178).
 
-No database: the reading translates the files it selected with the dataset's row translator,
-the room counts read from the fixtures member, and the residential account map its caller
-supplies.
+No database: ``hcad_fast`` translates the files that the reading selected, with the room counts
+read from the fixtures member and the residential account map its caller supplies.
 """
 
 from pathlib import Path
@@ -11,9 +10,11 @@ import pytest
 
 from counties.harris.etl_pipeline.source_reading import (
     HcadDataset,
+    open_extra_feature_copy_stream,
     read_hcad_source,
     read_hcad_sources,
 )
+from counties.harris.etl_pipeline.tests.copy_streams import copied_rows
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
 
 REAL_ACCOUNT_OWNER = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(HcadSourceId.REAL_ACCOUNT_OWNER)
@@ -41,11 +42,11 @@ def _building_land(root: Path, *, fixtures: str | None) -> Path:
     return _write(root, files)
 
 
-def _rooms(reading, account_map) -> list[tuple]:
+def _rooms(reading, account_map) -> list[tuple[str, str, str]]:
     return [
-        (row.as_dict()["account_number"], row.as_dict()["bedrooms"], row.as_dict()["bathrooms"])
+        (row["account_number"], row["bedrooms"], row["bathrooms"])
         for translated in reading.translated_files(HcadDataset.BUILDING)
-        for row in translated.rows(account_map)
+        for row in copied_rows(translated.copy_stream(account_map))
     ]
 
 
@@ -58,7 +59,7 @@ def test_buildings_take_room_counts_from_the_catalog_layout_fixtures_member(tmp_
     reading = read_hcad_source(REAL_BUILDING_LAND, root)
 
     assert reading.room_counts().get_stats()["total_buildings"] == 1
-    assert _rooms(reading, {"B100": 7}) == [("B100", 3, 2.0)]
+    assert _rooms(reading, {"B100": 7}) == [("B100", "3", "2.0")]
 
 
 def test_without_a_fixtures_member_buildings_have_no_room_counts(tmp_path: Path):
@@ -67,7 +68,7 @@ def test_without_a_fixtures_member_buildings_have_no_room_counts(tmp_path: Path)
     reading = read_hcad_source(REAL_BUILDING_LAND, root)
 
     assert reading.room_counts().get_stats()["total_buildings"] == 0
-    assert _rooms(reading, {"B100": 7}) == [("B100", None, None)]
+    assert _rooms(reading, {"B100": 7}) == [("B100", r"\N", r"\N")]
     absent = read_hcad_source(REAL_BUILDING_LAND, tmp_path / "absent")
     assert absent.room_counts().get_stats()["total_buildings"] == 0
 
@@ -80,8 +81,8 @@ def test_room_counts_are_read_once_and_reused_by_every_later_pass(tmp_path: Path
     (root / "fixtures.txt").unlink()
 
     # Validation's pass and the load's pass both see the counts of the one read.
-    assert _rooms(reading, {"B100": 7}) == [("B100", 3, None)]
-    assert _rooms(reading.sources[0], {"B100": 7}) == [("B100", 3, None)]
+    assert _rooms(reading, {"B100": 7}) == [("B100", "3", r"\N")]
+    assert _rooms(reading.sources[0], {"B100": 7}) == [("B100", "3", r"\N")]
 
 
 def test_property_rows_need_no_account_map(tmp_path: Path):
@@ -99,7 +100,7 @@ def test_property_rows_need_no_account_map(tmp_path: Path):
 
     [translated] = reading.translated_files(HcadDataset.PROPERTY)
     assert translated.path == root / "real_acct.txt"
-    assert [row.as_dict()["account_number"] for row in translated.rows()] == ["P100"]
+    assert [row["account_number"] for row in copied_rows(translated.copy_stream())] == ["P100"]
 
 
 def test_building_and_extra_feature_rows_resolve_accounts_through_the_supplied_map(
@@ -110,37 +111,38 @@ def test_building_and_extra_feature_rows_resolve_accounts_through_the_supplied_m
 
     for dataset in (HcadDataset.BUILDING, HcadDataset.EXTRA_FEATURE):
         [translated] = reading.translated_files(dataset)
-        [resolved] = translated.rows({"B100": 7})
-        [unresolved] = translated.rows({})
-        assert resolved.as_dict()["property_id"] == 7
-        assert unresolved.invalid
+        [resolved] = copied_rows(translated.copy_stream({"B100": 7}))
+        unresolved = translated.copy_stream({})
+        assert resolved["property_id"] == "7"
+        assert copied_rows(unresolved) == []
+        assert (unresolved.invalid, unresolved.skipped) == (1, 0)
         with pytest.raises(ValueError, match="residential account map"):
-            translated.rows()
+            translated.copy_stream()
 
 
-def test_extra_feature_ordinals_span_the_files_of_one_pass_and_restart_for_the_next(
+def test_extra_feature_ordinals_span_the_files_of_one_stream_and_restart_for_the_next(
     tmp_path: Path,
 ):
-    feature = "acct\tbld_num\tcd\tdscr\nB100\t1\tGAR\tGarage\n"
+    header = "acct\tbld_num\tcd\tdscr\n"
     root = _write(
         tmp_path,
         {
             "building_res.txt": BUILDING_HEADER,
             "fixtures.txt": FIXTURES_HEADER,
-            "extra_features_detail_a.txt": feature,
-            "extra_features_detail_b.txt": feature,
+            "extra_features_detail_a.txt": header + "B100\t1\tGAR\tFirst file\n",
+            "extra_features_detail_b.txt": header + "B100\t1\tGAR\tSecond file\n",
         },
     )
     reading = read_hcad_sources([(REAL_BUILDING_LAND, root)])
 
-    def ordinals() -> list[tuple[str, object]]:
+    def ordinals() -> list[tuple[str, str]]:
+        files = reading.translated_files(HcadDataset.EXTRA_FEATURE)
         return [
-            (translated.path.name, row.as_dict()["source_ordinal"])
-            for translated in reading.translated_files(HcadDataset.EXTRA_FEATURE)
-            for row in translated.rows({"B100": 7})
+            (row["feature_description"], row["source_ordinal"])
+            for row in copied_rows(open_extra_feature_copy_stream(files, {"B100": 7}))
         ]
 
-    expected = [("extra_features_detail_a.txt", 1), ("extra_features_detail_b.txt", 2)]
+    expected = [("First file", "1"), ("Second file", "2")]
     assert ordinals() == expected
     assert ordinals() == expected
 

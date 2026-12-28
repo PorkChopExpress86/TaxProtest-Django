@@ -13,40 +13,21 @@ from copy import copy
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import hcad_fast
 from django.test import TestCase
 
 from counties.harris.etl_pipeline import ETLConfig
 from counties.harris.etl_pipeline.config import DataSource, DataSourceType
 from counties.harris.etl_pipeline.download import DownloadManager
 from counties.harris.etl_pipeline.extract import ExtractManager
-from counties.harris.etl_pipeline.fixtures_aggregator import FixturesAggregator
-from counties.harris.etl_pipeline.persistence import (
-    PersistenceDataset,
-    PersistenceRequest,
-    PersistenceWriteMode,
-    persistence_for_connection,
-)
-from counties.harris.etl_pipeline.row_reader import (
-    iter_building_rows,
-    iter_extra_feature_rows,
-    iter_property_rows,
-)
+from counties.harris.etl_pipeline.persistence import PersistenceDataset
+from counties.harris.etl_pipeline.tests.copy_streams import copied_rows, persist_files
 from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 from counties.harris.source_catalog import (
     DEFAULT_HCAD_SOURCE_CATALOG,
     HcadSourceId,
     SourceMember,
 )
-
-
-def _persist_replacement(dataset: PersistenceDataset, rows):
-    return persistence_for_connection().persist(
-        PersistenceRequest(
-            dataset=dataset,
-            rows=rows,
-            write_mode=PersistenceWriteMode.REPLACE,
-        )
-    )
 
 
 class TestETLConfigIntegration(TestCase):
@@ -72,12 +53,10 @@ class TestETLConfigIntegration(TestCase):
             {
                 "ETL_DATA_YEAR": "2024",
                 "ETL_DRY_RUN": "true",
-                "ETL_BATCH_SIZE": "1000",
             },
         ):
             config = ETLConfig.from_env()
 
-            assert config.load.batch_size == 1000
             assert not hasattr(config, "data_year")
 
 
@@ -254,9 +233,8 @@ class TestPersistenceExtraFeatures(TestCase):
         )
         path = Path(self.tmpdir) / "extra_features.txt"
         path.write_text("acct\tbld_num\tcd\nACC2\t1\tRRP5\n", encoding="latin-1")
-        result = _persist_replacement(
-            PersistenceDataset.EXTRA_FEATURE,
-            iter_extra_feature_rows(path, {"ACC2": prop.id}),
+        result = persist_files(
+            PersistenceDataset.EXTRA_FEATURE, path, account_map={"ACC2": prop.id}
         )
 
         assert result.loaded == 1
@@ -347,10 +325,10 @@ class TestEndToEndPipeline(TestCase):
         assert len(extract_result.files_extracted) == 2
 
         real_acct_file = extract_result.extract_dir / "real_acct.txt"
-        records = [r for r in iter_property_rows(real_acct_file) if r.values]
+        records = copied_rows(hcad_fast.open_property_copy_stream([str(real_acct_file)]))
 
         assert len(records) == 2
-        assert records[0].values[0] == "1234567890123"
+        assert records[0]["account_number"] == "1234567890123"
 
 
 class TestPersistenceIntegration(TestCase):
@@ -374,10 +352,7 @@ class TestPersistenceIntegration(TestCase):
             encoding="latin-1",
         )
 
-        result = _persist_replacement(
-            PersistenceDataset.PROPERTY,
-            iter_property_rows(path),
-        )
+        result = persist_files(PersistenceDataset.PROPERTY, path)
 
         assert result.loaded == 1
         assert result.skipped == 1
@@ -411,13 +386,8 @@ class TestPersistenceIntegration(TestCase):
             encoding="latin-1",
         )
 
-        result = _persist_replacement(
-            PersistenceDataset.BUILDING,
-            iter_building_rows(
-                path,
-                {"RESB001": residential.id},
-                FixturesAggregator(),
-            ),
+        result = persist_files(
+            PersistenceDataset.BUILDING, path, account_map={"RESB001": residential.id}
         )
 
         assert result.loaded == 1

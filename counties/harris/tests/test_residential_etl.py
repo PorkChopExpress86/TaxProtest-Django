@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import hcad_fast
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase
@@ -19,33 +20,13 @@ from counties.harris.etl_pipeline import (
     HarrisExtractionMode,
     HarrisFailurePolicy,
 )
-from counties.harris.etl_pipeline.fixtures_aggregator import FixturesAggregator
 from counties.harris.etl_pipeline.gis_loader import load_gis_parcels
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
-from counties.harris.etl_pipeline.persistence import (
-    PersistenceDataset,
-    PersistenceRequest,
-    PersistenceWriteMode,
-    persistence_for_connection,
-)
+from counties.harris.etl_pipeline.persistence import PersistenceDataset
 from counties.harris.etl_pipeline.readiness import refresh_property_readiness
-from counties.harris.etl_pipeline.row_reader import (
-    iter_building_rows,
-    iter_extra_feature_rows,
-    iter_property_rows,
-)
+from counties.harris.etl_pipeline.tests.copy_streams import copied_rows, persist_files
 from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 from counties.harris.residential import is_residential_state_class
-
-
-def _persist_replacement(dataset: PersistenceDataset, rows):
-    return persistence_for_connection().persist(
-        PersistenceRequest(
-            dataset=dataset,
-            rows=rows,
-            write_mode=PersistenceWriteMode.REPLACE,
-        )
-    )
 
 
 class ResidentialPropertyImportTests(TestCase):
@@ -60,7 +41,7 @@ class ResidentialPropertyImportTests(TestCase):
         self.addCleanup(lambda: os.path.exists(handle.name) and os.unlink(handle.name))
         return handle.name
 
-    def test_iter_property_rows_marks_residential_state_class(self) -> None:
+    def test_translation_marks_residential_state_class(self) -> None:
         filepath = self._create_real_acct_file(
             [
                 "111\t111 MAIN ST\tHOUSTON\t77001\tA1\t250000\t2000\t8000\tOWNER ONE\t111\tMAIN",
@@ -68,11 +49,12 @@ class ResidentialPropertyImportTests(TestCase):
             ]
         )
 
-        rows = list(iter_property_rows(Path(filepath)))
+        stream = hcad_fast.open_property_copy_stream([filepath])
+        (row,) = copied_rows(stream)
 
-        self.assertEqual(rows[0].as_dict()["state_class"], "A1")
-        self.assertTrue(rows[0].as_dict()["is_residential"])
-        self.assertTrue(rows[1].skip)
+        self.assertEqual((row["account_number"], row["state_class"]), ("111", "A1"))
+        self.assertEqual(row["is_residential"], "t")
+        self.assertEqual((stream.invalid, stream.skipped), (0, 1))
 
     def test_house_focused_residential_classes_exclude_condo_multifamily_and_auxiliary(
         self,
@@ -95,10 +77,7 @@ class ResidentialPropertyImportTests(TestCase):
             ]
         )
 
-        result = _persist_replacement(
-            PersistenceDataset.PROPERTY,
-            iter_property_rows(Path(filepath)),
-        )
+        result = persist_files(PersistenceDataset.PROPERTY, Path(filepath))
 
         self.assertEqual(result.loaded, 1)
         self.assertEqual(PropertyRecord.objects.count(), 1)
@@ -118,10 +97,7 @@ class ResidentialPropertyImportTests(TestCase):
             ]
         )
 
-        result = _persist_replacement(
-            PersistenceDataset.PROPERTY,
-            iter_property_rows(Path(filepath)),
-        )
+        result = persist_files(PersistenceDataset.PROPERTY, Path(filepath))
 
         self.assertEqual(result.loaded, 1)
         self.assertEqual(
@@ -449,13 +425,8 @@ class ETLLoaderOptimizationTests(TestCase):
             ],
         )
 
-        result = _persist_replacement(
-            PersistenceDataset.BUILDING,
-            iter_building_rows(
-                Path(path),
-                self._residential_account_map(),
-                FixturesAggregator(),
-            ),
+        result = persist_files(
+            PersistenceDataset.BUILDING, Path(path), account_map=self._residential_account_map()
         )
 
         self.assertEqual(result.loaded, 1)
@@ -491,9 +462,10 @@ class ETLLoaderOptimizationTests(TestCase):
             ],
         )
 
-        result = _persist_replacement(
+        result = persist_files(
             PersistenceDataset.EXTRA_FEATURE,
-            iter_extra_feature_rows(Path(path), self._residential_account_map()),
+            Path(path),
+            account_map=self._residential_account_map(),
         )
 
         self.assertEqual(result.loaded, 1)
@@ -525,9 +497,10 @@ class ETLLoaderOptimizationTests(TestCase):
             ],
         )
 
-        result = _persist_replacement(
+        result = persist_files(
             PersistenceDataset.EXTRA_FEATURE,
-            iter_extra_feature_rows(Path(path), self._residential_account_map()),
+            Path(path),
+            account_map=self._residential_account_map(),
         )
 
         self.assertEqual(result.loaded, 1)
