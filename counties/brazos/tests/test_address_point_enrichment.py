@@ -14,6 +14,7 @@ from django.db import DatabaseError, connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
+from counties.brazos.address_matching import match_addresses
 from counties.brazos.address_points import ADDRESS_POINTS_URL
 from counties.brazos.census_geocoder import CENSUS_GEOCODER_URL
 from counties.brazos.models import (
@@ -25,7 +26,8 @@ from counties.brazos.models import (
     SnapshotOutcome,
 )
 from counties.brazos.tests.fake_address_points import FakeAddressPoints, feature
-from counties.common.models import ImportOperation
+from counties.common.import_writers import FencedWriter
+from counties.common.models import CountyWriter, ImportOperation
 
 YEAR = 2026
 
@@ -411,6 +413,45 @@ class ApplyTests(AddressPointTestCase):
             self.assertRaisesRegex(CommandError, "2026 is not the year of the published"),
         ):
             self.apply()
+        self.assertIsNone(self.location("1")[0])
+        self.assertFalse(AddressPointEnrichmentAudit.objects.exists())
+
+    def test_position_that_a_property_gets_after_the_measurement_stays(self):
+        parcel = (Decimal("30.6"), Decimal("-96.3"), "bcad-certified-gis", YEAR)
+
+        def match_then_place(points, addresses):
+            matches = match_addresses(points, addresses)
+            latitude, longitude, source, source_year = parcel
+            PropertyAccount.objects.filter(prop_id="1").update(
+                latitude=latitude,
+                longitude=longitude,
+                coordinate_source=source,
+                coordinate_source_year=source_year,
+            )
+            return matches
+
+        with patch(
+            "counties.brazos.address_point_enrichment.match_addresses", new=match_then_place
+        ):
+            self.apply()
+
+        self.assertEqual(self.location("1"), parcel)
+        self.assertEqual(self.location("2")[2], "brazos-911-address-point")
+        self.assertEqual(AddressPointEnrichmentAudit.objects.get().updated_count, 1)
+
+    def test_run_that_lost_the_county_writer_places_nothing(self):
+        answer = self.service._answer
+
+        def recover_writer_and_answer(query: dict[str, str]) -> dict:
+            CountyWriter.objects.filter(county="brazos").update(operation=None, backend_pid=None)
+            return answer(query)
+
+        with (
+            patch.object(self.service, "_answer", recover_writer_and_answer),
+            self.assertRaisesRegex(FencedWriter, "has been fenced"),
+        ):
+            self.apply()
+
         self.assertIsNone(self.location("1")[0])
         self.assertFalse(AddressPointEnrichmentAudit.objects.exists())
 

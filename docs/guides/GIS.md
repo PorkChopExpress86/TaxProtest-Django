@@ -226,10 +226,17 @@ that have coordinates keep them. It refuses, and changes nothing, when `match_ra
 minimum, when no property can be placed, or when the year is not the published one. Imports lists the run as `address_point_enrichment`, and a
 refused one there keeps its counts too.
 
-Run it with `--apply` again after each `refresh_brazos_annual` or `load_brazos_cad` that publishes: these
-create the properties again, without the positions that this command gave them. The minimum is a share of the
-properties that still have no coordinates. So a second run on the same data finds only those that the first
-could not place, and is refused.
+Every import that publishes Brazos property data creates the properties again without these positions, also
+a [recovery import](DATABASE.md#which-source-files-an-import-uses). Only `load_brazos_gis` keeps them. Run
+this command with `--apply` again once such an import is published: one that is held for review publishes only
+when it is applied in Django admin.
+
+Do not run it with `--apply` while a Brazos candidate waits to be approved or applied. It changes the
+published rows that the candidate was compared with, so the candidate is then refused with "Published baseline
+changed" and must be prepared again.
+
+The minimum is a share of the properties that still have no coordinates. So a second run on the same data
+finds only those that the first could not place, and is refused.
 
 ---
 
