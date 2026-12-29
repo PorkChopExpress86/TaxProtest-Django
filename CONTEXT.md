@@ -95,11 +95,12 @@ its evidence on the Import operation only.
 _Avoid_: source archive, coordinate cache, command log
 
 **Address-point enrichment**:
-A non-annual update that adds only coordinates to the active property snapshot's
+A non-annual update that adds coordinates to the active property snapshot's
 year, for the properties that own a residential improvement and have no
 coordinates, from Brazos County's 911 address points and then from the US Census
-geocoder. It records the source of every coordinate it writes; it never creates
-an Annual refresh and never supplies tax impact.
+geocoder. A property that it places and that has no living area also gets the
+one in the certified export. It records the source of every coordinate it
+writes; it never creates an Annual refresh and never supplies tax impact.
 _Avoid_: Coordinate enrichment, GIS refresh, geocoding
 
 **Address-point enrichment outcome**:

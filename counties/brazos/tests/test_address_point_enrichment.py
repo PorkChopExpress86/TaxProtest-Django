@@ -134,6 +134,7 @@ class MeasurementTests(AddressPointTestCase):
                     "no_house_number": 0,
                 },
                 "match_rate": 0.5,
+                "living_area": {"from_export": 0, "from_parcel_layer": 0, "unknown": 1},
             },
         )
 

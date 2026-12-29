@@ -469,7 +469,8 @@ def parse_entity_info_line(line: str) -> EntityInfoRow:
 # city nor ZIP.
 #
 # latitude/longitude/living_area/year_built/class_code come from the shapefile (see
-# load_brazos_gis), and so does state_class, although this file has state codes too:
+# load_brazos_gis; enrich_brazos_address_points fills the first three for homes that it leaves
+# out), and so does state_class, although this file has state codes too:
 # improvement, land and personal property at 2732-2761 (1-based, inclusive), 10 characters
 # each.
 #

@@ -50,8 +50,11 @@ class LayerTestCase(BcadArchiveTestCase):
             for source in (Path(tmp) / "extracted" / str(YEAR)).iterdir():
                 archive.write(source, source.name)
 
-    def stage_layer(self, year: int, prop_ids: list[int]) -> None:
-        """Put the parcel layer of ``year`` on disk, with one parcel for each of ``prop_ids``."""
+    def stage_layer(self, year: int, prop_ids: list[int], **columns: float) -> None:
+        """Put the parcel layer of ``year`` on disk, with one parcel for each of ``prop_ids``.
+
+        Each parcel has the same value in each of the other ``columns``.
+        """
         import geopandas as gpd
         from shapely.geometry import Point
 
@@ -61,7 +64,7 @@ class LayerTestCase(BcadArchiveTestCase):
             zipfile.ZipFile(self.downloads / f"bcad_gis_{year}.zip", "w") as archive,
         ):
             gpd.GeoDataFrame(
-                {"PROP_ID": prop_ids},
+                {"PROP_ID": prop_ids, **columns},
                 geometry=[Point(east + i * 5000, 10120000) for i in range(len(prop_ids))],
                 crs="EPSG:2277",
             ).to_file(Path(tmp) / "Parcels.shp")

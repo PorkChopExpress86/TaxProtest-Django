@@ -319,6 +319,13 @@ class CertifiedPropertyAddressTests(BcadArchiveTestCase):
         self.assertContains(page, "so does the street address where the export has one. Living")
         self.assertNotContains(page, "Situs address")
 
+    def test_the_search_page_says_where_the_living_area_comes_from(self):
+        self.assertContains(
+            self.client.get(reverse("brazos_index")),
+            "For a home that it leaves out but that has a location, living area comes from the "
+            "certified export",
+        )
+
     def test_the_search_page_says_where_the_location_comes_from(self):
         page = self.client.get(reverse("brazos_index"))
         self.assertContains(

@@ -183,7 +183,10 @@ The others have no position, for one of these reasons:
 | `no_house_number` | BCAD's address has no house number |
 
 `source_year` is the year in which the state acquired the points, and `points_without_position` counts
-points that the service sent without a place, which are ignored. Imports in Django admin lists the run as
+points that the service sent without a place, which are ignored. The `living_area_` counts say where the
+living area of the placed properties comes from: `from_export` from the certified export,
+`from_parcel_layer` from the parcel data, which has the property but gives it no position, and `unknown` from
+neither. Imports in Django admin lists the run as
 `address_point_analysis`. Its evidence holds the same counts, the service address, the query and a digest
 of what was read.
 
@@ -195,16 +198,36 @@ docker compose exec web python manage.py enrich_brazos_address_points --year <pu
 ```
 
 It reads the points and measures again, and then writes at once, without a review. It gives each placed
-property its coordinates, the source `brazos-911-address-point` and the `source_year`, and it adds one row
-to the audit table `AddressPointEnrichmentAudit`. Properties that have coordinates keep them. It
-refuses, and changes nothing, when `match_rate` is lower than the minimum, when no property can be placed,
-or when the year is not the published one. Imports lists the run as `address_point_enrichment`, and a
-refused one there keeps its counts too.
+property its coordinates, the source `brazos-911-address-point` and the `source_year`, and it adds one row to
+the audit table `AddressPointEnrichmentAudit`. A placed property without a living area also gets [the
+certified export's](#where-a-brazos-propertys-living-area-comes-from). Properties that have coordinates keep
+them. It refuses, and changes nothing, when `match_rate` is lower than the minimum, when no property can be
+placed, when a living area is too large to be stored (the message names the property), or when the year is not
+the published one. Imports lists the run as `address_point_enrichment`, and a refused one there keeps its
+counts too.
 
 Run it with `--apply` again after each `refresh_brazos_annual` or `load_brazos_cad` that publishes: these
-create the properties again, without the positions that this command gave them. The minimum is a share of the
-properties that still have no coordinates. So a second run on the same data finds only those that the first
-could not place, and is refused.
+create the properties again, without the positions and living areas that this command gave them. The minimum
+is a share of the properties that still have no coordinates. So a second run on the same data finds only those
+that the first could not place, and is refused.
+
+#### Where a Brazos property's living area comes from
+
+- **BCAD's parcel data** (`living_are`), where it has the property. This is so for most homes.
+- **The certified export**, for a home that the parcel data leaves out and that `enrich_brazos_address_points`
+  placed. The living area is the sum of the `MAIN AREA` and `SECOND FLOOR` rows of the home's first
+  residential improvement in the improvement detail. That is the improvement that decides how the home is
+  compared. Other improvements do not count. A home without such rows gets no living area, so it can be
+  compared only as land, and has no report.
+
+No property changes from the parcel data to the export. When `load_brazos_gis` later loads parcel data that has
+a home which was left out before, the parcel's living area replaces the export's, even when it is 0 or empty.
+
+The two sources do not always agree. Of the 58,581 homes that had both in December 2026, about 9% (1 in 11)
+differed. In half of these, the parcel data only rounds to a whole square foot. In the other half, which is
+about 1 home in 22, the parcel data nearly always has the larger area, and by a quarter or more in half of
+those cases. So a home with the export's living area can look smaller, and its value per square foot higher,
+than it would with parcel data. Keep that in mind when such a home is in a report.
 
 ---
 

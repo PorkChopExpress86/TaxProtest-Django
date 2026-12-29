@@ -15,9 +15,10 @@ from counties.brazos.address_points import AddressPointSourceError
 class Command(BaseCommand):
     help = (
         "Measure how many of the Brazos properties without coordinates that own a residential "
-        "improvement the county's 911 address points can place. With --apply, place them. "
+        "improvement the county's 911 address points can place. With --apply, place them, and "
+        "give those without a living area the one in the certified export. "
         "Apply it again after refresh_brazos_annual or load_brazos_cad: these recreate the "
-        "properties without the positions that it gave them."
+        "properties without what it gave them."
     )
 
     def add_arguments(self, parser):
@@ -78,6 +79,7 @@ class Command(BaseCommand):
             "unplaced_accounts": len(report.matches) - report.placed_accounts,
             **report.unplaced,
             "match_rate": f"{report.match_rate:.4f}",
+            **{f"living_area_{source}": count for source, count in report.living_area.items()},
         }
         self.stdout.write(
             "Address-point coverage: "

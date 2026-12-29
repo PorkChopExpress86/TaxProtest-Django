@@ -28,7 +28,8 @@ wayfinder tickets #4-#7). situs_state is the exception: the GIS stage sets it to
 on every property it matches and reads it from no file. The same stage fills
 situs_address from the shapefile only where APPRAISAL_INFO.TXT has none. That
 shapefile has no city or ZIP for the property, only the owner's *mailing* ones.
-``enrich_brazos_address_points`` gives coordinates to homes that the shapefile leaves out.
+``enrich_brazos_address_points`` gives coordinates to homes that the shapefile leaves out, and the
+living area that their rows in APPRAISAL_IMPROVEMENT_DETAIL.TXT add up to.
 
 PropertyAccount.assessed_value is NOT sourced from the GIS shapefile either
 (despite carrying a plausible-looking "market" field) -- verified against
@@ -316,6 +317,10 @@ class PropertyAccount(models.Model):
     # this account row.
     coordinate_source = models.CharField(max_length=64, blank=True, db_default="")
     coordinate_source_year = models.PositiveIntegerField(null=True, blank=True)
+    # From BCAD's parcel layer where it has the property. For a home without a living area that
+    # enrich_brazos_address_points places, it is the main area and second floor of its first
+    # residential improvement in the certified export, which is often the smaller of the two
+    # where they differ (docs/guides/GIS.md). No column says which of the two a row holds.
     living_area = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     year_built = models.IntegerField(null=True, blank=True)
     class_code = models.CharField(max_length=16, blank=True)
