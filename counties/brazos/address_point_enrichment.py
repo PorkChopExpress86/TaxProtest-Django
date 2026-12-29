@@ -1,7 +1,8 @@
 """Address-point enrichment, for the Brazos properties that BCAD's parcel layer leaves out.
 
-``address_points`` reads the county's points, ``address_matching`` has the rules of the match, and
-this module chooses the properties, writes their positions and records the operation. It is separate
+``address_points`` reads the county's points, and ``address_matching`` has the rules of the match.
+``census_geocoder`` asks the US Census geocoder about the addresses that the points do not place.
+This module chooses the properties, writes their positions and records the operation. It is separate
 from Coordinate enrichment, which takes coordinates from an earlier year's parcel layer.
 """
 
@@ -9,17 +10,31 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 
 from django.db.models import Exists, OuterRef, Q, QuerySet
 
-from counties.brazos.address_matching import MatchTier, Placement, Unplaced, match_addresses
+from counties.brazos.address_matching import (
+    MatchTier,
+    Placement,
+    Unplaced,
+    match_addresses,
+    street_addresses,
+)
 from counties.brazos.address_points import (
     ADDRESS_POINTS_QUERY,
     ADDRESS_POINTS_URL,
     AddressPointSource,
     read_address_points,
+)
+from counties.brazos.census_geocoder import (
+    CENSUS_BENCHMARK,
+    CENSUS_GEOCODER_URL,
+    Geocode,
+    NotGeocoded,
+    SitusAddress,
+    geocode,
 )
 from counties.brazos.gis_refresh import COORDINATE_FIELDS
 from counties.brazos.models import (
@@ -35,9 +50,13 @@ from counties.common.import_audit import audited_operation
 from counties.common.import_writers import fenced_write
 from counties.common.models import ImportOperation
 
+#: The answers of the county's points after which the geocoder is asked. When BCAD and the county
+#: disagree about the direction it is not: it does not say which side it chose.
+ASKED_OF_GEOCODER = frozenset({Unplaced.NO_ADDRESS_POINT, Unplaced.POINTS_APART})
+
 
 class InvalidAddressPointEnrichmentRequest(ValueError):
-    """The request is refused, whatever the county's address points hold."""
+    """The request is refused, whatever the two sources hold."""
 
 
 class AddressPointEnrichmentRejected(Exception):
@@ -59,30 +78,54 @@ class AddressPointEnrichmentRequest:
 
 @dataclass(frozen=True)
 class AddressPointEnrichmentReport:
-    """What the county's address points say about each property that has no coordinates."""
+    """What the two sources say about each property that has no coordinates."""
 
     target_year: int
     source: AddressPointSource
-    #: The answer for each eligible property, by its ``prop_id``.
+    #: The answer of the county's points for each eligible property, by its ``prop_id``.
     matches: Mapping[str, Placement | Unplaced]
+    #: The answer of the geocoder for each property that it was asked about.
+    geocoded: Mapping[str, Geocode | NotGeocoded]
 
     @property
-    def placed(self) -> dict[MatchTier, int]:
-        """How many properties each tier placed."""
+    def address_point_counts(self) -> dict[str, int]:
+        """How many properties each tier placed, and how many have no position, by the reason."""
         tiers = Counter(
             match.tier for match in self.matches.values() if isinstance(match, Placement)
         )
-        return {tier: tiers[tier] for tier in MatchTier}
+        reasons = Counter(match for match in self.matches.values() if isinstance(match, Unplaced))
+        return {
+            "placed_accounts": tiers.total(),
+            **{tier.value: tiers[tier] for tier in MatchTier},
+            "unplaced_accounts": reasons.total(),
+            **{reason.value: reasons[reason] for reason in Unplaced},
+        }
 
     @property
-    def unplaced(self) -> dict[Unplaced, int]:
-        """How many properties have no position, by the reason."""
-        reasons = Counter(match for match in self.matches.values() if isinstance(match, Unplaced))
-        return {reason: reasons[reason] for reason in Unplaced}
+    def geocoder_counts(self) -> dict[str, int]:
+        """The same for the geocoder, and how many properties share a position."""
+        places = [answer for answer in self.geocoded.values() if isinstance(answer, Geocode)]
+        exact = sum(place.exact for place in places)
+        shared = Counter((place.latitude, place.longitude) for place in places)
+        reasons = Counter(
+            answer for answer in self.geocoded.values() if isinstance(answer, NotGeocoded)
+        )
+        return {
+            "asked_accounts": len(self.geocoded),
+            "placed_accounts": len(places),
+            "exact": exact,
+            "not_exact": len(places) - exact,
+            "unplaced_accounts": reasons.total(),
+            **{reason.value: reasons[reason] for reason in NotGeocoded},
+            "shared_position_accounts": sum(count for count in shared.values() if count > 1),
+        }
 
     @property
     def placed_accounts(self) -> int:
-        return sum(self.placed.values())
+        """How many properties either source placed."""
+        return (
+            self.address_point_counts["placed_accounts"] + self.geocoder_counts["placed_accounts"]
+        )
 
     @property
     def match_rate(self) -> float:
@@ -93,11 +136,22 @@ class AddressPointEnrichmentReport:
         return {
             "eligible_accounts": len(self.matches),
             "placed_accounts": self.placed_accounts,
-            "placed": self.placed,
             "unplaced_accounts": len(self.matches) - self.placed_accounts,
-            "unplaced": self.unplaced,
             "match_rate": self.match_rate,
+            "address_points": self.address_point_counts,
+            "geocoder": self.geocoder_counts,
         }
+
+    def position(self, prop_id: str) -> tuple[Placement | Geocode, CoordinateSource, int] | None:
+        """The place of a property, the source that gave it and the source's year, if it has one."""
+        match = self.matches.get(prop_id)
+        if isinstance(match, Placement):
+            return match, CoordinateSource.ADDRESS_POINT, self.source.source_year
+        answer = self.geocoded.get(prop_id)
+        if isinstance(answer, Geocode):
+            # The geocoder publishes no year of its own.
+            return answer, CoordinateSource.STREET_GEOCODE, self.target_year
+        return None
 
 
 @dataclass(frozen=True)
@@ -110,7 +164,7 @@ class AddressPointEnrichmentResult:
 
 
 class BrazosAddressPointEnrichment:
-    """Measure which properties the county's address points can place, and place them."""
+    """Measure which properties the two sources can place, and place them."""
 
     def __init__(self, reporter: StageReporter | None = None):
         self._reporter = reporter or SilentStageReporter()
@@ -158,16 +212,28 @@ class BrazosAddressPointEnrichment:
     def _measure(
         self, request: AddressPointEnrichmentRequest, operation: ImportOperation
     ) -> AddressPointEnrichmentReport:
-        """Match every eligible property, and record the counts, without changing a property."""
+        """Ask both sources, and record the counts, without changing a property."""
         _published_snapshot(BrazosPropertySnapshot.objects.all(), request.target_year)
         source = self._read_source(operation)
-        addresses = dict(
-            _eligible_accounts(request.target_year).values_list("prop_id", "situs_address")
+        addresses = {
+            prop_id: SitusAddress(street, city, postal_code)
+            for prop_id, street, city, postal_code in _eligible_accounts(
+                request.target_year
+            ).values_list("prop_id", "situs_address", "situs_city", "situs_zip")
+        }
+        matches = match_addresses(
+            source.points, {prop_id: address.street for prop_id, address in addresses.items()}
         )
+        left = {
+            prop_id: address
+            for prop_id, address in addresses.items()
+            if matches[prop_id] in ASKED_OF_GEOCODER
+        }
         report = AddressPointEnrichmentReport(
             target_year=request.target_year,
             source=source,
-            matches=match_addresses(source.points, addresses),
+            matches=matches,
+            geocoded=self._geocode(left, source, operation),
         )
         operation.evidence["measured"] = report.evidence()
         return report
@@ -184,13 +250,35 @@ class BrazosAddressPointEnrichment:
         )
         return source
 
+    def _geocode(
+        self,
+        addresses: Mapping[str, SitusAddress],
+        source: AddressPointSource,
+        operation: ImportOperation,
+    ) -> dict[str, Geocode | NotGeocoded]:
+        """Ask the geocoder, recording what is asked before the service can fail."""
+        operation.evidence["geocoder"] = {
+            "service": CENSUS_GEOCODER_URL,
+            "benchmark": CENSUS_BENCHMARK,
+        }
+        streets = street_addresses(
+            source.points, {prop_id: address.street for prop_id, address in addresses.items()}
+        )
+        return geocode(
+            {
+                prop_id: replace(address, street=streets[prop_id])
+                for prop_id, address in addresses.items()
+            },
+            log=self._reporter.stdout.write,
+        )
+
 
 def _rejection(report: AddressPointEnrichmentReport, minimum_match_rate: float) -> str | None:
     """Why the positions of ``report`` must not be written, if anything says so."""
     if not report.matches:
         return "No property that owns a residential improvement is without coordinates."
     if not report.placed_accounts:
-        return "The county's address points place no property."
+        return "Neither the county's address points nor the US Census geocoder places a property."
     if report.match_rate < minimum_match_rate:
         return (
             f"The measured match rate of {report.match_rate:.4f} is below the required minimum "
@@ -204,19 +292,17 @@ def _place(
 ) -> AddressPointEnrichmentAudit:
     """Write the measured positions and the audit row, or neither."""
     with fenced_write():
-        # Reading the points takes minutes, so the snapshot is checked again under its lock.
+        # Asking the two services takes minutes, so the snapshot is checked again under its lock.
         snapshot = _published_snapshot(
             BrazosPropertySnapshot.objects.select_for_update(), report.target_year
         )
         placed = []
         # Only accounts that are still eligible: a position that exists is never replaced.
         for account in _eligible_accounts(report.target_year).select_for_update():
-            match = report.matches.get(account.prop_id)
-            if isinstance(match, Placement):
-                account.latitude = Decimal(str(match.latitude))
-                account.longitude = Decimal(str(match.longitude))
-                account.coordinate_source = CoordinateSource.ADDRESS_POINT
-                account.coordinate_source_year = report.source.source_year
+            if position := report.position(account.prop_id):
+                place, account.coordinate_source, account.coordinate_source_year = position
+                account.latitude = Decimal(str(place.latitude))
+                account.longitude = Decimal(str(place.longitude))
                 placed.append(account)
         # Small batches: see GisRefreshStage._load.
         PropertyAccount.objects.bulk_update(placed, COORDINATE_FIELDS, batch_size=200)

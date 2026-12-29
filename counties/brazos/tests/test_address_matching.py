@@ -10,6 +10,7 @@ from counties.brazos.address_matching import (
     Placement,
     Unplaced,
     match_addresses,
+    street_addresses,
 )
 
 #: About 111 m north, and about 11 m north.
@@ -318,3 +319,41 @@ class SeveralAddressesTests(AddressMatchingTestCase):
                 "3": Unplaced.NO_ADDRESS_POINT,
             },
         )
+
+
+class StreetAddressTests(SimpleTestCase):
+    """What is left of BCAD's address for a geocoder, which knows streets and no units."""
+
+    def assert_sent(self, address: str, expected: str, *streets: str) -> None:
+        points = [point("1", street) for street in streets]
+        self.assertEqual(street_addresses(points, {"1": address}), {"1": expected})
+
+    def test_unit_after_a_street_of_the_county_is_left_out(self):
+        for address, expected in (
+            ("12 HERON 7", "12 HERON"),
+            ("12 HERON ST #7", "12 HERON ST"),
+            ("12 HERON ST E 7", "12 HERON ST E"),
+            ("12 W HERON ST A-101", "12 W HERON ST"),
+            ("12 HERON ST", "12 HERON ST"),
+        ):
+            with self.subTest(address):
+                self.assert_sent(address, expected, "HERON")
+
+    def test_longest_street_of_the_county_wins(self):
+        self.assert_sent("12 AVENUE B 7", "12 AVENUE B", "AVENUE", "AVENUE B")
+        self.assert_sent("12 FM 159 7", "12 FM 159", "FM 159")
+
+    def test_unit_after_the_type_of_an_unknown_street_is_left_out(self):
+        self.assert_sent("12 EGRET DR 7", "12 EGRET DR", "HERON")
+        self.assert_sent("12 EGRET PARK LN 7", "12 EGRET PARK LN", "HERON")
+
+    def test_word_that_can_be_a_street_name_stays(self):
+        """Without a street or a type that the reading knows, nothing says that "159" is a unit."""
+        self.assert_sent("12 FM 159", "12 FM 159", "HERON")
+        self.assert_sent("12 AVENUE B", "12 AVENUE B", "HERON")
+        self.assert_sent("12 W AVENUE B", "12 W AVENUE B", "HERON")
+
+    def test_marks_of_the_roll_are_left_out(self):
+        for address in ("12 EGRET (PVT) DR 7", "12 EGRET DR (COB)", "12  egret dr. (PVT"):
+            with self.subTest(address):
+                self.assert_sent(address, "12 EGRET DR")

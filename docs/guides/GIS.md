@@ -142,14 +142,15 @@ published snapshot is Partial, that is, was loaded without GIS data
 ([DATABASE.md](DATABASE.md#brazos-county-production-path)). If `enrich_brazos_coordinates` gave a
 property coordinates from an earlier year's file and the new file does not have that property, the
 command removes them. One warning counts these properties, which then have no comparables and no report.
-Positions from the county's address points (below) stay, unless the file has one usable parcel for the
-property: that parcel's position then replaces them. The warnings above that name properties without
-coordinates are about the file alone, so such a property can still have a position from the address points.
+Positions from the county's address points or the US Census geocoder (below) stay, unless the file has one
+usable parcel for the property: that parcel's position then replaces them. The warnings above that name properties without
+coordinates are about the file alone, so such a property can still have a position from one of these two.
 
 #### Properties that BCAD's parcel layer leaves out
 
 Some homes in BCAD's roll have no parcel in its layer, so they have no coordinates. The address
-points of the county's 911 data can place most of them. First measure how many:
+points of the county's 911 data can place most of them, and the US Census geocoder some of the others. First
+measure how many:
 
 ```bash
 docker compose exec web python manage.py enrich_brazos_address_points --year <published year>
@@ -157,15 +158,21 @@ docker compose exec web python manage.py enrich_brazos_address_points --year <pu
 
 This changes no property. The command reads every address point of the county from the
 [StratMap Address Points service](https://feature.geographic.texas.gov/arcgis/rest/services/Address_Points/stratmap_address_points_48_most_recent/MapServer/0)
-of the Texas Geographic Information Office, which takes about 90 seconds. No file is kept. If the service
-fails or sends less than the whole county, the command fails and reports no measurement. It holds the
+of the Texas Geographic Information Office, which takes about 90 seconds. Then it sends the addresses that
+the points do not place to the [US Census geocoder](https://geocoding.geo.census.gov/geocoder/), all in one
+request (one for each 10,000). No file is kept. If a service fails, or does not send the whole county or an
+answer for every address, the command fails and reports no measurement. It holds the
 Brazos import lock while it runs, so another Brazos import cannot run at the same time.
 
 `eligible_accounts` counts the properties that own a residential improvement and have no coordinates.
 Every other account is left out, such as bare land or a commercial building. The address of a business or
 mobile-home account is also not the place of a parcel.
-`placed_accounts` counts those that a point answers, and `match_rate` is their share. Each is in one tier,
-which says what the match ignored:
+
+The report has a line of counts for each source and one for the total, whose `match_rate` is the share that
+either source places.
+
+On the line "Address-point coverage", `placed_accounts` counts the properties that a point answers. Each is
+in one tier, which says what the match ignored:
 
 | Count | The county has the same house number and street, and |
 |---|---|
@@ -173,7 +180,7 @@ which says what the match ignored:
 | `building` | the same street type, spelled the same, but another unit, or a unit on one side only |
 | `no_street_type` | another spelling of the street type ("CIR" and "CR"), another type, or none on one side. Points of the same type win over the others, and points with another direction do not count. Among the points that are left, the unit is the same too, unless none has it |
 
-The others have no position, for one of these reasons:
+The points do not place the others, for one of these reasons:
 
 | Count | Meaning |
 |---|---|
@@ -182,10 +189,28 @@ The others have no position, for one of these reasons:
 | `no_address_point` | The county has no point with that house number and street |
 | `no_house_number` | BCAD's address has no house number |
 
+The geocoder is asked about `points_apart` and `no_address_point` only. It gets the house number and street,
+the city and the ZIP, without the unit
+where the command can tell it from the street name. It places an address whose direction it does not know, and does not
+say so, which is why a property counted under `direction` is not sent and stays without a position. The line
+"Geocoder coverage" has these counts:
+
+| Count | Meaning |
+|---|---|
+| `asked_accounts` | Properties that it was asked about |
+| `exact`, `not_exact` | Properties that it placed, by what it calls its own match |
+| `no_match` | It does not know the address |
+| `tie` | Several places answer equally well |
+| `outside_county` | It found a place that is not in or near Brazos County, which is not used |
+| `shared_position_accounts` | Properties it placed at the same position as another one |
+
+The geocoder works out a position along the street from the house number, so it is on the street and not at
+the house. It ignores the unit, so the units of one building share a position.
+
 `source_year` is the year in which the state acquired the points, and `points_without_position` counts
 points that the service sent without a place, which are ignored. Imports in Django admin lists the run as
-`address_point_analysis`. Its evidence holds the same counts, the service address, the query and a digest
-of what was read.
+`address_point_analysis`. Its evidence holds the same counts, the address of each service, the query and a
+digest of the points that were read.
 
 To place the properties, run it with `--apply` and the smallest `match_rate` that you accept:
 
@@ -194,11 +219,12 @@ docker compose exec web python manage.py enrich_brazos_address_points --year <pu
   --apply --minimum-match-rate <0 to 1>
 ```
 
-It reads the points and measures again, and then writes at once, without a review. It gives each placed
-property its coordinates, the source `brazos-911-address-point` and the `source_year`, and it adds one row
-to the audit table `AddressPointEnrichmentAudit`. Properties that have coordinates keep them. It
-refuses, and changes nothing, when `match_rate` is lower than the minimum, when no property can be placed,
-or when the year is not the published one. Imports lists the run as `address_point_enrichment`, and a
+It asks both services and measures again, and then writes at once, without a review. It gives each placed
+property its coordinates and their source, and it adds one row to the audit table
+`AddressPointEnrichmentAudit`. The source is `brazos-911-address-point` with the `source_year`, or
+`us-census-geocoder` with the published year, because the geocoder names no year for its data. Properties
+that have coordinates keep them. It refuses, and changes nothing, when `match_rate` is lower than the
+minimum, when no property can be placed, or when the year is not the published one. Imports lists the run as `address_point_enrichment`, and a
 refused one there keeps its counts too.
 
 Every import that publishes Brazos property data creates the properties again without these positions, also

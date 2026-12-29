@@ -1,5 +1,5 @@
-"""``enrich_brazos_address_points`` measures which properties the address points can place, and with
-``--apply`` places them."""
+"""``enrich_brazos_address_points`` measures which properties the address points and the US Census
+geocoder can place, and with ``--apply`` places them."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from django.test.utils import CaptureQueriesContext
 
 from counties.brazos.address_matching import match_addresses
 from counties.brazos.address_points import ADDRESS_POINTS_URL
+from counties.brazos.census_geocoder import CENSUS_GEOCODER_URL
 from counties.brazos.models import (
     AddressPointEnrichmentAudit,
     BrazosPropertySnapshot,
@@ -99,8 +100,11 @@ class MeasurementTests(AddressPointTestCase):
             "Address-point coverage: source_year=2026; target_year=2026; points_read=6; "
             "points_without_position=0; eligible_accounts=8; placed_accounts=3; exact=1; "
             "building=1; no_street_type=1; unplaced_accounts=5; direction=1; points_apart=1; "
-            "no_address_point=2; no_house_number=1; match_rate=0.3750",
+            "no_address_point=2; no_house_number=1\n",
             output,
+        )
+        self.assertIn(
+            "Total coverage: placed_accounts=3; unplaced_accounts=5; match_rate=0.3750\n", output
         )
         self.assertIn("no property was changed", output)
 
@@ -127,15 +131,30 @@ class MeasurementTests(AddressPointTestCase):
             {
                 "eligible_accounts": 2,
                 "placed_accounts": 1,
-                "placed": {"exact": 1, "building": 0, "no_street_type": 0},
                 "unplaced_accounts": 1,
-                "unplaced": {
+                "match_rate": 0.5,
+                "address_points": {
+                    "placed_accounts": 1,
+                    "exact": 1,
+                    "building": 0,
+                    "no_street_type": 0,
+                    "unplaced_accounts": 1,
                     "direction": 0,
                     "points_apart": 0,
                     "no_address_point": 1,
                     "no_house_number": 0,
                 },
-                "match_rate": 0.5,
+                "geocoder": {
+                    "asked_accounts": 1,
+                    "placed_accounts": 0,
+                    "exact": 0,
+                    "not_exact": 0,
+                    "unplaced_accounts": 1,
+                    "no_match": 1,
+                    "tie": 0,
+                    "outside_county": 0,
+                    "shared_position_accounts": 0,
+                },
             },
         )
 
@@ -284,7 +303,7 @@ class ApplyTests(AddressPointTestCase):
         self.assertEqual(self.location("3"), (None, None, "", None))
         self.assertEqual((everything_else(), list(BrazosPropertySnapshot.objects.values())), before)
         self.assertIn("eligible_accounts=3; placed_accounts=2; exact=1; building=1;", output)
-        self.assertIn("2 properties placed from the county's address points of 2026", output)
+        self.assertIn("Address-point enrichment applied: 2 properties placed.", output)
         self.assertNotIn("no property was changed", output)
 
     def test_leaves_every_other_property_as_it_was(self):
@@ -330,7 +349,7 @@ class ApplyTests(AddressPointTestCase):
         operation = ImportOperation.objects.get()
         self.assertEqual(audit.evidence, {"source_year": 2026, **operation.evidence["measured"]})
         self.assertEqual(audit.evidence["placed_accounts"], 2)
-        self.assertEqual(audit.evidence["unplaced"]["no_address_point"], 1)
+        self.assertEqual(audit.evidence["address_points"]["no_address_point"], 1)
         self.assertEqual(
             (operation.intent, operation.status, operation.requested_year),
             ("address_point_enrichment", "completed", YEAR),
@@ -374,7 +393,7 @@ class ApplyTests(AddressPointTestCase):
 
     def test_run_that_places_nothing_is_refused_at_any_minimum(self):
         self.service.features = [feature("99", "EGRET", "ST")]
-        self.assert_refused("place no property", minimum="0")
+        self.assert_refused("places a property", minimum="0")
         PropertyAccount.objects.all().delete()
         self.assert_refused("No property .* without coordinates", minimum="0")
 
@@ -458,6 +477,217 @@ class ApplyTests(AddressPointTestCase):
             self.apply()
         self.assertIsNone(self.location("1")[0])
         self.assertEqual(ImportOperation.objects.get().status, "failed")
+
+
+class GeocoderTestCase(AddressPointTestCase):
+    """Five properties without a position. The county has the street of each, and one address."""
+
+    def setUp(self):
+        super().setUp()
+        self.geocoder = self.service.geocoder
+        self.service.features = [
+            feature("12", "HERON", "ST", y=30.65, x=-96.35),
+            feature("18", "HERON", "ST", st_predir="W"),
+            feature("20", "HERON", "ST"),
+            feature("20", "HERON", "ST", y=30.75),
+        ]
+        self.add_account("1", "12 HERON ST")
+        self.add_account("2", "14 HERON ST 7", situs_city="BRYAN", situs_zip="77801")
+        self.add_account("3", "14 HERON ST 8", situs_city="BRYAN", situs_zip="77801")
+        self.add_account("4", "20 (PVT) HERON ST")
+        self.add_account("5", "18 E HERON ST")
+        self.geocoder.places = {
+            "12 HERON ST": "Exact -96.39,30.69",
+            "14 HERON ST": "Non_Exact -96.36,30.67",
+            "18 E HERON ST": "Exact -96.38,30.68",
+            "20 HERON ST": "Exact -96.370429147083,30.671424041365",
+        }
+
+    def run_command(self, *options: str) -> str:
+        output = StringIO()
+        with self.service.online():
+            call_command(
+                "enrich_brazos_address_points", "--year", str(YEAR), *options, stdout=output
+            )
+        return output.getvalue()
+
+    def positions(self) -> dict[str, list]:
+        return {
+            prop_id: position
+            for prop_id, *position in PropertyAccount.objects.values_list(
+                "prop_id",
+                "latitude",
+                "longitude",
+                "coordinate_source",
+                "coordinate_source_year",
+            )
+        }
+
+
+class GeocoderTests(GeocoderTestCase):
+    """The US Census geocoder is asked for what the county's address points do not place."""
+
+    def test_asks_once_for_every_property_that_the_points_leave(self):
+        """Not for the one whose direction the county contradicts, nor for one without a number."""
+        self.add_account("6", "HERON ST")
+        self.add_account("7", "")
+        self.add_account("business", "14 HERON ST", improvement="")
+
+        self.measure()
+
+        self.assertEqual(
+            self.geocoder.batches,
+            [
+                [
+                    ["1", "14 HERON ST", "BRYAN", "TX", "77801"],
+                    ["2", "14 HERON ST", "BRYAN", "TX", "77801"],
+                    ["3", "20 HERON ST", "", "TX", ""],
+                ]
+            ],
+        )
+
+    def test_asks_nothing_when_the_points_leave_nothing(self):
+        PropertyAccount.objects.filter(prop_id__in=("2", "3", "4")).delete()
+        output = self.measure()
+        self.assertEqual(self.geocoder.batches, [])
+        self.assertIn("Geocoder coverage: asked_accounts=0; placed_accounts=0;", output)
+        self.assertNotIn("ignores the unit", output)
+
+    def test_large_batch_is_split_at_the_limit_of_the_service(self):
+        with patch("counties.brazos.census_geocoder.BATCH_ADDRESSES", 2):
+            output = self.measure()
+        self.assertEqual([len(batch) for batch in self.geocoder.batches], [2, 1])
+        self.assertIn("Geocoder coverage: asked_accounts=3; placed_accounts=3;", output)
+
+    def test_reports_each_source_apart(self):
+        for number, place in enumerate(("Tie", "No_Match", "Exact -95.36,29.76"), start=30):
+            self.add_account(str(number), f"{number} HERON ST")
+            self.geocoder.places[f"{number} HERON ST"] = place
+
+        output = self.measure()
+
+        self.assertIn(
+            "eligible_accounts=8; placed_accounts=1; exact=1; building=0; no_street_type=0; "
+            "unplaced_accounts=7; direction=1; points_apart=1; no_address_point=5; "
+            "no_house_number=0\n",
+            output,
+        )
+        self.assertIn(
+            "Geocoder coverage: asked_accounts=6; placed_accounts=3; exact=1; not_exact=2; "
+            "unplaced_accounts=3; no_match=1; tie=1; outside_county=1; "
+            "shared_position_accounts=2\n",
+            output,
+        )
+        self.assertIn(
+            "Total coverage: placed_accounts=4; unplaced_accounts=4; match_rate=0.5000\n", output
+        )
+
+    def test_says_that_the_units_of_a_building_share_a_position(self):
+        self.assertIn(
+            "The US Census geocoder works out a position along the street from the house number, "
+            "and ignores the unit. So the units of one building share a position: 2 of the 3 "
+            "properties that it can place have the same position as another one.",
+            self.measure(),
+        )
+
+    def test_leaves_what_was_asked_on_the_import_operation(self):
+        self.measure()
+        evidence = ImportOperation.objects.get().evidence
+        self.assertEqual(
+            evidence["geocoder"],
+            {"service": CENSUS_GEOCODER_URL, "benchmark": "Public_AR_Current"},
+        )
+        self.assertEqual(evidence["measured"]["geocoder"]["not_exact"], 2)
+
+    def test_apply_names_the_source_of_each_position(self):
+        output = self.run_command("--apply", "--minimum-match-rate", "0.8")
+
+        geocoded = ["us-census-geocoder", YEAR]
+        self.assertEqual(
+            self.positions(),
+            {
+                "1": [Decimal("30.65"), Decimal("-96.35"), "brazos-911-address-point", YEAR],
+                "2": [Decimal("30.67"), Decimal("-96.36"), *geocoded],
+                "3": [Decimal("30.67"), Decimal("-96.36"), *geocoded],
+                "4": [Decimal("30.6714240"), Decimal("-96.3704291"), *geocoded],
+                "5": [None, None, "", None],
+            },
+        )
+        self.assertIn("Address-point enrichment applied: 4 properties placed.", output)
+        audit = AddressPointEnrichmentAudit.objects.get()
+        self.assertEqual(audit.updated_count, 4)
+        self.assertEqual(audit.evidence["address_points"]["placed_accounts"], 1)
+        self.assertEqual(audit.evidence["geocoder"]["placed_accounts"], 3)
+
+    def test_geocoded_position_has_the_target_year_and_not_that_of_the_points(self):
+        for row in self.service.features:
+            row["attributes"]["date_acq"] = "2024-04-08"
+        self.run_command("--apply", "--minimum-match-rate", "0")
+        self.assertEqual(self.positions()["1"][3], 2024)
+        self.assertEqual(self.positions()["2"][3], YEAR)
+
+    def test_minimum_share_counts_both_sources(self):
+        with self.assertRaisesRegex(CommandError, "0.8000 is below the required minimum of 0.81"):
+            self.run_command("--apply", "--minimum-match-rate", "0.81")
+        self.assertIsNone(self.positions()["2"][0])
+
+    def test_geocoder_alone_can_place_properties(self):
+        self.service.features = [feature("99", "EGRET", "ST")]
+        self.run_command("--apply", "--minimum-match-rate", "0")
+        self.assertEqual(self.positions()["1"][2], "us-census-geocoder")
+
+    def test_second_run_asks_only_for_what_is_still_without_a_position(self):
+        del self.geocoder.places["20 HERON ST"]
+        self.run_command("--apply", "--minimum-match-rate", "0")
+        first = self.positions()
+        self.geocoder.batches.clear()
+        self.geocoder.places["20 HERON ST"] = "Exact -96.37,30.68"
+        # The county now has the address of two properties that the geocoder placed.
+        self.service.features.append(feature("14", "HERON", "ST"))
+
+        self.run_command("--apply", "--minimum-match-rate", "0")
+
+        self.assertEqual([len(batch) for batch in self.geocoder.batches], [1])
+        self.assertEqual(self.positions(), {**first, "4": self.positions()["4"]})
+        self.assertEqual(self.positions()["4"][0], Decimal("30.68"))
+
+
+class GeocoderFailureTests(GeocoderTestCase):
+    """A geocoder that does not answer for every address fails the run, and nothing is placed."""
+
+    def test_failed_request_is_repeated(self):
+        self.geocoder.answers = [requests.ConnectionError("reset"), 503]
+        self.assertIn("Geocoder coverage: asked_accounts=3; placed_accounts=3;", self.measure())
+        self.assertEqual(len(self.geocoder.batches), 3)
+
+    def test_geocoder_that_does_not_answer_fails_the_run(self):
+        for answer, message in (
+            (requests.ConnectionError("no route"), "no route"),
+            (requests.Timeout("too slow"), "too slow"),
+            (500, "500 Server Error"),
+            ("<html><body>Unavailable</body></html>", "row 1 of the answer cannot be read"),
+            ('"1","12 HERON ST","No_Match"\n', "answered for 1 of 3 addresses"),
+        ):
+            for options in ((), ("--apply", "--minimum-match-rate", "0")):
+                with self.subTest(answer, options=options):
+                    ImportOperation.objects.all().delete()
+                    self.geocoder.batches.clear()
+                    self.geocoder.answers = [answer] * 3
+
+                    with self.assertRaisesRegex(
+                        CommandError, f"Could not ask the US Census geocoder: .*{message}"
+                    ):
+                        self.run_command(*options)
+
+                    self.assertEqual(len(self.geocoder.batches), 3)
+                    self.assertEqual(
+                        {position[0] for position in self.positions().values()}, {None}
+                    )
+                    self.assertFalse(AddressPointEnrichmentAudit.objects.exists())
+                    operation = ImportOperation.objects.get()
+                    self.assertEqual(operation.status, "failed")
+                    self.assertEqual(operation.evidence["geocoder"]["service"], CENSUS_GEOCODER_URL)
+                    self.assertNotIn("measured", operation.evidence)
 
 
 class ReadTests(AddressPointTestCase):

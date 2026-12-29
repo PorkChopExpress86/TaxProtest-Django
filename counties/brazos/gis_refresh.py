@@ -72,8 +72,8 @@ warning that names such properties (#571).
 
 A property that the parcel layer does not have loses coordinates that
 ``enrich_brazos_coordinates`` took from an earlier year's layer, and one warning
-counts such properties (#546). A position from the county's address points stays until
-the layer has one usable position for the property (#583).
+counts such properties (#546). A position from the county's address points or the US
+Census geocoder stays until the layer has one usable position for the property (#583).
 """
 
 from __future__ import annotations

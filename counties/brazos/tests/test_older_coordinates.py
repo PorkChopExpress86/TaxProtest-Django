@@ -274,6 +274,21 @@ class AddressPointPositionTests(LayerTestCase):
                     ],
                 )
 
+    def test_position_that_the_geocoder_gave_stays_too(self):
+        for source_year in (YEAR, YEAR - 1):
+            with self.subTest(source_year):
+                self.publish_placed(point_year=source_year)
+                PropertyAccount.objects.filter(prop_id=f"{self.PLACED:012d}").update(
+                    coordinate_source="us-census-geocoder"
+                )
+                geocoded = (*self.point_position[:2], "us-census-geocoder", source_year)
+                self.stage_layer(YEAR, [KEPT])
+
+                candidate = self.publish("load_brazos_gis")
+
+                self.assertEqual(self.location(self.PLACED), geocoded)
+                self.assertEqual(candidate.operation.warnings, [ONE_CLEARED])
+
     def test_position_of_a_property_with_several_parcels_stays(self):
         for point_year in (YEAR, YEAR - 1):
             with self.subTest(point_year):
