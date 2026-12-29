@@ -2,19 +2,23 @@
 
 ``enrich_brazos_coordinates`` gives a Partial snapshot the coordinates of an earlier year's layer.
 The recovery then publishes the layer of the snapshot's own year, which can lack some properties.
+``enrich_brazos_address_points`` gives some of these a position of its own, which stays (#583).
 """
 
 from __future__ import annotations
 
 import tempfile
 import zipfile
+from decimal import Decimal
 from pathlib import Path
 
+from django.core.management import call_command
 from django.urls import reverse
 from django.utils.html import escape
 
-from counties.brazos.models import PropertyAccount
+from counties.brazos.models import PropertyAccount, PropertyImprovement
 from counties.brazos.portal import certified_archive_name
+from counties.brazos.tests.fake_address_points import FakeAddressPoints, feature
 from counties.brazos.tests.test_bcad_archives import NEWER_LONGITUDE, YEAR, BcadArchiveTestCase
 from counties.brazos.tests.test_property_coverage import write_pacs
 from counties.common.models import ImportCandidate, ImportOperation
@@ -36,7 +40,7 @@ SPLIT = (
 )
 
 
-class OlderCoordinatesTests(BcadArchiveTestCase):
+class LayerTestCase(BcadArchiveTestCase):
     def stage_certified(self, prop_ids: list[int], *, acreage: bool = False) -> None:
         with (
             tempfile.TemporaryDirectory() as tmp,
@@ -94,6 +98,8 @@ class OlderCoordinatesTests(BcadArchiveTestCase):
     def latest_operation(self) -> ImportOperation:
         return ImportOperation.objects.filter(county="brazos").latest("started_at")
 
+
+class OlderCoordinatesTests(LayerTestCase):
     def test_recovery_clears_only_the_property_that_the_new_layer_lacks(self):
         self.publish_enriched([KEPT, MISSING])
         self.stage_layer(YEAR, [KEPT])
@@ -211,3 +217,80 @@ class OlderCoordinatesTests(BcadArchiveTestCase):
         self.assertEqual([self.location(KEPT), self.location(MISSING)], before)
         self.assertEqual(self.latest_operation().warnings, [])
         self.assertNotIn("Cleared the older", self.output.getvalue())
+
+
+class AddressPointPositionTests(LayerTestCase):
+    """What a parcel layer does with a position that came from the county's address points."""
+
+    PLACED = 10088
+
+    def publish_placed(self, *, point_year: int = YEAR) -> None:
+        """Publish a Partial snapshot, and give one property the address point's position."""
+        self.publish_enriched([KEPT, MISSING], others=(self.PLACED,))
+        prop_id = f"{self.PLACED:012d}"
+        PropertyAccount.objects.filter(prop_id=prop_id).update(situs_address="12 HERON ST")
+        PropertyImprovement.objects.filter(prop_id=prop_id).delete()
+        PropertyImprovement.objects.create(
+            prop_id=prop_id, imp_id="1", tax_year=YEAR, improvement_type="R"
+        )
+        point = feature("12", "HERON", "ST", y=30.7, x=-96.4, date_acq=f"{point_year}-04-08")
+        with FakeAddressPoints(point).online():
+            call_command(
+                "enrich_brazos_address_points",
+                *("--year", str(YEAR), "--apply", "--minimum-match-rate", "1"),
+                stdout=self.output,
+            )
+        self.point_position = (
+            Decimal("30.7"),
+            Decimal("-96.4"),
+            "brazos-911-address-points",
+            point_year,
+        )
+        self.assertEqual(self.location(self.PLACED), self.point_position)
+
+    def test_position_of_a_property_that_the_layer_lacks_stays(self):
+        for point_year in (YEAR, YEAR - 1):
+            with self.subTest(point_year):
+                self.publish_placed(point_year=point_year)
+                self.stage_layer(YEAR, [KEPT])
+
+                candidate = self.publish("load_brazos_gis")
+
+                self.assertEqual(self.location(self.PLACED), self.point_position)
+                self.assertEqual(self.location(MISSING), (None, None, "", None))
+                self.assertEqual(candidate.operation.warnings, [ONE_CLEARED])
+                self.assertCountEqual(
+                    candidate.evidence["coordinate_provenance"],
+                    [
+                        {
+                            "prop_id": f"{prop_id:012d}",
+                            "coordinate_source": source,
+                            "coordinate_source_year": year,
+                        }
+                        for prop_id, source, year in (
+                            (KEPT, "bcad-certified-gis", YEAR),
+                            (self.PLACED, "brazos-911-address-points", point_year),
+                        )
+                    ],
+                )
+
+    def test_position_of_a_property_with_several_parcels_stays(self):
+        for point_year in (YEAR, YEAR - 1):
+            with self.subTest(point_year):
+                self.publish_placed(point_year=point_year)
+                self.stage_layer(YEAR, [KEPT, MISSING, self.PLACED, self.PLACED])
+
+                self.publish("load_brazos_gis")
+
+                self.assertEqual(self.location(self.PLACED), self.point_position)
+
+    def test_one_parcel_of_the_layer_replaces_the_position(self):
+        self.publish_placed()
+        self.stage_layer(YEAR, [KEPT, MISSING, self.PLACED])
+
+        operation = self.publish("load_brazos_gis").operation
+
+        latitude, _, *source = self.location(self.PLACED)
+        self.assertNotEqual(latitude, self.point_position[0])
+        self.assertEqual(source, ["bcad-certified-gis", YEAR])
+        self.assertEqual(operation.warnings, [])

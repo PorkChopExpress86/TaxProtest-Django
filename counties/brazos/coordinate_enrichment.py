@@ -8,11 +8,12 @@ from decimal import Decimal
 from pathlib import Path
 
 from counties.brazos.gis_coordinates import interpret_gis_coordinates
-from counties.brazos.gis_refresh import GisRefreshStage, shapefile_files
+from counties.brazos.gis_refresh import COORDINATE_FIELDS, GisRefreshStage, shapefile_files
 from counties.brazos.models import (
     BrazosPropertySnapshot,
     CoordinateCleanupState,
     CoordinateEnrichmentAudit,
+    CoordinateSource,
     PropertyAccount,
     SnapshotOutcome,
 )
@@ -26,14 +27,6 @@ from counties.common.import_source_selection import SOURCES_REUSABLE
 from counties.common.import_states import OperationStatus
 from counties.common.import_writers import fenced_write
 from counties.common.models import ImportOperation
-
-COORDINATE_SOURCE = "bcad-certified-gis"
-COORDINATE_FIELDS_UPDATED = (
-    "latitude",
-    "longitude",
-    "coordinate_source",
-    "coordinate_source_year",
-)
 
 BELOW_THRESHOLD = "Measured match rate is below the required threshold."
 
@@ -453,13 +446,13 @@ class BrazosCoordinateEnrichment:
                 if coordinates is None:
                     continue
                 account.latitude, account.longitude = coordinates
-                account.coordinate_source = COORDINATE_SOURCE
+                account.coordinate_source = CoordinateSource.PARCEL_LAYER
                 account.coordinate_source_year = report.source_year
                 matched_accounts.append(account)
 
             PropertyAccount.objects.bulk_update(
                 matched_accounts,
-                COORDINATE_FIELDS_UPDATED,
+                COORDINATE_FIELDS,
                 batch_size=200,
             )
             audit = self._record_audit(

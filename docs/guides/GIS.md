@@ -137,17 +137,20 @@ published snapshot is Partial, that is, was loaded without GIS data
 ([DATABASE.md](DATABASE.md#brazos-county-production-path)). If `enrich_brazos_coordinates` gave a
 property coordinates from an earlier year's file and the new file does not have that property, the
 command removes them. One warning counts these properties, which then have no comparables and no report.
+Positions from the county's address points (below) stay, unless the file has one usable parcel for the
+property: that parcel's position then replaces them. The warning that a property with several parcels gets
+no coordinates is about the file alone, so such a property can still have a position from the address points.
 
 #### Properties that BCAD's parcel layer leaves out
 
-Some homes in BCAD's roll have no parcel in its layer, so they have no coordinates. This command measures
-how many of them the address points of the county's 911 data can place:
+Some homes in BCAD's roll have no parcel in its layer, so they have no coordinates. The address
+points of the county's 911 data can place most of them. First measure how many:
 
 ```bash
 docker compose exec web python manage.py enrich_brazos_address_points --year <published year>
 ```
 
-It only measures: it changes no property. It reads every address point of the county from the
+This changes no property. The command reads every address point of the county from the
 [StratMap Address Points service](https://feature.geographic.texas.gov/arcgis/rest/services/Address_Points/stratmap_address_points_48_most_recent/MapServer/0)
 of the Texas Geographic Information Office, which takes about 90 seconds. No file is kept. If the service
 fails or sends less than the whole county, the command fails and reports no measurement. It holds the
@@ -177,6 +180,25 @@ The others have no position, for one of these reasons:
 points that the service sent without a place, which are ignored. Imports in Django admin lists the run as
 `address_point_analysis`. Its evidence holds the same counts, the service address, the query and a digest
 of what was read.
+
+To place the properties, run it with `--apply` and the smallest `match_rate` that you accept:
+
+```bash
+docker compose exec web python manage.py enrich_brazos_address_points --year <published year> \
+  --apply --minimum-match-rate <0 to 1>
+```
+
+It reads the points and measures again, and then writes at once, without a review. It gives each placed
+property its coordinates, the source `brazos-911-address-points` and the `source_year`, and it adds one row
+to the audit table `AddressPointEnrichmentAudit`. Properties that have coordinates keep them. It
+refuses, and changes nothing, when `match_rate` is lower than the minimum, when no property can be placed,
+or when the year is not the published one. Imports lists the run as `address_point_enrichment`, and a
+refused one there keeps its counts too.
+
+Run it with `--apply` again after each `refresh_brazos_annual` or `load_brazos_cad` that publishes: these
+create the properties again, without the positions that this command gave them. The minimum is a share of the
+properties that still have no coordinates. So a second run on the same data finds only those that the first
+could not place, and is refused.
 
 ---
 
