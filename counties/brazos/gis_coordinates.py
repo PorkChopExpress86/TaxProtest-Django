@@ -56,12 +56,34 @@ class GisCoordinateEvidence:
     #: the last row with usable coordinates, if any, for such a property:
     #: ``unambiguous_coordinates`` leaves it out.
     repeated_source_ids: tuple[str, ...] = ()
+    #: The identifiers, in order, of parcel rows whose shape has no point inside it. Such a row is
+    #: one of ``invalid_coordinate_records`` too, as is one whose shape is empty or missing.
+    refused_shape_ids: tuple[str, ...] = ()
 
     @property
     def unambiguous_coordinates(self) -> dict[str, Coordinate]:
         """The coordinates of the properties that have exactly one parcel row."""
         repeated = set(self.repeated_source_ids)
         return {key: place for key, place in self.coordinates.items() if key not in repeated}
+
+
+def _points_inside(shapes: Any) -> Any:
+    """Return a point inside each parcel: its centre, or another point when that is outside.
+
+    An invalid shape is repaired first. The point is empty for a shape that has no area to hold one.
+    """
+    import shapely
+
+    points = shapes.centroid
+    parcels = shapes.to_numpy().copy()
+    invalid = ~shapely.is_valid(parcels)
+    # "structure" keeps the area where parts overlap, and empties a polygon that has no area.
+    parcels[invalid] = shapely.make_valid(
+        parcels[invalid], method="structure", keep_collapsed=False
+    )
+    outside = ~shapely.contains(parcels, points.to_numpy())
+    points[outside] = shapely.point_on_surface(parcels[outside])
+    return points
 
 
 def interpret_gis_coordinates(frame: Any) -> GisCoordinateEvidence:
@@ -82,14 +104,16 @@ def interpret_gis_coordinates(frame: Any) -> GisCoordinateEvidence:
             unusable_id_records=0,
         )
 
-    centroids = frame.geometry.centroid
+    points = _points_inside(frame.geometry)
+    has_shape = ~(frame.geometry.isna() | frame.geometry.is_empty)
     if frame.crs.to_epsg() != 4326:
-        centroids = centroids.to_crs(epsg=4326)
+        points = points.to_crs(epsg=4326)
 
     normalized_ids: list[str] = []
     coordinates: dict[str, Coordinate] = {}
     invalid_coordinate_records = zero_id_records = unusable_id_records = 0
-    for raw_prop_id, point in zip(frame["PROP_ID"], centroids, strict=True):
+    refused_shape_ids: set[str] = set()
+    for raw_prop_id, point, drawn in zip(frame["PROP_ID"], points, has_shape, strict=True):
         prop_id = normalize_prop_id(raw_prop_id)
         if prop_id is None:
             if _whole_number(raw_prop_id) == 0:
@@ -99,6 +123,8 @@ def interpret_gis_coordinates(frame: Any) -> GisCoordinateEvidence:
             continue
         normalized_ids.append(prop_id)
         if point is None or point.is_empty:
+            if drawn:
+                refused_shape_ids.add(prop_id)
             invalid_coordinate_records += 1
             continue
         try:
@@ -128,4 +154,5 @@ def interpret_gis_coordinates(frame: Any) -> GisCoordinateEvidence:
         zero_id_records=zero_id_records,
         unusable_id_records=unusable_id_records,
         repeated_source_ids=repeated,
+        refused_shape_ids=tuple(sorted(refused_shape_ids)),
     )
