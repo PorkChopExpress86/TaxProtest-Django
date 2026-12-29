@@ -22,7 +22,8 @@ class Command(BaseCommand):
         "Census geocoder can place. With --apply, place them, "
         "and give those without a living area the one in the certified export. "
         "Apply it again each time an import publishes the Brazos property data, also a recovery "
-        "import: it recreates the properties without what this command gave them. "
+        "import, and once its parcel layer is loaded: the import recreates the properties without "
+        "what this command gave them. "
         "Only load_brazos_gis keeps them."
     )
 

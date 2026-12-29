@@ -206,12 +206,14 @@ address whose direction it does not know, and does not say so, which is why a pr
 The geocoder works out a position along the street from the house number, so it is on the street and not at
 the house. It ignores the unit, so the units of one building share a position.
 
-`source_year` is the year in which the state acquired the points, and `points_without_position` counts
-points that the service sent without a place, which are ignored. The `living_area_` counts on the line
-"Total coverage" say where the living area of the placed properties comes from: `from_export` from the
-certified export, `from_parcel_layer` from the parcel data, which has the property but gives it no position,
-and `unknown` from neither. Imports in Django admin lists the run as `address_point_analysis`. Its evidence
-holds the same counts, the address of each service, the query and a digest of the points that were read.
+`source_year` is the year in which the state acquired the points, and `points_without_position` counts points
+that the service sent without a place, which are ignored. The `living_area_` counts on the line "Total
+coverage" say where the living area of the placed properties comes from: `from_export` from the certified
+export, `from_parcel_layer` from the parcel data, which has the property but gives it no position, and
+`unknown` from neither. `from_parcel_layer` also counts a property that kept the export's living area from an
+earlier run of this command and has lost its position since. Imports in Django admin lists the run as
+`address_point_analysis`. Its evidence holds the same counts, the address of each service, the query and a
+digest of the points that were read.
 
 To place the properties, run it with `--apply` and the smallest `match_rate` that you accept:
 
@@ -229,12 +231,15 @@ export's](#where-a-brazos-propertys-living-area-comes-from). Properties that hav
 refuses, and changes nothing, when `match_rate` is lower than the minimum, when no property can be placed,
 when a living area is too large to be stored (the message names the property), or when the year is not the
 published one. Imports lists the run as `address_point_enrichment`, and a refused one there keeps its counts
-too.
+too, except one for a year that is not the published one, which is refused before anything is read.
 
 Every import that publishes Brazos property data creates the properties again without these positions and
 living areas, also a [recovery import](DATABASE.md#which-source-files-an-import-uses). Only `load_brazos_gis`
 keeps them. Run this command with `--apply` again once such an import is published: one that is held for
-review publishes only when it is applied in Django admin.
+review publishes only when it is applied in Django admin. If the import published no parcel data, as
+`load_brazos_cad` does, load the parcel layer first (step 2 of [Old import
+files](DATABASE.md#old-import-files)). Until then every home is without coordinates, and this command would
+place them all.
 
 Do not run it with `--apply` while a Brazos candidate waits to be approved or applied. It changes the
 published rows that the candidate was compared with, so the candidate is then refused with "Published baseline

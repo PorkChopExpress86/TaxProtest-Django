@@ -208,6 +208,9 @@ class MeasurementTests(AddressPointTestCase):
         )
         self.assertIn("eligible_accounts=1; placed_accounts=1", self.measure())
 
+        self.add_account("half a position", "12 HERON ST", latitude=Decimal("30.6"))
+        self.assertIn("eligible_accounts=2; placed_accounts=2", self.measure())
+
     def test_queries_do_not_grow_with_the_properties(self):
         self.service.features = [feature("12", "HERON", "ST")]
         self.add_account("1", "12 HERON ST")
