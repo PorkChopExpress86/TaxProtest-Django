@@ -49,7 +49,10 @@ class BrazoriaCadImportTests(TestCase):
     def _review_and_apply(self, candidate_id):
         candidate = ImportCandidate.objects.get(pk=candidate_id)
         self.assertEqual(candidate.state, "awaiting_review")
-        user = get_user_model().objects.create_superuser("brazoria-reviewer", password="test")
+        # A test can review twice, so the reviewer can exist already.
+        user, _ = get_user_model().objects.get_or_create(
+            username="brazoria-reviewer", defaults={"is_staff": True, "is_superuser": True}
+        )
         self.client.force_login(user)
         url = reverse("admin:data_importcandidate_review", args=[candidate.pk])
         binding = self.client.get(url).context["form"]["binding"].value()
