@@ -89,7 +89,7 @@ class AddressPointEnrichmentReport:
         return self.placed_accounts / len(self.matches) if self.matches else 0.0
 
     def evidence(self) -> dict[str, object]:
-        """The counts that the Import operation stores."""
+        """The counts that the Import operation and the audit row store."""
         return {
             "eligible_accounts": len(self.matches),
             "placed_accounts": self.placed_accounts,
