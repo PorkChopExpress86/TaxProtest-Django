@@ -195,7 +195,7 @@ docker compose exec web python manage.py enrich_brazos_address_points --year <pu
 ```
 
 It reads the points and measures again, and then writes at once, without a review. It gives each placed
-property its coordinates, the source `brazos-911-address-points` and the `source_year`, and it adds one row
+property its coordinates, the source `brazos-911-address-point` and the `source_year`, and it adds one row
 to the audit table `AddressPointEnrichmentAudit`. Properties that have coordinates keep them. It
 refuses, and changes nothing, when `match_rate` is lower than the minimum, when no property can be placed,
 or when the year is not the published one. Imports lists the run as `address_point_enrichment`, and a

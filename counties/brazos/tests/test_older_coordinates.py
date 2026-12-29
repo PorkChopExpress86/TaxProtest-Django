@@ -243,7 +243,7 @@ class AddressPointPositionTests(LayerTestCase):
         self.point_position = (
             Decimal("30.7"),
             Decimal("-96.4"),
-            "brazos-911-address-points",
+            "brazos-911-address-point",
             point_year,
         )
         self.assertEqual(self.location(self.PLACED), self.point_position)
@@ -269,7 +269,7 @@ class AddressPointPositionTests(LayerTestCase):
                         }
                         for prop_id, source, year in (
                             (KEPT, "bcad-certified-gis", YEAR),
-                            (self.PLACED, "brazos-911-address-points", point_year),
+                            (self.PLACED, "brazos-911-address-point", point_year),
                         )
                     ],
                 )

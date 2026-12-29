@@ -276,7 +276,7 @@ class ApplyTests(AddressPointTestCase):
 
         output = self.apply()
 
-        placed = ("brazos-911-address-points", 2026)
+        placed = ("brazos-911-address-point", 2026)
         self.assertEqual(self.location("1"), (Decimal("30.65"), Decimal("-96.35"), *placed))
         self.assertEqual(self.location("2"), (Decimal("30.66"), Decimal("-96.36"), *placed))
         self.assertEqual(self.location("3"), (None, None, "", None))
@@ -314,7 +314,7 @@ class ApplyTests(AddressPointTestCase):
         for row in self.service.features:
             row["attributes"]["date_acq"] = "2024-04-08"
         self.apply()
-        self.assertEqual(self.location("1")[2:], ("brazos-911-address-points", 2024))
+        self.assertEqual(self.location("1")[2:], ("brazos-911-address-point", 2024))
 
     def test_leaves_one_audit_row(self):
         self.apply("0.6")

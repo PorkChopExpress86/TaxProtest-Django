@@ -65,7 +65,7 @@ class CoordinateSource(StrEnum):
     #: The centroid of the property's parcel in BCAD's certified layer.
     PARCEL_LAYER = "bcad-certified-gis"
     #: The site point of the property's address in Brazos County's 911 data.
-    ADDRESS_POINT = "brazos-911-address-points"
+    ADDRESS_POINT = "brazos-911-address-point"
 
 
 class SnapshotOutcome(models.TextChoices):
