@@ -2,8 +2,9 @@
 
 BCAD's current parcel layer is a monthly owner-joined shapefile, not a
 tax-year-certified archive. This stage records its retrieval/as-of provenance,
-places each property at a point inside its parcel's shape, converted from the
-layer's coordinate system and never read from its coordinate columns, uses its
+places a property that has exactly one parcel row at a point inside that parcel's
+shape, if there is such a point within the county's limits (converted from the
+layer's coordinate system, never read from its coordinate columns), uses its
 verified site/state-class fields, and never writes rolling dollar values or
 certified living-area/year-built/class facts.
 """

@@ -43,6 +43,13 @@ class GisCoordinateTests(SimpleTestCase):
         latitude, longitude = evidence.coordinates["000000010013"]
         return Point(round(float(longitude), 7), round(float(latitude), 7))
 
+    def test_a_parcel_is_placed_at_its_centre(self):
+        shape = Polygon([(-95.44, 29.17), (-95.42, 29.17), (-95.435, 29.18), (-95.44, 29.18)])
+        centre = _layer([10013], [shape]).geometry.centroid.to_crs(4326).iloc[0]
+        place = self._place(shape)
+        self.assertAlmostEqual(place.x, centre.x, places=6)
+        self.assertAlmostEqual(place.y, centre.y, places=6)
+
     def test_a_parcel_whose_centre_is_outside_it_is_placed_inside_it(self):
         shape = Polygon(
             [
