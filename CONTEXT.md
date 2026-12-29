@@ -428,9 +428,9 @@ _Avoid_: certified GIS year, rolling value year
 
 **Brazoria annual refresh**:
 A qualified Brazoria certified-roll replacement combined with the current parcel
-layer's location evidence, or an explicit Partial property import when that layer
-is unavailable. Its certified property values and building facts come only from
-the roll.
+layer's location evidence. It always combines the two: the Partial property import
+is a separate, explicit request. Its certified property values and building facts
+come only from the roll.
 _Avoid_: GIS refresh, annual GIS match
 
 ## Operational risk verification

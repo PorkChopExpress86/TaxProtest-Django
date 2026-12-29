@@ -70,6 +70,11 @@ review: open Django admin, review the candidate, approve it, and apply it. Later
 reviewed the same way, and a material drop in outcome-ready coverage requires the shared coverage
 exception before it can publish.
 
+When the parcel layer cannot be fetched, read or validated, `refresh_brazoria_annual` fails and
+changes nothing, with or without `--dry-run`. To publish without the parcel layer, run
+`load_brazoria_cad`: the Partial snapshot it publishes has no comparables, protest reports or tax
+estimates until `load_brazoria_gis` succeeds.
+
 ## Data notes and limitations
 
 - **Exemption/jurisdiction rows** come from the certified `APPRAISAL_ENTITY_INFO.TXT`. Brazoria's
