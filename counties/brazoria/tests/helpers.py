@@ -299,16 +299,27 @@ def write_cad_archive(
     return path
 
 
-def write_parcel_zip(path: Path, rows: list[dict[str, object]]) -> Path:
+def write_parcel_zip(path: Path, rows: list[dict[str, object]], *, crs: bool = True) -> Path:
+    """Write a zipped parcel shapefile in EPSG:2278, which is what BCAD's layer is in.
+
+    A row's parcel is a small square around its ``longitude`` and ``latitude``, or its ``shape``:
+    a geometry in longitude and latitude, or None for a row without one. Rows with ``x_coord`` and
+    ``y_coord`` give the layer BCAD's coordinate columns. ``crs=False`` leaves out the ``.prj``.
+    """
     import geopandas as gpd
-    from shapely.geometry import Point
+    from shapely.geometry import Point, box
+
+    def parcel(row: dict[str, object]):
+        if "shape" in row:
+            return gpd.GeoSeries([row["shape"]], crs=4326).to_crs(2278).iloc[0]
+        centre = Point(row.get("longitude", -95.43), row.get("latitude", 29.17))
+        x, y = gpd.GeoSeries([centre], crs=4326).to_crs(2278).iloc[0].coords[0]
+        return box(x - 25, y - 25, x + 25, y + 25)
 
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         data = {
             "prop_id": [row["prop_id"] for row in rows],
-            "X_COORD": [row.get("longitude", -95.43) for row in rows],
-            "Y_COORD": [row.get("latitude", 29.17) for row in rows],
             "situs_disp": [row.get("situs", "100 MAIN ST") for row in rows],
             "state_cd": [row.get("state_cd", "A1") for row in rows],
             "file_as_na": [row.get("owner", "TARGET OWNER") for row in rows],
@@ -316,9 +327,11 @@ def write_parcel_zip(path: Path, rows: list[dict[str, object]]) -> Path:
             "simple_geo": [row.get("geo", "GEOTEST") for row in rows],
             "legal_desc": [row.get("legal", "LOT 1") for row in rows],
         }
+        if any("x_coord" in row for row in rows):
+            data["X_COORD"] = [row.get("x_coord") for row in rows]
+            data["Y_COORD"] = [row.get("y_coord") for row in rows]
         gdf = gpd.GeoDataFrame(
-            data,
-            geometry=[Point(r.get("longitude", -95.43), r.get("latitude", 29.17)) for r in rows],
+            data, geometry=[parcel(row) for row in rows], crs=2278 if crs else None
         )
         shape = folder / "PARCELS_W_OWNER.shp"
         gdf.to_file(shape)

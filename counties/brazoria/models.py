@@ -175,8 +175,8 @@ class PropertyAccount(models.Model):
     # shared readiness rules use comparison facts rather than a residential flag.
     state_class = models.CharField(max_length=10, blank=True, db_index=True)
 
-    # Coordinates come from BCAD's current parcel layer X_COORD/Y_COORD
-    # longitude/latitude attributes (WGS84 degrees), with retrieval provenance;
+    # Coordinates are a point inside the parcel's shape in BCAD's current parcel
+    # layer (WGS84 degrees), with retrieval provenance;
     # building characteristics come from the certified roll's attribute file.
     latitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
     longitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
