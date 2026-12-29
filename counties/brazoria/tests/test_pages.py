@@ -346,3 +346,16 @@ class HomesThatCannotBeComparedTests(TestCase):
 
     def test_the_queries_do_not_grow_when_no_candidate_can_be_compared(self):
         self.assert_same_queries_for_1_and_30(comparable=False)
+
+
+class SearchReadinessReasonTests(TestCase):
+    def test_an_account_without_an_owner_and_address_keeps_its_reason(self):
+        BrazoriaPropertySnapshot.objects.create(
+            tax_year=2025, outcome=SnapshotOutcome.COMPLETED, cad_source_year=2025
+        )
+        seed_home(SUBJECT, owner_name="", situs_address="")
+
+        self.assertEqual(
+            adapter.capabilities(SUBJECT).reason_for("search"),
+            "The active property record has no owner or address.",
+        )

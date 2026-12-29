@@ -102,6 +102,8 @@ and apply it in Django admin.
   the published features only when a property import that reads the certified roll after the change
   is published.
 - **Mineral roll** and mineral/utility protest analysis are out of scope for this county intake.
+- **Mineral and personal property accounts** (`MN` and `P`) are also in the certified roll. They
+  are imported, but the search does not list them. Mobile homes (`MH`) are listed.
 - The scheduled `counties.brazoria.tasks.check_brazoria_sources` task warns when BCAD offers a newer
   roll, changed parcel layer or changed tax-rate workbook, without loading data. Shared source
   cleanup retains and removes files only under Brazoria's registered runtime roots.
