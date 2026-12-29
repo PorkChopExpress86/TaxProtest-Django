@@ -109,13 +109,15 @@ while IFS=$'\t' read -r entry directory; do
   busy+="$pid  ${details:0:24}  ${details:25:100}"$'\n'
 done < <(find /proc/[0-9]*/cwd -maxdepth 0 -printf '%p\t%l\n' 2>/dev/null)
 if [ -n "$busy" ]; then
+  again="$(printf '%q' "$name")${discard_ignored:+ --discard-ignored}"
   cat >&2 <<ADVICE
 Processes that work in the worktree, each with its id, its start and the start of its command line:
 ${busy}
 To see all of a command line:
   ps -ww -o args= -p <id>
-- Your own shell: go to the main checkout, $main
-  (in Claude Code, ExitWorktree with action: "keep" if you entered with EnterWorktree).
+- Your own shell: leave the worktree in the same command:
+  cd $(printf '%q' "$main") && scripts/worktree-done $again
+  In Claude Code, call ExitWorktree with action: "keep" first if you entered with EnterWorktree.
 - Your own command: wait for it, or end it.
 - A process that is not yours: tell the user, and leave it alone.
 - A session or terminal that was started in the worktree cannot leave it: end it, and remove the worktree

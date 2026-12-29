@@ -107,6 +107,9 @@ async function main() {
     }
   }
 
+  const unverified = await run({})
+  check(/`verify` skill\. Report it/.test(unverified.prompts['review:spec']), 'the spec reviewer does not ask for the verify run')
+
   const { prompts } = await run(two)
   for (const [axis, own, other] of [['correctness-1', ...two.correctness], ['correctness-2', ...two.correctness.toReversed()]]) {
     check(prompts[`review:${axis}`].includes(own), `${axis} is not told its part`)

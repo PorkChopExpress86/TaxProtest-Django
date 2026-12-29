@@ -39,6 +39,8 @@ it. `scripts/ticket` does the mechanical steps; its header lists them.
 - Work test-first: see each new test fail before the change, and break each new check with
   `scripts/mutants.py`.
 - Use the `verify` skill when a page or an import command changes, and run `verify.sh down` at the end.
+  Put what it showed in the `notes` of `review-branch` and under "Evidence" in the pull request. When you
+  leave the run out, say so there, with the reason.
 - Finish with the focused tests, `scripts/dc guards`, `scripts/dc fmt` and `scripts/dc check`. Read
   their results, then commit.
 - Stop and report when the issue needs a decision that its text does not make, when its text is wrong

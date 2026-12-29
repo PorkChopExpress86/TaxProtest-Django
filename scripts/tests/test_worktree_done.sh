@@ -261,7 +261,11 @@ grep -qF "$pid  $("$REAL_PS" -o lstart= -p "$pid")  $REAL_SLEEP 60" "$TEST_ROOT/
 grep -qF "ps -ww -o args= -p <id>" "$TEST_ROOT/output" || fail "busy: no command that shows a whole command line"
 if grep -q "find:" "$TEST_ROOT/output"; then fail "busy: the errors of find are shown"; fi
 has_pushed busy || fail "busy: the refused run removed the pushed branch"
+grep -qxF "  cd $MAIN && scripts/worktree-done busy" "$TEST_ROOT/output" ||
+    fail "busy: no command that leaves the worktree: $(cat "$TEST_ROOT/output")"
 expect_refused busy "processes above work in" --discard-ignored
+grep -qxF "  cd $MAIN && scripts/worktree-done busy --discard-ignored" "$TEST_ROOT/output" ||
+    fail "busy: the command that leaves the worktree lost the option"
 expect_listed "$pid"
 end "$pid"
 expect_removed busy

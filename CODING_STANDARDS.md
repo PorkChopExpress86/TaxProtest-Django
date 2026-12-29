@@ -42,6 +42,21 @@ For a check that protects production or data, remove each protection in turn and
 check goes red (`scripts/mutants.py`). A check that stays green without its protection guards
 nothing.
 
+## Commands that write live rows directly
+
+`load_gis_data` and `enrich_brazos_address_points --apply` change the published rows at once, with no
+candidate to review. For such a command, new or changed, answer three questions from the code, and report
+each one whose answer is unsafe or missing from the command's guide:
+
+- **What must be loaded first?** The code refuses to write without it.
+- **What does each later import do to these rows?** Check a full import, one that publishes only part of
+  the data, and a recovery. If the rows are lost, the guide says what to run again and when.
+- **Does their loss hold an import for review?** `compare_coverage` counts them as lost, and a candidate that
+  already waits is refused with "Published baseline changed".
+
+(#608 passed its review with an `--apply` that also ran before the parcel layer was loaded, when it would place
+the homes that have a parcel too. And the next full import loses every home that it placed, #636.)
+
 ## Review scope
 
 Where the spec freezes a file or limits its edits to forced ones, style and naming findings in
