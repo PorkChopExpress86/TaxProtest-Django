@@ -35,7 +35,8 @@ scripts/dc check
 scripts/ci-wait
 
 # Targeted county test suites
-scripts/dc pytest counties/harris/tests -q
-scripts/dc pytest counties/brazos/tests -q
-scripts/dc pytest counties/common/tests -q
+scripts/dc pytest counties/harris/tests -q -n 4 --dist loadfile
+scripts/dc pytest counties/brazos/tests -q -n 4 --dist loadfile
+scripts/dc pytest counties/brazoria/tests -q -n 4 --dist loadfile
+scripts/dc pytest counties/common/tests -q -n 4 --dist loadfile
 ```
