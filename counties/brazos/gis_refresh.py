@@ -72,7 +72,8 @@ warning that names such properties (#571).
 
 A property that the parcel layer does not have loses coordinates that
 ``enrich_brazos_coordinates`` took from an earlier year's layer, and one warning
-counts such properties (#546).
+counts such properties (#546). A position from the county's address points stays until
+the layer has one usable position for the property (#583).
 """
 
 from __future__ import annotations
@@ -92,7 +93,7 @@ from django.core.management.base import CommandError
 
 from counties.brazos.column_limits import fits_column, limits_by_column
 from counties.brazos.gis_coordinates import interpret_gis_coordinates, normalize_prop_id
-from counties.brazos.models import PropertyAccount
+from counties.brazos.models import CoordinateSource, PropertyAccount
 from counties.brazos.portal import (
     GIS_PAGE,
     choose_archive,
@@ -129,6 +130,14 @@ PROPERTY_FIELDS_UPDATED = (
     "coordinate_source",
     "coordinate_source_year",
 )
+
+#: The fields of a property's position, which are replaced or kept together.
+COORDINATE_FIELDS = ("latitude", "longitude", "coordinate_source", "coordinate_source_year")
+
+
+def _from_parcel_layer(account: PropertyAccount) -> bool:
+    """Whether the account's position is one that a parcel layer gave, and so can take back."""
+    return account.coordinate_source == CoordinateSource.PARCEL_LAYER
 
 
 def _is_nan(value: object) -> bool:
@@ -329,10 +338,10 @@ class GisRefreshStage:
                 "class_code": building.class_code,
             }
             if latitude is None:
-                # The row can still name the source of the coordinates that this replaces.
+                # The property can still name the source of the coordinates that this replaces.
                 fields.update(coordinate_source="", coordinate_source_year=None)
             elif source_year is not None:
-                fields["coordinate_source"] = "bcad-certified-gis"
+                fields["coordinate_source"] = CoordinateSource.PARCEL_LAYER
                 fields["coordinate_source_year"] = source_year
             updates[prop_id] = fields
 
@@ -354,6 +363,10 @@ class GisRefreshStage:
                 continue
             # An address stored already is the certified export's, which wins.
             fields["situs_address"] = account.situs_address or fields["situs_address"]
+            if fields["latitude"] is None and not _from_parcel_layer(account):
+                # Without a position of its own, the layer replaces only an earlier layer's.
+                for name in COORDINATE_FIELDS:
+                    fields.pop(name)
             for name, value in fields.items():
                 setattr(account, name, value)
             accounts.append(account)
@@ -524,9 +537,16 @@ def shapefile_files(shapefile_path: Path) -> list[Path]:
 
 
 def _clear_older_coordinates(tax_year: int, layer_year: int) -> int:
-    """Clear coordinates of another year's layer, once the layer of ``layer_year`` is loaded."""
+    """Clear coordinates of another year's layer, once the layer of ``layer_year`` is loaded.
+
+    Coordinates that no parcel layer gave stay, also those of another year (#583).
+    """
     return (
-        PropertyAccount.objects.filter(tax_year=tax_year, coordinate_source_year__isnull=False)
+        PropertyAccount.objects.filter(
+            tax_year=tax_year,
+            coordinate_source=CoordinateSource.PARCEL_LAYER,
+            coordinate_source_year__isnull=False,
+        )
         .exclude(coordinate_source_year=layer_year)
         .update(latitude=None, longitude=None, coordinate_source="", coordinate_source_year=None)
     )

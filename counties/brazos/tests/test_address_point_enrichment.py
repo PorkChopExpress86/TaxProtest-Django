@@ -1,19 +1,22 @@
-"""``enrich_brazos_address_points`` measures which properties the address points can place."""
+"""``enrich_brazos_address_points`` measures which properties the address points can place, and with
+``--apply`` places them."""
 
 from __future__ import annotations
 
 from decimal import Decimal
 from io import StringIO
+from unittest.mock import patch
 
 import requests
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import connection
+from django.db import DatabaseError, connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
 from counties.brazos.address_points import ADDRESS_POINTS_URL
 from counties.brazos.models import (
+    AddressPointEnrichmentAudit,
     BrazosPropertySnapshot,
     CoordinateEnrichmentAudit,
     PropertyAccount,
@@ -156,6 +159,7 @@ class MeasurementTests(AddressPointTestCase):
 
         self.assertEqual([list(model.objects.values()) for model in models], before)
         self.assertFalse(CoordinateEnrichmentAudit.objects.exists())
+        self.assertFalse(AddressPointEnrichmentAudit.objects.exists())
 
     def test_only_a_residential_property_without_coordinates_is_eligible(self):
         self.service.features = [feature("12", "HERON", "ST")]
@@ -222,6 +226,197 @@ class MeasurementTests(AddressPointTestCase):
     def test_no_published_snapshot_is_refused(self):
         BrazosPropertySnapshot.objects.update(is_active=False)
         self.assert_fails("No Brazos property snapshot is published")
+
+
+class ApplyTests(AddressPointTestCase):
+    """What ``--apply`` writes, and what it refuses."""
+
+    def setUp(self):
+        super().setUp()
+        self.service.features = [
+            feature("12", "HERON", "ST", y=30.65, x=-96.35),
+            feature("14", "HERON", "ST", y=30.66, x=-96.36),
+        ]
+        self.add_account("1", "12 HERON ST")
+        self.add_account("2", "14 HERON ST 7")
+        self.add_account("3", "16 HERON ST")
+
+    def apply(self, minimum: str = "0.6", year: int = YEAR) -> str:
+        self.output = StringIO()
+        with self.service.online():
+            call_command(
+                "enrich_brazos_address_points",
+                *("--year", str(year), "--apply", "--minimum-match-rate", minimum),
+                stdout=self.output,
+            )
+        return self.output.getvalue()
+
+    def location(self, prop_id: str) -> tuple[object, ...]:
+        return PropertyAccount.objects.values_list(
+            "latitude", "longitude", "coordinate_source", "coordinate_source_year"
+        ).get(prop_id=prop_id, tax_year=YEAR)
+
+    def assert_refused(self, message: str, **request) -> None:
+        """An apply fails with ``message``, and leaves the rows and the audit table as they were."""
+        models = (PropertyAccount, BrazosPropertySnapshot, AddressPointEnrichmentAudit)
+        before = [list(model.objects.order_by("pk").values()) for model in models]
+        with self.assertRaisesRegex(CommandError, message):
+            self.apply(**request)
+        after = [list(model.objects.order_by("pk").values()) for model in models]
+        self.assertEqual(after, before)
+
+    def test_places_each_property_that_a_point_answers(self):
+        others = ("latitude", "longitude", "coordinate_source", "coordinate_source_year")
+
+        def everything_else() -> list[dict]:
+            rows = list(PropertyAccount.objects.order_by("prop_id").values())
+            return [{name: row[name] for name in row if name not in others} for row in rows]
+
+        before = everything_else(), list(BrazosPropertySnapshot.objects.values())
+
+        output = self.apply()
+
+        placed = ("brazos-911-address-point", 2026)
+        self.assertEqual(self.location("1"), (Decimal("30.65"), Decimal("-96.35"), *placed))
+        self.assertEqual(self.location("2"), (Decimal("30.66"), Decimal("-96.36"), *placed))
+        self.assertEqual(self.location("3"), (None, None, "", None))
+        self.assertEqual((everything_else(), list(BrazosPropertySnapshot.objects.values())), before)
+        self.assertIn("eligible_accounts=3; placed_accounts=2; exact=1; building=1;", output)
+        self.assertIn("2 properties placed from the county's address points of 2026", output)
+        self.assertNotIn("no property was changed", output)
+
+    def test_leaves_every_other_property_as_it_was(self):
+        parcel = (Decimal("30.6"), Decimal("-96.3"), "bcad-certified-gis", YEAR)
+        self.add_account("business", "12 HERON ST", improvement="")
+        self.add_account("mobile home", "12 HERON ST", improvement="M")
+        self.add_account(
+            "parcel",
+            "12 HERON ST",
+            **dict(
+                zip(
+                    ("latitude", "longitude", "coordinate_source", "coordinate_source_year"),
+                    parcel,
+                    strict=True,
+                )
+            ),
+        )
+        self.add_account("1", "12 HERON ST", year=YEAR - 1)
+
+        self.apply()
+
+        self.assertEqual(self.location("parcel"), parcel)
+        for prop_id in ("business", "mobile home"):
+            self.assertEqual(self.location(prop_id), (None, None, "", None))
+        self.assertIsNone(PropertyAccount.objects.get(tax_year=YEAR - 1).latitude)
+        self.assertEqual(AddressPointEnrichmentAudit.objects.get().updated_count, 2)
+
+    def test_source_year_is_that_of_the_points(self):
+        for row in self.service.features:
+            row["attributes"]["date_acq"] = "2024-04-08"
+        self.apply()
+        self.assertEqual(self.location("1")[2:], ("brazos-911-address-point", 2024))
+
+    def test_leaves_one_audit_row(self):
+        self.apply("0.6")
+
+        audit = AddressPointEnrichmentAudit.objects.get()
+        self.assertEqual(
+            (audit.snapshot, audit.target_year, audit.outcome, audit.updated_count, audit.reason),
+            (self.snapshot, YEAR, "applied", 2, ""),
+        )
+        self.assertEqual(audit.minimum_match_rate, Decimal("0.6"))
+        operation = ImportOperation.objects.get()
+        self.assertEqual(audit.evidence, {"source_year": 2026, **operation.evidence["measured"]})
+        self.assertEqual(audit.evidence["placed_accounts"], 2)
+        self.assertEqual(audit.evidence["unplaced"]["no_address_point"], 1)
+        self.assertEqual(
+            (operation.intent, operation.status, operation.requested_year),
+            ("address_point_enrichment", "completed", YEAR),
+        )
+        self.assertEqual(operation.evidence["address_point_audit_id"], audit.pk)
+        self.assertEqual(operation.evidence["updated_count"], 2)
+        self.assertEqual(operation.evidence["minimum_match_rate"], 0.6)
+        self.assertFalse(CoordinateEnrichmentAudit.objects.exists())
+
+    def test_completed_snapshot_is_enriched_and_stays_as_it_was(self):
+        BrazosPropertySnapshot.objects.update(
+            outcome=SnapshotOutcome.COMPLETED, gis_source_year=YEAR
+        )
+        before = BrazosPropertySnapshot.objects.values().get()
+        self.apply()
+        self.assertIsNotNone(self.location("1")[0])
+        self.assertEqual(BrazosPropertySnapshot.objects.values().get(), before)
+
+    def test_minimum_share_is_required_and_is_a_share(self):
+        with self.service.online(), self.assertRaisesRegex(CommandError, "--minimum-match-rate"):
+            call_command("enrich_brazos_address_points", "--year", str(YEAR), "--apply")
+        for minimum in ("-0.1", "1.1", "nan"):
+            with self.subTest(minimum):
+                self.assert_refused("between 0 and 1", minimum=minimum)
+        self.assertEqual(self.service.queries, [])
+        self.assertIsNone(self.location("1")[0])
+        self.assertFalse(AddressPointEnrichmentAudit.objects.exists())
+
+    def test_share_below_the_minimum_is_refused(self):
+        self.assert_refused("below the required minimum", minimum="0.67")
+        self.assertIn("placed_accounts=2;", self.output.getvalue())
+        operation = ImportOperation.objects.get()
+        self.assertEqual(operation.status, "failed")
+        self.assertEqual(operation.evidence["measured"]["placed_accounts"], 2)
+        self.assertEqual(operation.evidence["minimum_match_rate"], 0.67)
+
+    def test_share_equal_to_the_minimum_is_applied(self):
+        PropertyAccount.objects.filter(prop_id="2").delete()
+        self.apply("0.5")
+        self.assertIsNotNone(self.location("1")[0])
+
+    def test_run_that_places_nothing_is_refused_at_any_minimum(self):
+        self.service.features = [feature("99", "EGRET", "ST")]
+        self.assert_refused("place no property", minimum="0")
+        PropertyAccount.objects.all().delete()
+        self.assert_refused("No property .* without coordinates", minimum="0")
+
+    def test_year_that_is_not_published_is_refused_before_any_request(self):
+        self.assert_refused("2025 is not the year of the published", year=YEAR - 1)
+        self.assertEqual(self.service.queries, [])
+
+    def test_snapshot_that_is_replaced_while_the_points_are_read_is_refused(self):
+        answer = self.service._answer
+
+        def replace_and_answer(query: dict[str, str]) -> dict:
+            BrazosPropertySnapshot.objects.update(tax_year=YEAR + 1)
+            return answer(query)
+
+        with (
+            patch.object(self.service, "_answer", replace_and_answer),
+            self.assertRaisesRegex(CommandError, "2026 is not the year of the published"),
+        ):
+            self.apply()
+        self.assertIsNone(self.location("1")[0])
+        self.assertFalse(AddressPointEnrichmentAudit.objects.exists())
+
+    def test_second_run_finds_only_what_is_still_without_a_position(self):
+        self.apply()
+        first = self.location("1")
+        self.service.features = [
+            feature("12", "HERON", "ST", y=30.7),
+            feature("16", "HERON", "ST", y=30.67),
+        ]
+        self.assertIn("eligible_accounts=1; placed_accounts=1;", self.apply("1"))
+        self.assertEqual(self.location("1"), first)
+        self.assertEqual(self.location("3")[0], Decimal("30.67"))
+        self.assertEqual(AddressPointEnrichmentAudit.objects.count(), 2)
+
+    def test_audit_row_that_cannot_be_written_undoes_the_positions(self):
+        with (
+            patch.object(
+                AddressPointEnrichmentAudit.objects, "create", side_effect=DatabaseError("full")
+            ),
+            self.assertRaisesRegex(DatabaseError, "full"),
+        ):
+            self.apply()
+        self.assertIsNone(self.location("1")[0])
+        self.assertEqual(ImportOperation.objects.get().status, "failed")
 
 
 class ReadTests(AddressPointTestCase):
