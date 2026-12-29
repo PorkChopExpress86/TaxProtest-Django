@@ -52,9 +52,10 @@ Pipeline:
      zip already there is used instead, with a warning unless BCAD's file is
      known to have the same size.
   3. Extract to BCAD_EXTRACT_DIR/gis/ and locate the .shp file.
-  4. Read via geopandas, reproject EPSG:2277 (NAD83 / Texas Central, US
-     feet) -> EPSG:4326 (WGS84) for lat/long, same as Harris's
-     data/etl.py::load_gis_parcels.
+  4. Read via geopandas, choose a point inside each parcel (its centre, or
+     another point when the centre is outside), and reproject the points from
+     EPSG:2277 (NAD83 / Texas Central, US feet) -> EPSG:4326 (WGS84) for
+     lat/long.
   5. Zero-pad the shapefile's plain-integer PROP_ID to match
      PropertyAccount.prop_id's 12-char zero-padded string convention, and
      bulk_update matching PropertyAccount rows for --year.
@@ -62,7 +63,8 @@ Pipeline:
 A property with several parcel rows gets no coordinates, because nothing says which
 parcel is meant, and a parcel row with PROP_ID 0 belongs to no property and is
 skipped. ``inspect_gis`` stores a warning about each (#500), and refuses a layer with any
-other id that cannot be loaded.
+other id that cannot be loaded. A property whose parcel shape has no point inside it, such as
+one drawn as a line, gets no coordinates either, and a warning names it (#586).
 
 A living area, year built, state code or class code that cannot be right or does not fit
 its column is ignored, and the rest of the property loads. ``inspect_gis`` stores one
@@ -70,7 +72,10 @@ warning that names such properties (#571).
 
 A property that the parcel layer does not have loses coordinates that
 ``enrich_brazos_coordinates`` took from an earlier year's layer, and one warning
-counts such properties (#546).
+counts such properties (#546). A position from the county's address points or the US
+Census geocoder stays until the layer has one usable position for the property (#583).
+The living area that such a property has from the certified export stays only while the
+layer lacks the property: a parcel's own living area replaces it, whatever it is (#585).
 """
 
 from __future__ import annotations
@@ -90,7 +95,7 @@ from django.core.management.base import CommandError
 
 from counties.brazos.column_limits import fits_column, limits_by_column
 from counties.brazos.gis_coordinates import interpret_gis_coordinates, normalize_prop_id
-from counties.brazos.models import PropertyAccount
+from counties.brazos.models import CoordinateSource, PropertyAccount
 from counties.brazos.portal import (
     GIS_PAGE,
     choose_archive,
@@ -127,6 +132,14 @@ PROPERTY_FIELDS_UPDATED = (
     "coordinate_source",
     "coordinate_source_year",
 )
+
+#: The fields of a property's position, which are replaced or kept together.
+COORDINATE_FIELDS = ("latitude", "longitude", "coordinate_source", "coordinate_source_year")
+
+
+def _from_parcel_layer(account: PropertyAccount) -> bool:
+    """Whether the account's position is one that a parcel layer gave, and so can take back."""
+    return account.coordinate_source == CoordinateSource.PARCEL_LAYER
 
 
 def _is_nan(value: object) -> bool:
@@ -327,10 +340,10 @@ class GisRefreshStage:
                 "class_code": building.class_code,
             }
             if latitude is None:
-                # The row can still name the source of the coordinates that this replaces.
+                # The property can still name the source of the coordinates that this replaces.
                 fields.update(coordinate_source="", coordinate_source_year=None)
             elif source_year is not None:
-                fields["coordinate_source"] = "bcad-certified-gis"
+                fields["coordinate_source"] = CoordinateSource.PARCEL_LAYER
                 fields["coordinate_source_year"] = source_year
             updates[prop_id] = fields
 
@@ -352,6 +365,10 @@ class GisRefreshStage:
                 continue
             # An address stored already is the certified export's, which wins.
             fields["situs_address"] = account.situs_address or fields["situs_address"]
+            if fields["latitude"] is None and not _from_parcel_layer(account):
+                # Without a position of its own, the layer replaces only an earlier layer's.
+                for name in COORDINATE_FIELDS:
+                    fields.pop(name)
             for name, value in fields.items():
                 setattr(account, name, value)
             accounts.append(account)
@@ -522,9 +539,16 @@ def shapefile_files(shapefile_path: Path) -> list[Path]:
 
 
 def _clear_older_coordinates(tax_year: int, layer_year: int) -> int:
-    """Clear coordinates of another year's layer, once the layer of ``layer_year`` is loaded."""
+    """Clear coordinates of another year's layer, once the layer of ``layer_year`` is loaded.
+
+    Coordinates that no parcel layer gave stay, also those of another year (#583).
+    """
     return (
-        PropertyAccount.objects.filter(tax_year=tax_year, coordinate_source_year__isnull=False)
+        PropertyAccount.objects.filter(
+            tax_year=tax_year,
+            coordinate_source=CoordinateSource.PARCEL_LAYER,
+            coordinate_source_year__isnull=False,
+        )
         .exclude(coordinate_source_year=layer_year)
         .update(latitude=None, longitude=None, coordinate_source="", coordinate_source_year=None)
     )
@@ -551,6 +575,15 @@ def _split_parcels_warning(prop_ids: Sequence[str]) -> str:
     return (
         f"BCAD's parcel layer has several parcels for {affected} no coordinates: "
         f"{_named(prop_ids)}."
+    )
+
+
+def _refused_shapes_warning(prop_ids: Sequence[str]) -> str:
+    count = len(prop_ids)
+    affected = "1 property, which gets" if count == 1 else f"{count} properties, which get"
+    return (
+        f"BCAD's parcel layer has a parcel shape with no point inside it for {affected} "
+        f"no coordinates: {_named(prop_ids)}."
     )
 
 
@@ -597,6 +630,8 @@ def inspect_gis(operation: ImportOperation, preparation: StagePreparation) -> St
         raise CommandError("Invalid canonical GIS property key.")
     if evidence.repeated_source_ids:
         operation.warnings.append(_split_parcels_warning(evidence.repeated_source_ids))
+    if evidence.refused_shape_ids:
+        operation.warnings.append(_refused_shapes_warning(evidence.refused_shape_ids))
     unowned = evidence.zero_id_records
     if unowned:
         parcels = "1 parcel" if unowned == 1 else f"{unowned} parcels"

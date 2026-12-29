@@ -317,7 +317,24 @@ class CertifiedPropertyAddressTests(BcadArchiveTestCase):
     def test_the_search_page_does_not_say_that_the_street_address_comes_from_gis(self):
         page = self.client.get(reverse("brazos_index"))
         self.assertContains(page, "so does the street address where the export has one. Living")
-        self.assertContains(
-            page, "Living area, class code, and location come from BCAD&#x27;s GIS parcel data"
-        )
         self.assertNotContains(page, "Situs address")
+
+    def test_the_search_page_says_where_the_living_area_comes_from(self):
+        self.assertContains(
+            self.client.get(reverse("brazos_index")),
+            "For a home that it leaves out but that has a location, living area comes from the "
+            "certified export",
+        )
+
+    def test_the_search_page_says_where_the_location_comes_from(self):
+        page = self.client.get(reverse("brazos_index"))
+        self.assertContains(
+            page,
+            "Location comes from BCAD&#x27;s parcel data where it has the property. For a home "
+            "that it leaves out, location comes from the county&#x27;s 911 address points or else "
+            "from the US Census geocoder, if either can place its address.",
+        )
+        self.assertContains(
+            page, "Living area and class code come from BCAD&#x27;s GIS parcel data, which"
+        )
+        self.assertNotContains(page, "and location come")

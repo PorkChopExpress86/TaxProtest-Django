@@ -8,7 +8,18 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import NamedTuple
 
-from django.db.models import Case, Exists, IntegerField, OuterRef, Q, Subquery, Sum, Value, When
+from django.db.models import (
+    Case,
+    Exists,
+    IntegerField,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    Sum,
+    Value,
+    When,
+)
 from django.db.models.functions import Trim
 
 from counties.brazos.models import (
@@ -119,6 +130,16 @@ class BrazosSnapshotFacts:
         return bool(self.reached_modes)
 
 
+def residential_improvements(tax_year: int) -> QuerySet[PropertyImprovement]:
+    """An outer ``PropertyAccount``'s residential improvements, for a subquery.
+
+    The first one represents the property, here and in ``_project_chunk``.
+    """
+    return PropertyImprovement.objects.filter(
+        prop_id=OuterRef("prop_id"), tax_year=tax_year, improvement_type="R"
+    ).order_by("imp_id")
+
+
 def report_reason(record: BrazosReadinessProjection, snapshot: BrazosSnapshotFacts) -> str | None:
     """Why one record is not report-ready, judged with no distance or similarity score."""
     if not record.comparable_ready:
@@ -220,9 +241,7 @@ class BrazosActiveSnapshotReadiness:
         the one-property and survey parity tests hold the two to one answer.
         """
         year = snapshot.tax_year
-        first_improvement = PropertyImprovement.objects.filter(
-            prop_id=OuterRef("prop_id"), tax_year=year, improvement_type="R"
-        ).order_by("imp_id")
+        first_improvement = residential_improvements(year)
         members = (
             PropertyAccount.objects.filter(
                 tax_year=year,

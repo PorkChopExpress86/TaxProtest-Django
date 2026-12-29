@@ -122,13 +122,18 @@ The annual refresh loads the certified property data and the parcel shapefile to
 docker compose exec web python manage.py refresh_brazos_annual
 ```
 
+A Brazos property's position is a point inside its parcel. It is the centre of the parcel, unless the shape
+is such that the centre falls outside it, as for an L: then it is another point inside the parcel. A property
+whose parcel shape has no point inside it, such as one drawn as a line, is loaded without coordinates, and
+the import stores one warning that names these properties (the first 100, then how many more).
+
 BCAD draws some properties as several parcels, such as an apartment complex on two tracts. Such a property
 is loaded without coordinates, because nothing says which parcel is meant, so it has no comparables and no
 report. A parcel with `PROP_ID` 0 belongs to no property and is skipped. If the file has properties with
-several parcels, the import stores one warning that names them (the first 100, then how many more). If it
+several parcels, the import stores one warning that names them in the same way. If it
 has parcels with `PROP_ID` 0, it stores one warning that counts them. A living area, year built, state code
 or class code that cannot be right (such as one below 0) or does not fit its column is ignored: the import
-loads the rest of the property, and stores one warning that names the properties in the same way. All three
+loads the rest of the property, and stores one warning that names the properties in the same way. All four
 appear in the Warnings column of Imports in Django admin. `enrich_brazos_coordinates --apply` refuses a file
 in which a property has several parcels.
 
@@ -137,6 +142,130 @@ published snapshot is Partial, that is, was loaded without GIS data
 ([DATABASE.md](DATABASE.md#brazos-county-production-path)). If `enrich_brazos_coordinates` gave a
 property coordinates from an earlier year's file and the new file does not have that property, the
 command removes them. One warning counts these properties, which then have no comparables and no report.
+Positions from the county's address points or the US Census geocoder (below) stay, unless the file has one
+usable parcel for the property: that parcel's position then replaces them. The warnings above that name properties without
+coordinates are about the file alone, so such a property can still have a position from one of these two.
+
+#### Properties that BCAD's parcel layer leaves out
+
+Some homes in BCAD's roll have no parcel in its layer, so they have no coordinates. The address
+points of the county's 911 data can place most of them, and the US Census geocoder some of the others. First
+measure how many:
+
+```bash
+docker compose exec web python manage.py enrich_brazos_address_points --year <published year>
+```
+
+This changes no property. The command reads every address point of the county from the
+[StratMap Address Points service](https://feature.geographic.texas.gov/arcgis/rest/services/Address_Points/stratmap_address_points_48_most_recent/MapServer/0)
+of the Texas Geographic Information Office, which takes about 90 seconds. Then it sends the addresses that
+the points do not place to the [US Census geocoder](https://geocoding.geo.census.gov/geocoder/), all in one
+request (one for each 10,000). No file is kept. If a service fails, or does not send the whole county or an
+answer for every address, the command fails and reports no measurement. It holds the
+Brazos import lock while it runs, so another Brazos import cannot run at the same time.
+
+`eligible_accounts` counts the properties that own a residential improvement and have no coordinates.
+Every other account is left out, such as bare land or a commercial building. The address of a business or
+mobile-home account is also not the place of a parcel.
+
+The report has a line of counts for each source and one for the total, whose `match_rate` is the share that
+either source places.
+
+On the line "Address-point coverage", `placed_accounts` counts the properties that a point answers. Each is
+in one tier, which says what the match ignored:
+
+| Count | The county has the same house number and street, and |
+|---|---|
+| `exact` | the same street type, spelled the same, and the same unit |
+| `building` | the same street type, spelled the same, but another unit, or a unit on one side only |
+| `no_street_type` | another spelling of the street type ("CIR" and "CR"), another type, or none on one side. Points of the same type win over the others, and points with another direction do not count. Among the points that are left, the unit is the same too, unless none has it |
+
+The points do not place the others, for one of these reasons:
+
+| Count | Meaning |
+|---|---|
+| `direction` | The two sources disagree about the direction, such as "E" and "W", or only one has a direction |
+| `points_apart` | Several points answer, and two of them are more than 60 m apart |
+| `no_address_point` | The county has no point with that house number and street |
+| `no_house_number` | BCAD's address has no house number |
+
+The geocoder is asked about `points_apart` and `no_address_point` only. It gets the house number and street,
+the city and the ZIP, without the unit where the command can tell it from the street name. It places an
+address whose direction it does not know, and does not say so, which is why a property counted under
+`direction` is not sent and stays without a position. The line "Geocoder coverage" has these counts:
+
+| Count | Meaning |
+|---|---|
+| `asked_accounts` | Properties that it was asked about |
+| `exact`, `not_exact` | Properties that it placed, by what it calls its own match |
+| `no_match` | It does not know the address |
+| `tie` | Several places answer equally well |
+| `outside_county` | It found a place that is not in or near Brazos County, which is not used |
+| `shared_position_accounts` | Properties it placed at the same position as another one |
+
+The geocoder works out a position along the street from the house number, so it is on the street and not at
+the house. It ignores the unit, so the units of one building share a position.
+
+`source_year` is the year in which the state acquired the points, and `points_without_position` counts points
+that the service sent without a place, which are ignored. The `living_area_` counts on the line "Total
+coverage" say where the living area of the placed properties comes from: `from_export` from the certified
+export, `from_parcel_layer` from the parcel data, which has the property but gives it no position, and
+`unknown` from neither. `from_parcel_layer` also counts a property that kept the export's living area from an
+earlier run of this command and has lost its position since. Imports in Django admin lists the run as
+`address_point_analysis`. Its evidence holds the same counts, the address of each service, the query and a
+digest of the points that were read.
+
+To place the properties, run it with `--apply` and the smallest `match_rate` that you accept:
+
+```bash
+docker compose exec web python manage.py enrich_brazos_address_points --year <published year> \
+  --apply --minimum-match-rate <0 to 1>
+```
+
+It asks both services and measures again, and then writes at once, without a review. It gives each placed
+property its coordinates and their source, and it adds one row to the audit table
+`AddressPointEnrichmentAudit`. The source is `brazos-911-address-point` with the `source_year`, or
+`us-census-geocoder` with the published year, because the geocoder names no year for its data. A placed
+property without a living area also gets [the certified
+export's](#where-a-brazos-propertys-living-area-comes-from). Properties that have coordinates keep them. It
+refuses, and changes nothing, when `match_rate` is lower than the minimum, when no property can be placed,
+when a living area is too large to be stored (the message names the property), or when the year is not the
+published one. Imports lists the run as `address_point_enrichment`, and a refused one there keeps its counts
+too, except one for a year that is not the published one, which is refused before anything is read.
+
+Every import that publishes Brazos property data creates the properties again without these positions and
+living areas, also a [recovery import](DATABASE.md#which-source-files-an-import-uses). Only `load_brazos_gis`
+keeps them. Run this command with `--apply` again once such an import is published: one that is held for
+review publishes only when it is applied in Django admin. If the import published no parcel data, as
+`load_brazos_cad` does, load the parcel layer first (step 2 of [Old import
+files](DATABASE.md#old-import-files)). Until then every home is without coordinates, so this command would
+also place homes that have a parcel, by their address and with the export's living area.
+
+Do not run it with `--apply` while a Brazos candidate waits to be approved or applied. It changes the
+published rows that the candidate was compared with, so the candidate is then refused with "Published baseline
+changed" and must be prepared again.
+
+The minimum is a share of the properties that still have no coordinates. So a second run on the same data
+finds only those that the first could not place, and is refused.
+
+#### Where a Brazos property's living area comes from
+
+- **BCAD's parcel data** (`living_are`), where it has the property. This is so for most homes.
+- **The certified export**, for a home that the parcel data leaves out and that `enrich_brazos_address_points`
+  placed. The living area is the sum of the `MAIN AREA` and `SECOND FLOOR` rows of the home's first
+  residential improvement in the improvement detail. That is the improvement that decides how the home is
+  compared. Other improvements do not count. A home without such rows gets no living area, so it can be
+  compared only as land, and has no report.
+
+No property changes from the parcel data to the export. When `load_brazos_gis` later loads parcel data that has
+a home which was left out before, the parcel's living area replaces the export's, even when it is 0 or empty.
+
+The two sources do not always agree. Of the 58,581 homes that had both in December 2026, about 9% (1 in 11)
+differed. In half of these, the parcel data only rounds to a whole square foot. In the other half, which is
+about 1 home in 22, the parcel data nearly always has the larger area, and by a quarter or more in half of
+those cases. Mostly it then adds up all the buildings of the property, and otherwise it counts an enclosed
+garage. So a home with the export's living area can look smaller, and its value per square foot higher,
+than it would with parcel data. Keep that in mind when such a home is in a report.
 
 ---
 

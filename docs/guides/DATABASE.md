@@ -118,7 +118,7 @@ One row per `(prop_id, tax_year)`.
 - `total_value`, `land_value`, `improvement_value`: certified market value and its land and improvement parts, from `APPRAISAL_INFO.TXT`. `total_value` is before the agricultural deduction. Land valued for agriculture or timber is in `total_value` but not in `land_value`.
 - `homestead_cap_amount`, `circuit_breaker_cap_amount`: dollars each cap took off this tax year's value, from `APPRAISAL_INFO.TXT`. Zero means that cap did not apply.
 - `assessed_value`: from the certified `APPRAISAL_ENTITY_INFO.TXT`, after the agricultural deduction and any cap. That file has one row per taxing unit, and a unit that covers part of a property has only that part's value. The appraisal district's row is used, else the county's, else the largest.
-- `state_class`, `class_code`, `living_area`, `year_built`, `latitude`, `longitude`: from the GIS parcel shapefile. No dollar value is taken from it.
+- `state_class`, `class_code`, `living_area`, `year_built`, `latitude`, `longitude`: from the GIS parcel shapefile. For homes that it leaves out, `enrich_brazos_address_points` fills the position and the living area ([GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out)). No dollar value is taken from the shapefile.
 - `is_residential`: not derived yet, always `False`.
 
 #### `PropertyImprovement` & `PropertyBuildingCharacteristic`
@@ -628,11 +628,13 @@ compare a GIS archive when the published dataset was loaded without one.
 
 1. Run the command. It publishes at once, unless its candidate is held for review: then approve and apply
    it in Django admin.
-2. After a newer year, load its tax rates with `import_brazos_tax_rates`, without `--year`. It stores them
+2. Once it is published, place the homes that BCAD's parcel layer leaves out again:
+   [GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out).
+3. After a newer year, load its tax rates with `import_brazos_tax_rates`, without `--year`. It stores them
    under the year in the heading of BCAD's rates page, which its last line names. If that is an earlier year,
    BCAD has not posted the new rates yet: run it again later. Until the rates of the loaded year are there,
    reports show no tax totals.
-3. Load the assessment history of the loaded year:
+4. Load the assessment history of the loaded year:
 
    ```bash
    docker compose exec web python manage.py import_brazos_assessment_history --start-year <year> --end-year <year>
@@ -760,7 +762,9 @@ folder:
   `--download-root` and `--extract-root` as before.
 
 **For Brazos** the full import is `refresh_brazos_annual --year <published year> --force`. Until it has
-published, an import without `--force` can load older files too.
+published, an import without `--force` can load older files too. Once it has published, place the
+homes that BCAD's parcel layer leaves out again:
+[GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out).
 
 The refresh fails when BCAD's newest GIS files are of another year. So before you delete the folder,
 copy its GIS zip to the download folder, as shown below. Do not copy it if it is the lost file, or if a
@@ -788,6 +792,8 @@ step 2 then fails, and the county stays without coordinates.
 
    `load_brazos_gis` ends with a candidate that is `awaiting_review`: approve and apply it in Django
    admin. Until then the county stays without coordinates. `enrich_brazos_coordinates` writes at once.
+3. Once step 2 is done, and the candidate of `load_brazos_gis` is applied, place the homes that BCAD's
+   parcel layer leaves out again: [GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out).
 
 If the folder also has certified zips of other years, which a history import downloaded, run
 `import_brazos_assessment_history` with `--force` for these years at the end.

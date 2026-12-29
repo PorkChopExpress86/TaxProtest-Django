@@ -28,6 +28,8 @@ wayfinder tickets #4-#7). situs_state is the exception: the GIS stage sets it to
 on every property it matches and reads it from no file. The same stage fills
 situs_address from the shapefile only where APPRAISAL_INFO.TXT has none. That
 shapefile has no city or ZIP for the property, only the owner's *mailing* ones.
+``enrich_brazos_address_points`` gives coordinates to homes that the shapefile leaves out, and the
+living area that their rows in APPRAISAL_IMPROVEMENT_DETAIL.TXT add up to.
 
 PropertyAccount.assessed_value is NOT sourced from the GIS shapefile either
 (despite carrying a plausible-looking "market" field) -- verified against
@@ -52,6 +54,24 @@ from enum import StrEnum
 
 from django.db import models
 from django.db.models.functions import Now
+
+
+class CoordinateSource(StrEnum):
+    """Where a property's coordinates came from, as ``PropertyAccount.coordinate_source``.
+
+    ``coordinate_source_year`` is the year of the source's data, where the source names one.
+    Published rows and import evidence hold the values, so they never change (ADR-0024). The field
+    takes no ``choices``, so a new source needs no migration.
+    """
+
+    #: A point inside the property's parcel in BCAD's certified layer: its
+    #: centre, where that is inside.
+    PARCEL_LAYER = "bcad-certified-gis"
+    #: The site point of the property's address in Brazos County's 911 data.
+    ADDRESS_POINT = "brazos-911-address-point"
+    #: A place on the street, which the US Census geocoder works out from the house number. It has
+    #: no year of its own, so its source year is the property's tax year.
+    STREET_GEOCODE = "us-census-geocoder"
 
 
 class SnapshotOutcome(models.TextChoices):
@@ -148,6 +168,47 @@ class CoordinateEnrichmentAudit(models.Model):
 
     def __str__(self) -> str:
         return f"Brazos coordinate enrichment {self.target_year} ({self.outcome})"
+
+
+class AddressPointEnrichmentOutcome(models.TextChoices):
+    """The result that an address-point enrichment audit row stores.
+
+    An analysis or a rejection writes no row, so it has no value here.
+    """
+
+    APPLIED = "applied", "Applied"
+
+
+class AddressPointEnrichmentAudit(models.Model):
+    """Safe, append-only evidence for one applied address-point enrichment.
+
+    An analysis or a rejection writes no row: its evidence is on the import operation. The year of
+    the points is in ``evidence``.
+    """
+
+    snapshot = models.ForeignKey(
+        BrazosPropertySnapshot,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="address_point_enrichment_audits",
+    )
+    target_year = models.PositiveIntegerField(db_index=True)
+    outcome = models.CharField(max_length=16, choices=AddressPointEnrichmentOutcome.choices)
+    #: The share of the eligible properties that the operator required to be placed.
+    minimum_match_rate = models.DecimalField(max_digits=6, decimal_places=5)
+    evidence = models.JSONField(default=dict)
+    updated_count = models.PositiveIntegerField()
+    reason = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["target_year", "created_at"])]
+        verbose_name = "BCAD Address-Point Enrichment Audit"
+        verbose_name_plural = "BCAD Address-Point Enrichment Audits"
+
+    def __str__(self) -> str:
+        return f"Brazos address-point enrichment {self.target_year} ({self.outcome})"
 
 
 class HistoricalCoverageStatus(models.TextChoices):
@@ -254,11 +315,17 @@ class PropertyAccount(models.Model):
     # docs/research/brazos-building-characteristics.md).
     latitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
     longitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
-    # A coordinate-only fallback may use an earlier certified GIS release for
-    # a later CAD year. Keep that provenance separate from source_file, which
-    # identifies the certified CAD file that created this account row.
+    # Not always BCAD's parcel layer of this year: an enrichment can take them from
+    # an earlier year's layer, from the county's address points or from the US Census
+    # geocoder. The source is a CoordinateSource, which also says what the year means.
+    # Keep that provenance separate from source_file, which identifies the certified CAD
+    # file that created this account row.
     coordinate_source = models.CharField(max_length=64, blank=True, db_default="")
     coordinate_source_year = models.PositiveIntegerField(null=True, blank=True)
+    # From BCAD's parcel layer where it has the property. For a home without a living area that
+    # enrich_brazos_address_points places, it is the main area and second floor of its first
+    # residential improvement in the certified export, which is often the smaller of the two
+    # where they differ (docs/guides/GIS.md). No column says which of the two a row holds.
     living_area = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     year_built = models.IntegerField(null=True, blank=True)
     class_code = models.CharField(max_length=16, blank=True)

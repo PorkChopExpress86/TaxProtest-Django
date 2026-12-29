@@ -94,6 +94,35 @@ safe coverage evidence and the update count. An analysis or a rejection leaves
 its evidence on the Import operation only.
 _Avoid_: source archive, coordinate cache, command log
 
+**Address-point enrichment**:
+A non-annual update that adds coordinates to the active property snapshot's
+year, for the properties that own a residential improvement and have no
+coordinates, from Brazos County's 911 address points and then from the US Census
+geocoder. A property that it places and that has no living area also gets the
+one in the certified export. It records the source of every coordinate it
+writes; it never creates an Annual refresh and never supplies tax impact.
+_Avoid_: Coordinate enrichment, GIS refresh, geocoding
+
+**Address-point enrichment outcome**:
+The observed result of one Address-point enrichment request: analyzed, applied,
+or rejected with its measured evidence.
+_Avoid_: Coordinate enrichment outcome, Annual refresh status, silent dry run
+
+**Address-point enrichment audit**:
+A durable county-owned record of one applied Address-point enrichment, with its
+measured evidence and its update count. An analysis or a rejection leaves its
+evidence on the Import operation only.
+_Avoid_: Coordinate enrichment audit, source archive, command log
+
+**Coordinate source**:
+Which of three sources gave a Brazos property its position. BCAD's certified parcel
+layer gives a point inside the property's parcel. The county's 911 address points
+give the site point of its address. The US Census geocoder gives a place on the
+street, worked out from the house number without the unit, so the units of one
+building share it. The parcel layer's position replaces the other two, and the
+geocoder is asked only about what the address points do not place.
+_Avoid_: coordinate quality, geocode for a parcel or an address point
+
 ## Shared protest analysis
 
 **Protest evidence dossier**:
