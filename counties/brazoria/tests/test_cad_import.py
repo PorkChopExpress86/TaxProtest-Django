@@ -227,21 +227,24 @@ class BrazoriaCadImportTests(TestCase):
         before = BrazoriaPropertySnapshot.objects.get(is_active=True)
         before_as_of = before.parcel_source_as_of
         before_identity = before.parcel_source_identity
-        user = get_user_model().objects.get(username="brazoria-reviewer")
-        operation = recover(
-            first, user=user, reason="Restore fixture snapshot", binding=replay_binding(first)
-        )
-        recovery_candidate = ImportCandidate.objects.get(operation=operation)
-        self.assertIn(recovery_candidate.state, {"prepared", "awaiting_review"})
-        if recovery_candidate.state == "awaiting_review":
-            self._review_and_apply(recovery_candidate.pk)
-        else:
-            apply(recovery_candidate, user=user, reason="Publish recovery fixture")
+        self._recover_and_publish(first)
         snapshot = BrazoriaPropertySnapshot.objects.get(is_active=True)
         self.assertEqual(snapshot.outcome, "completed")
         self.assertEqual(snapshot.parcel_source_as_of, before_as_of)
         self.assertEqual(snapshot.parcel_source_identity, before_identity)
         self.assertTrue(PropertyAccount.objects.filter(prop_id=PROP, tax_year=YEAR).exists())
+
+    def _recover_and_publish(self, source):
+        user = get_user_model().objects.get(username="brazoria-reviewer")
+        operation = recover(
+            source, user=user, reason="Restore fixture snapshot", binding=replay_binding(source)
+        )
+        candidate = ImportCandidate.objects.get(operation=operation)
+        self.assertIn(candidate.state, {"prepared", "awaiting_review"})
+        if candidate.state == "awaiting_review":
+            self._review_and_apply(candidate.pk)
+        else:
+            apply(candidate, user=user, reason="Publish recovery fixture")
 
     def _refresh(self, *flags):
         out = StringIO()
@@ -275,6 +278,10 @@ class BrazoriaCadImportTests(TestCase):
         ), "--skip-download set but archive not found: .*brazoria_parcels"
         parcel.write_bytes(b"not a zip")
         yield "corrupt zip", ("--skip-download",), "not a valid zip: .*brazoria_parcels"
+        parcel.unlink()
+        # A readable layer, which only the stage's validation refuses.
+        write_parcel_zip(parcel, [{"prop_id": 0, "longitude": -95.43, "latitude": 29.17}])
+        yield "no usable parcel", ("--skip-download",), "no usable parcel coordinates"
         parcel.unlink()
         # The kept roll is reused, so only the parcel layer asks BCAD for its page.
         with patch(
@@ -326,15 +333,7 @@ class BrazoriaCadImportTests(TestCase):
             stderr=StringIO(),
         )
         first = self._review_and_apply(ImportCandidate.objects.get(county="brazoria").pk)
-        user = get_user_model().objects.get(username="brazoria-reviewer")
-        operation = recover(
-            first, user=user, reason="Restore fixture snapshot", binding=replay_binding(first)
-        )
-        candidate = ImportCandidate.objects.get(operation=operation)
-        if candidate.state == "awaiting_review":
-            self._review_and_apply(candidate.pk)
-        else:
-            apply(candidate, user=user, reason="Publish recovery fixture")
+        self._recover_and_publish(first)
         snapshot = BrazoriaPropertySnapshot.objects.get(is_active=True)
         self.assertEqual(snapshot.outcome, "partial")
         self.assertEqual(PropertyAccount.objects.get(prop_id=PROP, tax_year=YEAR).latitude, None)
