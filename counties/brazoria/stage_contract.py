@@ -128,7 +128,6 @@ class PropertyImportResult:
     snapshot_id: int | None
     dry_run: bool
     cleanup_warnings: tuple[str, ...] = ()
-    warnings: tuple[str, ...] = ()
     operation_id: UUID | None = None
     candidate_id: UUID | None = None
     candidate_state: str | None = None
