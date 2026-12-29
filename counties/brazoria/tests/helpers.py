@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import tempfile
 import zipfile
+from collections.abc import Mapping
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -217,14 +218,28 @@ def write_cad_files(
     with_entities: bool = True,
     owner: str = "TARGET OWNER",
     assessed: int = 300000,
+    property_types: Mapping[str, str] | None = None,
+    shared_owner: str | None = None,
 ) -> None:
+    """``property_types`` sets the type of each property it names; the others are ``R``.
+
+    ``shared_owner`` gives every property that one owner name.
+    """
     extract_dir.mkdir(parents=True, exist_ok=True)
     owners = {
-        prop: (owner if prop == PROP else f"OWNER {index}") for index, prop in enumerate(identities)
+        prop: shared_owner or (owner if prop == PROP else f"OWNER {index}")
+        for index, prop in enumerate(identities)
     }
+    types = property_types or {}
     (extract_dir / INFO_DESCRIPTION.filename).write_text(
         "\n".join(
-            info_line(prop, year, owner=owners[prop], situs_number=str(100 + index))
+            info_line(
+                prop,
+                year,
+                owner=owners[prop],
+                situs_number=str(100 + index),
+                property_type=types.get(prop, "R"),
+            )
             for index, prop in enumerate(identities)
         )
         + "\n",
@@ -289,10 +304,19 @@ def write_cad_archive(
     identities: tuple[str, ...] = (PROP,),
     prefix: str = "2026-07-23_003457_",
     assessed: int = 300000,
+    property_types: Mapping[str, str] | None = None,
+    shared_owner: str | None = None,
 ) -> Path:
     with tempfile.TemporaryDirectory() as tmp:
         extract = Path(tmp) / str(year)
-        write_cad_files(extract, year=year, identities=identities, assessed=assessed)
+        write_cad_files(
+            extract,
+            year=year,
+            identities=identities,
+            assessed=assessed,
+            property_types=property_types,
+            shared_owner=shared_owner,
+        )
         with zipfile.ZipFile(path, "w") as archive:
             for source in sorted(extract.iterdir()):
                 archive.write(source, prefix + source.name)

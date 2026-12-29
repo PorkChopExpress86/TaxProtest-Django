@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import tempfile
 from io import StringIO
 from pathlib import Path
@@ -25,6 +26,9 @@ from counties.brazoria.tests.helpers import (
 )
 from counties.common.import_recovery import replay_binding
 from counties.common.models import ImportCandidate
+
+TYPED_PROPS = tuple(f"{number:012d}" for number in range(30001, 30007))
+MINERAL, PERSONAL = TYPED_PROPS[1:3]
 
 
 class BrazoriaCadImportTests(TestCase):
@@ -297,3 +301,62 @@ class BrazoriaCadImportTests(TestCase):
             snapshot.parcel_source_identity,
             "(A) PARCEL LAYERS/PARCELS_W_OWNER.zip",
         )
+
+    def _import_one_of_each_type(self):
+        """Run the annual refresh over one account of each property type, all of one owner."""
+        types = dict(zip(TYPED_PROPS, ("R", "MN", "P", "MH", "", "A"), strict=True))
+        write_cad_archive(
+            self.downloads / f"brazoria_certified_{YEAR}.zip",
+            identities=TYPED_PROPS,
+            property_types=types,
+            shared_owner="SHARED OWNER",
+        )
+        write_parcel_zip(
+            self.downloads / "brazoria_parcels_w_owner.zip",
+            # BCAD's parcel layer has no mineral or personal property accounts.
+            [{"prop_id": int(prop)} for prop in TYPED_PROPS if types[prop] not in ("MN", "P")],
+        )
+        out = StringIO()
+        call_command(
+            "refresh_brazoria_annual",
+            "--year",
+            str(YEAR),
+            "--skip-download",
+            stdout=out,
+            stderr=out,
+        )
+        return ImportCandidate.objects.filter(county="brazoria").latest("created_at")
+
+    def test_search_and_its_csv_leave_out_mineral_and_personal_property(self):
+        self._review_and_apply(self._import_one_of_each_type().pk)
+        listed = [prop for prop in TYPED_PROPS if prop not in (MINERAL, PERSONAL)]
+        query = {"owner_name": "SHARED OWNER"}
+
+        page = self.client.get(reverse("brazoria_index"), query)
+        self.assertEqual(sorted(row["prop_id"] for row in page.context["results"]), listed)
+        self.assertContains(page, "Mineral and personal property accounts are not listed.")
+
+        export = self.client.get(reverse("brazoria_export_csv"), query)
+        body = export.content.decode()
+        rows = list(csv.DictReader(StringIO(body)))
+        self.assertEqual(sorted(row["Prop ID"] for row in rows), listed)
+
+        # The accounts left out of the search are still imported and their pages still open.
+        self.assertEqual(
+            sorted(PropertyAccount.objects.values_list("prop_id", flat=True)), list(TYPED_PROPS)
+        )
+        own_page = self.client.get(reverse("brazoria_similar_properties", args=[MINERAL]))
+        self.assertContains(own_page, "Coordinates with source provenance are unavailable.")
+
+    def test_search_evidence_names_the_accounts_left_out_and_a_second_import_loses_none(self):
+        first = self._review_and_apply(self._import_one_of_each_type().pk)
+        reason = ["The search does not list mineral and personal property accounts."]
+        search = first.evidence["coverage"]["outcomes"]["search"]
+        self.assertEqual(search["total_ready"], 4)
+        self.assertEqual(search["exclusion_reasons"], {MINERAL: reason, PERSONAL: reason})
+
+        second = self._import_one_of_each_type()
+        self.assertNotEqual(second.pk, first.pk)
+        self.assertEqual(second.state, "published")
+        search = second.evidence["coverage"]["outcomes"]["search"]
+        self.assertEqual((search["prior_ready"], search["unexplained_loss"]), (4, 0))
