@@ -20,10 +20,13 @@ pCloud API (`https://api.pcloud.com/showpublink`, `getpublinkdownload`) and sele
   (<https://brazoriacad.org/historical-tax-rates/>).
 
 The parcel layer is a **monthly current layer**, not a tax-year-certified GIS archive. Its
-coordinates, site-address and state-class fields are used for location and class evidence with
+parcel shapes, site-address and state-class fields are used for location and class evidence with
 the snapshot's parcel as-of provenance; its rolling dollar values are never used as certified
-values. Living area, year built, quality/class, bedrooms/bathrooms/rooms, construction attributes and
-extra features come from the certified roll's improvement detail and attribute files.
+values. A property's position is a point inside its parcel's shape, because the layer's own
+coordinate columns are 0 for thousands of parcels. A property without a usable point is loaded
+without coordinates. Living area, year built, quality/class, bedrooms/bathrooms/rooms,
+construction attributes and extra features come from the certified roll's improvement detail and
+attribute files.
 
 ## Runtime configuration
 
