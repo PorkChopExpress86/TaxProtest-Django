@@ -1,5 +1,8 @@
 # Writing a ticket
 
+These rules add to the brief format of a triage skill, and win where the two differ: a brief here names
+files and symbols, also when the skill says to leave file paths out.
+
 A ticket an agent will implement, or the agent brief that triage adds to one, is read cold, so it carries:
 
 - **Where**: the files and symbols it touches (file and symbol, never line numbers).
@@ -32,3 +35,6 @@ A ticket an agent will implement, or the agent brief that triage adds to one, is
   matching files and on a read failure.
 - **Doc edits as target meaning**: the sentence's intended meaning after the edit, so a
   surrounding clause cannot be left contradicting it.
+
+Before you post an agent brief, have a reader that did not write it read this file, then try to disprove
+each claim of the draft against `origin/main`, running its operator advice.

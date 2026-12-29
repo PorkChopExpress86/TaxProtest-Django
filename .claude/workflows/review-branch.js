@@ -55,6 +55,8 @@ Rules:
   directory for all your files, and delete that directory and nothing else when you are done:
   copy=$(mktemp -d <scratchpad>/review-XXXXXX) && git -C ${worktree} archive HEAD | tar -x -C $copy
   Then use the copy's own wrapper: cd $copy && timeout 250 scripts/dc pytest <path> -q
+  For all the tests of a county or of counties/common, add -n 4 --dist loadfile: one at a time they can
+  outlast that limit.
   Host Python cannot run this project. Runs are safe in parallel. CI runs the whole suite, ruff, black and
   mypy, so run focused tests only.
 - ${worktree}/scripts/mutants.py breaks the code one way at a time and says which breakages the tests catch.
