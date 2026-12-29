@@ -323,7 +323,8 @@ def parse_improvement_detail_line(line: str) -> dict[str, Any]:
 # ------------------------------------------------------------ APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT
 # 87 chars/line. One row per (improvement detail, attribute) -- bedroom/
 # bathroom/room counts and construction-material codes, plus feature rows
-# (fireplace, patio, carport, pool, etc.), encoded as attribute-type/value
+# (fireplace, generator, elevator, balcony, dock, built-ins) and rows such as
+# valuation factors that are not stored, encoded as attribute-type/value
 # pairs rather than columns. See cad_refresh.py for how these get
 # classified/routed into PropertyBuildingCharacteristic (wide, one row per
 # improvement) vs PropertyExtraFeature (long, one row per feature).
@@ -332,8 +333,7 @@ def parse_improvement_detail_line(line: str) -> dict[str, Any]:
 # detail row, not just the improvement as a whole. The second unlabeled
 # field (40:52) was checked and is NOT a reliable unique row id (325,289
 # distinct values across 394,291 rows) -- not decoded further, not needed.
-# `attribute_value` (77:87) is only 10 chars; real exports truncate free-text
-# "Other Feature" values there (e.g. "STORAGE BU", "COVERED PA", "WOOD DECK ").
+# `attribute_value` (77:87) is only 10 chars.
 IMPROVEMENT_DETAIL_ATTR_LAYOUT: tuple[FieldSpec, ...] = (
     FieldSpec("prop_id", 0, 12, _text),
     FieldSpec("tax_year", 12, 16, _int_or_none),

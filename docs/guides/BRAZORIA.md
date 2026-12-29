@@ -20,10 +20,13 @@ pCloud API (`https://api.pcloud.com/showpublink`, `getpublinkdownload`) and sele
   (<https://brazoriacad.org/historical-tax-rates/>).
 
 The parcel layer is a **monthly current layer**, not a tax-year-certified GIS archive. Its
-coordinates, site-address and state-class fields are used for location and class evidence with
+parcel shapes, site-address and state-class fields are used for location and class evidence with
 the snapshot's parcel as-of provenance; its rolling dollar values are never used as certified
-values. Living area, year built, quality/class, bedrooms/bathrooms/rooms, construction attributes and
-extra features come from the certified roll's improvement detail and attribute files.
+values. A property's position is a point inside its parcel's shape, because the layer's own
+coordinate columns are 0 for thousands of parcels. A property without a usable point is loaded
+without coordinates. Living area, year built, quality/class, bedrooms/bathrooms/rooms,
+construction attributes and extra features come from the certified roll's improvement detail and
+attribute files.
 
 ## Runtime configuration
 
@@ -70,6 +73,14 @@ review: open Django admin, review the candidate, approve it, and apply it. Later
 reviewed the same way, and a material drop in outcome-ready coverage requires the shared coverage
 exception before it can publish.
 
+When the parcel layer cannot be fetched, read or validated, `refresh_brazoria_annual` fails and
+changes nothing, with or without `--dry-run`. To publish without the parcel layer, run
+`load_brazoria_cad`: the Partial snapshot it publishes has no comparables, protest reports or tax
+estimates. Over a Completed snapshot the coverage check does not hold the loss of those, so the
+Partial snapshot can publish at once, without review. They return when a Completed snapshot is
+published again. The candidate that `load_brazoria_gis` prepares for one is held for review: approve
+and apply it in Django admin.
+
 ## Data notes and limitations
 
 - **Exemption/jurisdiction rows** come from the certified `APPRAISAL_ENTITY_INFO.TXT`. Brazoria's
@@ -81,6 +92,15 @@ exception before it can publish.
   “Will not Collect” (reviewed against the published workbook).
 - **Assessment history** is imported per certified year with a durable coverage row; unavailable
   older years do not block the active snapshot and a refused year removes earlier rows for that year.
+- **Features** of a home are the attribute rows of the types `Fireplace`, `Generator`, `Elevator`,
+  `Elevators Commercial`, `BALCONY`, `Dock` and `Built-ins`. Only they are stored, shown, scored and
+  counted as a comparison fact. Other known types, such as `Factor 1`, are not stored. An import that
+  meets a type it does not know does not store it either, and its Import operation in Django admin
+  warns with the type's name and number of rows (a dry run does not). Then decide for each new type
+  whether it is a feature, and add its exact name to `FEATURE_ATTRIBUTE_TYPES` or
+  `IGNORED_ATTRIBUTE_TYPES` in `counties/brazoria/cad_refresh.py`. A change to either list reaches
+  the published features only when a property import that reads the certified roll after the change
+  is published.
 - **Mineral roll** and mineral/utility protest analysis are out of scope for this county intake.
 - **Mineral and personal property accounts** (`MN` and `P`) are also in the certified roll. They
   are imported, but the search does not list them. Mobile homes (`MH`) are listed.
