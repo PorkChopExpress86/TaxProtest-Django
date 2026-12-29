@@ -20,10 +20,13 @@ pCloud API (`https://api.pcloud.com/showpublink`, `getpublinkdownload`) and sele
   (<https://brazoriacad.org/historical-tax-rates/>).
 
 The parcel layer is a **monthly current layer**, not a tax-year-certified GIS archive. Its
-coordinates, site-address and state-class fields are used for location and class evidence with
+parcel shapes, site-address and state-class fields are used for location and class evidence with
 the snapshot's parcel as-of provenance; its rolling dollar values are never used as certified
-values. Living area, year built, quality/class, bedrooms/bathrooms/rooms, construction attributes and
-extra features come from the certified roll's improvement detail and attribute files.
+values. A property's position is a point inside its parcel's shape, because the layer's own
+coordinate columns are 0 for thousands of parcels. A property without a usable point is loaded
+without coordinates. Living area, year built, quality/class, bedrooms/bathrooms/rooms,
+construction attributes and extra features come from the certified roll's improvement detail and
+attribute files.
 
 ## Runtime configuration
 
@@ -69,6 +72,14 @@ and assessment-history commands record their own Import operations and print the
 review: open Django admin, review the candidate, approve it, and apply it. Later imports can be
 reviewed the same way, and a material drop in outcome-ready coverage requires the shared coverage
 exception before it can publish.
+
+When the parcel layer cannot be fetched, read or validated, `refresh_brazoria_annual` fails and
+changes nothing, with or without `--dry-run`. To publish without the parcel layer, run
+`load_brazoria_cad`: the Partial snapshot it publishes has no comparables, protest reports or tax
+estimates. Over a Completed snapshot the coverage check does not hold the loss of those, so the
+Partial snapshot can publish at once, without review. They return when a Completed snapshot is
+published again. The candidate that `load_brazoria_gis` prepares for one is held for review: approve
+and apply it in Django admin.
 
 ## Data notes and limitations
 

@@ -338,7 +338,7 @@ class BrazoriaPropertyImport:
                     "qualified_publication", "Published data unchanged"
                 ),
             }
-            operation.warnings.extend([*result.cleanup_warnings, *result.warnings])
+            operation.warnings.extend(result.cleanup_warnings)
             handle.result = result
         return handle.result
 
@@ -382,17 +382,12 @@ class BrazoriaPropertyImport:
                     "snapshot."
                 )
         if request.mode in (PropertyImportMode.ANNUAL, PropertyImportMode.GIS_RECOVERY):
-            try:
-                preparation = self._prepare(
-                    self._required_gis(),
-                    replace(options, tax_year=target_year, source_year=target_year),
-                )
-                gis = self._required_gis().inspect(preparation, operation)
-                self._validate_gis(target_year, preparation)
-            except CommandError as exc:
-                if request.mode is PropertyImportMode.GIS_RECOVERY:
-                    raise
-                operation.warnings.append(f"Parcel layer unavailable: {exc}")
+            preparation = self._prepare(
+                self._required_gis(),
+                replace(options, tax_year=target_year, source_year=target_year),
+            )
+            gis = self._required_gis().inspect(preparation, operation)
+            self._validate_gis(target_year, preparation)
         operation.evidence["validation"]["valid"] = True
         operation.evidence["capabilities"] = (
             "Parcel-layer capabilities unavailable"
@@ -414,20 +409,11 @@ class BrazoriaPropertyImport:
         cad_preparation = self._prepare(self._cad, options)
         target_year = options.tax_year or cad_preparation.target_year
         self._validate_cad(target_year, cad_preparation)
-        try:
-            gis = self._required_gis()
-            gis_preparation = self._prepare(
-                gis, replace(options, tax_year=target_year, source_year=target_year)
-            )
-            self._validate_gis(target_year, gis_preparation)
-        except CommandError as exc:
-            return self._publish(
-                tax_year=target_year,
-                outcome=PropertyImportOutcome.PARTIAL,
-                cad=_PreparedStage(self._cad, cad_preparation),
-                cad_source_year=cad_preparation.source_year,
-                warnings=(f"Parcel layer unavailable; published Partial snapshot: {exc}",),
-            )
+        gis = self._required_gis()
+        gis_preparation = self._prepare(
+            gis, replace(options, tax_year=target_year, source_year=target_year)
+        )
+        self._validate_gis(target_year, gis_preparation)
         return self._publish(
             tax_year=target_year,
             outcome=PropertyImportOutcome.COMPLETED,
@@ -484,7 +470,6 @@ class BrazoriaPropertyImport:
         cad_source_year: int,
         cad: _PreparedStage | None = None,
         gis: _PreparedStage | None = None,
-        warnings: tuple[str, ...] = (),
     ) -> PropertyImportResult:
         """Persist the prepared stages and publish one snapshot, under one write fence.
 
@@ -510,7 +495,6 @@ class BrazoriaPropertyImport:
             gis=gis_result,
             snapshot_id=snapshot.id,
             dry_run=False,
-            warnings=warnings,
         )
 
     @staticmethod

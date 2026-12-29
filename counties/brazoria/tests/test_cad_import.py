@@ -3,9 +3,11 @@ from __future__ import annotations
 import tempfile
 from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
+import requests
 from django.contrib.auth import get_user_model
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.test import TestCase
 from django.urls import reverse
 
@@ -23,8 +25,9 @@ from counties.brazoria.tests.helpers import (
     write_cad_archive,
     write_parcel_zip,
 )
+from counties.common.candidate_lifecycle import apply, recover
 from counties.common.import_recovery import replay_binding
-from counties.common.models import ImportCandidate
+from counties.common.models import ImportCandidate, ImportOperation
 
 
 class BrazoriaCadImportTests(TestCase):
@@ -46,7 +49,10 @@ class BrazoriaCadImportTests(TestCase):
     def _review_and_apply(self, candidate_id):
         candidate = ImportCandidate.objects.get(pk=candidate_id)
         self.assertEqual(candidate.state, "awaiting_review")
-        user = get_user_model().objects.create_superuser("brazoria-reviewer", password="test")
+        # A test can review twice, so the reviewer can exist already.
+        user, _ = get_user_model().objects.get_or_create(
+            username="brazoria-reviewer", defaults={"is_staff": True, "is_superuser": True}
+        )
         self.client.force_login(user)
         url = reverse("admin:data_importcandidate_review", args=[candidate.pk])
         binding = self.client.get(url).context["form"]["binding"].value()
@@ -204,8 +210,6 @@ class BrazoriaCadImportTests(TestCase):
         self.assertIn("dry-run", out.getvalue())
 
     def test_recovery_replays_the_published_sources(self):
-        from counties.common.candidate_lifecycle import recover
-
         write_cad_archive(self.downloads / f"brazoria_certified_{YEAR}.zip", identities=(PROP,))
         write_parcel_zip(
             self.downloads / "brazoria_parcels_w_owner.zip",
@@ -226,42 +230,116 @@ class BrazoriaCadImportTests(TestCase):
         before = BrazoriaPropertySnapshot.objects.get(is_active=True)
         before_as_of = before.parcel_source_as_of
         before_identity = before.parcel_source_identity
-        user = get_user_model().objects.get(username="brazoria-reviewer")
-        operation = recover(
-            first, user=user, reason="Restore fixture snapshot", binding=replay_binding(first)
-        )
-        recovery_candidate = ImportCandidate.objects.get(operation=operation)
-        self.assertIn(recovery_candidate.state, {"prepared", "awaiting_review"})
-        if recovery_candidate.state == "awaiting_review":
-            self._review_and_apply(recovery_candidate.pk)
-        else:
-            from counties.common.candidate_lifecycle import apply
-
-            apply(recovery_candidate, user=user, reason="Publish recovery fixture")
+        self._recover_and_publish(first)
         snapshot = BrazoriaPropertySnapshot.objects.get(is_active=True)
         self.assertEqual(snapshot.outcome, "completed")
         self.assertEqual(snapshot.parcel_source_as_of, before_as_of)
         self.assertEqual(snapshot.parcel_source_identity, before_identity)
         self.assertTrue(PropertyAccount.objects.filter(prop_id=PROP, tax_year=YEAR).exists())
 
-    def test_annual_refresh_falls_back_to_partial_when_parcel_layer_is_unavailable(self):
-        write_cad_archive(self.downloads / f"brazoria_certified_{YEAR}.zip", identities=(PROP,))
+    def _recover_and_publish(self, source):
+        user = get_user_model().objects.get(username="brazoria-reviewer")
+        operation = recover(
+            source, user=user, reason="Restore fixture snapshot", binding=replay_binding(source)
+        )
+        candidate = ImportCandidate.objects.get(operation=operation)
+        self.assertIn(candidate.state, {"prepared", "awaiting_review"})
+        if candidate.state == "awaiting_review":
+            self._review_and_apply(candidate.pk)
+        else:
+            apply(candidate, user=user, reason="Publish recovery fixture")
+
+    def _refresh(self, *flags):
         out = StringIO()
+        call_command("refresh_brazoria_annual", "--year", str(YEAR), *flags, stdout=out, stderr=out)
+
+    def _publish_completed(self):
+        write_cad_archive(self.downloads / f"brazoria_certified_{YEAR}.zip", identities=(PROP,))
+        write_parcel_zip(
+            self.downloads / "brazoria_parcels_w_owner.zip",
+            [{"prop_id": int(PROP), "longitude": -95.43, "latitude": 29.17}],
+        )
+        self._refresh("--skip-download")
+        self._review_and_apply(ImportCandidate.objects.get(county="brazoria").pk)
+
+    def _published_state(self):
+        return (
+            BrazoriaPropertySnapshot.objects.get(is_active=True).pk,
+            list(
+                PropertyAccount.objects.values_list(
+                    "prop_id", "latitude", "longitude", "coordinate_source"
+                )
+            ),
+        )
+
+    def _parcel_layer_failures(self):
+        """Yield each way the parcel layer can be unavailable: flags and the stage's error."""
+        parcel = self.downloads / "brazoria_parcels_w_owner.zip"
+        parcel.unlink(missing_ok=True)
+        yield "missing zip", (
+            "--skip-download",
+        ), "--skip-download set but archive not found: .*brazoria_parcels"
+        parcel.write_bytes(b"not a zip")
+        yield "corrupt zip", ("--skip-download",), "not a valid zip: .*brazoria_parcels"
+        parcel.unlink()
+        # A readable layer, which only the stage's validation refuses.
+        write_parcel_zip(parcel, [{"prop_id": 0, "longitude": -95.43, "latitude": 29.17}])
+        yield "no usable parcel", ("--skip-download",), "no usable parcel coordinates"
+        parcel.unlink()
+        # The kept roll is reused, so only the parcel layer asks BCAD for its page.
+        with patch(
+            "counties.brazoria.portal.requests.get", side_effect=requests.Timeout("timed out")
+        ):
+            yield "failing download page", (), "Failed to fetch BCAD page .*timed out"
+
+    def test_unavailable_parcel_layer_fails_the_refresh_and_keeps_the_published_snapshot(self):
+        self._publish_completed()
+        published = self._published_state()
+        self.assertIsNotNone(published[1][0][1])
+        for name, flags, error in self._parcel_layer_failures():
+            with self.subTest(name):
+                with self.assertRaisesRegex(CommandError, error):
+                    self._refresh(*flags)
+                operation = ImportOperation.objects.latest("started_at")
+                self.assertEqual(operation.status, "failed")
+                self.assertEqual(ImportCandidate.objects.get(operation=operation).state, "blocked")
+                self.assertEqual(self._published_state(), published)
+
+    def test_unavailable_parcel_layer_fails_the_dry_run_without_a_candidate(self):
+        self._publish_completed()
+        published = self._published_state()
+        candidates = ImportCandidate.objects.count()
+        for name, flags, error in self._parcel_layer_failures():
+            with self.subTest(name):
+                with self.assertRaisesRegex(CommandError, error):
+                    self._refresh(*flags, "--dry-run")
+                self.assertEqual(ImportOperation.objects.latest("started_at").status, "failed")
+                self.assertEqual(ImportCandidate.objects.count(), candidates)
+                self.assertEqual(self._published_state(), published)
+
+    def test_first_refresh_without_a_parcel_layer_leaves_nothing_to_review(self):
+        write_cad_archive(self.downloads / f"brazoria_certified_{YEAR}.zip", identities=(PROP,))
+        with self.assertRaisesRegex(CommandError, "archive not found"):
+            self._refresh("--skip-download")
+        self.assertEqual(ImportOperation.objects.latest("started_at").status, "failed")
+        self.assertEqual(ImportCandidate.objects.get(county="brazoria").state, "blocked")
+        self.assertFalse(BrazoriaPropertySnapshot.objects.exists())
+
+    def test_recovery_of_a_partial_snapshot_replays_its_certified_roll(self):
+        write_cad_archive(self.downloads / f"brazoria_certified_{YEAR}.zip", identities=(PROP,))
         call_command(
-            "refresh_brazoria_annual",
+            "load_brazoria_cad",
             "--year",
             str(YEAR),
             "--skip-download",
-            stdout=out,
-            stderr=out,
+            stdout=StringIO(),
+            stderr=StringIO(),
         )
-        candidate = ImportCandidate.objects.get(county="brazoria")
-        self.assertEqual(candidate.state, "awaiting_review")
-        self._review_and_apply(candidate.pk)
+        first = self._review_and_apply(ImportCandidate.objects.get(county="brazoria").pk)
+        self._recover_and_publish(first)
         snapshot = BrazoriaPropertySnapshot.objects.get(is_active=True)
         self.assertEqual(snapshot.outcome, "partial")
-        self.assertIsNone(snapshot.parcel_source_as_of)
-        self.assertIsNone(snapshot.parcel_source_identity or None)
+        self.assertEqual(PropertyAccount.objects.get(prop_id=PROP, tax_year=YEAR).latitude, None)
 
     def test_cached_parcel_archive_keeps_its_pcloud_provenance(self):
         write_cad_archive(self.downloads / f"brazoria_certified_{YEAR}.zip", identities=(PROP,))
