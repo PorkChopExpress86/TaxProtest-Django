@@ -100,7 +100,7 @@ so it folds Harris's quality and condition weights into one 16-point quality com
 
 | Component | Harris | Brazos |
 |---|---|---|
-| Living area | `PropertyRecord.building_area`, the total of all the home's buildings; when it is empty or 0, the first active building's `heat_area` | `PropertyAccount.living_area` |
+| Living area | `PropertyRecord.building_area`, the total of all the home's buildings; when it is empty or 0, the first active building's `heat_area` | `PropertyAccount.living_area`, which has [two sources](GIS.md#where-a-brazos-propertys-living-area-comes-from) |
 | Bedrooms, bathrooms | `BuildingDetail.bedrooms`, `.bathrooms` | `PropertyBuildingCharacteristic.bedrooms`, `.bathrooms` |
 | Land size | `PropertyRecord.land_area` | sum of `PropertyLand.acreage` |
 | Quality | `BuildingDetail.quality_code`, ranked `X=7, A=6, B=5, C=4, D=3, E=2, F=1` | first digit of `PropertyAccount.class_code` |

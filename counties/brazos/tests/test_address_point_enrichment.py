@@ -104,7 +104,7 @@ class MeasurementTests(AddressPointTestCase):
             output,
         )
         self.assertIn(
-            "Total coverage: placed_accounts=3; unplaced_accounts=5; match_rate=0.3750\n", output
+            "Total coverage: placed_accounts=3; unplaced_accounts=5; match_rate=0.3750; ", output
         )
         self.assertIn("no property was changed", output)
 
@@ -155,6 +155,7 @@ class MeasurementTests(AddressPointTestCase):
                     "outside_county": 0,
                     "shared_position_accounts": 0,
                 },
+                "living_area": {"from_export": 0, "from_parcel_layer": 0, "unknown": 1},
             },
         )
 
@@ -579,7 +580,7 @@ class GeocoderTests(GeocoderTestCase):
             output,
         )
         self.assertIn(
-            "Total coverage: placed_accounts=4; unplaced_accounts=4; match_rate=0.5000\n", output
+            "Total coverage: placed_accounts=4; unplaced_accounts=4; match_rate=0.5000; ", output
         )
 
     def test_says_that_the_units_of_a_building_share_a_position(self):

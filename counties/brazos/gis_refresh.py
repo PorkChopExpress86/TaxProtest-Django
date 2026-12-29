@@ -74,6 +74,8 @@ A property that the parcel layer does not have loses coordinates that
 ``enrich_brazos_coordinates`` took from an earlier year's layer, and one warning
 counts such properties (#546). A position from the county's address points or the US
 Census geocoder stays until the layer has one usable position for the property (#583).
+The living area that such a property has from the certified export stays only while the
+layer lacks the property: a parcel's own living area replaces it, whatever it is (#585).
 """
 
 from __future__ import annotations

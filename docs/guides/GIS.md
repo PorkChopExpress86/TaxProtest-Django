@@ -190,10 +190,9 @@ The points do not place the others, for one of these reasons:
 | `no_house_number` | BCAD's address has no house number |
 
 The geocoder is asked about `points_apart` and `no_address_point` only. It gets the house number and street,
-the city and the ZIP, without the unit
-where the command can tell it from the street name. It places an address whose direction it does not know, and does not
-say so, which is why a property counted under `direction` is not sent and stays without a position. The line
-"Geocoder coverage" has these counts:
+the city and the ZIP, without the unit where the command can tell it from the street name. It places an
+address whose direction it does not know, and does not say so, which is why a property counted under
+`direction` is not sent and stays without a position. The line "Geocoder coverage" has these counts:
 
 | Count | Meaning |
 |---|---|
@@ -208,9 +207,11 @@ The geocoder works out a position along the street from the house number, so it 
 the house. It ignores the unit, so the units of one building share a position.
 
 `source_year` is the year in which the state acquired the points, and `points_without_position` counts
-points that the service sent without a place, which are ignored. Imports in Django admin lists the run as
-`address_point_analysis`. Its evidence holds the same counts, the address of each service, the query and a
-digest of the points that were read.
+points that the service sent without a place, which are ignored. The `living_area_` counts on the line
+"Total coverage" say where the living area of the placed properties comes from: `from_export` from the
+certified export, `from_parcel_layer` from the parcel data, which has the property but gives it no position,
+and `unknown` from neither. Imports in Django admin lists the run as `address_point_analysis`. Its evidence
+holds the same counts, the address of each service, the query and a digest of the points that were read.
 
 To place the properties, run it with `--apply` and the smallest `match_rate` that you accept:
 
@@ -222,15 +223,18 @@ docker compose exec web python manage.py enrich_brazos_address_points --year <pu
 It asks both services and measures again, and then writes at once, without a review. It gives each placed
 property its coordinates and their source, and it adds one row to the audit table
 `AddressPointEnrichmentAudit`. The source is `brazos-911-address-point` with the `source_year`, or
-`us-census-geocoder` with the published year, because the geocoder names no year for its data. Properties
-that have coordinates keep them. It refuses, and changes nothing, when `match_rate` is lower than the
-minimum, when no property can be placed, or when the year is not the published one. Imports lists the run as `address_point_enrichment`, and a
-refused one there keeps its counts too.
+`us-census-geocoder` with the published year, because the geocoder names no year for its data. A placed
+property without a living area also gets [the certified
+export's](#where-a-brazos-propertys-living-area-comes-from). Properties that have coordinates keep them. It
+refuses, and changes nothing, when `match_rate` is lower than the minimum, when no property can be placed,
+when a living area is too large to be stored (the message names the property), or when the year is not the
+published one. Imports lists the run as `address_point_enrichment`, and a refused one there keeps its counts
+too.
 
-Every import that publishes Brazos property data creates the properties again without these positions, also
-a [recovery import](DATABASE.md#which-source-files-an-import-uses). Only `load_brazos_gis` keeps them. Run
-this command with `--apply` again once such an import is published: one that is held for review publishes only
-when it is applied in Django admin.
+Every import that publishes Brazos property data creates the properties again without these positions and
+living areas, also a [recovery import](DATABASE.md#which-source-files-an-import-uses). Only `load_brazos_gis`
+keeps them. Run this command with `--apply` again once such an import is published: one that is held for
+review publishes only when it is applied in Django admin.
 
 Do not run it with `--apply` while a Brazos candidate waits to be approved or applied. It changes the
 published rows that the candidate was compared with, so the candidate is then refused with "Published baseline
@@ -238,6 +242,25 @@ changed" and must be prepared again.
 
 The minimum is a share of the properties that still have no coordinates. So a second run on the same data
 finds only those that the first could not place, and is refused.
+
+#### Where a Brazos property's living area comes from
+
+- **BCAD's parcel data** (`living_are`), where it has the property. This is so for most homes.
+- **The certified export**, for a home that the parcel data leaves out and that `enrich_brazos_address_points`
+  placed. The living area is the sum of the `MAIN AREA` and `SECOND FLOOR` rows of the home's first
+  residential improvement in the improvement detail. That is the improvement that decides how the home is
+  compared. Other improvements do not count. A home without such rows gets no living area, so it can be
+  compared only as land, and has no report.
+
+No property changes from the parcel data to the export. When `load_brazos_gis` later loads parcel data that has
+a home which was left out before, the parcel's living area replaces the export's, even when it is 0 or empty.
+
+The two sources do not always agree. Of the 58,581 homes that had both in December 2026, about 9% (1 in 11)
+differed. In half of these, the parcel data only rounds to a whole square foot. In the other half, which is
+about 1 home in 22, the parcel data nearly always has the larger area, and by a quarter or more in half of
+those cases. Mostly it then adds up all the buildings of the property, and otherwise it counts an enclosed
+garage. So a home with the export's living area can look smaller, and its value per square foot higher,
+than it would with parcel data. Keep that in mind when such a home is in a report.
 
 ---
 

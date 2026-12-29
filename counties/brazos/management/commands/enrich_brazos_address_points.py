@@ -19,9 +19,10 @@ class Command(BaseCommand):
     help = (
         "Measure how many of the Brazos properties without coordinates that own a residential "
         "improvement the county's 911 address points can place, and how many of the others the US "
-        "Census geocoder can place. With --apply, place them. "
+        "Census geocoder can place. With --apply, place them, "
+        "and give those without a living area the one in the certified export. "
         "Apply it again each time an import publishes the Brazos property data, also a recovery "
-        "import: it recreates the properties without the positions that this command gave them. "
+        "import: it recreates the properties without what this command gave them. "
         "Only load_brazos_gis keeps them."
     )
 
@@ -102,6 +103,7 @@ class Command(BaseCommand):
                 "placed_accounts": report.placed_accounts,
                 "unplaced_accounts": len(report.matches) - report.placed_accounts,
                 "match_rate": f"{report.match_rate:.4f}",
+                **{f"living_area_{source}": count for source, count in report.living_area.items()},
             },
         )
 
