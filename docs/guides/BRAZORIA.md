@@ -92,7 +92,18 @@ and apply it in Django admin.
   “Will not Collect” (reviewed against the published workbook).
 - **Assessment history** is imported per certified year with a durable coverage row; unavailable
   older years do not block the active snapshot and a refused year removes earlier rows for that year.
+- **Features** of a home are the attribute rows of the types `Fireplace`, `Generator`, `Elevator`,
+  `Elevators Commercial`, `BALCONY`, `Dock` and `Built-ins`. Only they are stored, shown, scored and
+  counted as a comparison fact. Other known types, such as `Factor 1`, are not stored. An import that
+  meets a type it does not know does not store it either, and its Import operation in Django admin
+  warns with the type's name and number of rows (a dry run does not). Then decide for each new type
+  whether it is a feature, and add its exact name to `FEATURE_ATTRIBUTE_TYPES` or
+  `IGNORED_ATTRIBUTE_TYPES` in `counties/brazoria/cad_refresh.py`. A change to either list reaches
+  the published features only when a property import that reads the certified roll after the change
+  is published.
 - **Mineral roll** and mineral/utility protest analysis are out of scope for this county intake.
+- **Mineral and personal property accounts** (`MN` and `P`) are also in the certified roll. They
+  are imported, but the search does not list them. Mobile homes (`MH`) are listed.
 - The scheduled `counties.brazoria.tasks.check_brazoria_sources` task warns when BCAD offers a newer
   roll, changed parcel layer or changed tax-rate workbook, without loading data. Shared source
   cleanup retains and removes files only under Brazoria's registered runtime roots.

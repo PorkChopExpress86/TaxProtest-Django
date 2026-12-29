@@ -10,8 +10,9 @@ export; see ``counties/brazoria/parsers/pacs.py`` for the fixed-width field layo
   - APPRAISAL_IMPROVEMENT_DETAIL.TXT -> PropertyImprovementDetail
   - APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT -> PropertyBuildingCharacteristic
     (bedrooms/bathrooms/room count/material codes, aggregated wide) and
-    PropertyExtraFeature (fireplaces/patios/carports/pools/etc, one row per
-    feature) — see both models' docstrings for why the split
+    PropertyExtraFeature (fireplaces, generators, elevators, balconies, docks
+    and built-ins, one row per feature) — see both models' docstrings for why
+    the split
   - APPRAISAL_ENTITY_INFO.TXT        -> counties.common.tax_models.PropertyJurisdictionExemption
     (NOT a brazoria_cad model — shared with Harris, see );
     also rolls up PropertyAccount.assessed_value (see below)
@@ -382,15 +383,13 @@ class PropertyBuildingCharacteristic(models.Model):
 
 class PropertyExtraFeature(models.Model):
     """One row per genuinely-multivalued attribute from
-    APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT: fireplaces, covered patios/decks,
-    carports, outdoor kitchens, pools, built-ins, and free-text "Other
-    Feature" entries. feature_value is genuinely limited to 10 characters on
-    the real export -- "Other Feature" values are truncated there by BCAD
-    itself (e.g. "STORAGE BU", not "STORAGE BUILDING"), not by this model.
+    APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT of the types in
+    ``cad_refresh.FEATURE_ATTRIBUTE_TYPES``: fireplaces, generators, elevators,
+    balconies, docks and built-ins. feature_value is BCAD's code, such as
+    "1P1"; the real export limits it to 10 characters.
     Unlike PropertyBuildingCharacteristic, these are NOT aggregated to one row per
-    improvement -- a single improvement can genuinely have several distinct
-    values of the same type (two different "Other Feature" entries is
-    common in the real export). No unique constraint: duplicates here are
+    improvement -- a single improvement can have several rows of the same
+    type. No unique constraint: duplicates here are
     real, independent feature entries, not a data-quality collision to
     resolve, mirroring how counties.harris.models.ExtraFeature is Harris's own
     per-feature-row model (pools/garages/patios) alongside its single-row
