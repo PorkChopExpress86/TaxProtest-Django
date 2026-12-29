@@ -53,8 +53,9 @@ command's guide:
 - **What does each later import do to these rows?** Check a full import, one that publishes only part of
   the data, and a recovery. If the rows are lost, the guide says what to run again and when.
 - **Does their loss hold an import for review?** `compare_coverage` counts every loss, but asks for a review
-  only when an outcome loses more than 1% of its ready homes, and not for an outcome that a Partial import
-  leaves out.
+  only when an outcome loses more than 1% of its ready homes.
+  [ADR-0010](docs/adr/0010-property-publication-reviews-coverage-loss.md) names the two losses that are only
+  recorded, and the case that blocks the candidate.
 - **What if a candidate already waits?** Once the command has changed the rows, that candidate is refused with
   "Published baseline changed".
 

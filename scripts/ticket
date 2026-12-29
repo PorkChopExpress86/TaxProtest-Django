@@ -94,7 +94,7 @@ merged_without_commit() {
 }
 
 merge() {
-  local pr="$1" commit="$2" code=0 failed="" result state
+  local pr="$1" commit="$2" code=0 failed="" result state stopped
   [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || stop "give the full commit id, not '$commit'"
   cd "$main"
   CI_WAIT_RUN_SECONDS=60 "$root/scripts/ci-wait" "$commit" || stop "CI has not passed on $commit"
@@ -102,11 +102,12 @@ merge() {
   [ "$code" -ne 3 ] || stop "an import is running; wait for it to end"
   if [ "$code" -ne 0 ]; then
     # The same exit code 1 comes from a container that is stopped, as a backup of the host leaves it.
-    state="$(docker inspect -f \
-      '{{.State.Status}}{{if eq .State.Status "exited"}}, last stopped {{.State.FinishedAt}}{{end}}' taxprotest-web)" ||
+    state="$(docker inspect -f '{{.State.Status}} {{.State.FinishedAt}}' taxprotest-web)" ||
       stop "check_running_imports failed with exit code $code, and docker cannot inspect taxprotest-web"
-    [ "$state" = running ] ||
-      stop "the site is down: taxprotest-web is $state. Find out why, and run this again once it runs"
+    # In every other state the time is that of an earlier stop, or of none.
+    [[ "$state" = exited\ * ]] && stopped=" since ${state#* }" || stopped=""
+    [ "${state%% *}" = running ] ||
+      stop "the site is down: taxprotest-web is ${state%% *}$stopped. Find out why, and run this again once it runs"
     stop "check_running_imports failed with exit code $code"
   fi
   # Last, because main can move while the import check runs.
