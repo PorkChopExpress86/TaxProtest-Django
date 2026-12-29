@@ -190,7 +190,8 @@ The points do not place the others, for one of these reasons:
 | `no_house_number` | BCAD's address has no house number |
 
 The geocoder is asked about `points_apart` and `no_address_point` only. It gets the house number and street,
-the city and the ZIP, without the unit. It places an address whose direction it does not know, and does not
+the city and the ZIP, without the unit
+where the command can tell it from the street name. It places an address whose direction it does not know, and does not
 say so, which is why a property counted under `direction` is not sent and stays without a position. The line
 "Geocoder coverage" has these counts:
 

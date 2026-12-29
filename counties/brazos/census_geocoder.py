@@ -1,8 +1,8 @@
 """Ask the US Census geocoder where addresses are.
 
 It works out a place along the street from the house number, so its position is on the street and
-not at the building. It ignores the unit, so the units of one building get one position. All the
-addresses go in one request, because it is a public service.
+not at the building. It ignores the unit, so the units of one building get one position. The
+addresses go in as few requests as the service allows, because it is a public service.
 """
 
 from __future__ import annotations
