@@ -40,8 +40,9 @@ NOTICE = (
 )
 WEAK_EVIDENCE = (
     "Weak evidence: these homes are poor matches (average match score {}). "
-    "A higher minimum score{} may find better ones."
+    "A higher minimum score leaves poor matches out of the recommendation{}."
 )
+LARGER_RADIUS = ", and a larger radius may find better ones"
 BAND_LABELS = ("Best match", "Highly similar", "Good match", "OK match", "Broad match")
 SHORTFALL = (
     "Comparable shortfall: no comparables meet the minimum score of 70. "
@@ -235,7 +236,7 @@ class ClosestComparablesTests(TestCase):
                 self.assert_closest(page, closest, min_score=99)
                 self.assertGreaterEqual(page.context["comps"][-1].similarity_score, 70)
 
-    def test_closest_matches_advise_a_larger_radius_only(self):
+    def test_closest_matches_of_another_size_advise_a_larger_radius_only(self):
         """A lower minimum score brings no home of another size inside the search limits."""
         harris_home(HARRIS_SUBJECT, 2000)
         harris_home("HLARGE", 9000, miles=1)
@@ -246,6 +247,45 @@ class ClosestComparablesTests(TestCase):
 
                 self.assert_closest(page, ["HLARGE"])
                 self.assertEqual(self.advice(page), advice)
+
+    def test_closest_matches_advise_a_lower_score_when_it_gives_a_recommendation(self):
+        harris_home(HARRIS_SUBJECT, 2000)
+        brazos_subject()
+        for number in range(1, 4):
+            harris_home(f"HP000000000{number}", 2900, miles=number, land_area=90000)
+            brazos_property(f"BP000000000{number}", lat_offset="0.01", acreage=("0.25",))
+        both = "Try expanding your search radius or lowering the minimum similarity score."
+
+        for name, key in (
+            ("similar_properties", HARRIS_SUBJECT),
+            ("brazos_similar_properties", BRAZOS_SUBJECT),
+        ):
+            for radius, advice in ((10, both), (25, "Try lowering the minimum similarity score.")):
+                with self.subTest(name=name, radius=radius):
+                    page = self.get(name, key, max_distance=radius, min_score=99)
+
+                    self.assertIn(NOTICE.format(99), self.text(page))
+                    self.assertEqual(self.advice(page), advice)
+                    lower = self.get(name, key, max_distance=radius, min_score=10)
+                    self.assertIsNotNone(lower.context["recommendation"])
+
+    def test_closest_matches_advise_no_lower_score_when_two_homes_would_reach_it(self):
+        harris_home(HARRIS_SUBJECT, 2000)
+        harris_home("HNEAR1", 2100, miles=1)
+        harris_home("HNEAR2", 2100, miles=2)
+        harris_home("HFAR", 2100, miles=30)
+
+        page = self.get("similar_properties", HARRIS_SUBJECT, max_distance=25, min_score=99)
+        self.assertIn(NOTICE.format(99), self.text(page))
+        self.assertEqual(self.advice(page), "")
+
+    def test_closest_matches_advise_no_lower_score_than_the_form_offers(self):
+        harris_mansion()
+        for number in range(1, 4):
+            harris_home(f"HP000000000{number}", 10500, miles=number, **PLAIN)
+        page = self.get("similar_properties", HARRIS_SUBJECT, max_distance=25)
+        self.assert_closest(page, ["HP0000000001", "HP0000000002", "HP0000000003"])
+        self.assertEqual(self.advice(page), "")
 
     def test_too_few_comparables_advise_only_what_the_form_still_offers(self):
         harris_home(HARRIS_SUBJECT, 2000)
@@ -443,7 +483,7 @@ class ClosestComparablesTests(TestCase):
                 page = self.get("brazos_similar_properties", BRAZOS_SUBJECT, min_score=10)
 
                 self.assert_ordinary(page, ["BWEAK1", "BWEAK2", "BWEAK3", "BWEAK4"])
-                warning = WEAK_EVIDENCE.format("16.6", " or a larger radius")
+                warning = WEAK_EVIDENCE.format("16.6", LARGER_RADIUS)
                 self.assertIn(f"{verdict} {warning} Your price per sqft", self.text(page))
                 self.assertIn("percentile", self.text(page))
 
@@ -452,7 +492,7 @@ class ClosestComparablesTests(TestCase):
         for number in range(1, 5):
             harris_home(f"HP000000000{number}", 10500, miles=number, **PLAIN)
 
-        for radius, average, larger in ((10, "6.8", " or a larger radius"), (25, "7.4", "")):
+        for radius, average, larger in ((10, "6.8", LARGER_RADIUS), (25, "7.4", "")):
             with self.subTest(radius=radius):
                 page = self.get(
                     "similar_properties", HARRIS_SUBJECT, min_score=0, max_distance=radius

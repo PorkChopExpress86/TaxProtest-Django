@@ -129,7 +129,7 @@
           {% if recommendation.is_weak_evidence %}
           <p class="mt-2 rounded-lg border border-amber-300 bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-900">
             Weak evidence: these homes are poor matches (average match score {{ recommendation.average_score|floatformat:1 }}).
-            A higher minimum score{% if max_distance < 25 %} or a larger radius{% endif %} may find better ones.
+            A higher minimum score leaves poor matches out of the recommendation{% if can_widen_radius %}, and a larger radius may find better ones{% endif %}.
           </p>
           {% endif %}
           <p class="mt-2 text-sm
@@ -178,12 +178,11 @@
           <h3 class="text-sm font-semibold text-blue-900">Not Enough Data for Recommendation</h3>
           <p class="mt-1 text-xs text-blue-800">
             Not enough similar properties with pricing data to make a recommendation.
-            {# Only what the form below still offers, and never a lower score for closest matches. #}
-            {% if not comps %}
-            {% elif closest_matches_notice or min_score <= 10 %}
-            {% if max_distance < 25 %}Try expanding your search radius.{% endif %}
-            {% elif max_distance < 25 %}Try expanding your search radius or lowering the minimum similarity score.
-            {% else %}Try lowering the minimum similarity score.
+            {% if comps %}
+            {% if can_widen_radius and can_lower_score %}Try expanding your search radius or lowering the minimum similarity score.
+            {% elif can_widen_radius %}Try expanding your search radius.
+            {% elif can_lower_score %}Try lowering the minimum similarity score.
+            {% endif %}
             {% endif %}
           </p>
         </div>
@@ -318,7 +317,7 @@
       </svg>
       <h3 class="mt-4 text-lg font-medium text-gray-900">No Similar Properties Found</h3>
       <p class="mt-2 text-gray-500">This search found no comparable home within {{ max_distance|floatformat }} miles.</p>
-      {% if max_distance < 25 %}
+      {% if can_widen_radius %}
       <div class="mt-6">
         <a href="?max_distance=25&max_results=100&min_score={{ min_score|floatformat }}"
            class="inline-flex items-center px-4 py-2 border border-transparent rounded-lg shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700">

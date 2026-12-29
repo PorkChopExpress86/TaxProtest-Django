@@ -168,7 +168,9 @@ Missing data therefore lowers a score by up to 20% instead of inflating confiden
 The comparables page defaults to `min_score=30`, so Broad matches from 30 up are shown. The
 protest report defaults to a minimum score of 70. The page shows a lower score than its minimum only
 under the notice that these are the closest matches. Each of those has the label "Closest match" in
-place of its band, whatever it scores (`build_comparables_dossier`).
+place of its band, whatever it scores (`build_comparables_dossier`). With closest matches the page
+advises a lower minimum only when a search at the form's lowest one, 10, gives a recommendation. Only
+such a page with a higher minimum makes that extra search.
 
 A visitor can lower the minimum score until weak comparables support a recommendation. When the average
 score of those with a $/sqft is below 50, the page warns next to the verdict that it is weak evidence
@@ -239,5 +241,6 @@ The shared web surface reaches the search through each county's `CountyAdapter`:
 - `counties/harris/tests/test_total_home_area.py`: homes with several buildings, in the Harris search
   and on the pages.
 - `counties/common/tests/test_closest_comparables.py`: every county's page for a home without
-  matches, and the report that stays empty.
+  matches, the report that stays empty, and the warning when a recommendation rests on weak
+  comparables.
 - `counties/common/tests/test_similarity_boundary.py`: no module imports a private similarity name.

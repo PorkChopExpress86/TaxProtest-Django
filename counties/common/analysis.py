@@ -144,8 +144,10 @@ def recommend_protest(
 ) -> ProtestRecommendation | None:
     """Compare the subject's $/sqft against the comparable median.
 
-    Returns ``None`` when there is not enough data to say anything useful — the
-    page shows a "not enough data" note instead of a weak verdict.
+    Returns ``None`` without a subject $/sqft, or with fewer than
+    ``MIN_COMPS_FOR_RECOMMENDATION`` comparables that have a $/sqft and a score; in the second case
+    the page shows a "not enough data" note. Comparables that score low still give a verdict: see
+    ``ProtestRecommendation.is_weak_evidence``.
     """
     if not subject_value_per_sqft:
         return None
@@ -269,6 +271,10 @@ SIMILAR_MAX_MAX_RESULTS = 100
 SIMILAR_DEFAULT_MIN_SCORE = 30.0
 SIMILAR_MIN_MIN_SCORE = 0.0
 SIMILAR_MAX_MIN_SCORE = 100.0
+# The last radius and the first minimum score in the form of the comparables page. The page advises
+# nothing beyond them.
+SIMILAR_FORM_MAX_DISTANCE = 25.0
+SIMILAR_FORM_MIN_SCORE = 10.0
 
 
 def clamped_int(value: Any, default: int, lower: int, upper: int) -> int:
@@ -307,6 +313,13 @@ class ComparablesDossier:
     min_score: float
     #: Says that ``comps`` are only the closest matches, or ``""`` when they are comparables.
     closest_matches_notice: str = ""
+    #: Whether a lower minimum score may lead to a recommendation, when there is none yet.
+    can_lower_score: bool = False
+
+    @property
+    def can_widen_radius(self) -> bool:
+        """Whether the form still offers a larger radius."""
+        return self.max_distance < SIMILAR_FORM_MAX_DISTANCE
 
 
 @dataclass(frozen=True)
@@ -403,6 +416,16 @@ def build_comparables_dossier(
     history = adapter.assessment_history(key)
     # Closest matches never support advice to protest.
     recommendation = None if closest_matches_notice else recommend_protest(subject_ppsf, comps)
+    can_lower_score = effective_min_score > SIMILAR_FORM_MIN_SCORE
+    if can_lower_score and closest_matches_notice:
+        # No minimum brings a home inside the search limits, so ask whether enough are there.
+        within_limits = adapter.find_comps(
+            key,
+            max_distance_miles=effective_max_distance,
+            max_results=effective_max_results,
+            min_score=SIMILAR_FORM_MIN_SCORE,
+        )
+        can_lower_score = recommend_protest(subject_ppsf, within_limits) is not None
 
     dossier = ComparablesDossier(
         subject=subject,
@@ -416,6 +439,7 @@ def build_comparables_dossier(
         max_results=effective_max_results,
         min_score=effective_min_score,
         closest_matches_notice=closest_matches_notice,
+        can_lower_score=can_lower_score,
     )
     return ComparablesDossierOutcome(status=DossierStatus.READY, dossier=dossier, subject=subject)
 
