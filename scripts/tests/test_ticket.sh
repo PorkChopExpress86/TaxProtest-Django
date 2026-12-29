@@ -38,7 +38,7 @@ cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 echo "docker $*" >>"$LOG"
 if [ "$1" = inspect ]; then
     [ "${FAKE_SITE:-running}" != missing ] || { echo "No such object: ${!#}" >&2; exit 1; }
-    echo "${FAKE_SITE:-running}, last stopped 2026-12-29T18:30:00Z"
+    echo "${FAKE_SITE:-running}"
     exit
 fi
 # Another branch is merged during the first FAKE_RACE import checks.
@@ -203,7 +203,7 @@ expect_not_merged "running import"
 FAKE_IMPORTS=1 expect_stop "check_running_imports failed with exit code 1" merge 9 "$tip"
 expect_not_merged "failed import check"
 # docker exec also exits with 1 when the container does not run. The reason is what the user needs.
-FAKE_IMPORTS=1 FAKE_SITE=exited expect_stop \
+FAKE_IMPORTS=1 FAKE_SITE="exited, last stopped 2026-12-29T18:30:00Z" expect_stop \
     "the site is down: taxprotest-web is exited, last stopped 2026-12-29T18:30:00Z" merge 9 "$tip"
 expect_not_merged "stopped site"
 FAKE_IMPORTS=1 FAKE_SITE=missing expect_stop "docker cannot inspect taxprotest-web" merge 9 "$tip"

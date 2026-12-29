@@ -102,9 +102,10 @@ merge() {
   [ "$code" -ne 3 ] || stop "an import is running; wait for it to end"
   if [ "$code" -ne 0 ]; then
     # The same exit code 1 comes from a container that is stopped, as a backup of the host leaves it.
-    state="$(docker inspect -f '{{.State.Status}}, last stopped {{.State.FinishedAt}}' taxprotest-web)" ||
+    state="$(docker inspect -f \
+      '{{.State.Status}}{{if eq .State.Status "exited"}}, last stopped {{.State.FinishedAt}}{{end}}' taxprotest-web)" ||
       stop "check_running_imports failed with exit code $code, and docker cannot inspect taxprotest-web"
-    [[ "$state" = running,* ]] ||
+    [ "$state" = running ] ||
       stop "the site is down: taxprotest-web is $state. Find out why, and run this again once it runs"
     stop "check_running_imports failed with exit code $code"
   fi

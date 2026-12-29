@@ -166,8 +166,8 @@ checkout, which git ignores. Name it after the feature and the change.
   `git worktree add --detach ../<name>-base origin/main` from your worktree, then
   `../<name>-base/.claude/skills/verify/scripts/verify.sh up`. Your changes stay in place meanwhile.
   Afterwards run its `verify.sh down`, then `git worktree remove ../<name>-base`.
-- **No mocks.** The instance is the real app against a real Postgres. Only the data is
-  synthetic.
+- **No mocks**, with one exception. The instance is the real app against a real Postgres, and only the
+  data is synthetic. In `address-points.sh`, stand-ins also answer for the two public services.
 - Playwright also writes snapshots and console logs to `.playwright-mcp/` in the checkout.
   Treat it as harness scratch, not evidence; git ignores it.
 
