@@ -57,6 +57,7 @@ PARENTHESIS = re.compile(r"\([^)]*(?:\)|$)")
 #: The hyphen of "SH-30", and the one between two words.
 WORD_HYPHEN = re.compile(r"\b(?<=FM|SH|US|IH|CR)-(?=\d)|(?<=[A-Z]{2})-(?=[A-Z]{2})")
 UNIT_DESIGNATOR = re.compile(r"#|(?<![A-Z0-9])(?:APT|BL|BLD|BLDG|LOT|SP|STE|TRLR|UNIT)(?![A-Z])")
+BUILDING_DESIGNATOR = re.compile(r"(?<![A-Z0-9])(?:BL|BLD|BLDG)(?![A-Z])")
 #: A word that can be a unit: one that has a digit, a letter, or letters such as "A-D" and "A&B".
 UNIT_WORD = re.compile(r"\S*\d\S*|[A-Z](?:[-&][A-Z]?)?")
 
@@ -66,10 +67,11 @@ class MatchTier(StrEnum):
 
     #: Nothing: the number, the street, its type as it is spelled and the unit are the same.
     EXACT = "exact"
-    #: The unit, which the county does not hold.
+    #: The unit, which is another one or is missing on one side.
     BUILDING = "building"
     #: The street type, which is spelled differently, is another one, or is missing on one side.
-    #: Also the unit, when the county does not hold it.
+    #: Also the unit, when no point that ``_place`` keeps by type
+    #: and direction has the same one.
     NO_STREET_TYPE = "no_street_type"
 
 
@@ -117,6 +119,8 @@ class _Street:
     type_word: str
     directions: frozenset[str]
     unit: str
+    #: Whether ``unit`` is the number of a building. The county can hold "2" and "BL 2" apart.
+    is_building: bool
 
     @property
     def type(self) -> str:
@@ -176,9 +180,15 @@ def _place(street: _Street, candidates: _Candidates) -> Placement | Unplaced:
         (MatchTier.NO_STREET_TYPE, same_unit),
     )
     for tier, answers in tiers:
-        found = [point for other, point in agreeing if answers(other)]
+        found = [(other, point) for other, point in agreeing if answers(other)]
         if found:
-            return _position(tier, found)
+            # A unit and a building of the same number each answer for the other when it is missing.
+            same_kind = [
+                (other, point)
+                for other, point in found
+                if same_unit(other) and other.is_building == street.is_building
+            ]
+            return _position(tier, [point for _, point in same_kind or found])
     return _position(MatchTier.NO_STREET_TYPE, [point for _, point in agreeing])
 
 
@@ -214,6 +224,7 @@ def _point_street(point: AddressPoint) -> _Street:
         type_word=point.street_type.strip().upper(),
         directions=frozenset(directions - {""}),
         unit=_unit(point.unit),
+        is_building=_is_building(point.unit),
     )
 
 
@@ -237,6 +248,7 @@ def _readings(words: list[str]) -> Iterator[_Street]:
                     type_word=type_word,
                     directions=frozenset(directions),
                     unit=_unit(" ".join(rest)),
+                    is_building=_is_building(" ".join(rest)),
                 )
 
 
@@ -248,3 +260,7 @@ def _unit(text: str) -> str:
     unit = UNIT_DESIGNATOR.sub(" ", text.upper()).strip()
     unit = re.sub(r"(?<=\d)[^A-Z0-9]+(?=\d)", "-", unit)
     return re.sub(r"[^A-Z0-9-]|(?<!\d)-|-(?!\d)", "", unit)
+
+
+def _is_building(unit: str) -> bool:
+    return BUILDING_DESIGNATOR.search(unit.upper()) is not None

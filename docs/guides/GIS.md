@@ -122,13 +122,18 @@ The annual refresh loads the certified property data and the parcel shapefile to
 docker compose exec web python manage.py refresh_brazos_annual
 ```
 
+A Brazos property's position is a point inside its parcel. It is the centre of the parcel, unless the shape
+is such that the centre falls outside it, as for an L: then it is another point inside the parcel. A property
+whose parcel shape has no point inside it, such as one drawn as a line, is loaded without coordinates, and
+the import stores one warning that names these properties (the first 100, then how many more).
+
 BCAD draws some properties as several parcels, such as an apartment complex on two tracts. Such a property
 is loaded without coordinates, because nothing says which parcel is meant, so it has no comparables and no
 report. A parcel with `PROP_ID` 0 belongs to no property and is skipped. If the file has properties with
-several parcels, the import stores one warning that names them (the first 100, then how many more). If it
+several parcels, the import stores one warning that names them in the same way. If it
 has parcels with `PROP_ID` 0, it stores one warning that counts them. A living area, year built, state code
 or class code that cannot be right (such as one below 0) or does not fit its column is ignored: the import
-loads the rest of the property, and stores one warning that names the properties in the same way. All three
+loads the rest of the property, and stores one warning that names the properties in the same way. All four
 appear in the Warnings column of Imports in Django admin. `enrich_brazos_coordinates --apply` refuses a file
 in which a property has several parcels.
 
@@ -138,8 +143,8 @@ published snapshot is Partial, that is, was loaded without GIS data
 property coordinates from an earlier year's file and the new file does not have that property, the
 command removes them. One warning counts these properties, which then have no comparables and no report.
 Positions from the county's address points (below) stay, unless the file has one usable parcel for the
-property: that parcel's position then replaces them. The warning that a property with several parcels gets
-no coordinates is about the file alone, so such a property can still have a position from the address points.
+property: that parcel's position then replaces them. The warnings above that name properties without
+coordinates are about the file alone, so such a property can still have a position from the address points.
 
 #### Properties that BCAD's parcel layer leaves out
 
@@ -157,15 +162,16 @@ fails or sends less than the whole county, the command fails and reports no meas
 Brazos import lock while it runs, so another Brazos import cannot run at the same time.
 
 `eligible_accounts` counts the properties that own a residential improvement and have no coordinates.
-Business, mobile-home and land accounts are left out, because their address is not the place of a parcel.
+Every other account is left out, such as bare land or a commercial building. The address of a business or
+mobile-home account is also not the place of a parcel.
 `placed_accounts` counts those that a point answers, and `match_rate` is their share. Each is in one tier,
 which says what the match ignored:
 
 | Count | The county has the same house number and street, and |
 |---|---|
 | `exact` | the same street type, spelled the same, and the same unit |
-| `building` | the same street type, spelled the same, but not that unit |
-| `no_street_type` | another spelling of the street type ("CIR" and "CR"), another type, or none on one side. It has the unit too, unless it does not hold that unit |
+| `building` | the same street type, spelled the same, but another unit, or a unit on one side only |
+| `no_street_type` | another spelling of the street type ("CIR" and "CR"), another type, or none on one side. Points of the same type win over the others, and points with another direction do not count. Among the points that are left, the unit is the same too, unless none has it |
 
 The others have no position, for one of these reasons:
 

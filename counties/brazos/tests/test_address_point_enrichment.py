@@ -211,8 +211,20 @@ class MeasurementTests(AddressPointTestCase):
         )
         self.assertEqual(self.service.queries, [])
 
-    def test_no_published_snapshot_is_refused(self):
+    def test_replaced_snapshot_is_not_the_published_one(self):
         self.snapshot.delete()
+        for year, is_active in ((YEAR - 1, False), (YEAR, True)):
+            BrazosPropertySnapshot.objects.create(
+                tax_year=year,
+                outcome=SnapshotOutcome.PARTIAL,
+                cad_source_year=year,
+                is_active=is_active,
+            )
+        self.service.features = [feature("12", "HERON", "ST")]
+        self.assertIn(f"target_year={YEAR};", self.measure())
+
+    def test_no_published_snapshot_is_refused(self):
+        BrazosPropertySnapshot.objects.update(is_active=False)
         self.assert_fails("No Brazos property snapshot is published")
 
 

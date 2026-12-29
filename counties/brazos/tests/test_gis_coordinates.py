@@ -106,3 +106,89 @@ class GisCoordinateInterpretationTests(SimpleTestCase):
         empty = gpd.GeoDataFrame({"PROP_ID": []}, geometry=[], crs="EPSG:4326")
         evidence = interpret_gis_coordinates(empty)
         self.assertEqual((evidence.zero_id_records, evidence.unusable_id_records), (0, 0))
+
+
+class PointInsideParcelTests(SimpleTestCase):
+    """A property's position is a point inside its parcel (#586). Shapes are in feet, EPSG:2277."""
+
+    ORIGIN = (3556000, 10120000)
+
+    def polygon(self, *corners: tuple[float, float]):
+        from shapely.geometry import Polygon
+
+        east, north = self.ORIGIN
+        return Polygon([(east + x, north + y) for x, y in corners])
+
+    def interpret(self, *shapes, prop_ids: list[int] | None = None):
+        import geopandas as gpd
+
+        prop_ids = prop_ids or list(range(1, len(shapes) + 1))
+        return interpret_gis_coordinates(
+            gpd.GeoDataFrame({"PROP_ID": prop_ids}, geometry=list(shapes), crs="EPSG:2277")
+        )
+
+    def stored_point(self, evidence, prop_id: int = 1):
+        """The position as the seven-decimal columns store it, back in the layer's own feet."""
+        import geopandas as gpd
+        from shapely.geometry import Point
+
+        latitude, longitude = evidence.coordinates[normalize_prop_id(prop_id)]
+        stored = Point(round(float(longitude), 7), round(float(latitude), 7))
+        return gpd.GeoSeries([stored], crs="EPSG:4326").to_crs(epsg=2277).iloc[0]
+
+    def test_an_l_shaped_parcel_is_placed_inside_the_l(self):
+        parcel = self.polygon((0, 0), (1000, 0), (1000, 100), (100, 100), (100, 1000), (0, 1000))
+        self.assertFalse(parcel.contains(parcel.centroid))
+
+        self.assertTrue(parcel.contains(self.stored_point(self.interpret(parcel))))
+
+    def test_a_parcel_that_holds_its_centre_is_placed_there(self):
+        # The centre of a triangle is the mean of its corners. A point on its surface is elsewhere.
+        parcel = self.polygon((0, 0), (3000, 0), (0, 600))
+
+        point = self.stored_point(self.interpret(parcel))
+
+        east, north = self.ORIGIN
+        self.assertAlmostEqual(point.x, east + 1000, delta=0.05)
+        self.assertAlmostEqual(point.y, north + 200, delta=0.05)
+
+    def test_a_parcel_of_several_parts_is_placed_inside_one_of_them(self):
+        from shapely.geometry import MultiPolygon
+
+        west = self.polygon((0, 0), (100, 0), (100, 100), (0, 100))
+        east = self.polygon((900, 0), (1000, 0), (1000, 100), (900, 100))
+
+        point = self.stored_point(self.interpret(MultiPolygon([west, east])))
+
+        self.assertEqual([west.contains(point), east.contains(point)].count(True), 1)
+
+    def test_an_invalid_shape_is_placed_inside_the_area_it_draws(self):
+        # The outline crosses itself, and draws two triangles. Without a repair, the point is the
+        # first corner, about 700 feet from them.
+        parcel = self.polygon((0, 300), (500, 800), (500, 900), (700, 800), (700, 1000))
+        self.assertFalse(parcel.is_valid)
+        crossing = (1700 / 3, 2600 / 3)
+        drawn = [
+            self.polygon((500, 800), (500, 900), crossing),
+            self.polygon((700, 800), (700, 1000), crossing),
+        ]
+
+        point = self.stored_point(self.interpret(parcel))
+
+        self.assertTrue(any(part.contains(point) for part in drawn))
+
+    def test_a_shape_that_holds_no_point_is_refused_and_named(self):
+        from shapely.geometry import Polygon
+
+        parcel = self.polygon((0, 0), (100, 0), (100, 100), (0, 100))
+        line = self.polygon((0, 0), (100, 0), (200, 0))
+        unbounded = self.polygon((0, 0), (100, 0), (float("inf"), 100))
+
+        # An empty or missing shape is only counted, and a PROP_ID of 0 is no property.
+        evidence = self.interpret(
+            parcel, unbounded, line, line, Polygon(), None, prop_ids=[1, 3, 2, 0, 4, 5]
+        )
+
+        self.assertEqual(set(evidence.coordinates), {"000000000001"})
+        self.assertEqual(evidence.refused_shape_ids, ("000000000002", "000000000003"))
+        self.assertEqual(evidence.invalid_coordinate_records, 4)
