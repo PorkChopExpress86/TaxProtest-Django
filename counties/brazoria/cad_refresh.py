@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from decimal import Decimal
 from pathlib import Path
@@ -119,10 +120,10 @@ EXEMPTION_AMOUNT_FIELDS: tuple[tuple[str, str], ...] = (
 # APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT's attribute_type -> the single
 # PropertyBuildingCharacteristic field it maps to. "Plumbing" is handled
 # separately (parses into bathrooms + half_baths, not a plain pass-through).
-# Anything NOT in this dict and not "Plumbing" is treated as a
-# PropertyExtraFeature row instead (fireplaces, patios, carports, pools,
-# built-ins, free-text "Other Feature" entries) -- a closed allowlist here
-# would silently drop any attribute type BCAD adds in a future export.
+# Of the other types, only those in FEATURE_ATTRIBUTE_TYPES are stored, one
+# PropertyExtraFeature row each. Those in IGNORED_ATTRIBUTE_TYPES are not
+# stored. Any further type is not stored either and is named, with its number of
+# rows, in a warning on the Import operation.
 WIDE_ATTRIBUTE_FIELDS: dict[str, str] = {
     "Number of Bedrooms": "bedrooms",
     "Number of Rooms": "room_count",
@@ -137,6 +138,50 @@ WIDE_ATTRIBUTE_FIELDS: dict[str, str] = {
     "Construction Style": "construction_style",
     "Flooring": "flooring",
 }
+
+# Exact names, in BCAD's spelling. A name is a feature only if an owner would
+# recognise it as a thing that the home has.
+FEATURE_ATTRIBUTE_TYPES = frozenset(
+    {
+        "Fireplace",
+        "Generator",
+        "Elevator",
+        "Elevators Commercial",
+        "BALCONY",
+        "Dock",
+        "Built-ins",
+    }
+)
+
+# Valuation factors, commercial construction, and utility and paving rows that
+# hold size bands such as "11-20" ("PATIOS AND WALKS" rows are not patios).
+IGNORED_ATTRIBUTE_TYPES = frozenset(
+    {
+        "Factor 1",
+        "Factor 2",
+        "Factor 3",
+        "Shape Factor",
+        "GRADING FACTOR",
+        "Class",
+        "Expected Life",
+        "Occupancy Percent",
+        "Exterior Walls Commercial",
+        "Heating, Cooling, & Venti",
+        "Sprinklers Commercial",
+        "Sprinkler System",
+        "Miscellaneous Commerical",
+        "Mezzanines",
+        "Ceiling",
+        "ENGINEERING",
+        "WATER",
+        "SEWER",
+        "GAS",
+        "ELECTRICAL",
+        "Electrical",
+        "STREET PAVING",
+        "PATIOS AND WALKS",
+    }
+)
 
 # "Plumbing" attribute values are messy real-world free text -- matched
 # against real 2025 export data (43,495 rows, 35 distinct value shapes,
@@ -188,6 +233,14 @@ def _require_matching_tax_year(filename: str, record_year: int | None, tax_year:
         raise CommandError(
             f"{filename}: record tax_year {record_year} does not match requested {tax_year}."
         )
+
+
+def _unknown_types_warning(counts: Mapping[str, int]) -> str:
+    named = ", ".join(f"{name or '(blank)'} ({count})" for name, count in sorted(counts.items()))
+    return (
+        f"Attribute types in {IMPROVEMENT_DETAIL_ATTR_DESCRIPTION.filename} that this import "
+        f"does not know were not stored: {named}."
+    )
 
 
 # Explicit load order differs from PACS_FILE_DESCRIPTIONS because rollups
@@ -533,6 +586,7 @@ class CadRefreshStage:
         extra_features: list[PropertyExtraFeature] = []
         unparseable_bathrooms = 0
         unparseable_numeric = 0
+        unknown_types: Counter[str] = Counter()
 
         for fields in self._iter_year_matched_records(
             IMPROVEMENT_DETAIL_ATTR_DESCRIPTION, text_file, tax_year
@@ -568,6 +622,11 @@ class CadRefreshStage:
                         row[model_field] = value
                 continue
 
+            if attribute_type not in FEATURE_ATTRIBUTE_TYPES:
+                if attribute_type not in IGNORED_ATTRIBUTE_TYPES:
+                    unknown_types[attribute_type] += 1
+                continue
+
             extra_features.append(
                 PropertyExtraFeature(
                     prop_id=prop_id,
@@ -582,6 +641,7 @@ class CadRefreshStage:
 
         self.unparseable_bathrooms = unparseable_bathrooms
         self.unparseable_numeric_attributes = unparseable_numeric
+        self.unknown_attribute_types = unknown_types
         if unparseable_bathrooms:
             logger.warning(
                 "%s: %d 'Plumbing' values didn't match any known format and were left null",
@@ -759,6 +819,9 @@ class CadRefreshStage:
                 f"{IMPROVEMENT_DETAIL_ATTR_DESCRIPTION.filename} could not be parsed and "
                 "were left null."
             )
+        if self.unknown_attribute_types:
+            # No metric: the candidate's evidence keys stay as they are (ADR-0024).
+            warnings.append(_unknown_types_warning(self.unknown_attribute_types))
         self.stdout.write(self.style.SUCCESS("CAD ingest complete:"))
         for filename, count in results.items():
             self.stdout.write(f"  {filename}: {count} rows")
@@ -835,9 +898,11 @@ def _attribute_check() -> _TooLargeCheck:
             column = WIDE_ATTRIBUTE_FIELDS[attribute_type]
             if column not in limits:
                 return None
-        else:
+        elif attribute_type in FEATURE_ATTRIBUTE_TYPES:
             fits = fits_column(fields["detail_seq"], feature_limits["detail_seq"])
             return None if fits else "detail_seq"
+        else:
+            return None
 
         key = (fields["prop_id"], fields["imp_id"], column)
         if key in kept:
