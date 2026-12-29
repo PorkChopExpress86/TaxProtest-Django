@@ -540,29 +540,6 @@ BR_COMPS_50 = [
     ),
 ]
 
-BR_COMPS_2 = [
-    (
-        "BC0000000001",
-        0.14,
-        94.6,
-        "Best match",
-        4,
-        Decimal("2.50"),
-        [
-            ("living_area", "Living Area", 24.0, 0.97, 23.3),
-            ("bedrooms", "Bedrooms", 14.0, 1.0, 14.0),
-            ("bathrooms", "Bathrooms", 12.0, 1.0, 12.0),
-            ("quality", "Quality", 16.0, 1.0, 16.0),
-            ("age", "Age", 8.0, 0.9, 7.2),
-            ("stories", "Stories", 4.0, 1.0, 4.0),
-            ("building_character", "Building Character", 4.0, 1.0, 4.0),
-            ("land_size", "Land Size", 10.0, 0.816, 8.2),
-            ("features", "Features", 4.0, 0.5, 2.0),
-            ("distance", "Distance", 4.0, 0.99, 4.0),
-        ],
-    )
-]
-
 BF_SEARCH = [
     (
         "BF0000000003",
@@ -698,12 +675,12 @@ class BrazosSimilarityGoldenTests(TestCase):
 
         self.assertEqual(ranked_comps(comps), BR_COMPS_50)
 
-    def test_comparables_lookup_truncates_before_dropping_ineligible_candidates(self):
+    def test_comparables_lookup_drops_ineligible_candidates_before_truncating(self):
         subject = build_brazos_residential_scenario()
 
         comps = brazos_adapter.find_comps(subject, **{**LOOKUP, "max_results": 2})
 
-        self.assertEqual(ranked_comps(comps), BR_COMPS_2)
+        self.assertEqual(ranked_comps(comps), BR_COMPS_50[:2])
 
     def test_building_free_search_matches_captured(self):
         subject = build_brazos_building_free_scenario()

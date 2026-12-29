@@ -453,6 +453,16 @@ class PublishingHelpTests(SimpleTestCase):
                 else:
                     self.assertIn("etl_pipeline run --prepare-only", text)
 
+    def test_skipping_the_completeness_check_does_not_promise_publication(self):
+        for command in ("import_all_data", "import_building_data"):
+            with self.subTest(command):
+                self.assertIn(
+                    "--skip-contract-validation Skip the Harris completeness check. The other "
+                    "checks still decide whether the candidate is published or held for review. "
+                    "Replays and recovery of the candidate also skip the completeness check. --",
+                    self.help_of(command),
+                )
+
 
 class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
     def run_task(self, **kwargs):

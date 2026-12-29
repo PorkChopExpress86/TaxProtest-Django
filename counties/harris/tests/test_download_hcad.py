@@ -426,6 +426,92 @@ class UnavailableArchiveTests(DownloadHcadTestCase):
         self.assertEqual(self._results()[ARCHIVE]["url"], self.url(self.year - 1, TAX))
         self.assertEqual((self.extracted / FOLDER / VALUE_MEMBER).read_text(), "year before")
 
+    def _fail_first_request(self, source_id: HcadSourceId, fault: int | Exception) -> None:
+        """Answer the first request for this year's file with ``fault``, and later ones with 404."""
+        url = self.url(self.year, source_id)
+        faults = [fault]
+
+        def answer(requested: str) -> None:
+            if requested != url:
+                return
+            now = faults.pop() if faults else 404
+            if isinstance(now, Exception):
+                raise now
+            self.site[url] = now
+
+        self.during_request = answer
+
+    def _methods_for(self, year: int, source_id: HcadSourceId) -> list[str]:
+        url = self.url(year, source_id)
+        return [
+            method
+            for method, requested in zip(self.methods, self.requested, strict=True)
+            if requested == url
+        ]
+
+    def test_a_404_to_the_download_leads_to_the_year_before(self):
+        for fault in (503, requests.ConnectionError("connection lost")):
+            for source_id in (TAX, HcadSourceId.REAL_ACCOUNT_OWNER):
+                with self.subTest(fault=fault, archive=source_id):
+                    self._start_empty()
+                    self.site.clear()
+                    self._answer(source_id, 404, make_zip_bytes(VALUE_MEMBER, "year before"))
+                    self._fail_first_request(source_id, fault)
+
+                    with self.assertLogs("download_manager", level="WARNING") as logged:
+                        self._download()
+
+                    self.assertIn("Done.", self.output.getvalue())
+                    source = DEFAULT_HCAD_SOURCE_CATALOG.source_for_id(source_id)
+                    result = self._results()[source.filename]
+                    self.assertEqual(result["url"], self.url(self.year - 1, source_id))
+                    self.assertEqual((result["skipped"], result["extracted"]), (False, True))
+                    extracted = self.extracted / source.filename.removesuffix(".zip")
+                    self.assertEqual((extracted / VALUE_MEMBER).read_text(), "year before")
+                    self.assertEqual(self._methods_for(self.year, source_id).count("GET"), 1)
+                    (warning,) = logged.records
+                    self.assertIn(
+                        f"{self.url(self.year, source_id)} returned 404. "
+                        f"Falling back to {self.url(self.year - 1, source_id)}",
+                        warning.getMessage(),
+                    )
+
+    def test_an_archive_is_skipped_when_both_downloads_answer_404(self):
+        self._answer(TAX, 404, 404)
+        self._fail_first_request(TAX, 503)
+
+        self._download()
+
+        self.assertIn("Done.", self.output.getvalue())
+        result = self._results()[ARCHIVE]
+        self.assertEqual((result["url"], result["skipped"]), (None, True))
+        self.assertIn("GET", self._methods_for(self.year - 1, TAX))
+
+    def test_a_fault_for_the_year_before_after_a_404_to_the_download_fails_the_command(self):
+        older = self._place_older_files()
+        self._answer(TAX, 404, 503)
+        self._fail_first_request(TAX, 503)
+
+        self.assertIn(ARCHIVE, self._fails())
+
+        self.assertEqual(self._tax_files(), older)
+        self._assert_only_the_tax_archive_is_missing()
+
+    def test_an_unchanged_file_of_the_year_before_is_kept_after_a_404_to_the_download(self):
+        year_before = self.url(self.year - 1, TAX)
+        self._answer(TAX, 404, make_zip_bytes(VALUE_MEMBER, "year before"))
+        self.dated[year_before] = datetime(2025, 7, 1, tzinfo=UTC)
+        self._download()
+        self.requested.clear()
+        self.methods.clear()
+        self._fail_first_request(TAX, 503)
+
+        self._download()
+
+        self.assertEqual(self._results()[ARCHIVE]["url"], year_before)
+        self.assertIn("GET", self._methods_for(self.year, TAX))
+        self.assertEqual(self._methods_for(self.year - 1, TAX), ["HEAD"])
+
     def test_a_failed_download_and_a_failed_extraction_each_have_their_sentence(self):
         self._answer(TAX, 503, 503)
         self.served["Hearing_files.zip"] = b"not a zip"

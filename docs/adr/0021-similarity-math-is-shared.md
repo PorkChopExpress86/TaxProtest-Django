@@ -43,6 +43,12 @@ looks for them inside the window, and outside it only when the window holds no h
 report uses neither, because a home of twice the size can
 score above its minimum of 70.
 
+**Amended 2026-12-28 (#580, #601):** eligibility filtering after truncation is no longer a county
+difference. The comparables lookups of Brazos and Brazoria drop the homes that are not
+comparable-ready or not in the subject's comparison mode first, and only then cut the list to the
+maximum number of results. A lookup returns fewer only when the search found fewer such homes. Which homes the
+search reaches (`NEARBY_PROPERTIES_CAP`) and how they score stay as they are.
+
 A shared scoring engine driven by per-county factor sets was rejected for now:
 with two counties it would move county grade and condition semantics into common
 code. Revisit it when a third county arrives or a second factor-level divergence

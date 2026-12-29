@@ -44,8 +44,9 @@ class Command(BaseCommand):
             "--skip-contract-validation",
             action="store_true",
             help=(
-                "Skip the Harris completeness check, so the import publishes without the "
-                "completeness gate. Replays and recovery of the candidate also skip it."
+                "Skip the Harris completeness check. The other checks still decide whether the "
+                "candidate is published or held for review. Replays and recovery of the candidate "
+                "also skip the completeness check."
             ),
         )
 

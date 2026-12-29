@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import zipfile
+from contextlib import redirect_stdout
 from decimal import Decimal
 from io import StringIO
 from pathlib import Path
@@ -12,7 +13,7 @@ from unittest.mock import patch
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import DatabaseError
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 
 from counties.brazos.coordinate_enrichment import (
     BrazosCoordinateEnrichment,
@@ -462,6 +463,11 @@ class OfflineSourceYearTests(TestCase):
     """With ``--skip-download``, a named source year is the year loaded, or nothing is (#534)."""
 
     APPLY = ("--apply", "--minimum-match-rate", "0.5")
+    ARCHIVE_NOT_FOUND = (
+        "--skip-download set but archive not found: ",
+        "Drop --skip-download so it can be fetched, or name the year of an archive already on "
+        "disk.",
+    )
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -567,3 +573,52 @@ class OfflineSourceYearTests(TestCase):
         self._enrich(*self.APPLY)
 
         self.assertEqual(self._loaded_years(), [2025, 2025])
+
+    def _assert_no_archive(self, start: str, advice: str, *flags: str) -> None:
+        """The year that names an archive is ``--source-year`` here, so ``--year`` is no advice."""
+        with self.assertRaises(CommandError) as raised:
+            self._enrich(*flags)
+
+        message = str(raised.exception)
+        self.assertTrue(message.startswith(start), message)
+        self.assertTrue(message.endswith(advice), message)
+        self.assertNotIn("--year", message)
+
+    def test_nothing_on_disk_does_not_advise_the_target_year(self):
+        self._assert_no_archive(
+            "--skip-download set but no BCAD GIS archive or extracted parcel directory was found",
+            "Drop --skip-download so the archive can be fetched, or name the year of an archive "
+            "already on disk.",
+        )
+
+    def test_a_missing_archive_does_not_advise_the_target_year(self):
+        (self.extracted / "gis" / "2024").mkdir(parents=True)
+
+        self._assert_no_archive(*self.ARCHIVE_NOT_FOUND, "--source-year", "2025")
+
+    def test_naming_the_year_of_an_archive_on_disk_loads_it(self):
+        (self.extracted / "gis" / "2025").mkdir(parents=True)
+        self._stage_zip(2024)
+        self._assert_no_archive(*self.ARCHIVE_NOT_FOUND)
+
+        self._enrich("--source-year", "2024", *self.APPLY)
+
+        self.assertEqual(self._loaded_years(), [2024, 2024])
+
+
+class SourceYearHelpTests(SimpleTestCase):
+    def test_help_says_what_happens_with_and_without_a_source_year(self):
+        output = StringIO()
+        with (
+            patch.dict("os.environ", {"COLUMNS": "1000"}),  # Wrapping would split option names.
+            redirect_stdout(output),
+            self.assertRaises(SystemExit),
+        ):
+            call_command("enrich_brazos_coordinates", "--help")
+
+        self.assertIn(
+            "Optional GIS source year. Without it, the newest GIS year is used: the newest that "
+            "BCAD offers or, with --skip-download, the newest on disk. With it, any other year is "
+            "refused.",
+            " ".join(output.getvalue().split()),
+        )

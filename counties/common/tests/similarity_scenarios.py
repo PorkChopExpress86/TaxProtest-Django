@@ -5,7 +5,7 @@ returns the subject key. The candidates are chosen to exercise the rules a
 score-neutral refactor must keep: ranking and tie-breaks, the minimum score,
 the search radius, each county's pre-filters, half-building and
 building-free scoring, and (for Brazos) the comparables lookup's
-eligibility filtering after truncation.
+eligibility filtering.
 
 Every Brazos property gets its own improvement identifiers. BCAD repeats
 ``imp_id`` values across properties in real data, so a fixture that shares
