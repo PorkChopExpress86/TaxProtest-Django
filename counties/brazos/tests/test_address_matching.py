@@ -8,6 +8,7 @@ from counties.brazos.address_matching import (
     AddressPoint,
     MatchTier,
     Placement,
+    SitusAddress,
     Unplaced,
     match_addresses,
     street_addresses,
@@ -26,6 +27,7 @@ def point(
     direction_before: str = "",
     direction_after: str = "",
     unit: str = "",
+    community: str = "BRYAN",
     north: float = 0.0,
 ) -> AddressPoint:
     """A point at a fixed place, moved north by ``north`` degrees."""
@@ -36,7 +38,7 @@ def point(
         direction_before=direction_before,
         direction_after=direction_after,
         unit=unit,
-        postal_community="BRYAN",
+        postal_community=community,
         postal_code="77801",
         latitude=30.0 + north,
         longitude=-96.0,
@@ -44,13 +46,18 @@ def point(
 
 
 class AddressMatchingTestCase(SimpleTestCase):
-    def match(self, address: str, *points: AddressPoint) -> Placement | Unplaced:
-        return match_addresses(points, {"1": address})["1"]
+    def match(self, address: str, *points: AddressPoint, city: str = "") -> Placement | Unplaced:
+        return match_addresses(points, {"1": SitusAddress(address, city, "")})["1"]
 
     def assert_placed(
-        self, tier: MatchTier, address: str, *points: AddressPoint, north: float = 0.0
+        self,
+        tier: MatchTier,
+        address: str,
+        *points: AddressPoint,
+        north: float = 0.0,
+        city: str = "",
     ) -> None:
-        match = self.match(address, *points)
+        match = self.match(address, *points, city=city)
         self.assertIsInstance(match, Placement, (address, match))
         self.assertEqual(match.tier, tier, address)
         self.assertAlmostEqual(match.latitude, 30.0 + north, places=9, msg=address)
@@ -240,6 +247,70 @@ class NoStreetTypeTierTests(AddressMatchingTestCase):
         self.assert_placed(MatchTier.NO_STREET_TYPE, "12 HERON", point("12", "HERON", "CT"))
 
 
+class CityTests(AddressMatchingTestCase):
+    """Bryan and College Station each have streets of the same name."""
+
+    def test_point_of_the_other_city_is_ignored_where_another_point_answers(self):
+        bryan = point("12", "HERON", "ST", community="BRYAN")
+        for community in ("COLLEGE STATION", "College Station "):
+            station = point("12", "HERON", "ST", community=community, north=HUNDRED_METRES)
+            with self.subTest(community):
+                self.assert_placed(MatchTier.EXACT, "12 HERON ST", bryan, station, city="BRYAN")
+                self.assert_placed(
+                    MatchTier.EXACT,
+                    "12 HERON ST",
+                    bryan,
+                    station,
+                    city="College Station",
+                    north=HUNDRED_METRES,
+                )
+
+    def test_city_goes_before_the_type_and_the_unit(self):
+        self.assert_placed(
+            MatchTier.NO_STREET_TYPE,
+            "12 HERON ST 7",
+            point("12", "HERON", "ST", unit="7", community="COLLEGE STATION", north=HUNDRED_METRES),
+            point("12", "HERON", "LN"),
+            city="BRYAN",
+        )
+
+    def test_only_point_answers_also_from_the_other_city(self):
+        """Near the border the two sources often name different cities for one home."""
+        self.assert_placed(
+            MatchTier.EXACT,
+            "12 HERON ST",
+            point("12", "HERON", "ST", community="COLLEGE STATION"),
+            city="BRYAN",
+        )
+
+    def test_longest_street_name_wins_also_in_the_other_city(self):
+        self.assert_placed(
+            MatchTier.EXACT,
+            "12 HERON PLACE",
+            point("12", "HERON PLACE", community="COLLEGE STATION"),
+            point("12", "HERON", "PL", north=HUNDRED_METRES),
+            city="BRYAN",
+        )
+
+    def test_names_that_do_not_tell_the_two_cities_apart_decide_nothing(self):
+        """A home with a Bryan address can stand outside the city, in "BRAZOS CO"."""
+        for city, community in (
+            ("", "COLLEGE STATION"),
+            ("BRYAN", ""),
+            ("BRYAN", "BRAZOS CO"),
+            ("COLLEGE STATION", "TAMU"),
+            ("WELLBORN", "COLLEGE STATION"),
+        ):
+            with self.subTest(city, county=community):
+                match = self.match(
+                    "12 HERON ST",
+                    point("12", "HERON", "ST", community=city or "BRYAN"),
+                    point("12", "HERON", "ST", community=community, north=HUNDRED_METRES),
+                    city=city,
+                )
+                self.assertEqual(match, Unplaced.POINTS_APART)
+
+
 class RefusedMatchTests(AddressMatchingTestCase):
     def test_direction_that_differs_or_that_only_one_side_has(self):
         for address, before in (
@@ -309,7 +380,14 @@ class SeveralAddressesTests(AddressMatchingTestCase):
     def test_each_property_gets_its_own_answer(self):
         matches = match_addresses(
             [point("12", "HERON", "ST"), point("14", "HERON", "ST", north=HUNDRED_METRES)],
-            {"1": "12 HERON ST", "2": "14 HERON ST", "3": "16 HERON ST"},
+            {
+                key: SitusAddress(street, "BRYAN", "77801")
+                for key, street in (
+                    ("1", "12 HERON ST"),
+                    ("2", "14 HERON ST"),
+                    ("3", "16 HERON ST"),
+                )
+            },
         )
         self.assertEqual(
             matches,

@@ -19,6 +19,7 @@ from django.db.models import Exists, OuterRef, Q, QuerySet, Subquery, Sum
 from counties.brazos.address_matching import (
     MatchTier,
     Placement,
+    SitusAddress,
     Unplaced,
     match_addresses,
     street_addresses,
@@ -34,7 +35,6 @@ from counties.brazos.census_geocoder import (
     CENSUS_GEOCODER_URL,
     Geocode,
     NotGeocoded,
-    SitusAddress,
     geocode,
 )
 from counties.brazos.column_limits import fits_column, limits_by_column
@@ -218,6 +218,7 @@ class BrazosAddressPointEnrichment:
             requested_year=request.target_year,
             evidence={"minimum_match_rate": minimum_match_rate},
         ) as operation:
+            _require_parcel_layer(request.target_year)
             report = self._measure(request, operation)
             if reason := _rejection(report, minimum_match_rate):
                 raise AddressPointEnrichmentRejected(report, reason)
@@ -243,9 +244,7 @@ class BrazosAddressPointEnrichment:
                 request.target_year
             ).values_list("prop_id", "situs_address", "situs_city", "situs_zip")
         }
-        matches = match_addresses(
-            source.points, {prop_id: address.street for prop_id, address in addresses.items()}
-        )
+        matches = match_addresses(source.points, addresses)
         left = {
             prop_id: address
             for prop_id, address in addresses.items()
@@ -370,6 +369,22 @@ def _published_snapshot(
             f"{snapshot.tax_year}."
         )
     return snapshot
+
+
+def _require_parcel_layer(year: int) -> None:
+    """Raise when the parcel layer placed no property of the published ``year``.
+
+    Every home would then be eligible, also the tens of thousands that have a parcel.
+    """
+    _published_snapshot(BrazosPropertySnapshot.objects.all(), year)
+    if not PropertyAccount.objects.filter(
+        tax_year=year, coordinate_source=CoordinateSource.PARCEL_LAYER
+    ).exists():
+        raise InvalidAddressPointEnrichmentRequest(
+            f"BCAD's parcel layer is not loaded for {year}, so --apply would also place the homes "
+            'that have a parcel. Load the layer first: see step 2 of "Old import files" in '
+            "docs/guides/DATABASE.md."
+        )
 
 
 def _eligible_accounts(year: int) -> QuerySet[PropertyAccount]:

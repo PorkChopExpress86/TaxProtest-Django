@@ -180,6 +180,10 @@ in one tier, which says what the match ignored:
 | `building` | the same street type, spelled the same, but another unit, or a unit on one side only |
 | `no_street_type` | another spelling of the street type ("CIR" and "CR"), another type, or none on one side. Points of the same type win over the others, and points with another direction do not count. Among the points that are left, the unit is the same too, unless none has it |
 
+Bryan and College Station have streets of the same name. Where the points of one address are in both,
+those in the other city than BCAD's do not count. A home whose only points are in the other city is still
+placed there: near the border the two sources often name different cities for one home.
+
 The points do not place the others, for one of these reasons:
 
 | Count | Meaning |
@@ -229,17 +233,18 @@ property its coordinates and their source, and it adds one row to the audit tabl
 property without a living area also gets [the certified
 export's](#where-a-brazos-propertys-living-area-comes-from). Properties that have coordinates keep them. It
 refuses, and changes nothing, when `match_rate` is lower than the minimum, when no property can be placed,
-when a living area is too large to be stored (the message names the property), or when the year is not the
-published one. Imports lists the run as `address_point_enrichment`, and a refused one there keeps its counts
-too, except one for a year that is not the published one, which is refused before anything is read.
+when a living area is too large to be stored (the message names the property), when the year is not the
+published one, or when the parcel layer is not loaded. Imports lists the run as `address_point_enrichment`,
+and a refused one there keeps its counts too, except for the last two reasons, which are found before
+anything is read.
 
 Every import that publishes Brazos property data creates the properties again without these positions and
 living areas, also a [recovery import](DATABASE.md#which-source-files-an-import-uses). Only `load_brazos_gis`
 keeps them. Run this command with `--apply` again once such an import is published: one that is held for
 review publishes only when it is applied in Django admin. If the import published no parcel data, as
 `load_brazos_cad` does, load the parcel layer first (step 2 of [Old import
-files](DATABASE.md#old-import-files)). Until then every home is without coordinates, so this command would
-also place homes that have a parcel, by their address and with the export's living area.
+files](DATABASE.md#old-import-files)). Until then every home is without coordinates, so `--apply` is
+refused: it would also place homes that have a parcel, by their address and with the export's living area.
 
 Do not run it with `--apply` while a Brazos candidate waits to be approved or applied. It changes the
 published rows that the candidate was compared with, so the candidate is then refused with "Published baseline
