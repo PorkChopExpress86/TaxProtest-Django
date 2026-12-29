@@ -238,8 +238,8 @@ living areas, also a [recovery import](DATABASE.md#which-source-files-an-import-
 keeps them. Run this command with `--apply` again once such an import is published: one that is held for
 review publishes only when it is applied in Django admin. If the import published no parcel data, as
 `load_brazos_cad` does, load the parcel layer first (step 2 of [Old import
-files](DATABASE.md#old-import-files)). Until then every home is without coordinates, and this command would
-place them all.
+files](DATABASE.md#old-import-files)). Until then every home is without coordinates, so this command would
+also place homes that have a parcel, by their address and with the export's living area.
 
 Do not run it with `--apply` while a Brazos candidate waits to be approved or applied. It changes the
 published rows that the candidate was compared with, so the candidate is then refused with "Published baseline
