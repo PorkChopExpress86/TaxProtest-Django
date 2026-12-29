@@ -16,8 +16,9 @@ class Command(BaseCommand):
     help = (
         "Measure how many of the Brazos properties without coordinates that own a residential "
         "improvement the county's 911 address points can place. With --apply, place them. "
-        "Apply it again after refresh_brazos_annual or load_brazos_cad: these recreate the "
-        "properties without the positions that it gave them."
+        "Apply it again each time an import publishes the Brazos property data, also a recovery "
+        "import: it recreates the properties without the positions that this command gave them. "
+        "Only load_brazos_gis keeps them."
     )
 
     def add_arguments(self, parser):
