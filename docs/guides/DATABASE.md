@@ -775,9 +775,9 @@ a later import. `show_import_sources` lists the zips of each folder.
 docker compose exec web sh -c 'cp <folder>/bcad_gis_<year>.zip "$BCAD_DOWNLOAD_DIR"/'
 ```
 
-If the refresh has failed for that reason, the published data is as it was. Do not run step 1 without a
-GIS zip of the published year or an earlier one in the download folder, or in the newer folder above:
-step 2 then fails, and the county stays without coordinates.
+If the refresh has failed for that reason, the published data is as it was. Do not run step 1 when there
+is no GIS zip of the published year or an earlier one in the download folder, or in the newer folder above,
+and BCAD's newest one is of a later year: step 2 then fails, and the county stays without coordinates.
 
 1. Run `load_brazos_cad --year <published year> --force`. It publishes at once, without coordinates,
    comparables and reports.
@@ -790,8 +790,9 @@ step 2 then fails, and the county stays without coordinates.
      --source-year <year of the zip> --skip-download --apply --minimum-match-rate <0 to 1>
    ```
 
-   If no GIS zip is on disk, leave out `--skip-download`. The command then downloads BCAD's newest one,
-   which must be of the year that the command needs.
+   If there is no such zip, leave out `--skip-download`. The command then downloads BCAD's newest one: use
+   the first command if that is of the published year, and the second if it is of an earlier year. Neither
+   can load one of a later year.
 
    `load_brazos_gis` ends with a candidate that is `awaiting_review`: approve and apply it in Django
    admin. Until then the county stays without coordinates. `enrich_brazos_coordinates` writes at once.
