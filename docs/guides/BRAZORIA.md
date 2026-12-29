@@ -87,8 +87,9 @@ exception before it can publish.
   meets a type it does not know does not store it either, and its Import operation in Django admin
   warns with the type's name and number of rows (a dry run does not). Then decide for each new type
   whether it is a feature, and add its exact name to `FEATURE_ATTRIBUTE_TYPES` or
-  `IGNORED_ATTRIBUTE_TYPES` in `counties/brazoria/cad_refresh.py`. A new feature is stored by the
-  next import.
+  `IGNORED_ATTRIBUTE_TYPES` in `counties/brazoria/cad_refresh.py`. A change to either list reaches
+  the published features only when a property import that reads the certified roll after the change
+  is published.
 - **Mineral roll** and mineral/utility protest analysis are out of scope for this county intake.
 - The scheduled `counties.brazoria.tasks.check_brazoria_sources` task warns when BCAD offers a newer
   roll, changed parcel layer or changed tax-rate workbook, without loading data. Shared source
