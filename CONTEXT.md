@@ -113,6 +113,15 @@ measured evidence and its update count. An analysis or a rejection leaves its
 evidence on the Import operation only.
 _Avoid_: Coordinate enrichment audit, source archive, command log
 
+**Coordinate source**:
+Which of three sources gave a Brazos property its position. BCAD's certified parcel
+layer gives a point inside the property's parcel. The county's 911 address points
+give the site point of its address. The US Census geocoder gives a place on the
+street, worked out from the house number without the unit, so the units of one
+building share it. The parcel layer's position replaces the other two, and the
+geocoder is asked only about what the address points do not place.
+_Avoid_: coordinate quality, geocode for a parcel or an address point
+
 ## Shared protest analysis
 
 **Protest evidence dossier**:

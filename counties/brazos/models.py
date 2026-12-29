@@ -58,6 +58,7 @@ from django.db.models.functions import Now
 class CoordinateSource(StrEnum):
     """Where a property's coordinates came from, as ``PropertyAccount.coordinate_source``.
 
+    ``coordinate_source_year`` is the year of the source's data, where the source names one.
     Published rows and import evidence hold the values, so they never change (ADR-0024). The field
     takes no ``choices``, so a new source needs no migration.
     """
@@ -66,6 +67,9 @@ class CoordinateSource(StrEnum):
     PARCEL_LAYER = "bcad-certified-gis"
     #: The site point of the property's address in Brazos County's 911 data.
     ADDRESS_POINT = "brazos-911-address-point"
+    #: A place on the street, which the US Census geocoder works out from the house number. It has
+    #: no year of its own, so its source year is the property's tax year.
+    STREET_GEOCODE = "us-census-geocoder"
 
 
 class SnapshotOutcome(models.TextChoices):
@@ -310,10 +314,10 @@ class PropertyAccount(models.Model):
     latitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
     longitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
     # Not always BCAD's parcel layer of this year: an enrichment can take them from
-    # an earlier year's layer, or from the county's address points. The source is a
-    # CoordinateSource, and the year is that of the source's data. Keep that provenance
-    # separate from source_file, which identifies the certified CAD file that created
-    # this account row.
+    # an earlier year's layer, from the county's address points or from the US Census
+    # geocoder. The source is a CoordinateSource, which also says what the year means.
+    # Keep that provenance separate from source_file, which identifies the certified CAD
+    # file that created this account row.
     coordinate_source = models.CharField(max_length=64, blank=True, db_default="")
     coordinate_source_year = models.PositiveIntegerField(null=True, blank=True)
     living_area = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)

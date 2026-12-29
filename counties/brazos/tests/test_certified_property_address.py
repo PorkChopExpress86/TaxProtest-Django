@@ -324,8 +324,8 @@ class CertifiedPropertyAddressTests(BcadArchiveTestCase):
         self.assertContains(
             page,
             "Location comes from BCAD&#x27;s parcel data where it has the property. For a home "
-            "that it leaves out, location comes from the county&#x27;s 911 address points, if they "
-            "have its address.",
+            "that it leaves out, location comes from the county&#x27;s 911 address points or else "
+            "from the US Census geocoder, if either can place its address.",
         )
         self.assertContains(
             page, "Living area and class code come from BCAD&#x27;s GIS parcel data, which"

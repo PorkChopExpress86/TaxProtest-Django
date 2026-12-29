@@ -2,6 +2,7 @@
 
 This module has the rules alone: it reads no database and sends no request. ``match_addresses``
 takes points and addresses, and says for each address where it is, or why nothing says so.
+``street_addresses`` rewrites BCAD's addresses for a geocoder.
 
 An address is matched by its house number, street name, street type, direction and unit. A match
 can ignore the unit or the type (``MatchTier``), and never the direction: the same number east and
@@ -13,7 +14,7 @@ from __future__ import annotations
 import math
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from itertools import combinations
@@ -127,6 +128,14 @@ class _Street:
         return STREET_TYPES.get(self.type_word, self.type_word)
 
 
+@dataclass(frozen=True)
+class _Reading(_Street):
+    """One way to read an address of BCAD, which does not say where its unit starts."""
+
+    #: The words before the unit, as the address has them.
+    before_unit: tuple[str, ...]
+
+
 _Candidates = list[tuple[_Street, AddressPoint]]
 
 
@@ -143,6 +152,30 @@ def match_addresses(
         street = _point_street(point)
         index[point.number.strip(), street.name].append((street, point))
     return {key: _match(address, index) for key, address in addresses.items()}
+
+
+def street_addresses(
+    points: Iterable[AddressPoint], addresses: Mapping[str, str]
+) -> dict[str, str]:
+    """Each address as a geocoder takes it: without BCAD's notes, and without a known unit.
+
+    What follows a street that the county has, under any house number, is a unit. So is what follows
+    a street type. Otherwise the address keeps all its words: in "FM 159" the number is no unit.
+    """
+    names = {tuple(_words(point.street_name)) for point in points}
+    return {key: _street_address(address, names) for key, address in addresses.items()}
+
+
+def _street_address(address: str, names: Collection[tuple[str, ...]]) -> str:
+    number, *words = _words(address) or [""]
+    readings = sorted(_readings(words), key=lambda reading: -len(reading.name))
+    known = [reading for reading in readings if reading.name in names]
+    # "W AVENUE B" is no avenue with the name "W".
+    typed = [
+        reading for reading in readings if reading.type_word and reading.name[0] not in DIRECTIONS
+    ]
+    street = next((reading.before_unit for reading in known or typed), words)
+    return " ".join([number, *street])
 
 
 def _match(
@@ -228,7 +261,7 @@ def _point_street(point: AddressPoint) -> _Street:
     )
 
 
-def _readings(words: list[str]) -> Iterator[_Street]:
+def _readings(words: list[str]) -> Iterator[_Reading]:
     """Every way to read ``words`` as a street and a unit.
 
     BCAD's address does not say where the street name ends: "HERON PARK" can be a name, or a name
@@ -243,12 +276,13 @@ def _readings(words: list[str]) -> Iterator[_Street]:
                 directions.add(rest.pop(0))
             unit_words = UNIT_DESIGNATOR.sub(" ", " ".join(rest)).split()
             if all(UNIT_WORD.fullmatch(word) for word in unit_words):
-                yield _Street(
+                yield _Reading(
                     name=tuple(words[start:end]),
                     type_word=type_word,
                     directions=frozenset(directions),
                     unit=_unit(" ".join(rest)),
                     is_building=_is_building(" ".join(rest)),
+                    before_unit=tuple(words[: len(words) - len(rest)]),
                 )
 
 
