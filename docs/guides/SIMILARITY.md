@@ -54,7 +54,9 @@ shared one.
    a place in the cap. Each remaining pair is scored in Python. Results below `min_score` are dropped.
 6. **Selection.** Results are sorted by score descending, then distance ascending, then the
    county key (Harris `account_number`, Brazos `prop_id`), and truncated to `max_results`. The
-   shared web layer owns display order.
+   shared web layer owns display order. The Brazos and Brazoria adapters ask for every match
+   (`max_results=None`), drop the homes that are not comparable-ready or not in the subject's
+   comparison mode, and truncate after that.
 
 **No match on the comparables page.** When `find_comps` returns nothing, the page asks the adapter for
 `find_closest_comps`: the best matches at any score.
@@ -183,10 +185,6 @@ needs its own approved change.
   distance score, at their residential weights.
 - **Harris living-area window.** Only Harris pre-filters candidates to 50%-150% of the subject's
   area.
-- **Eligibility filtering after truncation.** The Brazos comparables lookup in
-  `counties/brazos/adapter.py` drops peers that are not comparable-ready or not in the subject's
-  comparison mode after the search has already truncated to `max_results`, so it can return fewer
-  than `max_results`.
 
 ---
 
@@ -233,6 +231,8 @@ The shared web surface reaches the search through each county's `CountyAdapter`:
   county scoring through each county's public search.
 - `counties/harris/tests/test_total_home_area.py`: homes with several buildings, in the Harris search
   and on the pages.
+- `counties/brazos/tests/test_comparables_lookup.py`, `counties/brazoria/tests/test_pages.py`: homes
+  that cannot be compared take no place among the comparables.
 - `counties/common/tests/test_closest_comparables.py`: both counties' pages for a home without
   matches, and the report that stays empty.
 - `counties/common/tests/test_similarity_boundary.py`: no module imports a private similarity name.

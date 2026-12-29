@@ -299,21 +299,21 @@ class BrazoriaAdapter(CountyAdapter):
             key,
             tax_year=snapshot.tax_year,
             max_distance_miles=max_distance_miles,
-            max_results=max_results,
+            max_results=None,
             min_score=min_score,
         )
-        # Truncate-then-filter: the search already capped the results, so
-        # dropping ineligible peers here can return fewer than max_results.
+        # Filter, then truncate: a home that cannot be compared takes no other home's place.
         peers = self._readiness.static_projections(
             [result["property"] for result in found], snapshot=snapshot
         )
-        results = []
-        for result, peer in zip(found, peers, strict=True):
-            if peer.comparable_ready and peer.comparison_mode == reading.comparison_mode:
-                results.append(result)
+        eligible = [
+            result
+            for result, peer in zip(found, peers, strict=True)
+            if peer.comparable_ready and peer.comparison_mode == reading.comparison_mode
+        ]
 
         comps = []
-        for result in results:
+        for result in eligible[:max_results]:
             account = result["property"]
             building = result["building"]
             comps.append(
