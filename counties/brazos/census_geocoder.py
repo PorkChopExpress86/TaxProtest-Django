@@ -18,6 +18,7 @@ from itertools import batched
 
 import requests
 
+from counties.brazos.address_matching import SitusAddress
 from counties.brazos.portal import USER_AGENT
 
 CENSUS_GEOCODER_URL = "https://geocoding.geo.census.gov/geocoder/locations/addressbatch"
@@ -48,15 +49,6 @@ class NotGeocoded(StrEnum):
     TIE = "tie"
     #: It found the address in another county.
     OUTSIDE_COUNTY = "outside_county"
-
-
-@dataclass(frozen=True)
-class SitusAddress:
-    """An address to ask for. The city and the ZIP can be empty."""
-
-    street: str
-    city: str
-    postal_code: str
 
 
 @dataclass(frozen=True)

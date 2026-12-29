@@ -40,6 +40,14 @@ class PlacedHomeTestCase(TestCase):
         BrazosPropertySnapshot.objects.create(
             tax_year=YEAR, outcome=SnapshotOutcome.COMPLETED, cad_source_year=YEAR
         )
+        # Without a property that the parcel layer placed, ``--apply`` is refused.
+        PropertyAccount.objects.create(
+            prop_id="in the layer",
+            tax_year=YEAR,
+            latitude=Decimal("30.6"),
+            longitude=Decimal("-96.3"),
+            coordinate_source="bcad-certified-gis",
+        )
         self.service = FakeAddressPoints(feature("12", "HERON", "ST"))
         self.output = StringIO()
 
@@ -229,7 +237,7 @@ class LivingAreaTests(PlacedHomeTestCase):
         with self.assertRaisesRegex(CommandError, "property street a living area of 100000000"):
             self.apply()
 
-        self.assertFalse(PropertyAccount.objects.filter(latitude__isnull=False).exists())
+        self.assertIsNone(PropertyAccount.objects.get(prop_id="street").latitude)
 
     def test_largest_living_area_is_stored(self):
         self.add_home("1", ("MAIN AREA", "99999999.99"))
@@ -272,7 +280,7 @@ class PlacedHomePagesTests(PlacedHomeTestCase):
                 acreage=("0.25",),
                 living_area=Decimal(2000 + 50 * number),
             )
-        neighbour = PropertyAccount.objects.first()
+        neighbour = PropertyAccount.objects.get(prop_id="BC0000000001")
         self.service.features = [
             feature("12", "HERON", "ST", y=float(neighbour.latitude), x=float(neighbour.longitude))
         ]
@@ -325,8 +333,7 @@ class LaterParcelLayerTests(LayerTestCase):
 
     def recover(self, prop_ids: list[int], **columns: float) -> PropertyAccount:
         """Publish a snapshot, place one home, load a parcel layer, and return the home."""
-        self.stage_certified([self.KEPT, self.PLACED], acreage=True)
-        self.publish("load_brazos_cad")
+        self.publish_enriched([self.KEPT], others=(self.PLACED,), acreage=True)
         home = PropertyAccount.objects.filter(prop_id=f"{self.PLACED:012d}")
         home.update(situs_address="12 HERON ST")
         for model in (PropertyImprovement, PropertyImprovementDetail):

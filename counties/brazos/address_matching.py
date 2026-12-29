@@ -6,7 +6,8 @@ takes points and addresses, and says for each address where it is, or why nothin
 
 An address is matched by its house number, street name, street type, direction and unit. A match
 can ignore the unit or the type (``MatchTier``), and never the direction: the same number east and
-west on one road can be kilometres apart.
+west on one road can be kilometres apart. The city only chooses between points
+(``_without_other_city``).
 """
 
 from __future__ import annotations
@@ -52,6 +53,9 @@ STREET_TYPES = {
     for word in (county_form, *words)
 }
 DIRECTIONS = frozenset("NSEW")
+#: The cities that both sources name, and that have streets of the same name. The county's other
+#: names, such as "BRAZOS CO", do not say which city an address of BCAD has.
+CITIES = frozenset({"BRYAN", "COLLEGE STATION"})
 
 #: BCAD's note of who keeps up a street, such as "(PVT)". One at the end can have lost its bracket.
 PARENTHESIS = re.compile(r"\([^)]*(?:\)|$)")
@@ -71,6 +75,8 @@ class MatchTier(StrEnum):
     #: The unit, which is another one or is missing on one side.
     BUILDING = "building"
     #: The street type, which is spelled differently, is another one, or is missing on one side.
+    #: Another type is most often another name for the same street: the 666 homes with a parcel that
+    #: such a point places are a median 8 m and at most 207 m from it (measured 2026-12-29).
     #: Also the unit, when no point that ``_place`` keeps by type
     #: and direction has the same one.
     NO_STREET_TYPE = "no_street_type"
@@ -85,6 +91,15 @@ class Unplaced(StrEnum):
     POINTS_APART = "points_apart"
     NO_ADDRESS_POINT = "no_address_point"
     NO_HOUSE_NUMBER = "no_house_number"
+
+
+@dataclass(frozen=True)
+class SitusAddress:
+    """An address of BCAD's roll. The city and the ZIP can be empty."""
+
+    street: str
+    city: str
+    postal_code: str
 
 
 @dataclass(frozen=True)
@@ -140,11 +155,12 @@ _Candidates = list[tuple[_Street, AddressPoint]]
 
 
 def match_addresses(
-    points: Iterable[AddressPoint], addresses: Mapping[str, str]
+    points: Iterable[AddressPoint], addresses: Mapping[str, SitusAddress]
 ) -> dict[str, Placement | Unplaced]:
     """Match each address, under the key that ``addresses`` gives it.
 
-    The tightest tier that a point answers decides. When its points are apart the address is
+    Points of the other city are left out first (``_without_other_city``). Among the others, the
+    tightest tier that a point answers decides. When its points are apart the address is
     refused, and no looser tier is tried: it would only hide the doubt.
     """
     index: defaultdict[tuple[str, tuple[str, ...]], _Candidates] = defaultdict(list)
@@ -179,17 +195,36 @@ def _street_address(address: str, names: Collection[tuple[str, ...]]) -> str:
 
 
 def _match(
-    address: str, index: Mapping[tuple[str, tuple[str, ...]], _Candidates]
+    address: SitusAddress, index: Mapping[tuple[str, tuple[str, ...]], _Candidates]
 ) -> Placement | Unplaced:
-    number, *words = _words(address) or [""]
+    number, *words = _words(address.street) or [""]
     if not (number.isdecimal() and int(number)):
         return Unplaced.NO_HOUSE_NUMBER
     # The longest name that the county has: "AVENUE B" before "AVENUE" with a unit "B".
     for street in sorted(_readings(words), key=lambda reading: -len(reading.name)):
         candidates = index.get((number, street.name))
         if candidates:
-            return _place(street, candidates)
+            return _place(street, _without_other_city(address.city, candidates))
     return Unplaced.NO_ADDRESS_POINT
+
+
+def _without_other_city(city: str, candidates: _Candidates) -> _Candidates:
+    """``candidates`` without the points of the other city, unless all of them are there.
+
+    Near the border the two sources often name different cities for one home. Of 189 homes with a
+    parcel that only points of the other city place, 188 are within 1 km of it, and the geocoder
+    knows few of them (measured 2026-12-29). The ZIP is not used: it differs for 3 homes in 10.
+    """
+    others = CITIES - {_city(city)}
+    if len(others) == len(CITIES):
+        return candidates
+    return [
+        found for found in candidates if _city(found[1].postal_community) not in others
+    ] or candidates
+
+
+def _city(name: str) -> str:
+    return name.strip().upper()
 
 
 def _place(street: _Street, candidates: _Candidates) -> Placement | Unplaced:

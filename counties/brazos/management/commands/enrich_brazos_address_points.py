@@ -23,7 +23,7 @@ class Command(BaseCommand):
         "and give those without a living area the one in the certified export. "
         "An import that publishes the Brazos property data, also a recovery import, recreates the "
         "properties without what this command gave them. Only load_brazos_gis keeps it. Apply this "
-        "command again after such an import, but not before the parcel layer is loaded."
+        "command again after such an import. --apply is refused before the parcel layer is loaded."
     )
 
     def add_arguments(self, parser):

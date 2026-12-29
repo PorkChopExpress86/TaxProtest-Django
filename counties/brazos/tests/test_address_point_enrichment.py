@@ -51,6 +51,17 @@ class AddressPointTestCase(TestCase):
             prop_id=prop_id, tax_year=year, situs_address=address, **fields
         )
 
+    def add_parcel(self) -> None:
+        """A property that the parcel layer placed: without one, ``--apply`` is refused."""
+        self.add_account(
+            "in the layer",
+            "1 EGRET ST",
+            latitude=Decimal("30.6"),
+            longitude=Decimal("-96.3"),
+            coordinate_source="bcad-certified-gis",
+            coordinate_source_year=YEAR,
+        )
+
     def measure(self, year: int = YEAR) -> str:
         output = StringIO()
         with self.service.online():
@@ -266,6 +277,7 @@ class ApplyTests(AddressPointTestCase):
         self.add_account("1", "12 HERON ST")
         self.add_account("2", "14 HERON ST 7")
         self.add_account("3", "16 HERON ST")
+        self.add_parcel()
 
     def apply(self, minimum: str = "0.6", year: int = YEAR) -> str:
         self.output = StringIO()
@@ -399,12 +411,45 @@ class ApplyTests(AddressPointTestCase):
     def test_run_that_places_nothing_is_refused_at_any_minimum(self):
         self.service.features = [feature("99", "EGRET", "ST")]
         self.assert_refused("places a property", minimum="0")
-        PropertyAccount.objects.all().delete()
+        PropertyAccount.objects.filter(latitude=None).delete()
         self.assert_refused("No property .* without coordinates", minimum="0")
 
     def test_year_that_is_not_published_is_refused_before_any_request(self):
         self.assert_refused("2025 is not the year of the published", year=YEAR - 1)
         self.assertEqual(self.service.queries, [])
+
+    def test_apply_before_the_parcel_layer_is_refused_before_any_request(self):
+        """Every home would be placed by its address, also the ones that have a parcel."""
+        layer = PropertyAccount.objects.filter(prop_id="in the layer")
+        for name, change in (
+            ("earlier run of this command", {"coordinate_source": "brazos-911-address-point"}),
+            ("no position", {"latitude": None, "longitude": None, "coordinate_source": ""}),
+            ("other year", {"tax_year": YEAR - 1, "coordinate_source": "bcad-certified-gis"}),
+        ):
+            with self.subTest(name):
+                ImportOperation.objects.all().delete()
+                layer.update(**change)
+                self.assert_refused("parcel layer is not loaded")
+                self.assertEqual(self.service.queries, [])
+                self.assertEqual(ImportOperation.objects.get().status, "failed")
+
+    def test_parcel_layer_of_an_earlier_year_is_enough(self):
+        PropertyAccount.objects.filter(prop_id="in the layer").update(
+            coordinate_source_year=YEAR - 1
+        )
+        self.assertIn("2 properties placed", self.apply())
+
+    def test_measurement_needs_no_parcel_layer(self):
+        PropertyAccount.objects.filter(prop_id="in the layer").delete()
+        self.assertIn("placed_accounts=2;", self.measure())
+
+    def test_city_of_a_property_chooses_between_two_points(self):
+        self.service.features.append(
+            feature("12", "HERON", "ST", y=30.75, post_comm="COLLEGE STATION")
+        )
+        PropertyAccount.objects.filter(prop_id="1").update(situs_city="COLLEGE STATION")
+        self.apply()
+        self.assertEqual(self.location("1")[0], Decimal("30.75"))
 
     def test_snapshot_that_is_replaced_while_the_points_are_read_is_refused(self):
         answer = self.service._answer
@@ -501,6 +546,7 @@ class GeocoderTestCase(AddressPointTestCase):
         self.add_account("3", "14 HERON ST 8", situs_city="BRYAN", situs_zip="77801")
         self.add_account("4", "20 (PVT) HERON ST")
         self.add_account("5", "18 E HERON ST")
+        self.add_parcel()
         self.geocoder.places = {
             "12 HERON ST": "Exact -96.39,30.69",
             "14 HERON ST": "Non_Exact -96.36,30.67",
@@ -526,6 +572,7 @@ class GeocoderTestCase(AddressPointTestCase):
                 "coordinate_source",
                 "coordinate_source_year",
             )
+            if prop_id != "in the layer"
         }
 
 
