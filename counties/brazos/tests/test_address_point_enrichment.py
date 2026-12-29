@@ -422,8 +422,8 @@ class ApplyTests(AddressPointTestCase):
         """Every home would be placed by its address, also the ones that have a parcel."""
         layer = PropertyAccount.objects.filter(prop_id="in the layer")
         for name, change in (
-            ("no position", {"latitude": None, "longitude": None, "coordinate_source": ""}),
             ("earlier run of this command", {"coordinate_source": "brazos-911-address-point"}),
+            ("no position", {"latitude": None, "longitude": None, "coordinate_source": ""}),
             ("other year", {"tax_year": YEAR - 1, "coordinate_source": "bcad-certified-gis"}),
         ):
             with self.subTest(name):

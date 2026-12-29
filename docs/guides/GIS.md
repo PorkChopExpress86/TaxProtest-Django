@@ -180,9 +180,10 @@ in one tier, which says what the match ignored:
 | `building` | the same street type, spelled the same, but another unit, or a unit on one side only |
 | `no_street_type` | another spelling of the street type ("CIR" and "CR"), another type, or none on one side. Points of the same type win over the others, and points with another direction do not count. Among the points that are left, the unit is the same too, unless none has it |
 
-Bryan and College Station have streets of the same name. Where the points of one address are in both,
-those in the other city than BCAD's do not count. A home whose only points are in the other city is still
-placed there: near the border the two sources often name different cities for one home.
+Bryan and College Station have streets of the same name. So for a home that BCAD has in one of them, the
+points in the other one are left out before anything in these two tables is decided, whatever their street
+type, direction or unit. They count only when all points with that house number and street name are in the
+other city: near the border the two sources often name different cities for one home.
 
 The points do not place the others, for one of these reasons:
 

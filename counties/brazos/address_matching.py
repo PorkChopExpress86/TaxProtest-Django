@@ -159,7 +159,8 @@ def match_addresses(
 ) -> dict[str, Placement | Unplaced]:
     """Match each address, under the key that ``addresses`` gives it.
 
-    The tightest tier that a point answers decides. When its points are apart the address is
+    Points of the other city are left out first (``_without_other_city``). Among the others, the
+    tightest tier that a point answers decides. When its points are apart the address is
     refused, and no looser tier is tried: it would only hide the doubt.
     """
     index: defaultdict[tuple[str, tuple[str, ...]], _Candidates] = defaultdict(list)

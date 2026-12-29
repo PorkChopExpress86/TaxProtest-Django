@@ -790,6 +790,9 @@ step 2 then fails, and the county stays without coordinates.
      --source-year <year of the zip> --skip-download --apply --minimum-match-rate <0 to 1>
    ```
 
+   If no GIS zip is on disk, leave out `--skip-download`. The command then downloads BCAD's newest one,
+   which must be of the year that the command needs.
+
    `load_brazos_gis` ends with a candidate that is `awaiting_review`: approve and apply it in Django
    admin. Until then the county stays without coordinates. `enrich_brazos_coordinates` writes at once.
 3. Once step 2 is done, and the candidate of `load_brazos_gis` is applied, place the homes that BCAD's
