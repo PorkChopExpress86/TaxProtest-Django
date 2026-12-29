@@ -52,9 +52,10 @@ Pipeline:
      zip already there is used instead, with a warning unless BCAD's file is
      known to have the same size.
   3. Extract to BCAD_EXTRACT_DIR/gis/ and locate the .shp file.
-  4. Read via geopandas, reproject EPSG:2277 (NAD83 / Texas Central, US
-     feet) -> EPSG:4326 (WGS84) for lat/long, same as Harris's
-     data/etl.py::load_gis_parcels.
+  4. Read via geopandas, choose a point inside each parcel (its centre, or
+     another point when the centre is outside), and reproject the points from
+     EPSG:2277 (NAD83 / Texas Central, US feet) -> EPSG:4326 (WGS84) for
+     lat/long.
   5. Zero-pad the shapefile's plain-integer PROP_ID to match
      PropertyAccount.prop_id's 12-char zero-padded string convention, and
      bulk_update matching PropertyAccount rows for --year.
@@ -62,7 +63,8 @@ Pipeline:
 A property with several parcel rows gets no coordinates, because nothing says which
 parcel is meant, and a parcel row with PROP_ID 0 belongs to no property and is
 skipped. ``inspect_gis`` stores a warning about each (#500), and refuses a layer with any
-other id that cannot be loaded.
+other id that cannot be loaded. A property whose parcel shape has no point inside it, such as
+one drawn as a line, gets no coordinates either, and a warning names it (#586).
 
 A living area, year built, state code or class code that cannot be right or does not fit
 its column is ignored, and the rest of the property loads. ``inspect_gis`` stores one
@@ -554,6 +556,15 @@ def _split_parcels_warning(prop_ids: Sequence[str]) -> str:
     )
 
 
+def _refused_shapes_warning(prop_ids: Sequence[str]) -> str:
+    count = len(prop_ids)
+    affected = "1 property, which gets" if count == 1 else f"{count} properties, which get"
+    return (
+        f"BCAD's parcel layer has a parcel shape with no point inside it for {affected} "
+        f"no coordinates: {_named(prop_ids)}."
+    )
+
+
 def _ignored_values_warning(prop_ids: Sequence[str]) -> str:
     count = len(prop_ids)
     affected = "1 property" if count == 1 else f"{count} properties"
@@ -597,6 +608,8 @@ def inspect_gis(operation: ImportOperation, preparation: StagePreparation) -> St
         raise CommandError("Invalid canonical GIS property key.")
     if evidence.repeated_source_ids:
         operation.warnings.append(_split_parcels_warning(evidence.repeated_source_ids))
+    if evidence.refused_shape_ids:
+        operation.warnings.append(_refused_shapes_warning(evidence.refused_shape_ids))
     unowned = evidence.zero_id_records
     if unowned:
         parcels = "1 parcel" if unowned == 1 else f"{unowned} parcels"
