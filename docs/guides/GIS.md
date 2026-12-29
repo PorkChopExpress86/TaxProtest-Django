@@ -154,15 +154,16 @@ fails or sends less than the whole county, the command fails and reports no meas
 Brazos import lock while it runs, so another Brazos import cannot run at the same time.
 
 `eligible_accounts` counts the properties that own a residential improvement and have no coordinates.
-Business, mobile-home and land accounts are left out, because their address is not the place of a parcel.
+Every other account is left out, such as bare land or a commercial building. The address of a business or
+mobile-home account is also not the place of a parcel.
 `placed_accounts` counts those that a point answers, and `match_rate` is their share. Each is in one tier,
 which says what the match ignored:
 
 | Count | The county has the same house number and street, and |
 |---|---|
 | `exact` | the same street type, spelled the same, and the same unit |
-| `building` | the same street type, spelled the same, but not that unit |
-| `no_street_type` | another spelling of the street type ("CIR" and "CR"), another type, or none on one side. It has the unit too, unless it does not hold that unit |
+| `building` | the same street type, spelled the same, but another unit, or a unit on one side only |
+| `no_street_type` | another spelling of the street type ("CIR" and "CR"), another type, or none on one side. The unit is the same too, unless no point there has the same unit |
 
 The others have no position, for one of these reasons:
 

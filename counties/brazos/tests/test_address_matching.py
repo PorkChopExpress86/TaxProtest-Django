@@ -75,6 +75,8 @@ class ExactTierTests(AddressMatchingTestCase):
             ("12 HERON ST BLDG2", "BL 2"),
             ("12 HERON ST UNIT 9A", "9 A"),
             ("12 HERON ST 9A", "9-A"),
+            ("12 HERON ST A-D", "A-D"),
+            ("12 HERON ST A&B", "A & B"),
             ("12 HERON PKWY S 1626", "1626"),
         ):
             street_type = "PKWY" if "PKWY" in address else "ST"
@@ -99,6 +101,31 @@ class ExactTierTests(AddressMatchingTestCase):
             point("12", "HERON", "ST", unit="112", north=HUNDRED_METRES),
             point("12", "HERON", "ST", unit="1-12"),
         )
+
+    def test_unit_and_building_of_the_same_number_are_told_apart(self):
+        unit = point("12", "HERON", "DR", unit="2")
+        building = point("12", "HERON", "DR", unit="BL 2", north=HUNDRED_METRES)
+        for address, tier, north in (
+            ("12 HERON DR 2", MatchTier.EXACT, 0.0),
+            ("12 HERON DR #2", MatchTier.EXACT, 0.0),
+            ("12 HERON DR BLDG 2", MatchTier.EXACT, HUNDRED_METRES),
+            ("12 HERON DRIVE 2", MatchTier.NO_STREET_TYPE, 0.0),
+            ("12 HERON DRIVE BLDG 2", MatchTier.NO_STREET_TYPE, HUNDRED_METRES),
+        ):
+            with self.subTest(address):
+                self.assert_placed(tier, address, unit, building, north=north)
+        # Where the county has only one of them, it answers for both.
+        self.assert_placed(MatchTier.EXACT, "12 HERON DR 2", building, north=HUNDRED_METRES)
+        self.assert_placed(MatchTier.EXACT, "12 HERON DR BLDG 2", unit)
+
+    def test_building_that_the_county_does_not_hold_is_not_told_apart(self):
+        points = (
+            point("12", "HERON", "DR", unit="5"),
+            point("12", "HERON", "DR", unit="BL 6", north=HUNDRED_METRES),
+        )
+        for address in ("12 HERON DR 7", "12 HERON DR BLDG 7"):
+            with self.subTest(address):
+                self.assertEqual(self.match(address, *points), Unplaced.POINTS_APART)
 
     def test_road_prefix_is_part_of_the_street_name(self):
         for address, name, direction in (
@@ -127,6 +154,7 @@ class ExactTierTests(AddressMatchingTestCase):
         for address, name in (
             ("12 HERON (PVT) LN", "HERON"),
             ("12 heron (cs) ln.", "HERON"),
+            ("12 HERON LN (PVT", "HERON"),
             ("12 HERONS REST LN", "HERON'S REST"),
             ("12 HERON-EGRET LN", "HERON EGRET"),
             ("12 HERON CUT-OFF LN", "HERON CUT-OFF"),
