@@ -129,7 +129,7 @@
           {% if recommendation.is_weak_evidence %}
           <p class="mt-2 rounded-lg border border-amber-300 bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-900">
             Weak evidence: these homes are poor matches (average match score {{ recommendation.average_score|floatformat:1 }}).
-            A higher minimum score leaves poor matches out of the recommendation{% if can_widen_radius %}, and a larger radius may find better ones{% endif %}.
+            A higher minimum score leaves poor matches out, but may leave too few homes for a recommendation.{% if can_widen_radius %} A larger radius may find better ones.{% endif %}
           </p>
           {% endif %}
           <p class="mt-2 text-sm

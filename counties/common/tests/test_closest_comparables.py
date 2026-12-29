@@ -40,9 +40,10 @@ NOTICE = (
 )
 WEAK_EVIDENCE = (
     "Weak evidence: these homes are poor matches (average match score {}). "
-    "A higher minimum score leaves poor matches out of the recommendation{}."
+    "A higher minimum score leaves poor matches out, but may leave too few homes for a "
+    "recommendation.{}"
 )
-LARGER_RADIUS = ", and a larger radius may find better ones"
+LARGER_RADIUS = " A larger radius may find better ones."
 BAND_LABELS = ("Best match", "Highly similar", "Good match", "OK match", "Broad match")
 SHORTFALL = (
     "Comparable shortfall: no comparables meet the minimum score of 70. "
@@ -279,6 +280,24 @@ class ClosestComparablesTests(TestCase):
         self.assertIn(NOTICE.format(99), self.text(page))
         self.assertEqual(self.advice(page), "")
 
+    def test_closest_matches_advise_no_lower_score_when_the_result_limit_leaves_too_few(self):
+        harris_home(HARRIS_SUBJECT, 2000)
+        for number in range(1, 4):
+            harris_home(f"HNEAR{number}", 2100, miles=number)
+
+        for limit, advice in ((2, ""), (3, "Try lowering the minimum similarity score.")):
+            with self.subTest(limit=limit):
+                page = self.get(
+                    "similar_properties",
+                    HARRIS_SUBJECT,
+                    max_distance=25,
+                    min_score=99,
+                    max_results=limit,
+                )
+
+                self.assertIn(NOTICE.format(99), self.text(page))
+                self.assertEqual(self.advice(page), advice)
+
     def test_closest_matches_advise_no_lower_score_than_the_form_offers(self):
         harris_mansion()
         for number in range(1, 4):
@@ -497,6 +516,5 @@ class ClosestComparablesTests(TestCase):
                 )
 
                 text = self.text(page)
-                self.assertIn(
-                    f"Protest not recommended {WEAK_EVIDENCE.format(average, larger)}", text
-                )
+                warning = WEAK_EVIDENCE.format(average, larger)
+                self.assertIn(f"Protest not recommended {warning} Your price per sqft", text)
