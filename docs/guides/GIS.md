@@ -138,6 +138,46 @@ published snapshot is Partial, that is, was loaded without GIS data
 property coordinates from an earlier year's file and the new file does not have that property, the
 command removes them. One warning counts these properties, which then have no comparables and no report.
 
+#### Properties that BCAD's parcel layer leaves out
+
+Some homes in BCAD's roll have no parcel in its layer, so they have no coordinates. This command measures
+how many of them the address points of the county's 911 data can place:
+
+```bash
+docker compose exec web python manage.py enrich_brazos_address_points --year <published year>
+```
+
+It only measures: it changes no property. It reads every address point of the county from the
+[StratMap Address Points service](https://feature.geographic.texas.gov/arcgis/rest/services/Address_Points/stratmap_address_points_48_most_recent/MapServer/0)
+of the Texas Geographic Information Office, which takes about 90 seconds. No file is kept. If the service
+fails or sends less than the whole county, the command fails and reports no measurement. It holds the
+Brazos import lock while it runs, so another Brazos import cannot run at the same time.
+
+`eligible_accounts` counts the properties that own a residential improvement and have no coordinates.
+Business, mobile-home and land accounts are left out, because their address is not the place of a parcel.
+`placed_accounts` counts those that a point answers, and `match_rate` is their share. Each is in one tier,
+which says what the match ignored:
+
+| Count | The county has the same house number and street, and |
+|---|---|
+| `exact` | the same street type, spelled the same, and the same unit |
+| `building` | the same street type, spelled the same, but not that unit |
+| `no_street_type` | another spelling of the street type ("CIR" and "CR"), another type, or none on one side. It has the unit too, unless it does not hold that unit |
+
+The others have no position, for one of these reasons:
+
+| Count | Meaning |
+|---|---|
+| `direction` | The two sources disagree about the direction, such as "E" and "W", or only one has a direction |
+| `points_apart` | Several points answer, and two of them are more than 60 m apart |
+| `no_address_point` | The county has no point with that house number and street |
+| `no_house_number` | BCAD's address has no house number |
+
+`source_year` is the year in which the state acquired the points, and `points_without_position` counts
+points that the service sent without a place, which are ignored. Imports in Django admin lists the run as
+`address_point_analysis`. Its evidence holds the same counts, the service address, the query and a digest
+of what was read.
+
 ---
 
 ## 5. Location Queries & Distance Calculation

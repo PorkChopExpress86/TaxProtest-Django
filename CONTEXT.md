@@ -94,6 +94,25 @@ safe coverage evidence and the update count. An analysis or a rejection leaves
 its evidence on the Import operation only.
 _Avoid_: source archive, coordinate cache, command log
 
+**Address-point enrichment**:
+A non-annual update that adds only coordinates to the active property snapshot's
+year, for the properties that own a residential improvement and have no
+coordinates, from Brazos County's 911 address points and then from the US Census
+geocoder. It records the source of every coordinate it writes; it never creates
+an Annual refresh and never supplies tax impact.
+_Avoid_: Coordinate enrichment, GIS refresh, geocoding
+
+**Address-point enrichment outcome**:
+The observed result of one Address-point enrichment request: analyzed, applied,
+or rejected with its measured evidence.
+_Avoid_: Coordinate enrichment outcome, Annual refresh status, silent dry run
+
+**Address-point enrichment audit**:
+A durable county-owned record of one applied Address-point enrichment, with its
+measured evidence and its update count. An analysis or a rejection leaves its
+evidence on the Import operation only.
+_Avoid_: Coordinate enrichment audit, source archive, command log
+
 ## Shared protest analysis
 
 **Protest evidence dossier**:
