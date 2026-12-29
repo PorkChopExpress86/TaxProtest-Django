@@ -288,6 +288,28 @@ class SharedEquityMathTests(SimpleTestCase):
         comps.append(self._comp("C3", "120000", 1000.0))
         self.assertIsNotNone(recommend_protest(200.0, comps))
 
+    def test_a_recommendation_from_an_average_score_below_50_is_weak_evidence(self):
+        for scores, weak in (
+            ((50.0, 50.0, 50.0), False),
+            ((20.0, 60.0, 70.0), False),
+            ((49.9, 49.9, 49.9), True),
+            # The average, 49.97, is printed as 50.0 and is still below it.
+            ((50.0, 50.0, 49.9), True),
+            ((90.0, 20.0, 20.0), True),
+        ):
+            with self.subTest(scores=scores):
+                comps = [self._comp(f"C{score}", "100000", 1000.0, score=score) for score in scores]
+                self.assertIs(recommend_protest(200.0, comps).is_weak_evidence, weak)
+
+    def test_a_weak_comparable_without_a_price_per_sqft_does_not_count(self):
+        comps = [self._comp(f"C{number}", "100000", 1000.0, score=50.0) for number in range(3)]
+        comps.append(self._comp("NOAREA", "100000", None, score=1.0))
+
+        recommendation = recommend_protest(200.0, comps)
+
+        self.assertEqual(recommendation.average_score, 50.0)
+        self.assertFalse(recommendation.is_weak_evidence)
+
 
 class BrazosGainsTheSharedPagesTests(TestCase):
     """Brazos previously had only search + report; the shared layer adds the rest."""

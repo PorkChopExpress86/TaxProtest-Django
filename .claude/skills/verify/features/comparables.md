@@ -12,6 +12,9 @@ can widen or narrow the search with radius, minimum score and result-count setti
   ineligible do not appear.
 - `comps-closest`: when the search finds no comparable, up to three homes appear anyway, under
   "Closest Matches" with a notice and without a recommendation or a percentile.
+- `comps-weak-evidence`: a verdict that rests on comparables with an average score below 50 has the
+  warning "Weak evidence: these homes are poor matches…" under it. No seeded home shows it: it takes
+  three such weak comparables and a low "Min Match Score".
 - `comps-settings`: "Search Radius", "Min Match Score" and "Max Results" with "Update Search"
   re-run the query.
 - `comps-score-details`: each row has an expandable "Score Details" breakdown.
@@ -51,7 +54,10 @@ Preconditions:
   `min_score=70` and 4 comparables remain; `HC0000000002` (54.6) is gone.
 - **Closest matches.** Open `/similar/HT0000000001/?min_score=99`. The page says "No comparable meets
   both the search limits and the minimum score of 99. The closest matches are shown instead." The heading is "Closest Matches", the
-  rows are 97.2, 81.7 and 81.1, and there is no verdict and no percentile.
+  rows are 97.2, 81.7 and 81.1, each labelled "Closest match", and there is no verdict and no percentile.
+  Under "Not Enough Data for Recommendation" the advice is to expand the search radius or to
+  lower the minimum score, because a search at 10 gives a verdict. With `&max_distance=25` it is only to
+  lower the minimum score.
 - **Score details.** `browser_click` on the first row's "Score Details". The breakdown shows
   per-factor scores such as "Living Area" and "Distance".
 - **History notice.** Under the subject card, the page shows "Assessment history unavailable.

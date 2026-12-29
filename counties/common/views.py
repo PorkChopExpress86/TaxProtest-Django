@@ -261,6 +261,8 @@ def similar_properties(request, key, *, adapter: CountyAdapter):
         "max_distance": dossier.max_distance,
         "max_results": dossier.max_results,
         "min_score": dossier.min_score,
+        "can_widen_radius": dossier.can_widen_radius,
+        "can_lower_score": dossier.can_lower_score,
         "search_url": _county_url(adapter, "index"),
         "protest_url": _county_url(adapter, "protest_analysis", dossier.subject.key),
         "dataset_notice": dataset_notice,
