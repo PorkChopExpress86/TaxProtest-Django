@@ -206,6 +206,8 @@ expect_not_merged "failed import check"
 FAKE_IMPORTS=1 FAKE_SITE=exited expect_stop \
     "the site is down: taxprotest-web is exited since 2026-12-29T18:30:00Z. Find" merge 9 "$tip"
 expect_not_merged "stopped site"
+grep -qxF "docker inspect -f {{.State.Status}} {{.State.FinishedAt}} taxprotest-web" "$LOG" ||
+    fail "merge asked docker for something else: $(cat "$LOG")"
 FAKE_IMPORTS=1 FAKE_SITE=paused expect_stop "the site is down: taxprotest-web is paused. Find" merge 9 "$tip"
 expect_not_merged "paused site"
 FAKE_IMPORTS=1 FAKE_SITE=missing expect_stop "docker cannot inspect taxprotest-web" merge 9 "$tip"

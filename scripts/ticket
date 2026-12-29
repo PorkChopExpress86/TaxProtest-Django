@@ -104,7 +104,7 @@ merge() {
     # The same exit code 1 comes from a container that is stopped, as a backup of the host leaves it.
     state="$(docker inspect -f '{{.State.Status}} {{.State.FinishedAt}}' taxprotest-web)" ||
       stop "check_running_imports failed with exit code $code, and docker cannot inspect taxprotest-web"
-    # In every other state the time is that of an earlier stop, or of none.
+    # A running or paused container has the time of an earlier stop, and one that never stopped a zero time.
     [[ "$state" = exited\ * ]] && stopped=" since ${state#* }" || stopped=""
     [ "${state%% *}" = running ] ||
       stop "the site is down: taxprotest-web is ${state%% *}$stopped. Find out why, and run this again once it runs"
