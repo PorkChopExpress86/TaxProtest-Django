@@ -114,6 +114,10 @@ class ExactTierTests(AddressMatchingTestCase):
         ):
             with self.subTest(address):
                 self.assert_placed(tier, address, unit, building, north=north)
+        for spelling in ("BL 2", "BLD 2", "BLDG 2"):
+            with self.subTest(county=spelling):
+                spelled = point("12", "HERON", "DR", unit=spelling, north=HUNDRED_METRES)
+                self.assert_placed(MatchTier.EXACT, "12 HERON DR 2", unit, spelled)
         # Where the county has only one of them, it answers for both.
         self.assert_placed(MatchTier.EXACT, "12 HERON DR 2", building, north=HUNDRED_METRES)
         self.assert_placed(MatchTier.EXACT, "12 HERON DR BLDG 2", unit)

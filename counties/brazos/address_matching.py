@@ -70,7 +70,8 @@ class MatchTier(StrEnum):
     #: The unit, which is another one or is missing on one side.
     BUILDING = "building"
     #: The street type, which is spelled differently, is another one, or is missing on one side.
-    #: Also the unit, when no point has the same one.
+    #: Also the unit, when no point that ``_place`` keeps by type
+    #: and direction has the same one.
     NO_STREET_TYPE = "no_street_type"
 
 

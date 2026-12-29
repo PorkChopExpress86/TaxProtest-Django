@@ -163,7 +163,7 @@ which says what the match ignored:
 |---|---|
 | `exact` | the same street type, spelled the same, and the same unit |
 | `building` | the same street type, spelled the same, but another unit, or a unit on one side only |
-| `no_street_type` | another spelling of the street type ("CIR" and "CR"), another type, or none on one side. The unit is the same too, unless no point there has the same unit |
+| `no_street_type` | another spelling of the street type ("CIR" and "CR"), another type, or none on one side. Points of the same type win over the others, and points with another direction do not count. Among the points that are left, the unit is the same too, unless none has it |
 
 The others have no position, for one of these reasons:
 
