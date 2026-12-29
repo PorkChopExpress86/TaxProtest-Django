@@ -396,8 +396,8 @@ class GisRefreshStage:
                 raise CommandError(
                     f"--skip-download set but no BCAD GIS archive or extracted parcel "
                     f"directory was found under {download_dir} or {extract_root}. "
-                    "Drop --skip-download so the archive can be fetched, or pass --year "
-                    "to name one explicitly."
+                    "Drop --skip-download so the archive can be fetched, or name the "
+                    "year of an archive already on disk."
                 )
         else:
             archives = offered_files(GIS_PAGE, log=self.stdout.write)
@@ -423,7 +423,7 @@ class GisRefreshStage:
         if options.skip_download and not options.skip_extract and not archive.exists():
             raise CommandError(
                 f"--skip-download set but archive not found: {archive}. "
-                "Drop --skip-download so it can be fetched, or pass --year to name "
+                "Drop --skip-download so it can be fetched, or name the year of "
                 "an archive already on disk."
             )
         if chosen.warning is not None:
