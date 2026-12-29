@@ -1,8 +1,8 @@
 # TaxProtest-Django agent guide
 
-TaxProtest-Django is a Django application for Texas property-tax protest analysis. Harris and
-Brazos use county-owned ingestion and data models behind one shared search, comparables, and protest
-report surface.
+TaxProtest-Django is a Django application for Texas property-tax protest analysis. Harris, Brazos
+and Brazoria use county-owned ingestion and data models behind one shared search, comparables, and
+protest report surface.
 
 ## Start with the relevant source of truth
 
@@ -14,8 +14,9 @@ report surface.
 - Similarity behavior: use `docs/guides/SIMILARITY.md` and the county implementation/tests.
 - HCAD source fields: use `docs/hcad_docs/HCAD_DATA_REFERENCE.md` and the importer tests.
 - Reproducing or testing a county import: start from the test cases in
-  `counties/harris/tests/hcad_imports.py`, whose docstring has the rules for source files, or from
-  `BcadArchiveTestCase` in `counties/brazos/tests/test_bcad_archives.py`.
+  `counties/harris/tests/hcad_imports.py`, whose docstring has the rules for source files, from
+  `BcadArchiveTestCase` in `counties/brazos/tests/test_bcad_archives.py`, or, for Brazoria, from the
+  source-file builders in `counties/brazoria/tests/helpers.py`.
 - Code review: use the saved workflow `review-branch` (Standards, Spec and Correctness reviewers, then
   a skeptic for each) on a worktree of the branch under review, per `docs/guides/WORKTREES.md`.
   The repository owner has approved running it without asking first. The header
@@ -27,6 +28,8 @@ report surface.
 - Writing code: read `CODING_STANDARDS.md` first; the review checks the branch against it.
 - Building an issue: `docs/agents/building-an-issue.md`, from the claim to the deploy. Reading,
   triaging or filing one: `docs/agents/issue-tracker.md`; labels: `docs/agents/triage-labels.md`.
+- Writing an agent brief or a ticket, also under a skill that has a brief format of its own: read
+  `docs/agents/writing-a-ticket.md` first.
 
 Edit and commit only in a worktree (`docs/guides/WORKTREES.md`, "Creating a worktree"). On the
 deployment host the main checkout is production: the live `taxprotest-*` containers run its files,
@@ -35,14 +38,14 @@ databases, and secrets.
 
 ## Load-bearing architecture
 
-- County ETL stays county-owned under `counties/harris/` or `counties/brazos/`. Do not introduce a
-  generic cross-county ETL framework.
+- County ETL stays county-owned under `counties/harris/`, `counties/brazos/` or
+  `counties/brazoria/`. Do not introduce a generic cross-county ETL framework.
 - The county-neutral web surface stays in `counties/common/`. Add county web behavior through a
   `CountyAdapter` and `CountyProfile`, not county-specific search, comparables, report views, or
   copies of shared templates.
-- Django app labels are pinned: Harris is `data`, Brazos is `brazos_cad`, and common template-tag
-  discovery is `counties_common`. Preserve table names, migration ownership, content types, and
-  historical references such as `data.PropertyRecord`.
+- Django app labels are pinned: Harris is `data`, Brazos is `brazos_cad`, Brazoria is
+  `brazoria_cad`, and common template-tag discovery is `counties_common`. Preserve table names,
+  migration ownership, content types, and historical references such as `data.PropertyRecord`.
 - `AssessmentHistory`, `TaxUnitRate` and `PropertyJurisdictionExemption`
   (`counties/common/tax_models.py`) hold every county's rows. Pass `county=` on every read and write: a
   write without it is stored as Harris and a read without it mixes counties, both without an error.
@@ -79,7 +82,8 @@ instead, or `scripts/throwaway-stack` to try a guide's commands or what `scripts
 you do need the live stack, preview with `docker compose --dry-run`.
 
 - Focused tests: `scripts/dc pytest path/to/test_module.py -q`. Add `--show-capture=all` to see a
-  failure's logs.
+  failure's logs. For all the tests of a county or of `counties/common`, add `-n 4 --dist loadfile`:
+  one at a time they can take more than 4 minutes.
 - Guard tests read source text, so a deletion, move, or rename can break one far from the edited
   module: after such a change also run `scripts/dc guards`. It finishes in seconds.
 - To show that tests guard a check, break it one way at a time with `scripts/mutants.py`; its
