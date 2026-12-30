@@ -339,8 +339,9 @@ _Avoid_: raw archive history, latest row, all-year read model, manual toggle
 **Brazos readiness**:
 The measured, source-backed eligibility of an active Brazos property record,
 using its snapshot’s source facts, for a specific shared tax-protest outcome:
-search-ready needs identity plus owner or address; comparable-ready adds
-coordinates and sufficient property facts; report-ready adds assessed value
+search-ready needs identity plus owner or address, and an account type other
+than mineral or personal property; comparable-ready needs coordinates and
+sufficient property facts; report-ready adds assessed value
 and living area; tax-impact-ready adds matching-year exemptions and rates.
 _Avoid_: data ready, residential flag, annual refresh
 

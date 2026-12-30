@@ -441,7 +441,7 @@ def parse_entity_info_line(line: str) -> EntityInfoRow:
 
 # --------------------------------------------------------------------------- APPRAISAL_INFO.TXT
 # 9,247 chars/line in the 2025 export, 9,714 in 2026 (large composite record; only
-# the fields below are decoded). -> brazos_cad.models.PropertyAccount: owner_name,
+# the fields below are decoded). -> brazos_cad.models.PropertyAccount: property_type, owner_name,
 # mailing_*, situs_address, situs_city, situs_zip, the certified values and the two cap
 # amounts.
 #
@@ -478,6 +478,7 @@ def parse_entity_info_line(line: str) -> EntityInfoRow:
 # PacsFileDescription.minimum_length reads the last field's end.
 INFO_LAYOUT: tuple[FieldSpec, ...] = (
     FieldSpec("prop_id", 0, 12, _text),
+    FieldSpec("property_type", 12, 17, _text),
     FieldSpec("tax_year", 17, 22, _int_or_none),
     FieldSpec("owner_name", 608, 678, _text),
     FieldSpec("mailing_address", 753, 873, _text),

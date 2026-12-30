@@ -113,6 +113,7 @@ Database tables use the `brazos_cad_` prefix (app label `brazos_cad`):
 One row per `(prop_id, tax_year)`.
 - `prop_id` (`CharField(32)`): BCAD property identifier, 12 digits with leading zeros.
 - `owner_name`, `mailing_address`, `mailing_city`, `mailing_state`, `mailing_zip`: from the certified `APPRAISAL_INFO.TXT`.
+- `property_type`: BCAD's account type, from the same file: `R` real property, `MH` mobile home, `MN` mineral or `P` personal property. The search page and its CSV leave out `MN` and `P`. Their pages still open, and their history and taxes are still imported. An account that was imported before this column existed (December 2026) has an empty type, and is listed.
 - `situs_address`: the property's street address, from `APPRAISAL_INFO.TXT`, or from the GIS parcel shapefile when that file has none for the property.
 - `situs_city`, `situs_zip`: the property's own, from `APPRAISAL_INFO.TXT`. In the 2024 and 2025 exports nearly every real property has neither. A ZIP that BCAD writes as zeros or in any form but `77845` or `77845-0663` is stored empty.
 - `total_value`, `land_value`, `improvement_value`: certified market value and its land and improvement parts, from `APPRAISAL_INFO.TXT`. `total_value` is before the agricultural deduction. Land valued for agriculture or timber is in `total_value` but not in `land_value`.
@@ -647,7 +648,8 @@ was loaded without one.
 **What to do** when a warning names `refresh_brazos_annual`:
 
 1. Run the command. It publishes at once, unless its candidate is held for review: then approve and apply
-   it in Django admin.
+   it in Django admin. The first import that stores `property_type` is held, for the reason
+   [below](#the-first-import-that-stores-property_type).
 2. Once it is published, place the homes that BCAD's parcel layer leaves out and that have no position yet:
    [GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out). The refresh keeps the position of the
    others.
@@ -680,6 +682,23 @@ docker compose exec web python manage.py refresh_brazos_annual --skip-download -
 `load_brazos_gis` is under [After `load_brazos_cad`](#after-load_brazos_cad), and the one for
 `enrich_brazos_coordinates` is under [The Brazos roll with earlier
 coordinates](#the-brazos-roll-with-earlier-coordinates).
+
+#### The first import that stores `property_type`
+
+While the published accounts have no type, because their roll was imported before the release that added this
+column (December 2026), each Brazos import that loads the certified roll is held with `search: unexplained loss
+exceeds 1%`: the mineral and personal property accounts (45,912 in the 2026 roll) count as lost from the search.
+Once such an import is published, the next one shows no such loss.
+
+This explains only the `search` reason. If the review page names another one, judge that loss too before you
+approve.
+
+- **The published roll loaded again:** the review page excludes as many accounts because the search does not
+  list them as it shows as lost. Then approve the coverage exception.
+- **Another roll** can have other accounts, so these two numbers can differ. Download the full evidence from the
+  review page. Under `coverage.outcomes.search`, each account of `lost_identities` should have that reason in
+  `exclusion_reasons`, or be absent there because it is not in the new roll. Approve when no lost account has
+  another reason, and the number that left the roll is plausible.
 
 ### Old import files
 
@@ -888,7 +907,9 @@ docker compose exec web python manage.py enrich_brazos_coordinates --year <year>
   --source-year <earlier year> --skip-download --apply --minimum-match-rate <0 to 1>
 ```
 
-Both write at once. Then place the homes that have no position:
+Both write at once, unless the candidate of the first is held for review, as [the first import that stores
+`property_type`](#the-first-import-that-stores-property_type) is. Then approve and apply it in Django admin before
+you run the second. After both, place the homes that have no position:
 [GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out).
 
 ##### After `load_brazos_cad`

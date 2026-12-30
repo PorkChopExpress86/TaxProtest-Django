@@ -77,7 +77,7 @@ BRAZOS_PROFILE = CountyProfile(
         "it. Location comes from BCAD's "
         "parcel data where it has the property. For a home that it leaves out, location comes "
         "from the county's 911 address points or else from the US Census geocoder, if either can "
-        "place its address. "
+        "place its address. Mineral and personal property accounts are not listed. "
         "Comparable and report links are only shown for properties with the location data a "
         "comps analysis needs."
     ),

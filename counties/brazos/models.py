@@ -2,9 +2,9 @@
 
 Maps to the real BCAD certified-data files (verified against a real 2025
 export; see ``counties/brazos/parsers/pacs.py`` for the fixed-width field layout):
-  - APPRAISAL_INFO.TXT               -> PropertyAccount (owner_name, mailing_*,
-    situs_address, situs_city, situs_zip, certified market/land/improvement values and
-    cap amounts)
+  - APPRAISAL_INFO.TXT               -> PropertyAccount (property_type, owner_name,
+    mailing_*, situs_address, situs_city, situs_zip, certified market/land/improvement values
+    and cap amounts)
   - APPRAISAL_LAND_DETAIL.TXT        -> PropertyLand
   - APPRAISAL_IMPROVEMENT_INFO.TXT   -> PropertyImprovement
   - APPRAISAL_IMPROVEMENT_DETAIL.TXT -> PropertyImprovementDetail
@@ -279,6 +279,10 @@ class PropertyAccount(models.Model):
     mailing_zip = models.CharField(max_length=10, blank=True)
 
     owner_name = models.CharField(max_length=255, blank=True, db_index=True)
+
+    # BCAD's prop_type_cd: R real, MH mobile home, MN mineral, P personal property. Empty in rows
+    # that were imported before the column existed (#626).
+    property_type = models.CharField(max_length=8, blank=True, db_default="")
 
     # Certified values from APPRAISAL_INFO.TXT, loaded by load_brazos_cad (see
     # docs/research/brazos-values.md). Do not fill them from the GIS shapefile:
