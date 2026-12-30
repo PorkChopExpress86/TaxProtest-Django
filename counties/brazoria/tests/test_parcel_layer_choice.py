@@ -2,52 +2,91 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import zipfile
 from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 
 import geopandas as gpd
 from django.core.management import CommandError, call_command
-from django.test import SimpleTestCase, TestCase
+from django.test import TestCase
 from shapely.geometry import box
 
 from counties.brazoria.models import BrazoriaPropertySnapshot
-from counties.brazoria.portal import PCloudFile, offered_parcel_layer
 from counties.brazoria.tests import test_cad_import as cad
 from counties.brazoria.tests.helpers import PROP, YEAR, write_cad_archive, write_parcel_zip
-from counties.brazoria.tests.test_portal import PAGE_URL, folder
+from counties.brazoria.tests.test_offered_files import LAYER, FakeBcad
+from counties.brazoria.tests.test_portal import folder
 
 
-def layer_file(number: int) -> dict[str, object]:
-    return {"name": "PARCELS_W_OWNER.zip", "id": number, "size": 10}
+class BcadWithLayers(FakeBcad):
+    """BCAD whose parcel folder holds what a test puts into ``layers``."""
+
+    layers: dict
+
+    def file(self, number: int) -> dict[str, object]:
+        _name, _number, _modified, content = self.files["PARCELS"]
+        return {"name": LAYER, "id": number, "size": len(content)}
+
+    def _listing(self, code: str) -> bytes:
+        if code != "PARCELS":
+            return super()._listing(code)
+        return json.dumps({"result": 0, "metadata": self.layers}).encode()
 
 
-def offered(listing: dict) -> PCloudFile:
-    page = '<a href="https://u.pcloud.link/publink/show?code=PARCELS">PARCELS</a>'
-    return offered_parcel_layer(page, PAGE_URL, fetch_metadata=lambda code: listing)
+class OfferedLayerTests(TestCase):
+    """What the import takes when BCAD has more than one ``PARCELS_W_OWNER.zip``."""
 
+    def setUp(self):
+        cad.BrazoriaCadImportTests.setUp(self)
+        self.bcad = BcadWithLayers(self.root)
+        self.bcad.offer_roll()
+        self.bcad.offer_layer()
 
-class OfferedLayerTests(SimpleTestCase):
+    def refresh(self, *flags: str) -> list[str]:
+        """Run the import. Gives the number of each layer whose download it asked for."""
+        with patch("counties.brazoria.portal.requests.get", side_effect=self.bcad.get) as get:
+            try:
+                call_command(
+                    "refresh_brazoria_annual",
+                    *("--year", str(YEAR), *flags),
+                    stdout=StringIO(),
+                    stderr=StringIO(),
+                )
+            finally:
+                addresses = [urlparse(call.args[0]) for call in get.call_args_list]
+        return [
+            parse_qs(address.query)["fileid"][0]
+            for address in addresses
+            if address.path == "/getpublinkdownload" and "code=PARCELS" in address.query
+        ]
+
     def test_two_layers_in_folders_of_one_depth_are_refused(self):
-        listing = folder(
-            "layers", [], [folder("August", [layer_file(1)]), folder("September", [layer_file(2)])]
+        file = self.bcad.file
+        self.bcad.layers = folder(
+            "layers", [], [folder("August", [file(1)]), folder("September", [file(2)])]
         )
-
-        with self.assertRaisesRegex(
-            CommandError,
-            "BCAD lists more than one current parcel layer: .*August.*, .*September.*",
-        ):
-            offered(listing)
+        error = "BCAD lists more than one current parcel layer: .*August.*, .*September.*"
+        for flags in ((), ("--dry-run",)):
+            with self.subTest(flags=flags), self.assertRaisesRegex(CommandError, error):
+                self.refresh(*flags)
+            self.assertNotIn(LAYER, self.bcad.downloads)
+        self.assertFalse(BrazoriaPropertySnapshot.objects.exists())
 
     def test_the_layer_nearer_the_top_wins(self):
-        deep = folder("A", [], [folder("B", [layer_file(1)])])
-        for name, listing in (
-            ("in the top folder", folder("layers", [layer_file(2)], [deep])),
-            ("one folder deep", folder("layers", [], [deep, folder("C", [layer_file(2)])])),
+        file = self.bcad.file
+        deep = folder("A", [], [folder("B", [file(1)])])
+        for name, layers in (
+            ("in the top folder", folder("layers", [file(2)], [deep])),
+            ("one folder deep", folder("layers", [], [deep, folder("C", [file(2)])])),
         ):
             with self.subTest(name):
-                self.assertEqual(offered(listing).fileid, 2)
+                self.bcad.layers = layers
+                # With --force the kept layer of the first case is downloaded again.
+                self.assertEqual(self.refresh("--force"), ["2"])
 
 
 class RefusedLayerTests(TestCase):

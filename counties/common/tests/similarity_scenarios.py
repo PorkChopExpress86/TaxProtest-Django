@@ -653,17 +653,17 @@ def build_brazoria_land_scenario() -> str:
     _brazoria_snapshot()
     land = {"living_area": None, "class_code": "", "year_built": None}
     brazoria_property("AL0000000001", acreage=("1.50", "0.50"), features=("Dock",), **land)
+    # Its pool does not count in a land-only comparison, so its features match in full.
     brazoria_property(
-        "AL0000000002", lat_offset="0.060", acreage=("2.10",), features=("Dock",), **land
-    )
-    # The same area, no feature. Its pool does not count in a land-only comparison.
-    brazoria_property(
-        "AL0000000003",
-        lat_offset="-0.012",
-        acreage=("2.00",),
+        "AL0000000002",
+        lat_offset="0.060",
+        acreage=("2.10",),
+        features=("Dock",),
         improvements=({"details": ("GUNITE POOL",)},),
         **land,
     )
+    # The same area, no feature.
+    brazoria_property("AL0000000003", lat_offset="-0.012", acreage=("2.00",), **land)
     # A home is scored with the land weights too, but it is in the other comparison mode.
     brazoria_property(
         "AL0000000004",
