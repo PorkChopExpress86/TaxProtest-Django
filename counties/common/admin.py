@@ -442,7 +442,7 @@ class ImportCandidateAdmin(admin.ModelAdmin):
             raise PermissionDenied
         candidate = get_object_or_404(ImportCandidate, pk=candidate_id)
         review_error = None
-        approved = candidate.state == CandidateState.APPROVED
+        is_approved = candidate.state == CandidateState.APPROVED
         if request.method == "POST":
             form = CandidateReviewForm(request.POST)
             if form.is_valid():
@@ -462,7 +462,7 @@ class ImportCandidateAdmin(admin.ModelAdmin):
             except ImportReviewRejected as exc:
                 review_error = str(exc)
             initial = {"binding": captured_binding(candidate)}
-            if approved:
+            if is_approved:
                 initial["decision"] = CandidateState.REJECTED
             form = CandidateReviewForm(initial=initial)
         return TemplateResponse(
@@ -476,7 +476,7 @@ class ImportCandidateAdmin(admin.ModelAdmin):
                 "summary": evidence_summary(candidate.evidence),
                 "form": form,
                 "review_error": review_error,
-                "approved": approved,
+                "is_approved": is_approved,
                 "can_be_rejected": candidate.state not in DECISION_IS_FINAL,
             },
         )
