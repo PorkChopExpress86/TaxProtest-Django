@@ -185,8 +185,9 @@ class ArchiveNotOnDiskTests(MessageTestCase):
             GIS,
             PARCELS,
             "gis/2026",
-            "Drop --skip-download so it can be fetched, or name the year of an archive "
-            "already on disk.",
+            "Add --skip-extract if the files to load are already extracted; or put a zip that "
+            f"holds one shapefile at {self.downloads / PARCELS}; or drop --skip-download to fetch "
+            "BCAD's newest GIS archive, which is refused unless it is of 2026.",
         )
 
 

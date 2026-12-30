@@ -243,6 +243,39 @@ class _BuildingValueReader:
         return ("", True) if len(code) > max_length else (code, False)
 
 
+def _offline_advice(
+    options: RefreshOptions, download_dir: Path, *, extracted_year: int | None = None
+) -> str:
+    """What works when ``--skip-download`` finds no zip: only ways out that this state has.
+
+    ``extracted_year`` is the year of the extracted folder that was found, if there is one.
+    ``download_dir`` belongs to this run alone: a zip for the next run goes to the download folder.
+    Several commands show this text, so it names no option that only one of them has.
+    """
+    wanted = options.source_year
+    ways = []
+    if extracted_year is not None and wanted in (None, extracted_year):
+        ways.append("add --skip-extract if the files to load are already extracted")
+    year = wanted or extracted_year
+    zip_path = Path(settings.BCAD_DOWNLOAD_DIR) / (
+        GIS_PAGE.archive_name(year) if year else f"{GIS_PAGE.archive_prefix}<year>.zip"
+    )
+    # A zip that is there already was left out, as after a recovery, and would be again.
+    if not zip_path.exists():
+        ways.append(f"put a zip that holds one shapefile at {zip_path}")
+    if (
+        extracted_year is not None
+        and wanted is None
+        and any(download_dir.glob(f"{GIS_PAGE.archive_prefix}*.zip"))
+    ):
+        ways.append("name the year of an archive already on disk")
+    refused = f", which is refused unless it is of {wanted}" if wanted else ""
+    ways.append(f"drop --skip-download to fetch BCAD's newest GIS archive{refused}")
+    advice = "; or ".join(ways)
+    leave_out = " Leave out --skip-extract too." if options.skip_extract else ""
+    return f"{advice[0].upper()}{advice[1:]}.{leave_out}"
+
+
 class GisRefreshStage:
     """Prepare, persist, and clean up the GIS source for one Brazos year."""
 
@@ -413,8 +446,7 @@ class GisRefreshStage:
                 raise CommandError(
                     f"--skip-download set but no BCAD GIS archive or extracted parcel "
                     f"directory was found under {download_dir} or {extract_root}. "
-                    "Drop --skip-download so the archive can be fetched, or name the "
-                    "year of an archive already on disk."
+                    + _offline_advice(options, download_dir)
                 )
         else:
             archives = offered_files(GIS_PAGE, log=self.stdout.write)
@@ -440,8 +472,7 @@ class GisRefreshStage:
         if options.skip_download and not options.skip_extract and not archive.exists():
             raise CommandError(
                 f"--skip-download set but archive not found: {archive}. "
-                "Drop --skip-download so it can be fetched, or name the year of "
-                "an archive already on disk."
+                + _offline_advice(options, download_dir, extracted_year=source_year)
             )
         if chosen.warning is not None:
             self.stdout.write(self.style.WARNING(chosen.warning))
