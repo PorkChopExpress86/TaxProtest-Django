@@ -35,6 +35,12 @@ esac
 FAKE
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
+echo "docker $*" >>"$LOG"
+if [ "$1" = inspect ]; then
+    [ "${FAKE_SITE:-running}" != missing ] || { echo "No such object: ${!#}" >&2; exit 1; }
+    echo "${FAKE_SITE:-running} 2026-12-29T18:30:00Z"
+    exit
+fi
 # Another branch is merged during the first FAKE_RACE import checks.
 raced="$(cat "$TEST_ROOT/raced" 2>/dev/null || echo 0)"
 if [ "$raced" -lt "${FAKE_RACE:-0}" ]; then
@@ -194,8 +200,18 @@ FAKE_CI=1 expect_stop "CI has not passed" merge 9 "$tip"
 expect_not_merged "failed CI"
 FAKE_IMPORTS=3 expect_stop "an import is running" merge 9 "$tip"
 expect_not_merged "running import"
-FAKE_IMPORTS=1 expect_stop "exit code 1" merge 9 "$tip"
+FAKE_IMPORTS=1 expect_stop "check_running_imports failed with exit code 1" merge 9 "$tip"
 expect_not_merged "failed import check"
+# docker exec also exits with 1 when the container does not run. The reason is what the user needs.
+FAKE_IMPORTS=1 FAKE_SITE=exited expect_stop \
+    "the site is down: taxprotest-web is exited since 2026-12-29T18:30:00Z. Find" merge 9 "$tip"
+expect_not_merged "stopped site"
+grep -qxF "docker inspect -f {{.State.Status}} {{.State.FinishedAt}} taxprotest-web" "$LOG" ||
+    fail "merge asked docker for something else: $(cat "$LOG")"
+FAKE_IMPORTS=1 FAKE_SITE=paused expect_stop "the site is down: taxprotest-web is paused. Find" merge 9 "$tip"
+expect_not_merged "paused site"
+FAKE_IMPORTS=1 FAKE_SITE=missing expect_stop "docker cannot inspect taxprotest-web" merge 9 "$tip"
+expect_not_merged "missing site"
 expect_stop "full commit id" merge 9 "${tip:0:12}"
 expect_not_merged "short commit"
 FAKE_COLLISION=1 run merge 9 "$tip" || fail "merge did not retry a fetch: $(cat "$TEST_ROOT/output")"

@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Launch a throwaway, seeded instance of the TaxProtest-Django web app (Harris and Brazos property search, comparables, protest report, CSV/PDF exports, import admin) and drive it in a browser or over HTTP to prove a change works the way a user sees it. Use after changing views, templates, adapters, similarity, exports or anything a page renders, after changing either county's history import, a Harris property import or the Harris jurisdiction import, after changing how Django admin queues, reviews or applies an import, or when asked to verify, demo or screenshot the app.
+description: Launch a throwaway, seeded instance of the TaxProtest-Django web app (Harris and Brazos property search, comparables, protest report, CSV/PDF exports, import admin) and drive it in a browser or over HTTP to prove a change works the way a user sees it. Use after changing views, templates, adapters, similarity, exports or anything a page renders, after changing either county's history import, a Harris property import, the Harris jurisdiction import or the Brazos address-point enrichment, after changing how Django admin queues, reviews or applies an import, or when asked to verify, demo or screenshot the app.
 ---
 
 # Verify TaxProtest-Django
@@ -15,6 +15,7 @@ Brazos at `/brazos/`), rendered from `templates/counties/`. Operators have two m
 - [`etl_pipeline run`, `import_all_data`, `import_building_data`](commands/harris-property-import.md)
   (Harris property, building and parcel files, also an import that is interrupted)
 - [`import_hcad_jur_exempt`](commands/harris-jurisdiction-import.md) (Harris)
+- [`enrich_brazos_address_points`](commands/brazos-address-points.md)
 
 Everything runs through one helper, from the checkout root, in Bash (Git Bash on Windows):
 
@@ -165,8 +166,8 @@ checkout, which git ignores. Name it after the feature and the change.
   `git worktree add --detach ../<name>-base origin/main` from your worktree, then
   `../<name>-base/.claude/skills/verify/scripts/verify.sh up`. Your changes stay in place meanwhile.
   Afterwards run its `verify.sh down`, then `git worktree remove ../<name>-base`.
-- **No mocks.** The instance is the real app against a real Postgres. Only the data is
-  synthetic.
+- **No mocks**, with one exception. The instance is the real app against a real Postgres, and only the
+  data is synthetic. In `address-points.sh`, stand-ins also answer for the two public services.
 - Playwright also writes snapshots and console logs to `.playwright-mcp/` in the checkout.
   Treat it as harness scratch, not evidence; git ignores it.
 

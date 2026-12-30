@@ -22,7 +22,9 @@ export const meta = {
 //                with base set to the last reviewed commit, then has one reviewer in place of the three
 //                axes. A first review, with the default base, has that one and the spec reviewer. When the
 //                text reviewer finds that code changed after all, the full review follows in the same run
-//   notes        choices made on purpose, and checks that already passed
+//   notes        choices made on purpose, and checks that already passed. When the branch changes a page or an
+//                import command: what the verify skill's run showed, or why there was none. The spec reviewer
+//                reports it when this is missing
 const input = typeof args === 'string' ? JSON.parse(args) : args || {}
 const { worktree, base = 'origin/main', issues = [], spec = '', correctness = [], textOnly = false, notes = '' } = input
 if (!worktree) throw new Error('review-branch needs args.worktree, the full path of the worktree')
@@ -144,6 +146,9 @@ Your axis is SPEC only. Go through every requirement, constraint, acceptance cri
 document and "out of scope" line of what the branch is for, and check each against the diff. For every
 acceptance criterion, open the test that would fail without it and see that it asserts the criterion through
 the interface the spec names.
+When the diff changes a page or an import command, docs/agents/building-an-issue.md asks for a run of the
+\`verify\` skill. Report it as should-fix when the author's notes do not say what that run showed for this
+change, or why there was none. A test run is no such run.
 Report (a) what is missing or partial, (b) behaviour nobody asked for, (c) what looks implemented but is
 wrong. Quote the spec line for each.`
 
