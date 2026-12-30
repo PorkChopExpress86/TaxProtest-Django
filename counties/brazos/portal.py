@@ -240,7 +240,8 @@ class AdoptedRates:
     #: Code, name and rate of each row with a rate above 0, in the order of the page. The last row
     #: of a unit counts.
     rates: list[tuple[str, str, Decimal]]
-    #: Names by code of the units that a row publishes as 0: they have not adopted a rate yet.
+    #: Names by code of the units with a row that publishes 0. A unit that is not also in ``rates``
+    #: has not adopted a rate yet.
     at_zero: dict[str, str]
     #: The first text of each row that could not be read.
     unread: list[str]
