@@ -20,7 +20,7 @@ import shutil
 import subprocess
 import zipfile
 import zlib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,7 +54,6 @@ ZIP_ENCRYPTED_FLAG = 0x1
 DOWNLOAD_PAGE_URL = "https://brazoriacad.org/public-gis-and-property-data-downloads/"
 RATES_HISTORICAL_URL = "https://brazoriacad.org/historical-tax-rates/"
 HOME_URL = "https://brazoriacad.org/"
-RATES_CURRENT_URL = "https://brazoriacad.org/2026-tax-rates-3/"
 PCLOUD_API = "https://api.pcloud.com"
 
 
@@ -318,49 +317,87 @@ def rate_workbook_links(page: str, page_url: str) -> dict[int, list[str]]:
     return links
 
 
-def _current_rates_urls(fetch_page_text: Callable[[str], str]) -> list[str]:
+def _current_rates_urls(page: str, page_url: str) -> list[str]:
+    """The pages with the current tax rates that this page's menu links to."""
     urls: list[str] = []
-    try:
-        page = fetch_page_text(HOME_URL)
-    except (CommandError, KeyError, LookupError):
-        return [RATES_CURRENT_URL]
     for anchor in BeautifulSoup(page, "lxml").find_all("a", href=True):
         href = str(anchor["href"])
         text = anchor.get_text(" ", strip=True).lower()
-        if ("tax rate" in text or "tax-rates" in href.lower()) and (
-            href.startswith("http") or href.startswith("/")
+        # Only a matching address is parsed: another one on the page can be malformed.
+        if not href.startswith(("http", "/")) or not (
+            "tax rate" in text or "tax-rates" in href.lower()
         ):
-            address = urljoin(HOME_URL, href)
-            if address not in urls and "historical" not in address:
-                urls.append(address)
-    return urls or [RATES_CURRENT_URL]
+            continue
+        address = urljoin(page_url, href)
+        is_file = urlparse(address).path.lower().endswith((".pdf", ".xls", ".xlsx"))
+        if not is_file and "historical" not in address and address not in urls:
+            urls.append(address)
+    return urls
 
 
 def offered_rate_workbooks(
     *, fetch_page_text: Callable[[str], str] = fetch_page
-) -> dict[int, list[str]]:
-    """Tax-rate workbooks from BCAD's historical and current rates pages."""
+) -> tuple[dict[int, list[str]], list[str]]:
+    """BCAD's tax-rate workbooks by year, and why this list can lack some of them.
+
+    They are on the historical page and on the current one, whose address changes. The menu of the
+    home page links to the current one, and so does the menu of the historical page.
+    """
     workbooks: dict[int, list[str]] = {}
-    urls = [RATES_HISTORICAL_URL, *_current_rates_urls(fetch_page_text)]
-    failures: list[str] = []
-    for url in urls:
+    gaps: list[str] = []
+
+    def read(url: str) -> str:
+        """The page, after adding its workbooks or its gap. It is empty when it failed."""
         try:
             page = fetch_page_text(url)
         except CommandError as exc:
-            failures.append(str(exc))
-            continue
-        for year, addresses in rate_workbook_links(page, url).items():
+            gaps.append(str(exc))
+            return ""
+        links = rate_workbook_links(page, url)
+        if not links:
+            gaps.append(f"BCAD page {url} lists no tax-rate spreadsheet with a year")
+        for year, addresses in links.items():
             bucket = workbooks.setdefault(year, [])
-            for address in addresses:
-                if address not in bucket:
-                    bucket.append(address)
+            bucket.extend(address for address in addresses if address not in bucket)
+        return page
+
+    historical = read(RATES_HISTORICAL_URL)
+    home_failure = []
+    try:
+        current = _current_rates_urls(fetch_page_text(HOME_URL), HOME_URL)
+    except CommandError as exc:
+        current, home_failure = [], [str(exc)]
+    current = current or _current_rates_urls(historical, RATES_HISTORICAL_URL)
+    if not current:
+        gaps += [*home_failure, "no page that was read links to the current tax rates"]
+    for url in current:
+        read(url)
     if not workbooks:
-        raise CommandError("No BCAD tax-rate spreadsheets could be read: " + "; ".join(failures))
-    return workbooks
+        raise CommandError("No BCAD tax-rate spreadsheets could be read: " + "; ".join(gaps))
+    return workbooks, gaps
 
 
-def select_rate_workbook(workbooks: dict[int, list[str]], year: int | None) -> tuple[str, int]:
+def incomplete_rate_workbooks(gaps: Sequence[str]) -> str:
+    """The sentence for the ``gaps`` of ``offered_rate_workbooks``."""
+    return f"BCAD's list of tax-rate workbooks is not complete: {'; '.join(gaps)}"
+
+
+def select_rate_workbook(
+    workbooks: dict[int, list[str]], year: int | None, gaps: Sequence[str] = ()
+) -> tuple[str, int]:
+    """The workbook of ``year``, or of the newest one, which is known only without ``gaps``."""
     offered_years = sorted(workbooks)
+    found = f"(found: {', '.join(map(str, offered_years))}). {incomplete_rate_workbooks(gaps)}."
+    if year is None and gaps:
+        raise CommandError(
+            f"The newest BCAD tax-rate workbook is not known {found} Pass --year YYYY, and --url "
+            "too for a year that was not found."
+        )
+    if gaps and year not in workbooks:
+        raise CommandError(
+            f"No BCAD tax-rate workbook for {year} was found {found} Pass --year {year} and "
+            "--url to name the workbook."
+        )
     if year is None:
         if not offered_years:
             raise CommandError("BCAD lists no tax-rate workbook.")

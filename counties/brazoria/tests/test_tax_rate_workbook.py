@@ -100,8 +100,11 @@ class TaxRateWorkbookTests(TestCase):
         response._content = self.content
         if url != URL:
             menu = '<a href="/2026-tax-rates/">2026 Tax Rates</a>'
-            listed = url not in {HOME_URL, RATES_HISTORICAL_URL}
-            link = f'<a href="{URL}">{self.link}</a>' if listed else ""
+            links = {
+                HOME_URL: "",
+                RATES_HISTORICAL_URL: '<a href="/files/2024-rates.xlsx">2024 rates</a>',
+            }
+            link = links.get(url, f'<a href="{URL}">{self.link}</a>')
             response._content = (menu + link).encode()
         return response
 

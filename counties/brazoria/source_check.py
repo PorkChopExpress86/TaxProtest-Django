@@ -23,6 +23,7 @@ from counties.brazoria.models import BrazoriaPropertySnapshot, SnapshotOutcome
 from counties.brazoria.portal import (
     DOWNLOAD_PAGE_URL,
     USER_AGENT,
+    incomplete_rate_workbooks,
     offered_certified_rolls,
     offered_parcel_layer,
     offered_rate_workbooks,
@@ -158,7 +159,10 @@ def _find_warnings() -> list[str]:
             if other:
                 warnings.append(other)
 
-    rates = _ask(f"{TAX_RATES}s", offered_rate_workbooks, failures)
+    offered = _ask(f"{TAX_RATES}s", offered_rate_workbooks, failures)
+    rates, gaps = offered or ({}, [])
+    if gaps:
+        failures.append(incomplete_rate_workbooks(gaps))
     if rates:
         newer_rate_years = sorted(year for year in rates if year > published)
         if newer_rate_years:
@@ -236,13 +240,20 @@ def _compare_workbook(year: int, kept: Path | None, url: str, failures: list[str
     if stat is None:
         return None
     try:
-        response = requests.head(url, headers={"User-Agent": USER_AGENT}, timeout=20)
+        response = requests.head(
+            url, headers={"User-Agent": USER_AGENT}, timeout=20, allow_redirects=True
+        )
         response.raise_for_status()
     except requests.RequestException as exc:
         failures.append(str(_not_checked(label, f"the request for {url} failed: {exc}")))
         return None
     length = response.headers.get("Content-Length", "")
-    if length.isdecimal() and int(length) != stat.st_size:
+    size = int(length) if length.isdecimal() else 0
+    if not size:
+        reason = f"the answer for {url} has no usable Content-Length"
+        failures.append(str(_not_checked(label, reason)))
+        return None
+    if size != stat.st_size:
         name = url.rsplit("/", 1)[-1]
         return (
             f"BCAD has posted another {label} ({name}). "
