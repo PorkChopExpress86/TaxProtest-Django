@@ -374,8 +374,8 @@ them stops at once with an error while one of them is already running.
 
 ### Which source files an import uses
 
-`import_hcad_jur_exempt` and `import_brazos_tax_rates` supply nothing: the next import starts as if
-they had not run. This section is about the other imports.
+`import_hcad_jur_exempt`, `import_brazos_tax_rates` and `import_brazoria_tax_rates` supply nothing: the
+next import starts as if they had not run. This section is about the other imports.
 
 This holds for every county. An import keeps its downloads in its own copy,
 `.imports/<operation id>/`, and never changes the download folder itself. The next import starts

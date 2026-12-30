@@ -275,15 +275,22 @@ class OfferedFileTests(TestCase):
         for modified in ("", "not a date"):
             with self.subTest(modified):
                 self.bcad.offer_layer(modified=modified)
-                before = date.today()
-                self.publish()
-                first = self.snapshot().parcel_source_as_of
-                self.assertTrue(before <= first <= date.today(), first)
+                candidate = self.publish()
+                [kept] = [
+                    Path(source["path"])
+                    for source in candidate.sources
+                    if source["stage"] == "gis" and source["path"].endswith(".zip")
+                ]
+                # Compared with the file's own time, which --clock-ahead does not move.
+                downloaded = date.fromtimestamp(kept.stat().st_mtime)
+                self.assertEqual(self.snapshot().parcel_source_as_of, downloaded)
 
+                noon = datetime(2026, 5, 4, 12, tzinfo=UTC).timestamp()
+                os.utime(kept, (noon, noon))
                 self.publish()
 
                 self.assertNotIn(LAYER, self.bcad.downloads)
-                self.assertEqual(self.snapshot().parcel_source_as_of, first)
+                self.assertEqual(self.snapshot().parcel_source_as_of, date(2026, 5, 4))
                 self.assertEqual(self.snapshot().parcel_source_identity, f"PARCELS/{LAYER}")
 
     # ------------------------------------------------------------------ the certified roll
