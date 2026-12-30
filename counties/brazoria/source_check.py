@@ -8,9 +8,12 @@ loads nothing. Findings are stored as the warnings of an Import operation.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime
 from email.utils import parsedate_to_datetime
+from functools import partial
 from pathlib import Path
+from typing import TypeVar
 from zoneinfo import ZoneInfo
 
 import requests
@@ -31,6 +34,7 @@ from counties.common.import_states import CandidateState
 from counties.common.models import ImportCandidate, ImportOperation
 
 logger = logging.getLogger("brazoria_cad")
+_T = TypeVar("_T")
 TEXAS = ZoneInfo("America/Chicago")
 CERTIFIED_EXPORT = "certified roll"
 PARCEL_LAYER = "parcel layer"
@@ -59,16 +63,22 @@ def run_source_check(*, origin: str) -> ImportOperation:
     return operation
 
 
-def _fetch_offered() -> tuple[dict, object, dict[int, list[str]]]:
+def _downloads_page() -> str:
     try:
         page = requests.get(DOWNLOAD_PAGE_URL, headers={"User-Agent": USER_AGENT}, timeout=20)
         page.raise_for_status()
     except requests.RequestException as exc:
-        raise _not_checked("downloads page", f"the request failed: {exc}") from exc
-    rolls = offered_certified_rolls(page.text, DOWNLOAD_PAGE_URL)
-    parcel = offered_parcel_layer(page.text, DOWNLOAD_PAGE_URL)
-    rates = offered_rate_workbooks()
-    return rolls, parcel, rates
+        raise CommandError(f"the request failed: {exc}") from exc
+    return page.text
+
+
+def _ask(name: str, question: Callable[[], _T], failures: list[str]) -> _T | None:
+    """Ask ``question``, or add the warning that BCAD's ``name`` could not be checked."""
+    try:
+        return question()
+    except (CommandError, requests.RequestException) as exc:
+        failures.append(str(_not_checked(name, str(exc))))
+        return None
 
 
 def _modified(file) -> datetime:
@@ -85,16 +95,14 @@ def _find_warnings() -> list[str]:
     published = snapshot.tax_year
     failures: list[str] = []
     warnings: list[str] = []
-    rolls = parcel = rates = None
-    try:
-        rolls, parcel, rates = _fetch_offered()
-    except _CheckFailed as exc:
-        failures.append(str(exc))
-    except (CommandError, requests.RequestException) as exc:
-        failures.append(str(_not_checked("public downloads", str(exc))))
+    kept = _kept_archives(published)
 
-    kept = _kept_archives()
-
+    page = _ask("downloads page", _downloads_page, failures)
+    rolls = parcel = None
+    if page is not None:
+        rolls = _ask(
+            CERTIFIED_EXPORT, partial(offered_certified_rolls, page, DOWNLOAD_PAGE_URL), failures
+        )
     if rolls:
         newer_years = sorted(year for year in rolls if year > published)
         if newer_years:
@@ -128,6 +136,10 @@ def _find_warnings() -> list[str]:
             if other:
                 warnings.append(other)
 
+    if page is not None:
+        parcel = _ask(
+            PARCEL_LAYER, partial(offered_parcel_layer, page, DOWNLOAD_PAGE_URL), failures
+        )
     if parcel is not None:
         if snapshot.outcome == SnapshotOutcome.PARTIAL:
             warnings.append(
@@ -146,6 +158,7 @@ def _find_warnings() -> list[str]:
             if other:
                 warnings.append(other)
 
+    rates = _ask(f"{TAX_RATES}s", offered_rate_workbooks, failures)
     if rates:
         newer_rate_years = sorted(year for year in rates if year > published)
         if newer_rate_years:
@@ -253,7 +266,8 @@ def _parcel_load_with(year: int) -> str:
     )
 
 
-def _kept_archives() -> dict[str, Path]:
+def _kept_archives(published: int) -> dict[str, Path]:
+    """The kept files that the data published for this year came from, by stage."""
     sources = (
         ImportCandidate.objects.filter(county="brazoria", state=CandidateState.PUBLISHED)
         .values_list("sources", flat=True)
@@ -266,7 +280,11 @@ def _kept_archives() -> dict[str, Path]:
             kept.setdefault(source.get("stage", ""), path)
     rates_operation = (
         ImportOperation.objects.filter(
-            county="brazoria", intent="tax_rates", evidence__has_key="sources"
+            county="brazoria",
+            intent="tax_rates",
+            # Not its status: a dry run completes too, and an import can fail after its commit.
+            evidence__committed=True,
+            evidence__target_year=published,
         )
         .order_by("-started_at")
         .first()
