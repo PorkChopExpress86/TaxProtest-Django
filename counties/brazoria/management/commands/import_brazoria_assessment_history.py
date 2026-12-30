@@ -131,8 +131,8 @@ class Command(BaseCommand):
             "--all-accounts",
             action="store_true",
             help="Load every account in each year's export, not just accounts already "
-            "ingested as PropertyAccount rows (the export covers ~1.6M accounts "
-            "including commercial and personal property).",
+            "ingested as PropertyAccount rows. The export also has commercial, mineral and "
+            "personal property accounts.",
         )
         parser.add_argument(
             "--dry-run",

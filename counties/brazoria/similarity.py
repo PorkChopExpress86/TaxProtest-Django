@@ -10,8 +10,9 @@ pre-filters, and the pair scorer.
 Weighting differs from Harris's RESIDENTIAL_WEIGHTS in one structural way:
 Brazoria has no confirmed whole-building *condition* rating separate from
 *quality* -- the certified class_code digit is
-a verified quality-tier signal (monotonic with $/sqft) but doesn't split
-into two independent axes the way Harris's quality_code/condition_code do.
+a quality-tier signal (found monotonic with $/sqft in Brazos's export of the
+same format, not checked in Brazoria's) but doesn't split into two independent
+axes the way Harris's quality_code/condition_code do.
 Their weights (10% + 6%) are combined into one 16% "quality" factor here
 rather than faking a second, perfectly-correlated component.
 
@@ -245,8 +246,7 @@ def load_amenities(prop_ids: list[str], tax_year: int) -> dict[str, frozenset[st
 def load_scoring_facts(accounts: list[PropertyAccount], tax_year: int) -> dict[str, ScoringFacts]:
     """Load scoring facts for many properties with a fixed number of queries.
 
-    Improvement facts are keyed by (prop_id, imp_id): imp_id alone repeats
-    across properties."""
+    Improvement facts are keyed by (prop_id, imp_id), as PropertyImprovement is."""
     prop_ids = [account.prop_id for account in accounts]
 
     improvements_by_prop: dict[str, list[PropertyImprovement]] = defaultdict(list)

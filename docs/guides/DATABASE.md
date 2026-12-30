@@ -598,8 +598,10 @@ Configured in [`taxprotest/celery.py`](../../taxprotest/celery.py):
 | `download-and-import-gis-data-annually` | January 15th @ 3:00 AM Central | `run_etl_pipeline(scope="gis-only", strict=True)` |
 | `check-hcad-sources-weekly` | Every Monday @ 6:00 AM Central | `check_hcad_sources()`, which loads nothing |
 | `check-bcad-sources-weekly` | Every Monday @ 6:00 AM Central | `check_bcad_sources()`, which loads nothing |
+| `check-brazoria-sources-weekly` | Every Monday @ 6:00 AM Central | `check_brazoria_sources()`, which loads nothing ([BRAZORIA.md](BRAZORIA.md#data-notes-and-limitations)) |
 | `clean-up-harris-import-sources-monthly` | 1st of month @ 4:00 AM Central | `cleanup_import_sources(county="harris")`, which deletes [old import files](#old-import-files) |
 | `clean-up-brazos-import-sources-monthly` | 1st of month @ 4:00 AM Central | `cleanup_import_sources(county="brazos")`, the same for Brazos |
+| `clean-up-brazoria-import-sources-monthly` | 1st of month @ 4:00 AM Central | `cleanup_import_sources(county="brazoria")`, the same for Brazoria |
 
 The two imports load the files of the published source year, not of the calendar year
 ([Which year an import loads](#which-year-an-import-loads-harris)).
@@ -748,8 +750,9 @@ superseded candidate still go after 90 days, also from a folder that itself stay
   cleanup removes it, and names no candidate for it or one that is `blocked` or `rejected`. Any other
   candidate can still need the files, for its review or for a recovery import. For a `preparing` one,
   wait: the next import marks it `blocked`.
-- **The web page that `import_brazos_tax_rates` keeps**, under an import that the command calls
-  `tax_rates`. It is the evidence of the rates, so leave it, also when that import was killed.
+- **The web page that `import_brazos_tax_rates` keeps, and the workbook that `import_brazoria_tax_rates`
+  keeps**, under an import that the command calls `tax_rates`. It is the evidence of the rates, so leave
+  it, also when that import was killed.
 - **A folder of the Harris history import**, under `assessment_history/.imports/`. The next history
   import starts from the newest one.
 
@@ -763,7 +766,7 @@ The cleanup also leaves the folders of a Harris assessment history import, which
 `import_hcad_jur_exempt` leaves nothing for the cleanup. It deletes its extracted files when it ends,
 also after a dry run or a failure, and warns when it cannot. With `--keep-extracted` they stay until
 someone deletes their `.imports/<operation id>/` folder. `import_brazos_tax_rates` keeps only the web
-page with the rates, for good.
+page with the rates, and `import_brazoria_tax_rates` only the workbook, for good.
 
 Each cleanup is an Import operation with the intent `source_cleanup`, in Imports in Django admin. Its
 Warnings column names each candidate of the county that has been waiting, or blocked with files left,

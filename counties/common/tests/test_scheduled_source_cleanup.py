@@ -18,6 +18,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from celery.schedules import crontab
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.db import connection
@@ -108,6 +109,15 @@ class ScheduleTests(TestCase):
         self.assertEqual(entry["schedule"], crontab(day_of_week="monday", hour=6, minute=0))
         self.assertEqual(entry["options"], {"expires": 24 * 60 * 60})
         self.assertTrue(callable(import_string(entry["task"])))
+
+    def test_both_guides_list_every_schedule(self):
+        from taxprotest.celery import app
+
+        for guide in ("DATABASE.md", "SETUP.md"):
+            text = (settings.BASE_DIR / "docs" / "guides" / guide).read_text(encoding="utf-8")
+            for name in app.conf.beat_schedule:
+                with self.subTest(guide=guide, name=name):
+                    self.assertRegex(text, f"[`']{re.escape(name)}[`']")
 
 
 def days_ago(days: int) -> datetime:

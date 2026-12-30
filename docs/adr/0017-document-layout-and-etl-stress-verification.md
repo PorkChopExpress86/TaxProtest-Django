@@ -40,3 +40,6 @@ without violating repository architecture boundaries or bloating execution envir
    fixed list of core tables exists, `CORE_TABLES` in `check_deployment_readiness`: users, the main
    property table of each county, import operations and import candidates. The list stays fixed until
    a third county exists (ADR-0022). The check also verifies that the static files are collected.
+
+   **Amended 2026-12-29 (#619):** the third county, Brazoria, has arrived, and its property table is in
+   `CORE_TABLES`. The list stays a small fixed one, to which each new county is added (ADR-0022).

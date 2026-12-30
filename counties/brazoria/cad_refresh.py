@@ -11,10 +11,9 @@ Pipeline:
      (timestamp-prefixed) APPRAISAL_*.TXT files.
   4. Parse each fixed-width .TXT file (see counties/brazoria/parsers/pacs.py for the
      verified field layout) and load it via Django ORM bulk_create, scoped to
-     (and replacing) only that tax_year's existing rows. Row volumes here
-     (well under 300k per file) don't need raw COPY.
+     (and replacing) only that tax_year's existing rows.
 
-Only fields with reliable evidence from a real export are ingested — see
+Only fields with reliable evidence from an export of this format are ingested — see
 counties/brazoria/models.py and counties/brazoria/parsers/pacs.py docstrings for exactly
 which fields are and aren't populated. On PropertyAccount, the property's street address,
 city and ZIP, the certified market, land and improvement values and the two cap amounts
@@ -183,10 +182,10 @@ IGNORED_ATTRIBUTE_TYPES = frozenset(
     }
 )
 
-# "Plumbing" attribute values are messy real-world free text -- matched
-# against real 2025 export data (43,495 rows, 35 distinct value shapes,
-# these patterns cover 43,485/43,495 = 99.98%). Order matters: fraction-style
-# ("2 1/2") must be checked before plain slash ("2/1") since both use "/".
+# The patterns come from Brazos's export of the same format, whose "Plumbing" values are bath
+# counts. Brazoria's are mostly numbers whose meaning BCAD does not state: in the 2026 roll the
+# patterns read 1 of 136,869 rows (docs/research/brazoria-2026-source-files.md). Order matters:
+# fraction-style ("2 1/2") must be checked before plain slash ("2/1") since both use "/".
 _BATHROOM_FRACTION_RE = re.compile(r"^(\d+)[\s,-]+1/2\s*(?:EA)?$", re.IGNORECASE)
 _BATHROOM_DECIMAL_RE = re.compile(r"^(\d+)\.5$")
 _BATHROOM_SLASH_RE = re.compile(r"^(\d+)[/\\](\d+)$")
@@ -194,8 +193,8 @@ _BATHROOM_SLASH_RE = re.compile(r"^(\d+)[/\\](\d+)$")
 
 def _parse_bathrooms(raw: str) -> tuple[Decimal | None, int | None]:
     """Parse a "Plumbing" attribute value into (full_baths, half_baths).
-    Returns (None, None) for the small remainder of unparseable free text
-    (e.g. "1 3/4") rather than guessing."""
+    Reads values such as "2/1", "2.5" and "2 1/2". Returns (None, None) for any other
+    value, which is nearly every one in Brazoria's 2026 roll, rather than guessing."""
     text = raw.strip()
     match = _BATHROOM_FRACTION_RE.match(text)
     if match:
@@ -206,8 +205,8 @@ def _parse_bathrooms(raw: str) -> tuple[Decimal | None, int | None]:
     match = _BATHROOM_SLASH_RE.match(text)
     if match:
         return Decimal(match.group(1)), int(match.group(2))
-    # Brazoria's Plumbing values are PACS codes (e.g. "10", "8"), not counts;
-    # leave a code unparsed rather than presenting it as a bath count.
+    # Most of Brazoria's values are numbers (e.g. "10", "8") whose meaning BCAD does not state,
+    # so a plain number is left unread rather than shown as a bath count.
     return None, None
 
 
@@ -324,9 +323,9 @@ class CadRefreshStage:
     ) -> Iterator[_Record]:
         """Yield each parsed record once, dropping exact duplicate source rows.
 
-        Certified exports do repeat rows byte for byte (the 2026 export has 370
-        in APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT and no conflicting ones), so
-        rejecting the source would block every real import. Dropping them here
+        Certified exports do repeat rows byte for byte (the 2026 roll has 2,584
+        in APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT), so rejecting the source would
+        block a real import. Dropping them here
         keeps persist from raising IntegrityError on unique-constrained tables
         and from doubling PropertyExtraFeature, which has no unique constraint.
         Inspection counts the same duplicates into ``duplicates_by_file`` and
@@ -336,7 +335,7 @@ class CadRefreshStage:
         duplicates = 0
         for source_record in iter_pacs_records(text_file):
             fields = parse_fn(source_record.text)
-            # A digest keeps memory flat on the ~670k-row entity file.
+            # A digest keeps memory flat on the largest files.
             fingerprint = row_fingerprint(fields)
             if fingerprint in seen:
                 duplicates += 1

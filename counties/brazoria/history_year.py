@@ -8,11 +8,9 @@ is available. Neither prints anything: an answer carries what the operator has t
 
 Field mapping, all from ``APPRAISAL_ENTITY_INFO.TXT``, read through
 ``parsers/pacs.py``'s ``ENTITY_INFO_DESCRIPTION`` (its file name, parser and
-minimum line length; the field offsets are ``ENTITY_INFO_LAYOUT``) -- verified
-against two real exports of different record lengths (2022: 2,614 bytes/line;
-2025: 2,750 bytes/line, cross-checked against the live-verified
-``PropertyAccount.assessed_value``; see that layout's docstring for the full
-evidence):
+minimum line length; the field offsets are ``ENTITY_INFO_LAYOUT``). The mapping
+was checked in Brazos's exports of the same format; that layout's comment has the
+details:
 
   AssessmentHistory.assessed_value  <- assessed_value   (same field already
                                         used for PropertyAccount's rollup)
@@ -21,7 +19,7 @@ evidence):
   AssessmentHistory.cap_account     <- "Y" if appraised_value > assessed_value
                                         else "" (a value-capping reduction
                                         was applied that year; see the
-                                        layout's docstring for why this
+                                        layout's comment for why this
                                         reflects the cap specifically and not
                                         an entity-specific exemption)
 
@@ -85,9 +83,8 @@ COUNTY = "brazoria"
 
 #: Below this fraction of rolled-up properties satisfying
 #: market_value >= appraised_value >= assessed_value, refuse to load a year.
-#: Guards against an unverified year (this project has only checked 2022 and
-#: 2025) turning out to have a different field layout -- see the module and
-#: ENTITY_INFO_LAYOUT docstrings for how this was verified for those two.
+#: Guards against a year that turns out to have a different field layout: no older
+#: year of Brazoria's rolls was checked by hand.
 MIN_SANE_ORDER_FRACTION = Decimal("0.90")
 
 #: Failures where no source was obtained for the year: the portal listing,
@@ -393,7 +390,7 @@ def _check_values(tax_year: int, rollups: list[YearRollup]) -> tuple[Line | None
         f"Only {fraction:.1%} of tax_year {tax_year} rows have readable values that satisfy "
         f"market >= appraised >= assessed (need >= {MIN_SANE_ORDER_FRACTION:.0%}). "
         "This year's export likely uses a different record layout than the "
-        "ones verified in ENTITY_INFO_LAYOUT's docstring -- refusing to load "
+        "one described above ENTITY_INFO_LAYOUT in parsers/pacs.py -- refusing to load "
         "it rather than write unreliable values. Re-verify the byte offsets "
         "against this year's real export before retrying"
     )

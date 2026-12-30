@@ -26,9 +26,9 @@ parcel shapes, site-address and state-class fields are used for location and cla
 the snapshot's parcel as-of provenance; its rolling dollar values are never used as certified
 values. A property's position is a point inside its parcel's shape, because the layer's own
 coordinate columns are 0 for thousands of parcels. A property without a usable point is loaded
-without coordinates. Living area, year built, quality/class, bedrooms/bathrooms/rooms,
-construction attributes and extra features come from the certified roll's improvement detail and
-attribute files.
+without coordinates. Living area, year built, quality/class, construction attributes and extra
+features come from the certified roll's improvement detail and attribute files. What was checked in
+these files is in [the record of the 2026 files](../research/brazoria-2026-source-files.md).
 
 ## Runtime configuration
 
@@ -84,9 +84,17 @@ uses a year's roll from disk in the same way, with the same warning, and `--forc
 The property-import commands accept `--skip-download`, `--skip-extract` and `--force`, and report
 the shared Import disposition from `counties/common/import_disposition.py` (ADR-0023). The tax-rate
 and assessment-history commands record their own Import operations and print their own summaries. A first property import into an empty database is held for
-review: open Django admin, review the candidate, approve it, and apply it. Later imports can be
-reviewed the same way, and a material drop in outcome-ready coverage requires the shared coverage
-exception before it can publish.
+review: open Django admin, review the candidate, approve it, and apply it. A later one publishes at
+once, unless its comparison with the published data holds or blocks it. It is held for the same review when
+more than 1% of the homes that were ready for an outcome are lost, or when it supports an outcome that no
+published home was ready for. It is blocked, and no approval releases it, when no home is ready for an
+outcome that it supports. `compare_coverage` in `counties/common/import_coverage.py` is the rule, and
+[ADR-0010](../adr/0010-property-publication-reviews-coverage-loss.md) has the policy behind it and the losses
+that are only recorded.
+
+A full import needs much memory and time. On 2026-12-29 the real 2026 files took 27 minutes and 5.3 GB
+of memory, and each extracted copy took about 10 GB of disk. With a limit of 5 GB the import was killed
+while it read the parcel layer.
 
 When the parcel layer cannot be fetched, read or validated, `refresh_brazoria_annual` fails and
 changes nothing, with or without `--dry-run`. To publish without the parcel layer, run
@@ -130,8 +138,14 @@ and apply it in Django admin.
   500 metres of each other. Otherwise it has no coordinates, so no comparables and no report, and the
   import's warning names such properties (the first 100, then how many more). The address and state
   code of a property with several parcels are never taken from the parcel layer.
+- **Bedroom and bathroom counts** are missing for practically every home. The 2026 roll has two bedroom
+  rows for the whole county. Its "Plumbing" values are mostly numbers whose meaning BCAD does not state.
+  About one improvement in nine also names baths, such as `2FB`, which the import does not read. So these
+  two factors are left out of every comparison, and a residential score cannot be above 94.8
+  ([Score assembly](SIMILARITY.md#4-score-assembly)).
 - **State codes** come from the parcel layer. A code that does not fit its column is ignored, not cut:
-  the rest of the property loads, and the import stores one warning that names the properties.
+  the rest of the property loads, and the import stores one warning that names such properties (the
+  first 100, then how many more).
 - **Mineral roll** and mineral/utility protest analysis are out of scope for this county intake.
 - **Mineral and personal property accounts** (`MN` and `P`) are also in the certified roll. They
   are imported, but the search does not list them. Mobile homes (`MH`) are listed.

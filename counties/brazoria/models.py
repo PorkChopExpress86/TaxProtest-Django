@@ -1,7 +1,7 @@
 """Brazoria Central Appraisal District (BCAD) PACS-format models.
 
-Maps to the real BCAD certified-data files (verified against a real 2025
-export; see ``counties/brazoria/parsers/pacs.py`` for the fixed-width field layout):
+Maps to the BCAD certified-data files (see ``counties/brazoria/parsers/pacs.py`` for the
+fixed-width field layout):
   - APPRAISAL_INFO.TXT               -> PropertyAccount (owner_name, mailing_*,
     situs_address, situs_city, situs_zip, certified market/land/improvement values and
     cap amounts)
@@ -139,9 +139,8 @@ class PropertyAccount(models.Model):
     situs_zip = models.CharField(max_length=10, blank=True)
 
     # The owner's mailing address, sourced from APPRAISAL_INFO.TXT's owner address
-    # block via cad_refresh -- confirmed NOT the property's physical
-    # location (cross-checked against the shapefile's separate mailing-address
-    # fields.
+    # block via cad_refresh. It is not the property's own (as was found in
+    # Brazos's export of the same format).
     mailing_address = models.CharField(max_length=255, blank=True)
     mailing_city = models.CharField(max_length=100, blank=True)
     mailing_state = models.CharField(max_length=50, blank=True)
@@ -246,9 +245,8 @@ class PropertyLand(models.Model):
 class PropertyImprovement(models.Model):
     """Maps to BCAD APPRAISAL_IMPROVEMENT_INFO.TXT — improvement summary per account."""
 
-    # imp_id is NOT globally unique on its own — a handful of real records
-    # reuse the same imp_id across different prop_ids. (prop_id, imp_id,
-    # tax_year) is confirmed unique against the real export.
+    # None of the 260,921 imp_ids of the 2026 roll repeats, but in Brazos's export of the
+    # same format a few do across different prop_ids. So the key has both columns.
     prop_id = models.CharField(max_length=32, db_index=True)
     imp_id = models.CharField(max_length=32, db_index=True)
     tax_year = models.PositiveIntegerField(db_index=True)
@@ -281,9 +279,8 @@ class PropertyImprovement(models.Model):
 class PropertyImprovementDetail(models.Model):
     """Maps to BCAD APPRAISAL_IMPROVEMENT_DETAIL.TXT — line items per improvement."""
 
-    # (imp_id, detail_seq) alone is NOT unique — a real handful of rows collide
-    # across different prop_ids. (prop_id, imp_id, tax_year, detail_seq) is
-    # confirmed unique against the real export.
+    # The key has prop_id too, as for PropertyImprovement: in Brazos's export of the same
+    # format an imp_id can repeat across different prop_ids.
     prop_id = models.CharField(max_length=32, db_index=True)
     imp_id = models.CharField(max_length=32, db_index=True)
     tax_year = models.PositiveIntegerField(db_index=True)
@@ -293,8 +290,9 @@ class PropertyImprovementDetail(models.Model):
     detail_class_code = models.CharField(max_length=16, blank=True, db_default="")
     detail_value = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     detail_quantity = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
-    # Free-text tail field, not a short unit code — real content runs up to
-    # ~500 chars (construction/perimeter codes like "R30,U60,L30,D60").
+    # Free-text tail field, not a short unit code: it is 500 characters wide, and in
+    # Brazos's export of the same format it holds construction/perimeter codes like
+    # "R30,U60,L30,D60".
     detail_unit = models.TextField(blank=True)
 
     source_file = models.CharField(max_length=255, blank=True, db_default="")
@@ -329,10 +327,9 @@ class PropertyBuildingCharacteristic(models.Model):
     scoring needs columns to compare.
 
     When multiple detail rows within one improvement carry the same
-    attribute type -- rare, ~500/94,291 improvements, excluding the
-    genuinely-multivalued types that live in PropertyExtraFeature instead
-    -- the first value encountered in file order wins. This is a
-    deterministic tiebreak for rare data noise, not a semantic rollup like
+    attribute type (other than the genuinely-multivalued types that live in
+    PropertyExtraFeature instead), the first value encountered in file order wins. This is a
+    deterministic tiebreak, not a semantic rollup like
     year_built's highest-detail_value pick on PropertyImprovement.
 
     No bedroom/bathroom-adjacent "quality" or "condition" rating exists
@@ -346,9 +343,9 @@ class PropertyBuildingCharacteristic(models.Model):
     tax_year = models.PositiveIntegerField(db_index=True)
 
     bedrooms = models.IntegerField(null=True, blank=True)
-    # "Plumbing" attribute values are messy free text (e.g. "2", "2/1",
-    # "2.5", "2 1/2", "3-1/2", "2,1/2") -- parsed by the loader into full +
-    # half bath counts; unparseable values leave both null rather than guess.
+    # The loader reads full and half baths from "Plumbing" values such as "2/1", "2.5"
+    # and "2 1/2". It leaves both null for any other value, which is nearly every one in
+    # Brazoria's 2026 roll: mostly plain numbers whose meaning BCAD does not state.
     bathrooms = models.DecimalField(max_digits=4, decimal_places=2, null=True, blank=True)
     half_baths = models.IntegerField(null=True, blank=True)
     room_count = models.IntegerField(null=True, blank=True)
@@ -387,7 +384,7 @@ class PropertyExtraFeature(models.Model):
     ``cad_refresh.FEATURE_ATTRIBUTE_TYPES``: fireplaces, generators, elevators,
     balconies, docks and built-ins. Pools, garages and carports are rows of
     PropertyImprovementDetail (``similarity.AMENITIES``). feature_value is BCAD's code, such as
-    "1P1"; the real export limits it to 10 characters.
+    "1P1"; the file limits it to 10 characters.
     Unlike PropertyBuildingCharacteristic, these are NOT aggregated to one row per
     improvement -- a single improvement can have several rows of the same
     type. No unique constraint: duplicates here are

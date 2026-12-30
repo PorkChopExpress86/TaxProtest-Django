@@ -237,6 +237,16 @@ app.conf.beat_schedule = {
         ),
         'options': {'expires': 3600 * 24},
     },
+    # Weekly check for other Brazoria files than ours; it warns in the same way
+    'check-brazoria-sources-weekly': {
+        'task': 'counties.brazoria.tasks.check_brazoria_sources',
+        'schedule': crontab(
+            day_of_week='monday',
+            hour=6,
+            minute=0,
+        ),
+        'options': {'expires': 3600 * 24},
+    },
     # Monthly removal of old import files, one entry for each county
     'clean-up-harris-import-sources-monthly': {
         'task': 'counties.common.tasks.cleanup_import_sources',
@@ -251,6 +261,16 @@ app.conf.beat_schedule = {
     'clean-up-brazos-import-sources-monthly': {
         'task': 'counties.common.tasks.cleanup_import_sources',
         'kwargs': {'county': 'brazos'},
+        'schedule': crontab(
+            day_of_month='1',
+            hour=4,
+            minute=0,
+        ),
+        'options': {'expires': 3600 * 12},
+    },
+    'clean-up-brazoria-import-sources-monthly': {
+        'task': 'counties.common.tasks.cleanup_import_sources',
+        'kwargs': {'county': 'brazoria'},
         'schedule': crontab(
             day_of_month='1',
             hour=4,
