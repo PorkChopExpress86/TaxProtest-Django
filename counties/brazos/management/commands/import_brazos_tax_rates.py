@@ -24,26 +24,25 @@ Usage:
 from __future__ import annotations
 
 import hashlib
-import re
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import requests
-from bs4 import BeautifulSoup
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from counties.brazos.portal import USER_AGENT, YEAR_RE
+from counties.brazos.portal import (
+    BCAD_RATES_URL,
+    NO_UNIT_ROWS,
+    USER_AGENT,
+    adopted_rates_page,
+    quoted,
+)
 from counties.common.import_audit import audited_operation, record_sources
 from counties.common.import_source_selection import scratch_root
 from counties.common.import_writers import fenced_write
 from counties.common.tax_models import TaxUnitRate
 
-BCAD_RATES_URL = "https://brazoscad.org/tax-information/adopted-tax-rates/"
 SOURCE = "brazoscad_adopted_rates_scrape"
-
-# "G1 – Brazos County" -> code="G1", name="Brazos County"
-JURISDICTION_RE = re.compile(r"^(?P<code>\S+)\s*–\s*(?P<name>.+)$")
 
 
 class Command(BaseCommand):
@@ -80,7 +79,6 @@ class Command(BaseCommand):
         except requests.RequestException as exc:
             raise CommandError(f"Failed to fetch BCAD adopted-rates page: {exc}") from exc
 
-        soup = BeautifulSoup(response.text, "lxml")
         if not dry_run:
             # Nothing removes this page: it is the evidence of the rates.
             folder = scratch_root(Path(settings.BCAD_DOWNLOAD_DIR))
@@ -94,22 +92,8 @@ class Command(BaseCommand):
                 source_id="adopted_tax_rates",
                 source_year=None,
             )
-        tables = soup.find_all("table")
-        if not tables:
-            raise CommandError(
-                f"No <table> found at {BCAD_RATES_URL}. The page layout may have changed."
-            )
-
-        rows = tables[0].find_all("tr")
-        if len(rows) < 3:
-            raise CommandError(
-                f"Expected a heading row + header row + data rows at {BCAD_RATES_URL}, "
-                f"found only {len(rows)} <tr> elements."
-            )
-
-        heading_text = rows[0].get_text(strip=True)
-        year_match = YEAR_RE.search(heading_text)
-        source_year = int(year_match.group(0)) if year_match else None
+        page = adopted_rates_page(response.text, BCAD_RATES_URL)
+        source_year = page.year
         target_year = requested_year or (source_year or 0)
         if not dry_run and operation.evidence.get("sources"):
             operation.evidence["sources"][-1]["source_year"] = source_year
@@ -128,80 +112,45 @@ class Command(BaseCommand):
             )
         if not target_year:
             raise CommandError(
-                f"Could not determine a tax year from heading {heading_text!r}. Pass --year YYYY."
+                f"Could not determine a tax year from heading {page.heading!r}. Pass --year YYYY."
             )
 
-        parsed: list[tuple[str, str, str]] = []
-        not_adopted: dict[str, str] = {}  # names by code
-        skipped = 0
-        for row in rows[2:]:
-            cells = [c.get_text(strip=True) for c in row.find_all(["th", "td"])]
-            if len(cells) < 4:
-                skipped += 1
-                continue
-            match = JURISDICTION_RE.match(cells[0])
-            if not match:
-                skipped += 1
-                continue
-            # BCAD publishes "Total Rate" per Texas convention: dollars per
-            # $100 of value (e.g. "$0.419700" for Brazos County). tax_impact
-            # .py multiplies taxable_value * adopted_rate directly expecting
-            # a true fraction (confirmed against data/tests/test_tax_impact
-            # .py's fixtures, e.g. adopted_rate=0.02 for a 2% rate) -- divide
-            # by 100 here so $0.419700/$100 becomes the fraction 0.004197,
-            # not the raw table value (which would overcharge every Brazos
-            # tax estimate by exactly 100x).
-            raw_rate = cells[3].lstrip("$").strip()
-            try:
-                fraction = Decimal(raw_rate) / 100
-            except InvalidOperation:
-                skipped += 1
-                continue
-            if not fraction.is_finite() or fraction < Decimal("0") or fraction >= Decimal("1"):
-                raise CommandError(
-                    f"Out-of-range tax rate {cells[3]!r} for {match.group('code').strip()}"
-                )
-            code, name = match.group("code").strip(), match.group("name").strip()
-            if fraction:
-                parsed.append((code, name, str(fraction)))
-            else:
-                # Published until the unit adopts its rate, and stored as no rate (ADR-0019).
-                not_adopted[code] = name
-
-        if skipped:
-            operation.warnings.append(f"Skipped {skipped} source rows")
-            self.stdout.write(
-                self.style.WARNING(
-                    f"Skipped {skipped} row(s) that didn't match the expected shape."
-                )
-            )
-        if not parsed and not not_adopted:
-            raise CommandError("No jurisdiction rows parsed; the page layout may have changed.")
-        operation.evidence.update(rows_parsed=len(parsed) + len(not_adopted), rows_skipped=skipped)
-        if not_adopted:
-            units = ", ".join(f"{code} ({name})" for code, name in not_adopted.items())
+        adopted = page.read()
+        if adopted.unread:
+            warning = f"Skipped {len(adopted.unread)} source rows: {quoted(adopted.unread)}"
+            operation.warnings.append(warning)
+            self.stdout.write(self.style.WARNING(warning))
+        if not adopted.rates and not adopted.at_zero:
+            raise CommandError(NO_UNIT_ROWS)
+        operation.evidence.update(
+            rows_parsed=len(adopted.rates) + len(adopted.at_zero),
+            rows_skipped=len(adopted.unread),
+        )
+        if adopted.at_zero:
+            # Published until the unit adopts its rate, and stored as no rate (ADR-0019).
+            units = ", ".join(f"{code} ({name})" for code, name in adopted.at_zero.items())
             warning = f"No adopted {target_year} rate yet (published as 0) for: {units}"
             operation.warnings.append(warning)
             self.stdout.write(self.style.WARNING(warning))
 
         if dry_run:
-            for code, name, rate_text in parsed:
-                self.stdout.write(f"[dry-run] {target_year} {code} ({name}): {rate_text}")
+            for code, name, rate in adopted.rates:
+                self.stdout.write(f"[dry-run] {target_year} {code} ({name}): {rate}")
             return
 
         upserted = 0
         with fenced_write():
             TaxUnitRate.objects.filter(
-                county="brazos", tax_year=target_year, tax_unit_code__in=not_adopted
+                county="brazos", tax_year=target_year, tax_unit_code__in=adopted.at_zero
             ).delete()
-            for code, name, rate_text in parsed:
+            for code, name, rate in adopted.rates:
                 TaxUnitRate.objects.update_or_create(
                     tax_year=target_year,
                     tax_unit_code=code,
                     county="brazos",
                     defaults={
                         "tax_unit_name": name,
-                        "adopted_rate": rate_text,
+                        "adopted_rate": str(rate),
                         "source": SOURCE,
                     },
                 )

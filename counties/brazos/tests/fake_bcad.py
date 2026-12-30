@@ -9,13 +9,14 @@ from unittest.mock import patch
 
 import requests
 
-from counties.brazos.portal import BCAD_PORTAL_URL, GIS_PORTAL_URL
+from counties.brazos.portal import BCAD_PORTAL_URL, BCAD_RATES_URL, GIS_PORTAL_URL
 
 
 class FakeBcad:
     """Answers the requests of ``requests`` with real responses, and lists them in ``requests``.
 
-    ``links`` holds each page's links as text and address, ``files`` the content of each address.
+    ``links`` holds each page's links as text and address, ``files`` the content of each address,
+    also of the tax-rate page.
     ``heads`` replaces the answer to HEAD of an address: an error to raise, or a status and headers.
     ``pages`` replaces the answer of a page: an error to raise, or a status. ``failed_downloads``
     does the same for the download of a file, and leaves its HEAD alone.
@@ -32,7 +33,8 @@ class FakeBcad:
     @property
     def downloaded(self) -> list[str]:
         """The addresses of the files that were downloaded, in order."""
-        return [url for method, url in self.requests if method == "GET" and url not in self.links]
+        pages = {*self.links, BCAD_RATES_URL}
+        return [url for method, url in self.requests if method == "GET" and url not in pages]
 
     @contextmanager
     def online(self) -> Iterator[FakeBcad]:

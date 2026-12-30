@@ -41,9 +41,10 @@ import shutil
 import subprocess
 import zipfile
 import zlib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Generic, TypeVar
 from urllib.parse import unquote, urljoin, urlparse
@@ -58,6 +59,10 @@ from counties.common.import_source_selection import warn_of_newer_version
 
 logger = logging.getLogger("brazos_cad")
 
+BCAD_RATES_URL = "https://brazoscad.org/tax-information/adopted-tax-rates/"
+NO_UNIT_ROWS = "No jurisdiction rows parsed; the page layout may have changed."
+# "G1 – Brazos County" -> code="G1", name="Brazos County"
+JURISDICTION_RE = re.compile(r"^(?P<code>\S+)\s*–\s*(?P<name>.+)$")
 USER_AGENT = "TaxProtest-Django/1.0 (+brazos_cad loader)"
 DOWNLOAD_TIMEOUT = 300  # seconds
 SEVEN_ZIP_TIMEOUT = 300  # seconds
@@ -226,6 +231,84 @@ CERTIFIED_PAGE = PortalPage(
     BCAD_PORTAL_URL, "BCAD portal", certified_export_links, "bcad_certified_"
 )
 GIS_PAGE = PortalPage(GIS_PORTAL_URL, "BCAD GIS portal", gis_archive_links, "bcad_gis_")
+
+
+@dataclass(frozen=True)
+class AdoptedRates:
+    """What the rows of BCAD's tax-rate page say."""
+
+    #: Code, name and rate of each row with a rate above 0, in the order of the page. The last row
+    #: of a unit counts.
+    rates: list[tuple[str, str, Decimal]]
+    #: Names by code of the units that a row publishes as 0: they have not adopted a rate yet.
+    at_zero: dict[str, str]
+    #: The first text of each row that could not be read.
+    unread: list[str]
+
+
+@dataclass(frozen=True)
+class AdoptedRatesPage:
+    """BCAD's tax-rate page: its heading, and its rows, which ``read`` interprets."""
+
+    heading: str
+    #: The first year in the heading.
+    year: int | None
+    rows: list[list[str]]
+
+    def read(self) -> AdoptedRates:
+        """Read the rows. A rate out of range is an error."""
+        rates: list[tuple[str, str, Decimal]] = []
+        at_zero: dict[str, str] = {}
+        unread: list[str] = []
+        for cells in self.rows:
+            text = next(filter(None, cells), "")
+            match = JURISDICTION_RE.match(cells[0]) if len(cells) >= 4 else None
+            if not match:
+                if text:
+                    unread.append(text)
+                continue
+            # BCAD publishes dollars per $100 of value, such as "$0.419700", and rates are stored
+            # as fractions: 0.004197.
+            try:
+                rate = Decimal(cells[3].lstrip("$").strip()) / 100
+            except InvalidOperation:
+                unread.append(text)
+                continue
+            code, name = match["code"].strip(), match["name"].strip()
+            if not rate.is_finite() or not 0 <= rate < 1:
+                raise CommandError(f"Out-of-range tax rate {cells[3]!r} for {code}")
+            if rate:
+                rates.append((code, name, rate))
+            else:
+                at_zero[code] = name
+        return AdoptedRates(rates, at_zero, unread)
+
+
+def adopted_rates_page(page: str, page_url: str) -> AdoptedRatesPage:
+    """The table of BCAD's tax-rate ``page``: a heading, the column names, and a row per unit."""
+    tables = BeautifulSoup(page, "lxml").find_all("table")
+    if not tables:
+        raise CommandError(f"No <table> found at {page_url}. The page layout may have changed.")
+    rows = tables[0].find_all("tr")
+    if len(rows) < 3:
+        raise CommandError(
+            f"Expected a heading row + header row + data rows at {page_url}, "
+            f"found only {len(rows)} <tr> elements."
+        )
+    heading = rows[0].get_text(strip=True)
+    year = YEAR_RE.search(heading)
+    return AdoptedRatesPage(
+        heading=heading,
+        year=int(year.group(0)) if year else None,
+        rows=[
+            [cell.get_text(strip=True) for cell in row.find_all(["th", "td"])] for row in rows[2:]
+        ],
+    )
+
+
+def quoted(texts: Iterable[str]) -> str:
+    """The texts for a message, each in quotes."""
+    return ", ".join(f"'{text}'" for text in texts)
 
 
 def certified_archive_name(year: int) -> str:

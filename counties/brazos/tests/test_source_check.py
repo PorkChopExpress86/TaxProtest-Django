@@ -12,6 +12,7 @@ import re
 import tempfile
 import zipfile
 from datetime import UTC, datetime
+from decimal import Decimal
 from email.utils import format_datetime
 from html import unescape
 from io import StringIO
@@ -30,7 +31,7 @@ from django.utils.html import strip_tags
 
 from counties.brazos.models import BrazosPropertySnapshot, PropertyAccount
 from counties.brazos.parsers.pacs import ENTITY_INFO_DESCRIPTION
-from counties.brazos.portal import BCAD_PORTAL_URL, GIS_PORTAL_URL
+from counties.brazos.portal import BCAD_PORTAL_URL, BCAD_RATES_URL, GIS_PORTAL_URL
 from counties.brazos.tasks import check_bcad_sources
 from counties.brazos.tests.fake_bcad import FakeBcad
 from counties.brazos.tests.test_bcad_archives import (
@@ -47,6 +48,7 @@ from counties.brazos.tests.test_import_brazos_assessment_history import _entity_
 from counties.brazos.tests.test_property_import import _stage_complete_pacs_export
 from counties.common.import_writers import WriterConflict
 from counties.common.models import CountyWriter, ImportCandidate, ImportOperation
+from counties.common.tax_models import TaxUnitRate
 
 CAD, GIS = "cad", "gis"
 POSTED = datetime(2026, 8, 11, 20, tzinfo=UTC)
@@ -78,6 +80,31 @@ YEARS_APART = (
     "published data is for 2026. refresh_brazos_annual cannot load 2027, and cannot load 2028 "
     "until its certified export is there too."
 )
+
+
+RATES = {"G1 – Brazos County": "$0.419700", "S1 – Bryan ISD": "$0.946900"}
+NO_RATES = (
+    "BCAD has posted the 2026 tax rates, and none are stored, so reports show no tax totals. Load "
+    "them with: python manage.py import_brazos_tax_rates."
+)
+OTHER_RATES = (
+    "BCAD's 2026 tax rates differ from the stored ones for: {units}. Load them with: python "
+    "manage.py import_brazos_tax_rates."
+)
+RATES_NOT_CHECKED = "BCAD's tax-rate page could not be checked: {reason}"
+
+
+def rates_page(heading: str, rates: dict[str, str] | list[tuple[str, str]]) -> bytes:
+    """BCAD's tax-rate page with a row for each unit and its total rate."""
+    pairs = rates.items() if isinstance(rates, dict) else rates
+    rows = "".join(
+        f"<tr><td>{unit}</td><td></td><td></td><td>{rate}</td></tr>" for unit, rate in pairs
+    )
+    return (
+        f'<html><meta charset="utf-8"><table><tr><th colspan="4">{heading}</th></tr>'
+        f"<tr><th>JURISDICTION</th><th>M&amp;O</th><th>I&amp;S</th><th>TOTAL RATE</th></tr>{rows}"
+        "</table></html>"
+    ).encode()
 
 
 def certified_archive(year: int, assessed: int) -> bytes:
@@ -118,6 +145,16 @@ class SourceCheckTestCase(BcadArchiveTestCase):
         self.offered: dict[tuple[str, int], list[str]] = {}
         self.offer(CAD, YEAR, certified_archive(YEAR, OLDER_VALUE))
         self.offer(GIS, YEAR, self.parcels())
+        self.show_rates(RATES)
+        for code, rate in (("G1", "0.004197"), ("S1", "0.009469")):
+            TaxUnitRate.objects.create(
+                county="brazos", tax_year=YEAR, tax_unit_code=code, adopted_rate=Decimal(rate)
+            )
+
+    def show_rates(
+        self, rates: dict[str, str] | list[tuple[str, str]], heading: str = f"{YEAR} TAX RATES"
+    ) -> None:
+        self.bcad.files[BCAD_RATES_URL] = rates_page(heading, rates)
 
     def parcels(self, *, newer: bool = False) -> bytes:
         self.stage_gis(NEWER_PARCELS if newer else OLDER_PARCELS, newer=newer)
@@ -183,6 +220,7 @@ class SourceCheckTestCase(BcadArchiveTestCase):
         return {
             "candidates": list(ImportCandidate.objects.order_by("pk").values()),
             "properties": list(PropertyAccount.objects.order_by("pk").values()),
+            "rates": list(TaxUnitRate.objects.order_by("pk").values()),
             "files": {
                 str(path): (path.stat().st_size, path.stat().st_mtime)
                 for path in sorted(self.root.rglob("*"))
@@ -225,6 +263,7 @@ class NothingNewTests(SourceCheckTestCase):
                 ("GET", GIS_PORTAL_URL),
                 ("HEAD", self.offered[CAD, YEAR][0]),
                 ("HEAD", self.offered[GIS, YEAR][0]),
+                ("GET", BCAD_RATES_URL),
             ],
         )
 
@@ -331,6 +370,194 @@ class AnotherFileTests(SourceCheckTestCase):
             self.run_command("refresh_brazos_annual", "--year", str(YEAR), "--force", download=True)
 
 
+class TaxRateTests(SourceCheckTestCase):
+    """BCAD's adopted rates against the stored ones of the published year (#628)."""
+
+    def setUp(self):
+        super().setUp()
+        self.publish_offered()
+
+    def load_rates(self, warning: str) -> None:
+        """Run the command that ``warning`` names, after which the check has nothing to say."""
+        self.assertTrue(warning.endswith("python manage.py import_brazos_tax_rates."), warning)
+        with self.bcad.online():
+            self.run_command("import_brazos_tax_rates", download=True)
+        self.assertEqual(self.check().warnings, [])
+
+    def test_no_rates_are_stored(self):
+        TaxUnitRate.objects.all().delete()
+        TaxUnitRate.objects.create(
+            county="harris", tax_year=YEAR, tax_unit_code="G1", adopted_rate=Decimal("0.01")
+        )
+        TaxUnitRate.objects.create(
+            county="brazos", tax_year=YEAR - 1, tax_unit_code="G1", adopted_rate=Decimal("0.01")
+        )
+
+        self.assertEqual(self.check().warnings, [NO_RATES])
+
+        self.load_rates(NO_RATES)
+
+    def test_a_unit_differs(self):
+        cases = [
+            ("a changed rate", {"S1 – Bryan ISD": "$0.95"}, "S1 (Bryan ISD)"),
+            ("a new unit", {"A9 – Fire District": "$0.1"}, "A9 (Fire District)"),
+            ("a rate that went to 0", {"S1 – Bryan ISD": "$0.000000"}, "S1 (Bryan ISD)"),
+            (
+                "several",
+                {"S1 – Bryan ISD": "$0", "G1 – Brazos County": "$0.5"},
+                "G1 (Brazos County), S1 (Bryan ISD)",
+            ),
+        ]
+        stored = list(TaxUnitRate.objects.all())
+        for case, change, units in cases:
+            with self.subTest(case):
+                TaxUnitRate.objects.all().delete()
+                TaxUnitRate.objects.bulk_create(stored)
+                self.show_rates(dict(reversed((RATES | change).items())))
+                warning = OTHER_RATES.format(units=units)
+
+                self.assertEqual(self.check().warnings, [warning])
+
+                self.load_rates(warning)
+
+    def test_there_is_nothing_to_load(self):
+        zero = dict.fromkeys(RATES, "$0.000000")
+        cases = [
+            ("an earlier year", dict.fromkeys(RATES, "$0.5"), "2025 TAX RATES", True),
+            ("a later year", dict.fromkeys(RATES, "$7000"), "2027 TAX RATES", True),
+            ("another year without rows to read", {"Total": "?"}, "2025 TAX RATES", True),
+            ("nothing adopted yet", zero, "2026 TAX RATES", False),
+            ("a unit left the page", {"S1 – Bryan ISD": "$0.9469"}, "2026 TAX RATES", True),
+            (
+                "another name",
+                {"G1 – The County": "$0.4197", "S1 – Bryan ISD": "$0.9469"},
+                "2026 TAX RATES",
+                True,
+            ),
+        ]
+        for case, rates, heading, stored in cases:
+            with self.subTest(case):
+                self.show_rates(rates, heading)
+                if stored:
+                    self.assertEqual(self.check().warnings, [])
+                    continue
+                kept = list(TaxUnitRate.objects.all())
+                TaxUnitRate.objects.all().delete()
+                self.assertEqual(self.check().warnings, [])
+                TaxUnitRate.objects.bulk_create(kept)
+
+    def test_a_rate_is_compared_as_it_is_stored(self):
+        for case, rates in (
+            ("more digits than the column", [("G1 – Brazos County", "$0.4434745")]),
+            (
+                "a unit with a rate and a 0",
+                [("G1 – A", "$0.4"), ("G1 – B", "$0"), ("S1 – C", "$1")],
+            ),
+            ("a 0 before the rate", [("G1 – A", "$0"), ("G1 – B", "$0.45"), ("S1 – C", "$1")]),
+            ("two rates of a unit", [("G1 – A", "$0.4"), ("G1 – B", "$0.7"), ("S1 – C", "$1")]),
+        ):
+            with self.subTest(case):
+                self.show_rates(rates)
+                (warning,) = self.check().warnings
+                self.load_rates(warning)
+
+    def test_the_page_cannot_be_checked(self):
+        url = BCAD_RATES_URL
+        table = "<table><tr><th>2026 TAX RATES</th></tr></table>"
+        cases = [
+            (ConnectionError("down"), None, f"the request for {url} failed: down"),
+            (503, None, f"BCAD answered 503 for {url}"),
+            (
+                None,
+                b"<p>Moved</p>",
+                f"No <table> found at {url}. The page layout may have changed.",
+            ),
+            (
+                None,
+                table.encode(),
+                f"Expected a heading row + header row + data rows at {url}, found only 1 <tr> "
+                "elements.",
+            ),
+            (None, rates_page("TAX RATES", RATES), "its heading names no year: 'TAX RATES'"),
+            (
+                None,
+                rates_page("2026 TAX RATES", {"G1 – Brazos County": "$419.7"}),
+                "Out-of-range tax rate '$419.7' for G1",
+            ),
+            (
+                None,
+                rates_page("2026 TAX RATES", {"Total": "$1"}),
+                "No jurisdiction rows parsed; the page layout may have changed.",
+            ),
+        ]
+        self.date(self.offered[CAD, YEAR][0], POSTED_AGAIN)
+        another = ANOTHER.format(files="certified export", dated="2026-12-20")
+        for failure, content, reason in cases:
+            with self.subTest(reason):
+                if isinstance(failure, ConnectionError):
+                    failure = requests.ConnectionError(*failure.args)
+                self.bcad.pages = {url: failure} if failure else {}
+                if content:
+                    self.bcad.files[url] = content
+
+                self.assertEqual(
+                    self.check().warnings, [another, RATES_NOT_CHECKED.format(reason=reason)]
+                )
+
+    def test_the_rows_that_can_be_read_are_compared(self):
+        rows = [
+            ("S1 - Bryan ISD", "$0.9469"),
+            ("G1 – Brazos County", "$0.5"),
+            ("Total", ""),
+            ("", ""),
+            ("C1 – College Station", "pending"),
+        ]
+        self.show_rates(rows)
+        unread = "'S1 - Bryan ISD', 'Total', 'C1 – College Station'"
+        self.date(self.offered[CAD, YEAR][0], POSTED_AGAIN)
+
+        self.assertEqual(
+            self.check().warnings,
+            [
+                ANOTHER.format(files="certified export", dated="2026-12-20"),
+                OTHER_RATES.format(units="G1 (Brazos County)"),
+                RATES_NOT_CHECKED.format(reason=f"these rows could not be read: {unread}"),
+            ],
+        )
+
+        with self.bcad.online():
+            self.run_command("import_brazos_tax_rates", download=True)
+        operation = ImportOperation.objects.get(intent="tax_rates")
+        self.assertIn(f"Skipped 3 source rows: {unread}", operation.warnings)
+        self.assertEqual(operation.evidence["rows_skipped"], 3)
+
+    def test_the_rates_come_after_the_files(self):
+        self.show_rates(RATES | {"S1 – Bryan ISD": "$0.95", "Total": "$1"})
+        self.date(self.offered[CAD, YEAR][0], POSTED_AGAIN)
+        self.bcad.pages = {GIS_PORTAL_URL: 503}
+
+        warnings = self.check().warnings
+
+        self.assertEqual(
+            [warning.split(" could not")[0].split(",")[0] for warning in warnings],
+            [
+                "BCAD has posted another 2026 certified export",
+                "BCAD's 2026 tax rates differ from the stored ones for: S1 (Bryan ISD). Load them "
+                "with: python manage.py import_brazos_tax_rates.",
+                "BCAD's GIS page",
+                "BCAD's tax-rate page",
+            ],
+        )
+
+    def test_a_newer_year_to_load_comes_first(self):
+        TaxUnitRate.objects.all().delete()
+        self.offer(CAD, YEAR + 1, certified_archive(YEAR + 1, NEWER_VALUE))
+        self.offer(GIS, YEAR + 1, self.parcels(newer=True))
+
+        self.assertEqual(self.check().warnings, [NEWER_YEAR])
+        self.assertNotIn(("GET", BCAD_RATES_URL), self.bcad.requests)
+
+
 class NewerYearTests(SourceCheckTestCase):
     def setUp(self):
         super().setUp()
@@ -404,6 +631,11 @@ class PartialDatasetTests(SourceCheckTestCase):
     def setUp(self):
         super().setUp()
         self.publish_offered("load_brazos_cad")
+
+    def test_the_rates_are_compared(self):
+        self.show_rates(RATES | {"S1 – Bryan ISD": "$0.95"})
+
+        self.assertEqual(self.check().warnings, [OTHER_RATES.format(units="S1 (Bryan ISD)")])
 
     def test_the_missing_gis_archive_is_not_compared(self):
         self.date(self.offered[GIS, YEAR][0], POSTED_AGAIN)
@@ -654,7 +886,7 @@ class CheckBesideImportsTests(SourceCheckTestCase):
         with patch.object(requests.Session, "request", watched):
             self.check()
 
-        self.assertEqual(sent, [(True, False)] * 4)
+        self.assertEqual(sent, [(True, False)] * 5)
 
     def test_the_large_evidence_of_the_published_candidate_is_not_read(self):
         with self.bcad.online(), CaptureQueriesContext(connection) as queries:

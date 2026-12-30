@@ -1,8 +1,8 @@
-"""The BCAD source check: does BCAD offer other Brazos files than the published ones?
+"""The BCAD source check: does BCAD offer other Brazos files or tax rates than the ones in use?
 
-It reads BCAD's two download pages and asks for the size and date of the files that it compares, and
-loads nothing. What it finds is stored as the warnings of an Import operation, which Django admin
-lists.
+It reads BCAD's two download pages and asks for the size and date of the files that it compares. It
+also compares the rates on BCAD's tax-rate page with the stored ones. It loads nothing. What it
+finds is stored as the warnings of an Import operation, which Django admin lists.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import TypeVar
@@ -22,15 +23,20 @@ from django.core.management.base import CommandError
 from counties.brazos.models import BrazosPropertySnapshot, SnapshotOutcome
 from counties.brazos.portal import (
     BCAD_PORTAL_URL,
+    BCAD_RATES_URL,
     GIS_PORTAL_URL,
+    NO_UNIT_ROWS,
     USER_AGENT,
+    adopted_rates_page,
     certified_export_links,
     newest_gis_archive,
+    quoted,
     several_exports_message,
 )
 from counties.common.import_audit import audited_operation
 from counties.common.import_states import CandidateState
 from counties.common.models import ImportCandidate, ImportOperation
+from counties.common.tax_models import TaxUnitRate
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +46,7 @@ TEXAS = ZoneInfo("America/Chicago")
 
 CERTIFIED_EXPORT = "certified export"
 GIS_ARCHIVE = "GIS archive"
+TAX_RATE_PAGE = "tax-rate page"
 
 
 class _CheckFailed(Exception):
@@ -63,7 +70,7 @@ class _Another:
 
 
 def run_source_check(*, origin: str) -> ImportOperation:
-    """Compare BCAD's files with the published ones and record the result, changing no data.
+    """Compare BCAD's files and tax rates with ours and record the result, changing no data.
 
     Raises ``WriterConflict``, and records a failed operation, while another operation holds the
     county writer.
@@ -110,6 +117,9 @@ def _find_warnings() -> list[str]:
         others.append(
             _answer(failures, lambda: _another(GIS_ARCHIVE, published, kept.get("gis"), gis_url))
         )
+    # Kept apart: the refresh command does not depend on the rates.
+    rate_failures: list[str] = []
+    rate_warning = _answer(rate_failures, lambda: _other_rates(published, rate_failures))
     warnings = []
     if found := [other for other in others if other is not None]:
         warnings.append(_another_file(published, found, gis_year, sure=not failures))
@@ -126,7 +136,9 @@ def _find_warnings() -> list[str]:
             f"BCAD has posted the {newest} certified export, but its newest GIS archive is for "
             f"{gis_year}. The published data is for {published}. {missing}"
         )
-    return [*warnings, *failures]
+    if rate_warning:
+        warnings.append(rate_warning)
+    return [*warnings, *failures, *rate_failures]
 
 
 def _answer(failures: list[str], question: Callable[[], _T]) -> _T | None:
@@ -193,6 +205,55 @@ def _read_page(name: str, url: str, read: Callable[[str, str], _T]) -> _T:
         return read(page.text, url)
     except CommandError as exc:
         raise _not_checked(name, str(exc)) from exc
+
+
+def _other_rates(year: int, failures: list[str]) -> str | None:
+    """Say how the rates on BCAD's page differ from the stored ones of the published ``year``.
+
+    A page of another year says nothing. The rows that could not be read are added to ``failures``.
+    """
+    page = _read_page(TAX_RATE_PAGE, BCAD_RATES_URL, adopted_rates_page)
+    if page.year is None:
+        raise _not_checked(TAX_RATE_PAGE, f"its heading names no year: '{page.heading}'")
+    if page.year != year:
+        return None
+    try:
+        adopted = page.read()
+    except CommandError as exc:
+        raise _not_checked(TAX_RATE_PAGE, str(exc)) from exc
+    if not adopted.rates and not adopted.at_zero:
+        raise _not_checked(TAX_RATE_PAGE, NO_UNIT_ROWS)
+    if adopted.unread:
+        reason = f"these rows could not be read: {quoted(adopted.unread)}"
+        failures.append(str(_not_checked(TAX_RATE_PAGE, reason)))
+
+    # The last row of a unit counts, as in the import, and a rate counts before a 0.
+    posted = {code: _as_stored(rate) for code, _, rate in adopted.rates}
+    names = adopted.at_zero | {code: name for code, name, _ in adopted.rates}
+    stored = dict(
+        TaxUnitRate.objects.filter(county="brazos", tax_year=year).values_list(
+            "tax_unit_code", "adopted_rate"
+        )
+    )
+    load = "Load them with: python manage.py import_brazos_tax_rates."
+    if not stored:
+        if not posted:
+            return None
+        return (
+            f"BCAD has posted the {year} tax rates, and none are stored, so reports show no tax "
+            f"totals. {load}"
+        )
+    differ = sorted(code for code in names if posted.get(code) != stored.get(code))
+    if not differ:
+        return None
+    units = ", ".join(f"{code} ({names[code]})" for code in differ)
+    return f"BCAD's {year} tax rates differ from the stored ones for: {units}. {load}"
+
+
+def _as_stored(rate: Decimal) -> Decimal:
+    """``rate`` as PostgreSQL rounds it for its column."""
+    places = TaxUnitRate._meta.get_field("adopted_rate").decimal_places
+    return rate.quantize(Decimal(1).scaleb(-places), ROUND_HALF_UP)
 
 
 def _only_export(exports: dict[int | None, list[str]], year: int) -> str:

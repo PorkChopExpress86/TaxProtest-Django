@@ -227,7 +227,7 @@ app.conf.beat_schedule = {
         ),
         'options': {'expires': 3600 * 24},
     },
-    # Weekly check for other BCAD files than the published ones; it warns in the same way
+    # Weekly check for other BCAD files and tax rates than ours; it warns in the same way
     'check-bcad-sources-weekly': {
         'task': 'counties.brazos.tasks.check_bcad_sources',
         'schedule': crontab(

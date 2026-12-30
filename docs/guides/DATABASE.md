@@ -632,14 +632,18 @@ After a new year is published, reports show no tax totals until that year's adop
 
 No schedule loads Brazos data either. `check_bcad_sources` compares the certified export and the GIS
 archive that BCAD offers for the published year with the zips that were published. It also looks for a
-newer year. The result is an Import operation with the intent `source_check`, in Imports in Django admin.
-Its Warnings column says what BCAD has posted, or why the check could not tell. A warning comes back every
-week for as long as it is true.
+newer year, and compares the rates on BCAD's tax-rate page with the stored ones of the published year. While
+that page shows another year, the check says nothing about rates. The result is an Import operation with the
+intent `source_check`, in Imports in Django admin. Its Warnings column says what BCAD has posted, or why the
+check could not tell. A warning comes back every week for as long as it is true.
 
-Another size or a later date is all the check sees, so the other file can hold the same values. It does not
-compare a GIS archive when the published dataset was loaded without one.
+Another size or a later date is all the check sees of the two zips, so the other file can hold the same
+values. The rates are compared by value. The check does not compare a GIS archive when the published dataset
+was loaded without one.
 
-**What to do** when a warning names a command:
+**What to do** when a warning names `import_brazos_tax_rates`: run it. Nothing else is needed.
+
+**What to do** when a warning names `refresh_brazos_annual`:
 
 1. Run the command. It publishes at once, unless its candidate is held for review: then approve and apply
    it in Django admin.
@@ -647,8 +651,8 @@ compare a GIS archive when the published dataset was loaded without one.
    [GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out).
 3. After a newer year, load its tax rates with `import_brazos_tax_rates`, without `--year`. It stores them
    under the year in the heading of BCAD's rates page, which its last line names. If that is an earlier year,
-   BCAD has not posted the new rates yet: run it again later. Until the rates of the loaded year are there,
-   reports show no tax totals.
+   BCAD has not posted the new rates yet. The weekly check names the command once the page shows the loaded
+   year. Until the rates of the loaded year are there, reports show no tax totals.
 4. Load the assessment history of the loaded year:
 
    ```bash

@@ -9,7 +9,7 @@ from celery import shared_task
 
 @shared_task
 def check_bcad_sources() -> dict[str, Any]:
-    """Warn the operator when BCAD offers other Brazos files than the published ones."""
+    """Warn the operator when BCAD offers other Brazos files or tax rates than ours."""
     from .source_check import run_source_check
 
     operation = run_source_check(origin="celery")

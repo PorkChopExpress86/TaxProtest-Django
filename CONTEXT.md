@@ -71,8 +71,9 @@ _Avoid_: CAD load, GIS load, partial refresh
 
 **BCAD source check**:
 A scheduled comparison of the certified export and GIS archive that BCAD offers
-with the published ones. It warns the operator when BCAD offers another file, or
-one of a newer year, and loads nothing.
+with the published ones, and of BCAD's adopted tax rates for the published year
+with the stored ones. It warns the operator when BCAD offers another file, one of
+a newer year or other rates, and loads nothing.
 _Avoid_: refresh, import, source validation
 
 **Coordinate enrichment**:
