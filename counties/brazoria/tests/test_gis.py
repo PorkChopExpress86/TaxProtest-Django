@@ -25,15 +25,15 @@ class GisCoordinateTests(SimpleTestCase):
         self.assertIsNone(normalize_prop_id(None))
         self.assertIsNone(normalize_prop_id(1.5))
 
-    def test_duplicate_conflicting_ids_are_excluded_from_unambiguous_coordinates(self):
+    def test_a_property_whose_parcels_lie_far_apart_has_no_coordinates(self):
         frame = _layer(
             [10013, 10013, 10014, 0, None, 10015],
             [_square(), _square(-95.44, 29.18), *[_square()] * 3, _square(-97.0)],
         )
         evidence = interpret_gis_coordinates(frame)
         self.assertEqual(evidence.repeated_source_ids, ("000000010013",))
-        self.assertNotIn("000000010013", evidence.unambiguous_coordinates)
-        self.assertIn("000000010014", evidence.unambiguous_coordinates)
+        self.assertNotIn("000000010013", evidence.coordinates)
+        self.assertIn("000000010014", evidence.coordinates)
         self.assertEqual(evidence.zero_id_records, 2)
         self.assertEqual(evidence.invalid_coordinate_records, 1)
 

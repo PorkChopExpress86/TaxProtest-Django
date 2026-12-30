@@ -344,13 +344,16 @@ def write_parcel_zip(path: Path, rows: list[dict[str, object]], *, crs: bool = T
     """Write a zipped parcel shapefile in EPSG:2278, which is what BCAD's layer is in.
 
     A row's parcel is a small square around its ``longitude`` and ``latitude``, or its ``shape``:
-    a geometry in longitude and latitude, or None for a row without one. Rows with ``x_coord`` and
-    ``y_coord`` give the layer BCAD's coordinate columns. ``crs=False`` leaves out the ``.prj``.
+    a geometry in longitude and latitude, or None for a row without one. ``plane_shape`` gives the
+    geometry in EPSG:2278 itself, so in exact feet. Rows with ``x_coord`` and ``y_coord`` give the
+    layer BCAD's coordinate columns. ``crs=False`` leaves out the ``.prj``.
     """
     import geopandas as gpd
     from shapely.geometry import Point, box
 
     def parcel(row: dict[str, object]):
+        if "plane_shape" in row:
+            return row["plane_shape"]
         if "shape" in row:
             return gpd.GeoSeries([row["shape"]], crs=4326).to_crs(2278).iloc[0]
         centre = Point(row.get("longitude", -95.43), row.get("latitude", 29.17))

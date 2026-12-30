@@ -1,11 +1,13 @@
 """Parcel-layer source stage for a Brazoria annual property refresh.
 
 BCAD's current parcel layer is a monthly owner-joined shapefile, not a
-tax-year-certified archive. This stage records its retrieval/as-of provenance,
-places a property that has exactly one parcel row at a point inside that parcel's
-shape, if there is such a point within the county's limits (converted from the
-layer's coordinate system, never read from its coordinate columns), uses its
-verified site/state-class fields, and never writes rolling dollar values or
+tax-year-certified archive. This stage records its retrieval/as-of provenance
+and places a property at a point inside its parcel's shape, if there is such a
+point within the county's limits (converted from the layer's coordinate system,
+never read from its coordinate columns). A property with several parcels is
+placed in its largest one when all lie within 500 metres of each other, and
+otherwise has no position. The stage uses the verified site/state-class fields
+of a property with one parcel, and never writes rolling dollar values or
 certified living-area/year-built/class facts. A state code that does not fit its
 column is ignored, never cut, and one warning names the properties.
 """
@@ -147,20 +149,24 @@ class ParcelLayerStage:
         self.stdout.write(f"Reading {shapefile_path} ...")
         gdf = gpd.read_file(shapefile_path)
         evidence = interpret_gis_coordinates(gdf)
-        coordinates = evidence.unambiguous_coordinates
+        coordinates = evidence.coordinates
 
         layer_year = source_as_of.year if source_as_of else (source_year or tax_year)
         repeated = set(evidence.repeated_source_ids)
+        unplaced = set(evidence.unplaced_repeated_ids)
         updates: dict[str, dict[str, Any]] = {}
         for row in gdf.itertuples(index=False):
             raw_prop_id = _row_value(row, "prop_id")
             prop_id = normalize_prop_id(raw_prop_id)
-            if prop_id is None or prop_id in repeated:
+            if prop_id is None or prop_id in unplaced:
                 continue
             latitude, longitude = coordinates.get(prop_id, (None, None))
+            address = _clean_str(_row_value(row, "situs_disp"))
             state_class, _ = _state_class(row)
+            if prop_id in repeated:  # Its rows can disagree, so only the position is taken.
+                address = state_class = ""
             updates[prop_id] = {
-                "situs_address": _clean_str(_row_value(row, "situs_disp")),
+                "situs_address": address,
                 "situs_state": "TX",
                 "state_class": state_class,
                 "latitude": latitude,
@@ -345,7 +351,7 @@ def _split_parcels_warning(prop_ids: tuple[str, ...]) -> str:
 def _ignored_state_codes(frame: Any, repeated: tuple[str, ...]) -> tuple[str, ...]:
     """The properties whose state code ``ParcelLayerStage._load`` ignores, in order.
 
-    It loads no row of a property that has several, so those are not among them.
+    It takes no code for a property that has several rows, so those are not among them.
     """
     ignored = set()
     for row in frame.itertuples(index=False):
@@ -375,7 +381,7 @@ def inspect_parcel_layer(operation: ImportOperation, preparation: StagePreparati
         evidence = interpret_gis_coordinates(frame)
     except Exception as exc:
         raise CommandError(f"Unusable requested parcel layer: {exc}") from exc
-    coordinates = evidence.unambiguous_coordinates
+    coordinates = evidence.coordinates
     if not coordinates:
         raise CommandError("Unusable requested parcel layer: no usable parcel coordinates.")
     if evidence.unusable_id_records:
@@ -384,8 +390,8 @@ def inspect_parcel_layer(operation: ImportOperation, preparation: StagePreparati
         operation.warnings.append(
             f"Skipped {parcels} of BCAD's parcel layer with an unusable prop_id."
         )
-    if evidence.repeated_source_ids:
-        operation.warnings.append(_split_parcels_warning(evidence.repeated_source_ids))
+    if evidence.unplaced_repeated_ids:
+        operation.warnings.append(_split_parcels_warning(evidence.unplaced_repeated_ids))
     unowned = evidence.zero_id_records
     if unowned:
         parcels = "1 parcel" if unowned == 1 else f"{unowned} parcels"

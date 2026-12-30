@@ -116,6 +116,9 @@ and apply it in Django admin.
   `IGNORED_ATTRIBUTE_TYPES` in `counties/brazoria/cad_refresh.py`. A change to either list reaches
   the published features only when a property import that reads the certified roll after the change
   is published.
+- **A property with several parcels** has the position of its largest one when all of them lie within
+  500 metres of each other. Otherwise it has no coordinates, so no comparables and no report, and the
+  import's warning names it. Its address and state code are never taken from the parcel layer.
 - **State codes** come from the parcel layer. A code that does not fit its column is ignored, not cut:
   the rest of the property loads, and the import stores one warning that names the properties.
 - **Mineral roll** and mineral/utility protest analysis are out of scope for this county intake.

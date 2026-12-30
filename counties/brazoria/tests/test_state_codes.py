@@ -27,7 +27,9 @@ def parcel(prop_id: str, code: str | None = "A1", **values: object) -> dict[str,
     return {"prop_id": int(prop_id), "state_cd": code, **values}
 
 
-class StateCodeTests(TestCase):
+class ParcelLayerTestCase(TestCase):
+    """Imports a made-up parcel layer, and reads what the import stored and printed about it."""
+
     setUp = cad.BrazoriaCadImportTests.setUp
     _review_and_apply = cad.BrazoriaCadImportTests._review_and_apply
 
@@ -65,6 +67,8 @@ class StateCodeTests(TestCase):
     def account(self, prop_id: str = PROP) -> PropertyAccount:
         return PropertyAccount.objects.get(prop_id=prop_id, tax_year=YEAR)
 
+
+class StateCodeTests(ParcelLayerTestCase):
     def test_a_code_that_is_too_long_is_ignored_and_the_rest_of_the_row_loads(self):
         self.stage(parcel(PROP, TOO_LONG), parcel(OTHER))
 
@@ -116,7 +120,7 @@ class StateCodeTests(TestCase):
             parcel(SPLIT, TOO_LONG),
             parcel("0", TOO_LONG),
             parcel(PROP, TOO_LONG),
-            parcel(SPLIT, TOO_LONG),
+            parcel(SPLIT, TOO_LONG, latitude=29.19),
             certified=(PROP, OTHER, SPLIT),
         )
 
