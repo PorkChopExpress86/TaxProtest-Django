@@ -36,7 +36,8 @@ After each run, compare these lines with what the change promises:
 - `exit`: the command's exit code. Its error is the `CommandError` line above it.
 - `home`: position, source with its year, and living area of each of the three.
 - `placed`: every home with a position from one of the two services.
-- `operation`, `errors` and `measured`: how the last Import operation ended, and the counts it stored.
+- `operation`, `errors`, `measured` and `accuracy`: how the last Import operation ended, and the counts it
+  stored.
 - `audits`: year, outcome and number of placed homes of each audit row.
 
 To see it as a user does, open `/brazos/similar/BC0000000001/` after `stage` and again after the third run.
@@ -44,6 +45,10 @@ First it says "Coordinates with source provenance are unavailable", then it list
 
 ## Variations
 
+- **The accuracy of the points:** `$P run --check-accuracy` compares the points of three homes that have a
+  parcel. `BC0000000004` is 10 m from its point and `BC0000000005` 30 m, both `exact`, and `BC0000000006` is
+  2,000 m from a point of another street type. It changes no home, and `accuracy` has the printed numbers. With
+  `--apply` it is refused, and after `stage-no-layer` too.
 - **A service that fails:** `VERIFY_DOWN=points $P run` or `VERIFY_DOWN=geocoder $P run` exits 1 without a
   measurement.
 - **Another year:** `VERIFY_YEAR=2024 $P run` is refused, because the seeded homes are of 2025.

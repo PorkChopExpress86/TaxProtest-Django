@@ -108,7 +108,8 @@ _Avoid_: Coordinate enrichment, GIS refresh, geocoding
 
 **Address-point enrichment outcome**:
 The observed result of one Address-point enrichment request: analyzed, applied,
-or rejected with its measured evidence.
+or rejected with its measured evidence. A check of the accuracy, on homes that
+have a parcel, places none and is no such outcome.
 _Avoid_: Coordinate enrichment outcome, Annual refresh status, silent dry run
 
 **Address-point enrichment audit**:

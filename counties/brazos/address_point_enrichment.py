@@ -3,16 +3,18 @@
 ``address_points`` reads the county's points, and ``address_matching`` has the rules of the match.
 ``census_geocoder`` asks the US Census geocoder about the addresses that the points do not place.
 This module chooses the properties, writes their positions and records the operation. A placed
-property that the layer gave no living area also gets that of the certified export (#585). It is
-separate from Coordinate enrichment, which takes coordinates from an earlier year's parcel layer.
+property that the layer gave no living area also gets that of the certified export (#585). It also
+measures the match on the homes that have a parcel (``check_accuracy``). It is separate from
+Coordinate enrichment, which takes coordinates from an earlier year's parcel layer.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from statistics import median
 
 from django.db.models import Exists, OuterRef, Q, QuerySet, Subquery, Sum
 
@@ -22,6 +24,7 @@ from counties.brazos.address_matching import (
     SitusAddress,
     Unplaced,
     match_addresses,
+    metres_between,
     street_addresses,
 )
 from counties.brazos.address_points import (
@@ -85,6 +88,59 @@ class AddressPointEnrichmentRequest:
     origin: str = "operator"
 
 
+def _unplaced_counts(matches: Mapping[str, Placement | Unplaced]) -> dict[str, int]:
+    """How many properties have no position, and how many of these for each reason."""
+    reasons = Counter(match for match in matches.values() if isinstance(match, Unplaced))
+    return {
+        "unplaced_accounts": reasons.total(),
+        **{reason.value: reasons[reason] for reason in Unplaced},
+    }
+
+
+@dataclass(frozen=True)
+class AddressPointAccuracyReport:
+    """How far the county's points are from the parcels of the homes that have both."""
+
+    target_year: int
+    source: AddressPointSource
+    #: The answer of the county's points for each compared home, by its ``prop_id``.
+    matches: Mapping[str, Placement | Unplaced]
+    #: The distance of each placed home's match to its position in the parcel, by the tier.
+    metres: Mapping[MatchTier, Sequence[float]]
+
+    @property
+    def counts(self) -> dict[str, int]:
+        return {
+            "compared_accounts": len(self.matches),
+            "placed_accounts": sum(map(len, self.metres.values())),
+            **_unplaced_counts(self.matches),
+        }
+
+    @property
+    def tiers(self) -> dict[str, dict[str, float]]:
+        """The distances of each tier. One that placed no home has only its count."""
+        return {tier.value: _distances(self.metres[tier]) for tier in MatchTier}
+
+    def evidence(self) -> dict[str, object]:
+        """What the Import operation stores."""
+        return {**self.counts, "tiers": self.tiers}
+
+
+def _distances(metres: Sequence[float]) -> dict[str, float]:
+    if not metres:
+        return {"placed_accounts": 0}
+    ordered = sorted(metres)
+    # The nearest rank: the smallest distance that at least 95% of the homes do not exceed.
+    rank = (95 * len(ordered) + 99) // 100
+    return {
+        "placed_accounts": len(ordered),
+        "median_m": round(median(ordered), 1),
+        "p95_m": round(ordered[rank - 1], 1),
+        "max_m": round(ordered[-1]),
+        "over_1_km": sum(distance > 1_000 for distance in ordered),
+    }
+
+
 @dataclass(frozen=True)
 class AddressPointEnrichmentReport:
     """What the two sources say about each property that has no coordinates."""
@@ -105,12 +161,10 @@ class AddressPointEnrichmentReport:
         tiers = Counter(
             match.tier for match in self.matches.values() if isinstance(match, Placement)
         )
-        reasons = Counter(match for match in self.matches.values() if isinstance(match, Unplaced))
         return {
             "placed_accounts": tiers.total(),
             **{tier.value: tiers[tier] for tier in MatchTier},
-            "unplaced_accounts": reasons.total(),
-            **{reason.value: reasons[reason] for reason in Unplaced},
+            **_unplaced_counts(self.matches),
         }
 
     @property
@@ -234,6 +288,41 @@ class BrazosAddressPointEnrichment:
                 address_point_audit_id=audit.pk, updated_count=audit.updated_count
             )
             return AddressPointEnrichmentResult(report, audit.pk, audit.updated_count)
+
+    def check_accuracy(self, request: AddressPointEnrichmentRequest) -> AddressPointAccuracyReport:
+        """Match the homes that have a parcel, and measure how far each match is from it."""
+        with audited_operation(
+            "brazos",
+            "address_point_accuracy",
+            actor=request.actor,
+            origin=request.origin,
+            requested_year=request.target_year,
+        ) as operation:
+            _published_snapshot(BrazosPropertySnapshot.objects.all(), request.target_year)
+            addresses, positions = {}, {}
+            for prop_id, street, city, postal_code, latitude, longitude in _homes_with_a_parcel(
+                request.target_year
+            ).values_list(
+                "prop_id", "situs_address", "situs_city", "situs_zip", "latitude", "longitude"
+            ):
+                addresses[prop_id] = SitusAddress(street, city, postal_code)
+                positions[prop_id] = (float(latitude), float(longitude))
+            if not addresses:
+                raise InvalidAddressPointEnrichmentRequest(
+                    f"No home of {request.target_year} has a position from BCAD's parcel layer, so "
+                    "there is nothing to compare."
+                )
+            source = self._read_source(operation)
+            matches = match_addresses(source.points, addresses)
+            metres: dict[MatchTier, list[float]] = {tier: [] for tier in MatchTier}
+            for prop_id, match in matches.items():
+                if isinstance(match, Placement):
+                    metres[match.tier].append(
+                        metres_between((match.latitude, match.longitude), positions[prop_id])
+                    )
+            report = AddressPointAccuracyReport(request.target_year, source, matches, metres)
+            operation.evidence["accuracy"] = report.evidence()
+            return report
 
     def _measure(
         self, request: AddressPointEnrichmentRequest, operation: ImportOperation
@@ -400,6 +489,17 @@ def _eligible_accounts(year: int) -> QuerySet[PropertyAccount]:
         Q(latitude__isnull=True) | Q(longitude__isnull=True),
         Exists(residential_improvements(year)),
         tax_year=year,
+    ).order_by("prop_id")
+
+
+def _homes_with_a_parcel(year: int) -> QuerySet[PropertyAccount]:
+    """The properties that own a residential improvement and have a position from the layer."""
+    return PropertyAccount.objects.filter(
+        Exists(residential_improvements(year)),
+        tax_year=year,
+        coordinate_source=CoordinateSource.PARCEL_LAYER,
+        latitude__isnull=False,
+        longitude__isnull=False,
     ).order_by("prop_id")
 
 

@@ -158,7 +158,7 @@ docker compose exec web python manage.py enrich_brazos_address_points --year <pu
 
 This changes no property. The command reads every address point of the county from the
 [StratMap Address Points service](https://feature.geographic.texas.gov/arcgis/rest/services/Address_Points/stratmap_address_points_48_most_recent/MapServer/0)
-of the Texas Geographic Information Office, which takes about 90 seconds. Then it sends the addresses that
+of the Texas Geographic Information Office, which takes some minutes (193 seconds on 2026-12-29). Then it sends the addresses that
 the points do not place to the [US Census geocoder](https://geocoding.geo.census.gov/geocoder/), all in one
 request (one for each 10,000). No file is kept. If a service fails, or does not send the whole county or an
 answer for every address, the command fails and reports no measurement. It holds the
@@ -273,6 +273,34 @@ one](DATABASE.md#review-before-publishing-harris).
 
 The minimum is a share of the properties that still have no coordinates. So a second run on the same data
 finds only those that the first could not place, and is refused.
+
+##### How accurate the address points are
+
+After a change to the matching rules, or with a new year of the parcel layer or the address points, measure
+how far the points are from the parcels, for the homes that have both:
+
+```bash
+docker compose exec web python manage.py enrich_brazos_address_points --year <published year> --check-accuracy
+```
+
+It matches each home that has a residential improvement and a position from BCAD's parcel layer, of any source
+year, as if it had no position. It changes no property and does not ask the geocoder. It cannot be combined
+with `--apply` or `--minimum-match-rate`, and it is refused when no home has a position from the layer, as
+after `load_brazos_cad`. On the line "Accuracy", `compared_accounts` counts these homes, and the others have
+the meaning of the two tables above. Then each tier has a line of its own:
+
+| Count | Meaning |
+|---|---|
+| `placed_accounts` | Homes that the tier placed. When there are none, the line has nothing else |
+| `median_m` | Half of them are at most this many metres from their position in the parcel layer |
+| `p95_m` | 95% of them are at most this many metres from it |
+| `max_m` | The largest distance |
+| `over_1_km` | Homes that are more than 1,000 m from it |
+
+The distance is to a point inside the parcel and not to the house. So a home on a large parcel can have a
+large distance although its address point is right. On 2026-12-29 the median was 4.6 m for `exact`, 6.7 m for
+`building` and 4.9 m for `no_street_type`, and 9 of 51,768 homes were more than 1 km away. Imports in Django
+admin lists the run as `address_point_accuracy`, and its evidence holds the same numbers under `accuracy`.
 
 #### Where a Brazos property's living area comes from
 
