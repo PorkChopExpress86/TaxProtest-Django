@@ -1,4 +1,4 @@
-"""Which of BCAD's tax-rate workbooks the import reads, and which it refuses (#612)."""
+"""Which of BCAD's tax-rate workbooks the import reads, and which it refuses (#612, #629)."""
 
 from __future__ import annotations
 
@@ -112,4 +112,24 @@ class TaxRateWorkbookTests(TestCase):
         self.content = workbook("2026 RATE")
         self.assert_refused(
             "BCAD tax-rate workbook has no TAX RATE header.", "--year", "2026", "--url", URL
+        )
+
+    def test_an_old_xls_file_is_named_as_the_reason(self):
+        self.content = bytes.fromhex("D0CF11E0A1B11AE1") + b"the rest of the file"
+        message = (
+            f"BCAD's tax-rate workbook {URL} is in the old .xls format, which the import cannot "
+            "read. The rates stored for 2026 are unchanged."
+        )
+        for flags in (("--year", "2026"), ("--year", "2026", "--url", URL)):
+            self.assert_refused(message, *flags)
+
+    def test_another_file_that_is_no_workbook_keeps_its_message(self):
+        self.content = b"<html>Not found</html>"
+        self.assert_refused(
+            "Could not read BCAD tax-rate workbook: Workbook is not a valid xlsx file: File is "
+            "not a zip file",
+            "--year",
+            "2026",
+            "--url",
+            URL,
         )
