@@ -145,6 +145,67 @@ def metadata_for() -> dict[str, dict]:
     }
 
 
+def offered_names(*names: str) -> dict[int, list[PCloudFile]]:
+    """What the portal offers when BCAD's certified folder holds files of these names."""
+    listing = folder(
+        "certified",
+        [{"name": name, "id": number, "size": 1} for number, name in enumerate(names, start=1)],
+    )
+    page = '<a href="https://u.pcloud.link/publink/show?code=CERT">Certified Roll Data</a>'
+    return offered_certified_rolls(page, PAGE_URL, fetch_metadata=lambda code: listing)
+
+
+class RollYearTests(SimpleTestCase):
+    """BCAD's file names begin with the date of the export, which can lie in the next year."""
+
+    def test_the_year_is_the_one_in_the_name_and_not_the_export_date(self):
+        for name, year in (
+            ("2026-07-23_2026_BRAZORIA_COUNTY_CERTIFIED.zip", 2026),
+            ("2026-01-15_2025_BRAZORIA_COUNTY_CERTIFIED.zip", 2025),
+            ("2026-1-5_2025_BRAZORIA_COUNTY_CERTIFIED.zip", 2025),
+            ("2009-08-07_BRAZORIA_COUNTY_2009_CERTIFIED.zip", 2009),
+            ("2007-07-23_Brazoria_APPRAISAL_CERTIFIED.zip", 2007),
+            ("2026-07-23_002012_CERTIFIED.zip", 2026),
+        ):
+            with self.subTest(name):
+                offered = offered_names(name)
+
+                self.assertEqual(
+                    {key: [file.name for file in files] for key, files in offered.items()},
+                    {year: [name]},
+                )
+
+    def test_a_name_without_a_year_is_not_offered(self):
+        offered = offered_names("BRAZORIA_CERTIFIED.zip", "2024_BRAZORIA_CERTIFIED.zip")
+
+        self.assertEqual(set(offered), {2024})
+        self.assertEqual(len(offered[2024]), 1)
+
+    def test_a_supplement_is_not_offered_as_a_full_roll(self):
+        roll = "2026-07-23_2026_BRAZORIA_COUNTY_CERTIFIED.zip"
+
+        offered = offered_names(
+            roll,
+            "2026_BRAZORIA_COUNTY_CERTIFIED_SUPP_1.zip",
+            "2026_BRAZORIA_COUNTY_CERTIFIED_SUPPLEMENT.zip",
+        )
+
+        self.assertEqual([file.name for file in offered[2026]], [roll])
+
+    def test_a_roll_exported_again_in_january_makes_its_own_year_ambiguous(self):
+        july = "2025-07-25_2025_BRAZORIA_COUNTY_CERTIFIED.zip"
+        january = "2026-01-15_2025_BRAZORIA_COUNTY_CERTIFIED.zip"
+
+        offered = offered_names(july, january)
+
+        self.assertEqual(set(offered), {2025})
+        with self.assertRaises(CommandError) as refused:
+            select_certified_roll(offered, 2025, log=lambda _: None)
+        self.assertIn("more than one full certified roll for 2025", str(refused.exception))
+        self.assertIn(july, str(refused.exception))
+        self.assertIn(january, str(refused.exception))
+
+
 class PortalTests(SimpleTestCase):
     def test_download_links_reads_only_pcloud_links(self):
         links = download_links(page_html(), PAGE_URL)

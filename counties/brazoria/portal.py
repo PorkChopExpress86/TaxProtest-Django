@@ -41,6 +41,10 @@ USER_AGENT = "TaxProtest-Django/1.0 (+brazoria_cad loader)"
 DOWNLOAD_TIMEOUT = 300  # seconds
 SEVEN_ZIP_TIMEOUT = 300  # seconds
 YEAR_RE = re.compile(r"(19|20)\d{2}")
+#: A year that stands alone in a roll's name, unlike the "2012" in the time "002012".
+ROLL_YEAR_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
+#: The date of the export in a roll's name, such as "2026-07-23" or "2015-2-3".
+EXPORT_DATE_RE = re.compile(r"(?<!\d)\d{4}-\d{1,2}-\d{1,2}(?!\d)")
 ZIP_RE = re.compile(r"\.zip$", re.IGNORECASE)
 #: The prefix BCAD gives an export file's name, "YYYY-MM-DD_HHMMSS_".
 EXPORT_TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}_\d{6}_")
@@ -165,7 +169,8 @@ def pcloud_files(
 
 
 def _year_from_name(name: str) -> int | None:
-    match = YEAR_RE.search(name)
+    """The tax year of a roll, which BCAD can export in the next calendar year."""
+    match = ROLL_YEAR_RE.search(EXPORT_DATE_RE.sub(" ", name)) or ROLL_YEAR_RE.search(name)
     return int(match.group(0)) if match else None
 
 
@@ -175,7 +180,7 @@ def _is_full_certified_roll_name(name: str) -> bool:
         return False
     if "certif" not in lower:
         return False
-    if any(token in lower for token in ("mineral", "supplement", "prelim", "layout", "csv")):
+    if any(token in lower for token in ("mineral", "supp", "prelim", "layout", "csv")):
         return False
     if any(token in lower for token in ("_real", "r_&_mh", "r&mh", "r_mh")):
         return False
