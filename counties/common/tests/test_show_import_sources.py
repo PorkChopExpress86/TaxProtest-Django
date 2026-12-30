@@ -332,7 +332,7 @@ STEPS: dict[tuple[bool, str | None], dict[str, str | None]] = {
             UNRECORDED_GONE: IMPORT,
             UNRECORDED_SECOND_GONE: IMPORT,
         }
-        for state in ("prepared", "awaiting_review", "blocked")
+        for state in ("prepared", "awaiting_review", "approved", "blocked")
     },
     **{
         (True, state): {
@@ -343,7 +343,7 @@ STEPS: dict[tuple[bool, str | None], dict[str, str | None]] = {
             UNRECORDED_GONE: IMPORT,
             UNRECORDED_SECOND_GONE: IMPORT,
         }
-        for state in (None, "approved", "published")
+        for state in (None, "published")
     },
     (False, None): {
         DAMAGED: DELETE_AND_REPEAT,
@@ -359,7 +359,7 @@ STEPS: dict[tuple[bool, str | None], dict[str, str | None]] = {
 STEPS_FOR_READ_FOLDERS = {
     "prepared": (REJECT, IMPORT),
     "awaiting_review": (REJECT, IMPORT),
-    "approved": (DELETE_AND_IMPORT, IMPORT),
+    "approved": (REJECT, IMPORT),
     "published": (DELETE_AND_IMPORT, IMPORT),
     "superseded": (DELETE_AND_IMPORT, IMPORT),
 }
@@ -571,7 +571,7 @@ class StepTableTests(ShowImportSourcesTestCase):
         if step is not None:
             self.follow(step, newest)
             # A rejected recovery only declines to go back, so its files are no newer download.
-            declined = recovery and state in ("prepared", "awaiting_review")
+            declined = recovery and state in ("prepared", "awaiting_review", "approved")
             self.assert_no_newer_zip_is_lost(
                 self.kind_of(step), except_of=newest if declined else None
             )
@@ -1052,7 +1052,7 @@ class OutputTests(ShowImportSourcesTestCase):
             ("prepared", None),
             ("awaiting_review", None),
             ("blocked", None),
-            ("approved", "an import that took effect later counts instead"),
+            ("approved", None),
             ("published", "an import that took effect later counts instead"),
             ("rejected", None),
         ):

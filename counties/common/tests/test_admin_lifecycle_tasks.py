@@ -198,8 +198,8 @@ class AdminLifecycleTaskTests(TestCase):
         self.candidate.save()
         self.assertContains(self.client.get(url), "zero eligible properties")
 
-        # Source files, the published baseline and staged contents are rechecked when the
-        # decision runs in the worker, not while the page loads.
+        # Source files, the published baseline and staged contents are rechecked when an
+        # approval runs in the worker, not while the page loads.
         self.candidate.evidence = {"coverage": {"hard_failures": [], "requires_review": True}}
         self.candidate.save()
         with patch.object(import_review, "published_identity") as baseline:

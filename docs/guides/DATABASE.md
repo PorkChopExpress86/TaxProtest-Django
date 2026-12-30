@@ -198,7 +198,12 @@ applied. The "Re-download and run ETL pipeline" page in Django admin has the sam
 Apply it before anything else changes the published Harris data. Any publication in between,
 including a scheduled building or GIS import, makes the waiting candidate unusable, and so does a
 command that changes the published rows in place, such as `load_gis_data`. The candidate is then
-refused with "Published baseline changed" and must be prepared again.
+refused with "Published baseline changed" and must be prepared again. Prepare the new candidate first, and
+only then reject the old one under Import candidates in Django admin. **The order matters:** the new import
+can start from the files that the old candidate's import downloaded, but not once that candidate is
+rejected. It can then load older files from the download folder, with only a warning. Only when
+`show_import_sources` tells you to reject the candidate, because a file of it is lost, does the rejection
+come first.
 
 #### Which year an import loads (Harris)
 
@@ -676,7 +681,7 @@ after its dataset was superseded or rejected, unless a newer dataset still uses 
 then no longer be restored with a recovery import.
 
 A candidate that is waiting or blocked keeps its files. Rejecting it under Import candidates in Django
-admin starts the 90 days. An `approved` candidate can no longer be rejected.
+admin starts the 90 days. That includes an `approved` one: rejecting it withdraws the approval.
 
 An import without a candidate, such as `load_gis_data` or a dry run, has no dataset to retire. Each of
 its folders goes in the first cleanup at least 90 days after it ended, except:
@@ -734,7 +739,7 @@ An import, or approving or applying a candidate, can also stop with
 make sure that it can be read. If nobody has it any more, do the step that `show_import_sources` gives
 under the file's folder. It does not list a folder that is gone. Then do the step that it names above
 its list for the same import, whose id is in the path. If it names none, reject the candidate of that
-import if it is `prepared`, `awaiting_review` or `blocked`, and otherwise run a full import.
+import if it is `prepared`, `awaiting_review`, `approved` or `blocked`, and otherwise run a full import.
 
 If the step is to reject a candidate, leave its folder alone. If it is to delete the folder and run a
 full import, do this for Harris, with the year of the published dataset:

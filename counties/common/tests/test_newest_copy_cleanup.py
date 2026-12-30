@@ -210,7 +210,7 @@ class WaitingCandidateTests(NewestCopyTestCase):
                 self.assert_copies(good, waiting)
 
     def test_after_a_rejection_the_next_import_starts_from_the_copy_before_it(self):
-        for state in ("prepared", "awaiting_review", "blocked"):
+        for state in ("prepared", "awaiting_review", "approved", "blocked"):
             with self.subTest(state):
                 good = self.import_twice()
                 waiting = self.run_candidate_import(state)

@@ -249,7 +249,8 @@ refused: it would also place homes that have a parcel, by their address and with
 
 Do not run it with `--apply` while a Brazos candidate waits to be approved or applied. It changes the
 published rows that the candidate was compared with, so the candidate is then refused with "Published baseline
-changed" and must be prepared again.
+changed" and must be prepared again: [prepare the new candidate before you reject the old
+one](DATABASE.md#review-before-publishing-harris).
 
 The minimum is a share of the properties that still have no coordinates. So a second run on the same data
 finds only those that the first could not place, and is refused.

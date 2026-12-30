@@ -17,6 +17,11 @@ and approves the exact replacement. Publication rechecks source identity and the
 active dataset; changed inputs invalidate approval. The audit records the
 approver, time, reason, and observed publication result.
 
+Until the replacement is applied, an operator can withdraw the approval by
+rejecting it, also when it could still be published. The audit keeps both
+decisions. A publication does not retire other approved replacements by itself
+(#647, 2026-12-29).
+
 The shared Candidate lifecycle (ADR-0018) implements this. A *blocked* candidate
 is different: it has a hard failure that review cannot approve, so it is retired
 and loses its staged schema (`CONTEXT.md`, "Retired candidate").

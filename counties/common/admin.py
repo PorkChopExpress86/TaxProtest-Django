@@ -22,6 +22,7 @@ from counties.common.import_review import (
     captured_binding,
     check_recorded_qualification,
 )
+from counties.common.import_source_selection import CAN_BE_REJECTED
 from counties.common.import_states import CandidateState
 from counties.common.import_writers import (
     RecoveryRejected,
@@ -53,6 +54,12 @@ def render_source_availability(sources):
         )
         or "No exact retained sources recorded"
     )
+
+
+def decision_result(entry: ImportAuditEntry) -> str:
+    """Word a coverage review entry. A refused decision is stored as ``rejected`` too."""
+    refusal = entry.evidence.get("rejection")
+    return entry.result if refusal is None else f"refused: {refusal}"
 
 
 def queued(request, county: str, subject: str):
@@ -419,7 +426,7 @@ class ImportCandidateAdmin(admin.ModelAdmin):
                 "",
                 "<p>{} — {} — {} — {}</p>",
                 (
-                    (entry.created_at, entry.actor, entry.result, entry.reason)
+                    (entry.created_at, entry.actor, decision_result(entry), entry.reason)
                     for entry in obj.operation.audit_entries.filter(
                         kind="coverage_review"
                     ).order_by("created_at")
@@ -434,7 +441,7 @@ class ImportCandidateAdmin(admin.ModelAdmin):
         ):
             raise PermissionDenied
         candidate = get_object_or_404(ImportCandidate, pk=candidate_id)
-        review_error = None
+        is_approved = candidate.state == CandidateState.APPROVED
         if request.method == "POST":
             form = CandidateReviewForm(request.POST)
             if form.is_valid():
@@ -449,11 +456,15 @@ class ImportCandidateAdmin(admin.ModelAdmin):
                     request, candidate.county, f"Review decision for candidate {candidate.pk}"
                 )
         else:
-            try:
-                check_recorded_qualification(candidate)
-            except ImportReviewRejected as exc:
-                review_error = str(exc)
-            form = CandidateReviewForm(initial={"binding": captured_binding(candidate)})
+            initial = {"binding": captured_binding(candidate)}
+            if is_approved:
+                initial["decision"] = CandidateState.REJECTED
+            form = CandidateReviewForm(initial=initial)
+        review_error = None
+        try:
+            check_recorded_qualification(candidate)
+        except ImportReviewRejected as exc:
+            review_error = str(exc)
         return TemplateResponse(
             request,
             "admin/imports/review.html",
@@ -465,6 +476,8 @@ class ImportCandidateAdmin(admin.ModelAdmin):
                 "summary": evidence_summary(candidate.evidence),
                 "form": form,
                 "review_error": review_error,
+                "is_approved": is_approved,
+                "can_be_rejected": candidate.state in CAN_BE_REJECTED,
             },
         )
 

@@ -250,6 +250,35 @@ class CertifiedArchiveReplacedTests(BcadArchiveTestCase):
                 self.assertEqual(account.assessed_value, NEWER_VALUE)
 
 
+class ApprovedCandidateReplacedTests(BcadArchiveTestCase):
+    """A newer download is not lost with the approved candidate that it was made for (#647)."""
+
+    def test_an_import_before_the_rejection_keeps_the_newer_download(self):
+        self.stage_cad(NESTED_SEPTEMBER, assessed=NEWER_VALUE)
+        newer = (self.downloads / certified_archive_name(YEAR)).read_bytes()
+        self.stage_cad(JULY, assessed=OLDER_VALUE)
+        load = ("load_brazos_cad", "--year", str(YEAR))
+        with self.portal(CAD_LINK, newer):
+            self.run_command(*load, "--force", download=True)
+        old = ImportCandidate.objects.get()
+        self._review(old, "approved")
+        PropertyAccount.objects.create(prop_id="000000099999", tax_year=YEAR - 1)
+        self._apply(old)
+        old.refresh_from_db()
+        self.assertEqual(old.state, "approved")
+
+        self.run_command(*load)
+        self._review(old, "rejected")
+
+        old.refresh_from_db()
+        self.assertEqual(old.state, "rejected")
+        new = ImportCandidate.objects.exclude(pk=old.pk).get()
+        self.assertEqual(new.operation.warnings, [])
+        self._approve_and_apply(new)
+        account = PropertyAccount.objects.get(prop_id=PROP_ID, tax_year=YEAR)
+        self.assertEqual(account.assessed_value, NEWER_VALUE)
+
+
 class Deflate64ArchiveTests(BcadArchiveTestCase):
     """Property imports read archives that ``zipfile`` cannot decompress (#314)."""
 
