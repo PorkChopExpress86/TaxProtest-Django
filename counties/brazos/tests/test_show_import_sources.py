@@ -179,7 +179,22 @@ class LostFilesWithOtherYearsOfferedTests(RecoveredFilesTestCase):
             REFRESH, "--year", "2026", "--force", error="BCAD GIS portal selected source year 2027"
         )
 
-    def test_the_gis_zip_is_of_the_published_year(self):
+    def test_both_zips_of_the_published_year_from_disk(self):
+        published = self.publish_export(self.PUBLISHED)
+        east = self.longitude(2026)
+        folder = self.lose_the_certified_zip(published)
+        shutil.copy(folder / self.PUBLISHED.names[1], self.downloads)
+        shutil.rmtree(folder)
+        self.assert_the_refresh_fails()
+        self.assertEqual(self.longitude(2026), east)
+        self.place_certified_zip(self.PUBLISHED)
+
+        operation = self.run_import(REFRESH, KEPT, "--year", "2026")
+
+        self.assert_published(operation, self.PUBLISHED)
+        self.assertNotIn("The next import stops", self.show())
+
+    def test_the_gis_zip_after_load_brazos_cad(self):
         published = self.publish_export(self.PUBLISHED)
         east = self.longitude(2026)
         folder = self.lose_the_certified_zip(published)

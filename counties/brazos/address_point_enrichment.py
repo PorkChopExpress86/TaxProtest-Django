@@ -474,8 +474,8 @@ def _require_parcel_layer(year: int) -> None:
     ).exists():
         raise InvalidAddressPointEnrichmentRequest(
             f"BCAD's parcel layer is not loaded for {year}, so --apply would also place the homes "
-            'that have a parcel. Load the layer first: see step 2 of "Old import files" in '
-            "docs/guides/DATABASE.md."
+            'that have a parcel. Load the layer first: see "A lost file of a Brazos import" '
+            "in docs/guides/DATABASE.md."
         )
 
 

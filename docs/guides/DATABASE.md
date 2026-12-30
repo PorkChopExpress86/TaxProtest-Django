@@ -482,10 +482,11 @@ until no import runs, and move all of it, including every `.imports/` in it. The
 sometimes without a warning. If it happened, point the link at the folder where it is to stay, and run
 a full import that downloads: for Harris `etl_pipeline run --year <published year>`, for Brazos
 `refresh_brazos_annual --year <published year> --force`. Until it has published, do not use
-`--skip-download`. What [Old import files](#old-import-files) says about the full import holds here too.
-The GIS zip that Brazos can need for it is in the `.imports/` of the download folder that was in use
-before the link was changed. Copy it to the download folder that is in use now, with the command in that
-section, before its step 1.
+`--skip-download`, except where the steps for Brazos say so. What [Old import files](#old-import-files) says
+about the full import holds here too. For Brazos, follow [A lost file of a Brazos
+import](#a-lost-file-of-a-brazos-import) without deleting a folder. The zips for its step 1 are in the
+`.imports/` of the download folder that was in use before the link was changed: copy them to the one that is in
+use now.
 
 The full import does not load the assessment history. Load its years again as well, without
 `--skip-download`, and for Brazos with `--force`.
@@ -675,8 +676,10 @@ docker compose exec -T web sh -c 'cat > "$BCAD_DOWNLOAD_DIR"/bcad_certified_<yea
 docker compose exec web python manage.py refresh_brazos_annual --skip-download --year <year>
 ```
 
-`load_brazos_gis` and `enrich_brazos_coordinates` need only the GIS zip. Their commands are in step 2 for
-Brazos under [Old import files](#old-import-files).
+`load_brazos_gis` and `enrich_brazos_coordinates` need only the GIS zip. The command for
+`load_brazos_gis` is under [After `load_brazos_cad`](#after-load_brazos_cad), and the one for
+`enrich_brazos_coordinates` is under [The Brazos roll with earlier
+coordinates](#the-brazos-roll-with-earlier-coordinates).
 
 ### Old import files
 
@@ -735,6 +738,26 @@ superseded candidate still go after 90 days, also from a folder that itself stay
 copied files, such as XFS, a copy can take almost no space of its own, and `du` counts it in full.
 Compare `df -h` before and after.
 
+The cleanup also leaves the folders of a Harris assessment history import, which are under
+`assessment_history/.imports/`.
+
+`import_hcad_jur_exempt` leaves nothing for the cleanup. It deletes its extracted files when it ends,
+also after a dry run or a failure, and warns when it cannot. With `--keep-extracted` they stay until
+someone deletes their `.imports/<operation id>/` folder. `import_brazos_tax_rates` keeps only the web
+page with the rates, for good.
+
+Each cleanup is an Import operation with the intent `source_cleanup`, in Imports in Django admin. Its
+Warnings column names each candidate of the county that has been waiting, or blocked with files left,
+for 30 days or more, and any file or folder it could not remove. The next cleanup tries that again,
+unless the folder has become the newest copy since.
+A cleanup that meets a running import of its county ends `failed` and removes nothing.
+
+To run one by hand, which prints the same warnings:
+
+```bash
+docker compose exec web python manage.py cleanup_import_sources --county harris --reason "Free disk space"
+```
+
 **When an import stops** with `Retained source files changed or are unavailable: <operation id>`, run
 `show_import_sources` for its county and do the step that it names. A missing extracted file is in its
 zip, usually the one in the same import's copy of the download folder.
@@ -765,7 +788,7 @@ docker compose exec web python manage.py etl_pipeline run --year <published year
 ```
 
 The import can warn that the retained sources are unavailable, which is expected. Until it has
-published, do not run an import with `--skip-download`: it can load older files. Before you delete a
+published, do not run a Harris import with `--skip-download`: it can load older files. Before you delete a
 folder:
 
 - The dataset that the lost file belonged to can no longer be restored with a recovery import.
@@ -781,66 +804,119 @@ folder:
   years that the import loaded. If the folder is not under `assessment_history/`, give the same
   `--download-root` and `--extract-root` as before.
 
-**For Brazos** the full import is `refresh_brazos_annual --year <published year> --force`. Until it has
-published, an import without `--force` can load older files too. The refresh keeps the position of
-a home that was placed by its address, if that address is unchanged. Once it has published, place the homes
-that have no position yet: [GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out).
+For a Brazos import, follow [the steps for a lost file](#a-lost-file-of-a-brazos-import).
 
-The refresh fails when BCAD's newest GIS files are of another year. So before you delete the folder,
-copy its GIS zip to the download folder, as shown below. Do not copy it if it is the lost file, or if a
-newer version of the same zip is in the download folder or in a newer folder that supplies its files to
-a later import. `show_import_sources` lists the zips of each folder.
+#### A lost file of a Brazos import
 
-```bash
-docker compose exec web sh -c 'cp <folder>/bcad_gis_<year>.zip "$BCAD_DOWNLOAD_DIR"/'
-```
+If no file is lost and only the parcel data is missing, go to [After `load_brazos_cad`](#after-load_brazos_cad).
 
-If the refresh has failed for that reason, the published data is as it was. Do not run step 1 when there
-is no GIS zip of the published year or an earlier one in the download folder, or in the newer folder above,
-and BCAD's newest one is of a later year: step 2 then fails, and the county stays without coordinates.
+Do this when `show_import_sources`, or the text above, says to run a full import. Delete the folder in step 2
+only if the step that you follow says so. If the folder is gone, skip step 1 too. Below, `<year>` is the
+published year, and `<earlier year>` one before it. The first two points of the list above, about recovery
+imports, hold here too.
 
-1. Run `load_brazos_cad --year <published year> --force`. It publishes at once, without coordinates,
-   comparables and reports.
-2. Load the GIS zip again, with the first command if it is of the published year, and with the second
-   if it is of an earlier year:
+1. Copy the zips of the folder that are not lost to the download folder. Leave out a zip of which a newer
+   version is in the download folder, or in a newer folder that supplies its files to a later import.
+   `show_import_sources` lists the zips of each folder.
 
    ```bash
-   docker compose exec web python manage.py load_brazos_gis --skip-download --year <published year>
-   docker compose exec web python manage.py enrich_brazos_coordinates --year <published year> \
-     --source-year <year of the zip> --skip-download --apply --minimum-match-rate <0 to 1>
+   docker compose exec web sh -c 'cp <folder>/bcad_certified_<year>.zip "$BCAD_DOWNLOAD_DIR"/'
+   docker compose exec web sh -c 'cp <folder>/bcad_gis_<year of the GIS zip>.zip "$BCAD_DOWNLOAD_DIR"/'
    ```
 
-   If there is no such zip, leave out `--skip-download`. The command then downloads BCAD's newest one: use
-   the first command if that is of the published year, and the second if it is of an earlier year. Neither
-   can load one of a later year.
+2. Delete the folder, if the step says so:
 
-   `load_brazos_gis` ends with a candidate that is `awaiting_review`: approve and apply it in Django
-   admin. Until then the county stays without coordinates. `enrich_brazos_coordinates` writes at once.
-3. Once step 2 is done, and the candidate of `load_brazos_gis` is applied, place the homes that BCAD's
-   parcel layer leaves out again: [GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out).
+   ```bash
+   docker compose exec web rm -r <folder>
+   ```
 
-If the folder also has certified zips of other years, which a history import downloaded, run
-`import_brazos_assessment_history` with `--force` for these years at the end.
+   Then run the full import. It downloads both zips again. Until it has published, an import without
+   `--force` can load older files.
 
-The cleanup also leaves the folders of a Harris assessment history import, which are under
-`assessment_history/.imports/`.
+   ```bash
+   docker compose exec web python manage.py refresh_brazos_annual --year <year> --force
+   ```
 
-`import_hcad_jur_exempt` leaves nothing for the cleanup. It deletes its extracted files when it ends,
-also after a dry run or a failure, and warns when it cannot. With `--keep-extracted` they stay until
-someone deletes their `.imports/<operation id>/` folder. `import_brazos_tax_rates` keeps only the web
-page with the rates, for good.
+   It can warn `Retained sources of <operation id> are unavailable; copied the base root`, which is expected.
+3. Once it has published, place the homes that have no position yet:
+   [GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out). The refresh keeps the position of a home
+   that was placed by its address, if that address is unchanged.
+4. If the folder also had certified zips of other years, which a history import downloaded, run
+   `import_brazos_assessment_history` with `--force` for these years.
 
-Each cleanup is an Import operation with the intent `source_cleanup`, in Imports in Django admin. Its
-Warnings column names each candidate of the county that has been waiting, or blocked with files left,
-for 30 days or more, and any file or folder it could not remove. The next cleanup tries that again,
-unless the folder has become the newest copy since.
-A cleanup that meets a running import of its county ends `failed` and removes nothing.
+**If the refresh is refused** with `BCAD GIS portal selected source year <other year>, not requested source year
+<year>.`, the published data is as it was. BCAD's newest GIS archive is then of another year, and the command
+downloads no other. What to do depends on the GIS zips that you can get: from the download folder, from a kept
+folder, or from [BCAD's GIS page](https://brazoscad.org/tax-information/gis/), which lists older years too and
+from where you can download by hand. The zips of 2020 to 2024 there hold several parcel layers, and every
+import refuses them. Whichever row applies, do step 4 afterwards too.
 
-To run one by hand, which prints the same warnings:
+| GIS zip that you can get | BCAD's newest | What to do | Result |
+|---|---|---|---|
+| Of the published year | Any other year | [Load both zips from disk](#both-brazos-zips-from-disk) | Complete, and never without coordinates |
+| None of the published year or an earlier one | A later year | Nothing. Do **not** run `load_brazos_cad`: no command could then load coordinates | The published data stays as it is |
+| Of an earlier year only | Any other year | [Load the roll, then the earlier coordinates](#the-brazos-roll-with-earlier-coordinates) | Without coordinates between the two commands. Then with the earlier ones, but without the living areas and other facts of the parcel data |
+
+##### Both Brazos zips from disk
+
+Put the certified zip and the GIS zip of the published year in the download folder, if they are not there yet.
+For a zip in a kept folder, use the copy commands in step 1 of [the steps above](#a-lost-file-of-a-brazos-import).
+For one that you downloaded from BCAD's pages, use its `cat` command at the end of [When BCAD posts other
+Brazos files](#when-bcad-posts-other-brazos-files), but not yet the refresh after it.
+
+Then check that both zips are the versions that you want. If one is not, replace it with the same commands. The
+refresh publishes what lies there, usually at once, also an older zip or one that a recovery import had
+replaced. Do not rely on a warning such as `Using ..., not ..., which import ... downloaded later`: it comes
+only for some of these zips.
 
 ```bash
-docker compose exec web python manage.py cleanup_import_sources --county harris --reason "Free disk space"
+docker compose exec web python manage.py refresh_brazos_annual --skip-download --year <year>
 ```
+
+`--skip-download` reads only the download folder and the newest kept folder, so a zip in an older kept folder
+must be copied first. If one of the two zips is missing, the command fails and changes nothing.
+
+##### The Brazos roll with earlier coordinates
+
+First put the GIS zip of the earlier year in the download folder, as above. If it is only in an older kept
+folder, the first command publishes without coordinates and the second then fails. It can stay away only when
+that year is BCAD's newest: then leave out `--skip-download`.
+
+```bash
+docker compose exec web python manage.py load_brazos_cad --year <year> --force
+docker compose exec web python manage.py enrich_brazos_coordinates --year <year> \
+  --source-year <earlier year> --skip-download --apply --minimum-match-rate <0 to 1>
+```
+
+Both write at once. Then place the homes that have no position:
+[GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out).
+
+##### After `load_brazos_cad`
+
+When `load_brazos_cad` has published, no home has coordinates, so there are no comparables and reports. To load
+the parcel layer of the published year, use the first of these that fits:
+
+- With both zips of that year: [load both zips from disk](#both-brazos-zips-from-disk).
+- When BCAD's newest GIS archive is of that year:
+
+  ```bash
+  docker compose exec web python manage.py refresh_brazos_annual --year <year> --force
+  ```
+
+- With only the GIS zip of that year in the download folder:
+
+  ```bash
+  docker compose exec web python manage.py load_brazos_gis --skip-download --year <year>
+  ```
+
+  When BCAD's newest is of that year, this also works without `--skip-download` and without the zip.
+
+Each ends with a candidate that is `awaiting_review`, with the reason `comparable: eligible comparison baseline
+unavailable`: approve and apply it in Django admin. With only a GIS zip of an earlier year, run the second
+command of [the roll with earlier coordinates](#the-brazos-roll-with-earlier-coordinates), which writes at once.
+
+Then place all the homes that the parcel layer leaves out again:
+[GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out). `load_brazos_cad` removed their positions.
 
 ---
 

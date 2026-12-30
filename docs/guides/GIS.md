@@ -262,8 +262,8 @@ county's address points nor the US Census geocoder places a property" then mean 
 A home that keeps its position is not looked up again, so a newer address point or a later change of the
 matching rules does not reach it.
 
-If the import published no parcel data, load the parcel layer first (step 2 of [Old import
-files](DATABASE.md#old-import-files)). Until then every home is without coordinates, so `--apply` is
+If the import published no parcel data, load the parcel layer first: [After
+`load_brazos_cad`](DATABASE.md#after-load_brazos_cad). Until then every home is without coordinates, so `--apply` is
 refused: it would also place homes that have a parcel, by their address and with the export's living area.
 
 Do not run it with `--apply` while a Brazos candidate waits to be approved or applied. It changes the
