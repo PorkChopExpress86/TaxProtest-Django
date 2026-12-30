@@ -100,3 +100,5 @@ you do need the live stack, preview with `docker compose --dry-run`.
   first list the open candidates with
   `docker exec taxprotest-web timeout 60 python manage.py check_running_imports`, which works from
   any checkout on the deployment host.
+- To see what the live site has published, each county's tax year and its tax rates by year, run
+  `docker exec taxprotest-web timeout 60 python manage.py show_published_data` there. It only reads.
