@@ -210,6 +210,13 @@ class AmenityTests(TestCase):
             self.add_feature(county, HOMES[1], "Carport")
             self.assertEqual(self.points(county), [4.0, 4.0, 0.0])
             self.assertEqual(self.comps(county)[HOMES[0]].features, "Carport (2)")
+            # Five labels come before it, so the limit cuts the feature row of the comparable.
+            for name in ("Balcony", "Built-ins", "Cabana", "Canopy", "Card Room"):
+                self.add_feature(county, HOMES[0], name)
+            self.assertEqual(
+                self.comps(county)[HOMES[0]].features,
+                "Balcony (2), Built-ins (2), Cabana (2), Canopy (2), Card Room (2), Carport",
+            )
 
     def test_amenities_do_not_count_when_only_the_land_is_compared(self):
         for county in self.each_county():

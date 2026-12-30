@@ -119,18 +119,18 @@ def _format_feature_list(
     field, so the label is built from the pair rather than looked up.
     """
     counts: dict[str, int] = {}
+    types: dict[str, str] = {}
     for feature in features:
         label = feature.feature_type or "Unknown"
         if feature.feature_value:
             label = f"{label} ({feature.feature_value})"
         counts[label] = counts.get(label, 0) + 1
+        types[label] = feature.feature_type
 
     # The limit is for the feature rows: an amenity counts in the score, so it is always named.
     shown = sorted(counts.items())[:max_features]
-    # A carport can be in both sources, and then only the feature row is named.
-    shown += [
-        (amenity, 1) for amenity in amenities - {feature.feature_type for feature in features}
-    ]
+    # A carport can be in both sources. When its feature row is shown, that one names it.
+    shown += [(amenity, 1) for amenity in amenities - {types[label] for label, _ in shown}]
 
     items = [f"{label} x{count}" if count > 1 else label for label, count in sorted(shown)]
     return ", ".join(items) if items else "None"
