@@ -243,7 +243,7 @@ class AddressPointEnrichmentResult:
 
 
 class BrazosAddressPointEnrichment:
-    """Measure which properties the two sources can place, and place them."""
+    """Measure which properties the two sources can place, place them, and check the points."""
 
     def __init__(self, reporter: StageReporter | None = None):
         self._reporter = reporter or SilentStageReporter()

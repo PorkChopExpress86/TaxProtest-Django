@@ -60,4 +60,4 @@ First it says "Coordinates with source provenance are unavailable", then it list
   others. For that, run `verify.sh down` and `up`.
 - The stand-ins show how the command treats an answer, not that the services still give it. For a change to
   a request or to how an answer is read, also run the command without `--apply` against the real services:
-  `verify.sh exec python manage.py enrich_brazos_address_points --year 2025`, which takes about 2 minutes.
+  `verify.sh exec python manage.py enrich_brazos_address_points --year 2025`, which takes some minutes.

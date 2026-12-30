@@ -159,6 +159,8 @@ class AccuracyTests(AddressPointTestCase):
         self.add_home(5, "EGRET ST", improvement="C")
         self.add_home(6, "EGRET ST", improvement="")
         self.add_home(7, "EGRET ST", year=YEAR - 1)
+        # Home 4 had a parcel in the year before.
+        self.add_home(4, "EGRET ST", year=YEAR - 1)
         self.add_home(8, "EGRET ST", coordinate_source_year=YEAR - 1)
         for number in range(2, 9):
             self.add_point(number, 10, name="EGRET")
