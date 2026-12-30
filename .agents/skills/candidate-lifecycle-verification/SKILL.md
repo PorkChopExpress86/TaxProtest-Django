@@ -19,7 +19,7 @@ Checks every reachable interleaving of two concurrent county import operations a
 
 ## Coverage record
 
-Lifecycle hash of the files last confirmed true to the spec: `3d87d85b77d1747c`
+Lifecycle hash of the files last confirmed true to the spec: `fe66f8bd1bfc87a5`
 
 - `counties/common/candidate_lifecycle.py`: `prepare`, `publish`, `apply`
 - `counties/common/candidate_transitions.py`: `end_preparation`, `block_unsaved_preparation`, `block_unfinished`, `decide_review`, `publish_candidate`
@@ -46,7 +46,7 @@ Lifecycle hash of the files last confirmed true to the spec: `3d87d85b77d1747c`
 .agents/skills/candidate-lifecycle-verification/scripts/check.sh
 ```
 
-If the pstack `/statechart` skill is installed, read the TLC result with it (pass `spec/CandidateLifecycle.tla`, `spec/CandidateLifecycle.cfg`, and `spec/view.mjs`). `/statechart` renders the shortest counterexample path in plain words when an invariant breaks, or draws the statechart when all invariants pass. All six invariants pass (57,992 distinct states, 0 errors).
+If the pstack `/statechart` skill is installed, read the TLC result with it (pass `spec/CandidateLifecycle.tla`, `spec/CandidateLifecycle.cfg`, and `spec/view.mjs`). `/statechart` renders the shortest counterexample path in plain words when an invariant breaks, or draws the statechart when all invariants pass. All six invariants pass (72,184 distinct states, 0 errors).
 
 ## Telling a real bug from model drift
 
@@ -56,7 +56,7 @@ If the pstack `/statechart` skill is installed, read the TLC result with it (pas
 
 ## Scope, bounds, and assumptions
 
-- Bounded to 1 county, 2 concurrent workers (`w1`, `w2`), 2 candidates (`c1`, `c2`), and `publishedVersion <= 2` (57,992 distinct states, checked in ~3s).
+- Bounded to 1 county, 2 concurrent workers (`w1`, `w2`), 2 candidates (`c1`, `c2`), and `publishedVersion <= 2` (72,184 distinct states, checked in ~3s).
 - Assumes PostgreSQL `SELECT ... FOR UPDATE` and advisory locks (`pg_try_advisory_lock`) are atomic at the database boundary.
 - Does not cover an operation's own lock (`operation_alive`, `operation_is_alive`) or the moment its row is stored.
 - Does not cover SQL DDL internals inside `candidate_staging.py`, filesystem SHA-256 hashing of retained sources, or `recover()` replay validation (`import_recovery.py`).

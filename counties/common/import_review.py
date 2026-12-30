@@ -19,6 +19,13 @@ from counties.common.import_states import RETIRED_CANDIDATE_STATES, CandidateSta
 from counties.common.import_writers import fenced_write
 from counties.common.models import ImportAuditEntry, ImportCandidate
 
+DECISION_IS_FINAL = (
+    CandidateState.REJECTED,
+    CandidateState.PUBLISHED,
+    CandidateState.SUPERSEDED,
+)
+"""The states that no review decision can leave. An approval can be withdrawn by a rejection."""
+
 
 class ImportReviewRejected(ValueError):
     pass
@@ -200,11 +207,8 @@ def review_candidate(candidate, *, user, reason: str, decision: str, expected_bi
         ):
             with fenced_write():
                 candidate = ImportCandidate.objects.select_for_update().get(pk=candidate.pk)
-                if candidate.state in (
-                    CandidateState.APPROVED,
-                    CandidateState.REJECTED,
-                    CandidateState.PUBLISHED,
-                    CandidateState.SUPERSEDED,
+                if candidate.state in DECISION_IS_FINAL or (
+                    candidate.state == decision == CandidateState.APPROVED
                 ):
                     raise ImportReviewRejected(
                         "Candidate already has a review decision or publication"

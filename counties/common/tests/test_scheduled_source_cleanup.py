@@ -788,6 +788,14 @@ class NamedCandidateContract(AdminDecisions):
 
         self.assertEqual(self.names(), [])
 
+    def test_rejecting_an_approved_candidate_ends_the_warning(self):
+        self.assertEqual(self.review(self.candidate, "approved"), "approved")
+        self.assertEqual(self.names(), [str(self.candidate.pk)])
+
+        self.assertEqual(self.review(self.candidate, "rejected"), "rejected")
+
+        self.assertEqual(self.names(), [])
+
     def test_applying_an_approved_or_prepared_candidate_ends_the_warning(self):
         self.assertEqual(self.review(self.candidate, "approved"), "approved")
         self.assertEqual(self.names(), [str(self.candidate.pk)])

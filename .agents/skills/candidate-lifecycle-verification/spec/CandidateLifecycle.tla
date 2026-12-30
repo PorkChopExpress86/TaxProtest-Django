@@ -205,7 +205,7 @@ ReviewReject(w, c) ==
     /\ workerPc[w] = "reconciled"
     /\ writerOwner = w
     /\ lockHolder = w
-    /\ candState[c] \in {"prepared", "awaiting_review", "blocked"}
+    /\ candState[c] \in {"prepared", "awaiting_review", "approved", "blocked"}
     /\ candState' = [candState EXCEPT ![c] = "rejected"]
     /\ candSchema' = [candSchema EXCEPT ![c] = FALSE]
     /\ candFallbackBlocked' = [candFallbackBlocked EXCEPT ![c] = FALSE]

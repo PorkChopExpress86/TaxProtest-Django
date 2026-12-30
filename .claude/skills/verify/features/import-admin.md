@@ -9,7 +9,7 @@ candidate it held. A Celery worker does the work, so each page only reports that
   prepared candidate, and is refused together with "Skip load".
 - `import-status`: the same page shows the last queued task's state, step and result.
 - `import-review`: "Review coverage" approves or rejects a candidate that loses coverage. Approval does
-  not publish.
+  not publish. An approved candidate can still be rejected, which withdraws the approval.
 - `import-apply`: "Apply qualified candidate" publishes a prepared or approved candidate.
 
 ## How to get to it (user POV)
@@ -55,6 +55,10 @@ Preconditions:
   fails with "Coverage review approval is required before publication". Keep "Approve coverage
   exception", fill "Review justification" and click "Record review decision". The candidate becomes
   `approved` and nothing is published until it is applied.
+- **Withdraw.** Open "Review coverage" of the approved candidate again. It says "This candidate is
+  approved. You can still reject it", and "Reject candidate" is selected. Fill "Review justification" and
+  click "Record review decision". The candidate becomes `rejected`, and its "Coverage review history" has
+  both decisions. "Apply qualified candidate" then fails and publishes nothing.
 
 ## Gotchas
 

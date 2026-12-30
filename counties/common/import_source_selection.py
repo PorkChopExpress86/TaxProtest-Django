@@ -44,6 +44,7 @@ _RECOVERY = "recovery"
 CAN_BE_REJECTED = (
     CandidateState.PREPARED,
     CandidateState.AWAITING_REVIEW,
+    CandidateState.APPROVED,
     CandidateState.BLOCKED,
 )
 """The states of a candidate that waits or is blocked. No import starts from its files once it is
@@ -966,8 +967,8 @@ def newest_copies(county: str) -> set[Path]:
             if not copy.is_dir():
                 continue  # removed, or made in another folder that ``root`` led to then
             copies.add(copy.resolve())
-            # A prepared, awaiting-review or blocked candidate can still be rejected, and then
-            # no import starts from its copy.
+            # A prepared, awaiting-review, approved or blocked candidate can still be rejected,
+            # and then no import starts from its copy.
             if state in (None, CandidateState.PUBLISHED):
                 settled.add(folder)
     return copies
