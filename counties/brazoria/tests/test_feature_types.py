@@ -74,6 +74,12 @@ UNKNOWN_WARNING = (
     f"Attribute types in {IMPROVEMENT_DETAIL_ATTR_DESCRIPTION.filename} "
     "that this import does not know were not stored: "
 )
+UNREADABLE = [
+    f"1 'Plumbing' values in {IMPROVEMENT_DETAIL_ATTR_DESCRIPTION.filename} were PACS codes or "
+    "unparseable and were left null.",
+    f"1 numeric building attribute values in {IMPROVEMENT_DETAIL_ATTR_DESCRIPTION.filename} could "
+    "not be parsed and were left null.",
+]
 TOO_LARGE = 99999999999
 
 # (prop_id, attribute type, value)
@@ -230,6 +236,21 @@ class BrazoriaFeatureTypeTests(TestCase):
                 "unparseable_bathrooms",
             },
         )
+
+    def test_each_warning_about_unreadable_values_is_stored_and_printed_once(self):
+        # The helper's roll has one Plumbing code already.
+        self._write_sources([(PROP, "Number of Bedrooms", "many")])
+        for command in ("refresh_brazoria_annual", "load_brazoria_cad"):
+            for flags, warnings in ((("--dry-run",), []), ((), UNREADABLE)):
+                with self.subTest(command, flags=flags):
+                    out = StringIO()
+                    call_command(
+                        command, "--year", str(YEAR), "--skip-download", *flags, stdout=out
+                    )
+                    operation = ImportOperation.objects.latest("started_at")
+                    self.assertEqual(operation.warnings, warnings)
+                    printed = [out.getvalue().count(warning) for warning in UNREADABLE]
+                    self.assertEqual(printed, [1, 1] if warnings else [0, 0])
 
     def test_a_detail_seq_too_large_does_not_matter_in_a_row_that_is_not_stored(self):
         self._publish(

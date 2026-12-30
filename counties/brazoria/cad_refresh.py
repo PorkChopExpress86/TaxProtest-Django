@@ -642,18 +642,6 @@ class CadRefreshStage:
         self.unparseable_bathrooms = unparseable_bathrooms
         self.unparseable_numeric_attributes = unparseable_numeric
         self.unknown_attribute_types = unknown_types
-        if unparseable_bathrooms:
-            logger.warning(
-                "%s: %d 'Plumbing' values didn't match any known format and were left null",
-                IMPROVEMENT_DETAIL_ATTR_DESCRIPTION.filename,
-                unparseable_bathrooms,
-            )
-        if unparseable_numeric:
-            logger.warning(
-                "%s: %d numeric building attribute values could not be parsed and were left null",
-                IMPROVEMENT_DETAIL_ATTR_DESCRIPTION.filename,
-                unparseable_numeric,
-            )
 
         characteristics = [
             PropertyBuildingCharacteristic(
@@ -805,6 +793,8 @@ class CadRefreshStage:
                 f"{IMPROVEMENT_DETAIL_ATTR_DESCRIPTION.filename} could not be parsed and "
                 "were left null."
             )
+        for warning in warnings:
+            self.stdout.write(self.style.WARNING(warning))
         if self.unknown_attribute_types:
             # No metric: the candidate's evidence keys stay as they are (ADR-0024).
             warnings.append(_unknown_types_warning(self.unknown_attribute_types))
