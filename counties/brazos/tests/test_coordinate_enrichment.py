@@ -577,7 +577,11 @@ class OfflineSourceYearTests(TestCase):
         self.assertEqual(self._loaded_years(), [2025, 2025])
 
     def _assert_no_archive(self, start: str, advice: str, *flags: str) -> None:
-        """The year that names an archive is ``--source-year`` here, so ``--year`` is no advice."""
+        """The advice names no year option.
+
+        Several commands show it, and only this one has ``--source-year``. ``--year`` is the target
+        year here.
+        """
         with self.assertRaises(CommandError) as raised:
             self._enrich(*flags)
 

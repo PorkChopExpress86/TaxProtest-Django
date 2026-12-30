@@ -313,6 +313,24 @@ class RestoredFilesTests(RecoveredFilesTestCase):
             "is of 2026.",
         )
 
+    def test_the_year_of_a_zip_that_was_replaced_is_not_advised(self):
+        """Only the download folder has the zip of 2026. The import leaves it out."""
+        first = self.publish_export(FIRST, CAD)
+        (self.downloads / SECOND.names[1]).write_bytes(SECOND.parcels)
+        self.publish_export(SECOND, REFRESH, "--force")
+        self.restore_and_apply(first)
+        folder = self.extracted / "gis" / "2025"
+        folder.mkdir(parents=True)
+        write_fixture_shapefile(folder / "Parcels.shp")
+
+        with self.assertRaises(CommandError) as raised:
+            self.run_import("enrich_brazos_coordinates", "--year", "2026", KEPT)
+
+        message = str(raised.exception)
+        self.assertIn("archive not found", message)
+        self.assertIn("bcad_gis_2025.zip", message)
+        self.assertNotIn("name the year of an archive already on disk", message)
+
     def test_imports_after_a_history_import_load_the_restored_files(self):
         first = self.publish_both()
         self.load_history()
