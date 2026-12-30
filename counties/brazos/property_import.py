@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from django.core.management.base import CommandError
 
 from counties.brazos.cad_refresh import CadRefreshStage
+from counties.brazos.carried_positions import carry_positions, published_placements
 from counties.brazos.gis_refresh import GisRefreshStage
 from counties.brazos.models import (
     BrazosPropertySnapshot,
@@ -163,6 +164,11 @@ def brazos_candidate_load(
                 "cad": dict(result.cad.metrics) if result.cad else None,
                 "gis": dict(result.gis.metrics) if result.gis else None,
                 "inspection": operation.evidence.get("inspection", {}),
+                **(
+                    {}
+                    if result.carried_positions is None
+                    else {"carried_positions": dict(result.carried_positions)}
+                ),
             },
             audit={
                 "capabilities": (
@@ -424,8 +430,13 @@ class BrazosPropertyImport:
         """
         sources = self._checked_sources(request, operation)
         with fenced_write():
+            # Without a roll the published rows stay. Without parcel data the import publishes no
+            # position at all, on purpose (ADR-0015).
+            carries = sources.cad is not None and sources.gis is not None
+            placements = published_placements() if carries else []
             cad = sources.cad.persist(operation) if sources.cad else None
             gis = sources.gis.persist(operation) if sources.gis else None
+            carried = carry_positions(placements, sources.target_year) if carries else None
             snapshot = self._publish_snapshot(
                 tax_year=sources.target_year,
                 outcome=sources.outcome,
@@ -439,6 +450,7 @@ class BrazosPropertyImport:
             gis=gis,
             snapshot_id=snapshot.pk,
             dry_run=False,
+            carried_positions=carried,
         )
 
     def _publish_snapshot(

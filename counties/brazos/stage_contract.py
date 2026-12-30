@@ -130,3 +130,5 @@ class PropertyImportResult:
     prepared: bool = False
     workflow_state: str = CandidateState.PUBLISHED
     already_applied: bool = False
+    #: The counts of ``carry_positions``, for an import that loaded a roll and parcel data.
+    carried_positions: Mapping[str, int] | None = None

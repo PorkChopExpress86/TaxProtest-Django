@@ -66,7 +66,8 @@ _Avoid_: refresh, import, source validation
 **Annual refresh**:
 The complete current-year Brazos property snapshot: a year-matched certified
 CAD rebuild followed by GIS enrichment, available only after both persistence
-stages commit.
+stages commit. It keeps the positions that an Address-point enrichment gave to
+homes whose address is unchanged and that have no parcel in the new layer.
 _Avoid_: CAD load, GIS load, partial refresh
 
 **BCAD source check**:
@@ -101,7 +102,8 @@ year, for the properties that own a residential improvement and have no
 coordinates, from Brazos County's 911 address points and then from the US Census
 geocoder. A property that it places and that has no living area also gets the
 one in the certified export. It records the source of every coordinate it
-writes; it never creates an Annual refresh and never supplies tax impact.
+writes; it never creates an Annual refresh and never supplies tax impact. A later
+import with parcel data keeps its positions, and one without loses them.
 _Avoid_: Coordinate enrichment, GIS refresh, geocoding
 
 **Address-point enrichment outcome**:
@@ -121,7 +123,8 @@ layer gives a point inside the property's parcel. The county's 911 address point
 give the site point of its address. The US Census geocoder gives a place on the
 street, worked out from the house number without the unit, so the units of one
 building share it. The parcel layer's position replaces the other two, and the
-geocoder is asked only about what the address points do not place.
+geocoder is asked only about what the address points do not place. A position that
+a later import keeps also keeps its source and source year.
 _Avoid_: coordinate quality, geocode for a parcel or an address point
 
 ## Shared protest analysis

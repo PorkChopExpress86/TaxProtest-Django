@@ -647,8 +647,9 @@ was loaded without one.
 
 1. Run the command. It publishes at once, unless its candidate is held for review: then approve and apply
    it in Django admin.
-2. Once it is published, place the homes that BCAD's parcel layer leaves out again:
-   [GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out).
+2. Once it is published, place the homes that BCAD's parcel layer leaves out and that have no position yet:
+   [GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out). The refresh keeps the position of the
+   others.
 3. After a newer year, load its tax rates with `import_brazos_tax_rates`, without `--year`. It stores them
    under the year in the heading of BCAD's rates page, which its last line names. If that is an earlier year,
    BCAD has not posted the new rates yet. The weekly check names the command once the page shows the loaded
@@ -781,9 +782,9 @@ folder:
   `--download-root` and `--extract-root` as before.
 
 **For Brazos** the full import is `refresh_brazos_annual --year <published year> --force`. Until it has
-published, an import without `--force` can load older files too. Once it has published, place the
-homes that BCAD's parcel layer leaves out again:
-[GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out).
+published, an import without `--force` can load older files too. The refresh keeps the position of
+a home that was placed by its address, if that address is unchanged. Once it has published, place the homes
+that have no position yet: [GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out).
 
 The refresh fails when BCAD's newest GIS files are of another year. So before you delete the folder,
 copy its GIS zip to the download folder, as shown below. Do not copy it if it is the lost file, or if a

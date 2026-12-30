@@ -21,9 +21,11 @@ class Command(BaseCommand):
         "improvement the county's 911 address points can place, and how many of the others the US "
         "Census geocoder can place. With --apply, place them, "
         "and give those without a living area the one in the certified export. "
-        "An import that publishes the Brazos property data, also a recovery import, recreates the "
-        "properties without what this command gave them. Only load_brazos_gis keeps it. Apply this "
-        "command again after such an import. --apply is refused before the parcel layer is loaded."
+        "A later import with parcel data keeps the position of a home whose address is unchanged. "
+        "One without parcel data, such as load_brazos_cad, loses them all. Once an import is "
+        "published, run this command again, first without --apply, to place the homes that have no "
+        "position. Do not use --apply while a Brazos candidate waits to be approved or applied. "
+        "--apply is refused before the parcel layer is loaded."
     )
 
     def add_arguments(self, parser):
