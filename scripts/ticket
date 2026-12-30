@@ -97,6 +97,7 @@ read_options() {
   local county counties
   [ $# -ne 0 ] || return 0
   [ $# -eq 2 ] && [ "$1" = --no-candidates ] && [ -n "$2" ] || usage
+  [[ "$2" != *$'\n'* ]] || stop "no county (a line break in the list)"
   [[ ",$2," != *,,* ]] || stop "no county (an empty name in $2)"
   IFS=, read -ra counties <<<"$2"
   for county in "${counties[@]}"; do

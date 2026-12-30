@@ -267,6 +267,12 @@ for command in "merge 9 $tip" "land 9 issue-7-topic"; do
         expect_stop "no county (an empty name in $list)" $command --no-candidates "$list"
         expect_nothing_ran "list $list"
     done
+    # `read` takes only the first line, so the counties after it would not be checked.
+    for list in $'brazos\nharris' $'brazos,\nharris'; do
+        # shellcheck disable=SC2086
+        expect_stop "no county (a line break in the list)" $command --no-candidates "$list"
+        expect_nothing_ran "a list with a line break"
+    done
     for option in "--no-candidates" "--no-candidate brazos" "brazos --no-candidates" "--no-candidates brazos harris"; do
         code=0
         # shellcheck disable=SC2086
