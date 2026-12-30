@@ -3,14 +3,15 @@
 #
 #   scripts/ticket claim <issue>... <topic>   # check that each is free, make a worktree, assign, comment
 #   scripts/ticket push <worktree>         # its name or full path: merge main in, push, wait for CI
-#   scripts/ticket merge <pr> <commit>     # check the merge conditions, then merge
+#   scripts/ticket merge <pr> <commit> [--no-candidates <county>,...]   # check the conditions, then merge
 #   scripts/ticket confirm <commit>        # wait for the deploy, then check the live pages
-#   scripts/ticket land <pr> <worktree>    # push, merge and confirm; again if main moved meanwhile
+#   scripts/ticket land <pr> <worktree> [--no-candidates <county>,...]  # push, merge, confirm; again if main moved
 #
 # `merge` and `land` deploy to production, so run them only when the user has approved merging. Each
-# command stops at the first condition that does not hold and says which. They cannot judge two of them:
-# that the review is finished, and the ADR-0024 release rule, because they merge straight after they
-# print the open candidates. For a branch under that rule, list the candidates after `push`, then `merge`.
+# command stops at the first condition that does not hold and says which. They cannot judge that the review
+# is finished, nor whether the branch changes stored import evidence. If it does, name each county whose
+# evidence changes with --no-candidates: they then hold to the release rule of ADR-0024 and stop when a
+# candidate of such a county waits. Without the option they only print the open candidates.
 # `land` takes as long as CI and the deploy, so run it in the background.
 # Building and reviewing are described in docs/agents/building-an-issue.md.
 #
@@ -89,16 +90,46 @@ push() {
   "$root/scripts/ci-wait" "$(git rev-parse HEAD)"
 }
 
+# Reads what follows the two arguments of `merge` and `land` into no_candidates. It runs before anything else,
+# because a misspelled county would match no candidate and let the merge through.
+no_candidates=""
+read_options() {
+  local county counties
+  [ $# -ne 0 ] || return 0
+  [ $# -eq 2 ] && [ "$1" = --no-candidates ] && [ -n "$2" ] || usage
+  [[ "$2" != *$'\n'* ]] || stop "no county (a line break in the list)"
+  [[ ",$2," != *,,* ]] || stop "no county (an empty name in $2)"
+  IFS=, read -ra counties <<<"$2"
+  for county in "${counties[@]}"; do
+    [[ "$county" =~ ^[a-z_]+$ && "$county" != common && -f "$root/counties/$county/apps.py" ]] ||
+      stop "no county $county"
+  done
+  no_candidates="$(IFS=,; echo "${counties[*]}")"
+}
+
+# Stops when check_running_imports, whose output is given, lists a candidate that a release under ADR-0024
+# must not meet. An approved one that is out of date does not count: it can never be published.
+stop_at_waiting_candidate() {
+  local line
+  [[ "$1" != *"Candidates could not be listed"* ]] || stop "the candidates could not be listed"
+  while IFS= read -r line; do
+    [[ "$line" =~ ^(${no_candidates//,/|})\ candidate\ (awaiting_review|approved)\  ]] || continue
+    if [ "${BASH_REMATCH[2]}" = approved ] && [[ "$line" = *", out of date: "* ]]; then continue; fi
+    stop "a ${BASH_REMATCH[1]} candidate waits: $line; apply it, or reject it (ADR-0024)"
+  done <<<"$1"
+}
+
 merged_without_commit() {
   stop "pull request $1 is merged, but its merge commit is unknown; run confirm with it"
 }
 
 merge() {
-  local pr="$1" commit="$2" code=0 failed="" result state stopped
+  local pr="$1" commit="$2" code=0 failed="" listed result state stopped
   [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || stop "give the full commit id, not '$commit'"
   cd "$main"
   CI_WAIT_RUN_SECONDS=60 "$root/scripts/ci-wait" "$commit" || stop "CI has not passed on $commit"
-  docker exec taxprotest-web timeout 60 python manage.py check_running_imports || code=$?
+  listed="$(docker exec taxprotest-web timeout 60 python manage.py check_running_imports)" || code=$?
+  [ -z "$listed" ] || printf '%s\n' "$listed"
   [ "$code" -ne 3 ] || stop "an import is running; wait for it to end"
   if [ "$code" -ne 0 ]; then
     # The same exit code 1 comes from a container that is stopped, as a backup of the host leaves it.
@@ -110,6 +141,7 @@ merge() {
       stop "the site is down: taxprotest-web is ${state%% *}$stopped. Find out why, and run this again once it runs"
     stop "check_running_imports failed with exit code $code"
   fi
+  [ -z "$no_candidates" ] || stop_at_waiting_candidate "$listed"
   # Last, because main can move while the import check runs.
   fetch || stop "could not fetch origin"
   git merge-base --is-ancestor origin/main "$commit" ||
@@ -148,7 +180,8 @@ land() {
     # As commands of their own, because `set -e` does not hold in a function whose exit code is read.
     "$self" push "$worktree"
     code=0
-    "$self" merge "$pr" "$(git -C "$worktree" rev-parse HEAD)" || code=$?
+    "$self" merge "$pr" "$(git -C "$worktree" rev-parse HEAD)" \
+      ${no_candidates:+--no-candidates "$no_candidates"} || code=$?
     [ "$code" -eq "$MAIN_MOVED" ] || break
     echo "main moved; starting over"
   done
@@ -162,7 +195,7 @@ land() {
 case "${1:-}:$#" in
   claim:[012]) usage ;;
   claim:*) claim "${@:2}" ;;
-  merge:3 | land:3) "$1" "$2" "$3" ;;
+  merge:3 | land:3 | merge:5 | land:5) read_options "${@:4}"; "$1" "$2" "$3" ;;
   push:2 | confirm:2) "$1" "$2" ;;
   *) usage ;;
 esac

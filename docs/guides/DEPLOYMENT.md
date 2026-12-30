@@ -295,7 +295,8 @@ package the application uses, so one listed only in `dev.in` by mistake fails th
   Before merging an update to one, load the same GIS archive with the old and the new version and
   compare the coordinates and counts. If stored evidence changes, the merge follows the release
   rule in ADR-0024: no candidate of that county may be awaiting review or approved, and held
-  candidates are prepared again afterwards.
+  candidates are prepared again afterwards. An approved one that is marked `out of date` does not count,
+  because it can never be published.
 
 ### When a bad lock stops the development image from building
 

@@ -97,7 +97,8 @@ you do need the live stack, preview with `docker compose --dry-run`.
 
 - Merging to `main` deploys to production (`.github/workflows/deploy.yml`), so time it as a release.
   A change to stored import evidence, such as a readiness rule, follows the ADR-0024 release rule:
-  first list the open candidates with
+  merge it with the option `--no-candidates <county>` of `scripts/ticket`, which stops when a candidate of
+  that county waits. To list the open candidates yourself, run
   `docker exec taxprotest-web timeout 60 python manage.py check_running_imports`, which works from
   any checkout on the deployment host.
 - To see what the live site has published, each county's tax year and how many tax rates it has for each

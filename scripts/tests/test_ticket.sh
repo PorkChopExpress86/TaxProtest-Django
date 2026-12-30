@@ -46,7 +46,10 @@ raced="$(cat "$TEST_ROOT/raced" 2>/dev/null || echo 0)"
 if [ "$raced" -lt "${FAKE_RACE:-0}" ]; then
     echo $((raced + 1)) >"$TEST_ROOT/raced"
     "$TEST_ROOT/push-to-main" race
+elif [ -n "${FAKE_CANDIDATES:-}" ]; then
+    printf '%s\n' "$FAKE_CANDIDATES"
 fi
+[ "${FAKE_IMPORTS:-0}" != 0 ] || echo "No import is running."
 exit "${FAKE_IMPORTS:-0}"
 FAKE
 # The first fetch of a run fails while FAKE_COLLISION is set, as when two fetches lock one ref. Every
@@ -84,7 +87,8 @@ export PATH="$TEST_ROOT/bin:$PATH"
 MAIN="$TEST_ROOT/main"
 git init --quiet --bare "$TEST_ROOT/origin.git"
 git clone --quiet "$TEST_ROOT/origin.git" "$MAIN" 2>/dev/null
-mkdir "$MAIN/scripts"
+mkdir -p "$MAIN/scripts" "$MAIN"/counties/{common,brazos,harris,templates}
+touch "$MAIN"/counties/{common,brazos,harris}/apps.py "$MAIN/counties/templates/page.html"
 cp "$SCRIPT" "$MAIN/scripts/ticket"
 printf '#!/usr/bin/env bash\necho "ci-wait $*" >>"$LOG"\nexit "${FAKE_CI:-0}"\n' >"$MAIN/scripts/ci-wait"
 chmod +x "$MAIN/scripts/ci-wait"
@@ -218,6 +222,72 @@ FAKE_COLLISION=1 run merge 9 "$tip" || fail "merge did not retry a fetch: $(cat 
 run merge 9 "$tip" || fail "merge was refused: $(cat "$TEST_ROOT/output")"
 grep -q "gh pr merge 9 --merge --match-head-commit $tip" "$LOG" || fail "merge is not tied to the commit"
 
+# merge --no-candidates: a candidate of a named county that waits for a review, or is approved and can still
+# be published, stops it (ADR-0024). The lines are those of check_running_imports.
+line() { echo "$1 candidate $2 0b7e, prepared 2026-12-28${3:+, out of date: cannot be published}"; }
+expect_waiting() {
+    local county="$1" listed="$2" quoted="$3"
+    FAKE_CANDIDATES="$listed" expect_stop \
+        "a $county candidate waits: $quoted; apply it, or reject it (ADR-0024)" "${@:4}"
+    expect_not_merged "waiting candidate"
+}
+for waiting in "$(line brazos awaiting_review)" "$(line brazos awaiting_review old)" "$(line brazos approved)"; do
+    expect_waiting brazos "$waiting" "$waiting" merge 9 "$tip" --no-candidates brazos
+    grep -qxF "$waiting" "$TEST_ROOT/output" || fail "the list is not printed: $(cat "$TEST_ROOT/output")"
+    # Without the option the list is only printed.
+    FAKE_CANDIDATES="$waiting" run merge 9 "$tip" || fail "a candidate stopped merge without the option"
+    grep -qxF "$waiting" "$TEST_ROOT/output" || fail "the list is not printed without the option"
+done
+harmless="$(line brazos approved old)
+$(line brazos prepared)
+$(line harris awaiting_review)"
+FAKE_CANDIDATES="$harmless" run merge 9 "$tip" --no-candidates brazos ||
+    fail "a candidate that may stay stopped merge: $(cat "$TEST_ROOT/output")"
+grep -q "gh pr merge 9 " "$LOG" || fail "merge with the option did not merge"
+# Any named county counts, and any line of the list.
+expect_waiting harris "$harmless" "$(line harris awaiting_review)" merge 9 "$tip" --no-candidates brazos,harris
+FAKE_CANDIDATES="$(line brazos prepared)
+Candidates could not be listed: no such column" \
+    expect_stop "the candidates could not be listed" merge 9 "$tip" --no-candidates brazos
+expect_not_merged "unread candidates"
+FAKE_CANDIDATES="$(line brazos approved)" FAKE_IMPORTS=3 \
+    expect_stop "an import is running" merge 9 "$tip" --no-candidates brazos
+expect_not_merged "running import with the option"
+
+# A misspelled county would match nothing and let the merge through. So would a wrong option.
+expect_nothing_ran() { [ ! -s "$LOG" ] || fail "$1: it ran $(cat "$LOG")"; }
+for command in "merge 9 $tip" "land 9 issue-7-topic"; do
+    for county in brazoz common templates ../counties/brazos brazos/ "bra.os" "brazos|harris"; do
+        # shellcheck disable=SC2086  # two arguments and a subcommand
+        expect_stop "no county $county" $command --no-candidates "$county"
+        expect_nothing_ran "county $county"
+    done
+    for list in brazos,,harris ,brazos brazos, ,; do
+        # shellcheck disable=SC2086
+        expect_stop "no county (an empty name in $list)" $command --no-candidates "$list"
+        expect_nothing_ran "list $list"
+    done
+    # `read` takes only the first line, so the counties after it would not be checked.
+    for list in $'brazos\nharris' $'brazos,\nharris'; do
+        # shellcheck disable=SC2086
+        expect_stop "no county (a line break in the list)" $command --no-candidates "$list"
+        expect_nothing_ran "a list with a line break"
+    done
+    for option in "--no-candidates" "--no-candidate brazos" "brazos --no-candidates" "--no-candidates brazos harris"; do
+        code=0
+        # shellcheck disable=SC2086
+        run $command $option || code=$?
+        [ "$code" = 2 ] || fail "'$command $option' exits $code, not 2: $(cat "$TEST_ROOT/output")"
+        grep -q "scripts/ticket merge" "$TEST_ROOT/output" || fail "'$option' does not show the usage"
+        expect_nothing_ran "option $option"
+    done
+    code=0
+    # shellcheck disable=SC2086
+    run $command --no-candidates "" || code=$?
+    [ "$code" = 2 ] || fail "an empty value exits $code, not 2"
+    expect_nothing_ran "empty value"
+done
+
 # Another merge while the import check runs.
 FAKE_RACE=1 expect_stop "does not contain origin/main" merge 9 "$tip"
 expect_not_merged "main moved during the import check"
@@ -251,6 +321,19 @@ FAKE_IMPORTS=3 expect_stop "an import is running" land 9 issue-20-land
 expect_not_merged "running import in land"
 if FAKE_MERGE=4 FAKE_PR="OPEN null" run land 9 issue-20-land; then fail "land went on after gh failed to merge"; fi
 [ "$(grep -c "gh pr merge" "$LOG")" = 1 ] || fail "land took a failure of gh for a moved main"
+# land passes the option on, also when it starts over: the fake docker lists nothing while main moves.
+approved="$(line brazos approved)"
+expect_waiting brazos "$approved" "$approved" land 9 issue-20-land --no-candidates brazos
+expect_waiting brazos "$approved" "$approved" land 9 issue-20-land --no-candidates harris,brazos
+FAKE_RACE=1 expect_waiting brazos "$approved" "$approved" land 9 issue-20-land --no-candidates brazos
+grep -q "main moved; starting over" "$TEST_ROOT/output" || fail "land did not start over with the option"
+FAKE_CANDIDATES="Candidates could not be listed: x" \
+    expect_stop "the candidates could not be listed" land 9 issue-20-land --no-candidates brazos
+expect_not_merged "unread candidates in land"
+FAKE_CANDIDATES="$harmless" run land 9 issue-20-land --no-candidates brazos ||
+    fail "land with the option failed: $(cat "$TEST_ROOT/output")"
+grep -q "gh pr merge 9 " "$LOG" || fail "land with the option did not merge"
+FAKE_CANDIDATES="$approved" run land 9 issue-20-land || fail "a candidate stopped land without the option"
 # merge: what it says when gh does not. The answer to a merge that went through can be lost.
 commit="$(git -C "$L" rev-parse HEAD)"
 FAKE_PR="MERGED null" expect_stop "merged, but its merge commit is unknown" merge 9 "$commit"
