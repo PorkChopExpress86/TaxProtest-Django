@@ -46,7 +46,7 @@ dir="$(.claude/skills/verify/scripts/verify.sh evidence brazoria-property-import
   that the admin pages use. An `apply` prepares no candidate, so it shows `candidate None`.
 - The last import fails with "No retained certified archive or extracted files were found for
   --skip-download."
-- Each import that loads a roll stores two warnings about 6 `Plumbing` values: the staged value is a code
+- Each import that loads a roll stores one warning about 6 `Plumbing` values: the staged value is a code
   that the importer leaves empty. So an imported home has no bathrooms.
 
 To see the result as a user does, open `/brazoria/similar/000000010013/`. It shows the assessed value and 3
