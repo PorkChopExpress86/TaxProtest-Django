@@ -216,6 +216,26 @@ class ReviewPageTests(TestCase):
                     count=int(state in ("blocked", "rejected", "published", "superseded")),
                 )
 
+    def test_one_without_evidence_offers_a_rejection_only_once_it_is_blocked(self):
+        """Its worker may still run, or the next operation blocks it and the binding is then old."""
+        ImportCandidate.objects.update(evidence={})
+        for state, offered in (("preparing", 0), ("blocked", 1)):
+            with self.subTest(state):
+                ImportCandidate.objects.update(state=state)
+                page = self.page()
+                self.assertContains(page, "Approval unavailable: Candidate coverage", count=1)
+                self.assertContains(page, self.MAY_REJECT, count=offered)
+
+    def test_a_form_without_a_reason_comes_back_with_the_same_sentences(self):
+        url = reverse("admin:data_importcandidate_review", args=[self.candidate.pk])
+        for state, sentence in (("blocked", self.MAY_REJECT), ("approved", self.STILL_REJECT)):
+            with self.subTest(state):
+                ImportCandidate.objects.update(state=state)
+                form = {"decision": "rejected", "reason": " ", "binding": "any"}
+                page = self.client.post(url, form)
+                self.assertContains(page, "This field is required")
+                self.assertContains(page, sentence)
+
     def test_the_history_tells_a_refused_attempt_from_a_rejection(self):
         for reason, evidence in (
             ("Tried too late", {"rejection": "Published baseline changed"}),

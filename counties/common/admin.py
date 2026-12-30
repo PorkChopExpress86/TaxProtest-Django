@@ -18,11 +18,11 @@ from counties.common.evidence_summary import evidence_summary
 from counties.common.import_recovery import has_observed_publication, replay_binding
 from counties.common.import_retention import cleanup_sources, source_availability
 from counties.common.import_review import (
-    DECISION_IS_FINAL,
     ImportReviewRejected,
     captured_binding,
     check_recorded_qualification,
 )
+from counties.common.import_source_selection import CAN_BE_REJECTED
 from counties.common.import_states import CandidateState
 from counties.common.import_writers import (
     RecoveryRejected,
@@ -441,7 +441,6 @@ class ImportCandidateAdmin(admin.ModelAdmin):
         ):
             raise PermissionDenied
         candidate = get_object_or_404(ImportCandidate, pk=candidate_id)
-        review_error = None
         is_approved = candidate.state == CandidateState.APPROVED
         if request.method == "POST":
             form = CandidateReviewForm(request.POST)
@@ -457,14 +456,15 @@ class ImportCandidateAdmin(admin.ModelAdmin):
                     request, candidate.county, f"Review decision for candidate {candidate.pk}"
                 )
         else:
-            try:
-                check_recorded_qualification(candidate)
-            except ImportReviewRejected as exc:
-                review_error = str(exc)
             initial = {"binding": captured_binding(candidate)}
             if is_approved:
                 initial["decision"] = CandidateState.REJECTED
             form = CandidateReviewForm(initial=initial)
+        review_error = None
+        try:
+            check_recorded_qualification(candidate)
+        except ImportReviewRejected as exc:
+            review_error = str(exc)
         return TemplateResponse(
             request,
             "admin/imports/review.html",
@@ -477,7 +477,7 @@ class ImportCandidateAdmin(admin.ModelAdmin):
                 "form": form,
                 "review_error": review_error,
                 "is_approved": is_approved,
-                "can_be_rejected": candidate.state not in DECISION_IS_FINAL,
+                "can_be_rejected": candidate.state in CAN_BE_REJECTED,
             },
         )
 
