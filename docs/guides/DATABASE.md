@@ -685,9 +685,13 @@ coordinates](#the-brazos-roll-with-earlier-coordinates).
 
 #### The first import that stores `property_type`
 
-The first Brazos property import after the release that added this column (December 2026) is held with
-`search: unexplained loss exceeds 1%`. The published accounts have no type yet, so the mineral and personal
-property accounts (45,912 in the 2026 roll) count as lost from the search. The next import shows no such loss.
+While the published accounts have no type, because their roll was imported before the release that added this
+column (December 2026), each Brazos import that loads the certified roll is held with `search: unexplained loss
+exceeds 1%`: the mineral and personal property accounts (45,912 in the 2026 roll) count as lost from the search.
+Once such an import is published, the next one shows no such loss.
+
+This explains only the `search` reason. If the review page names another one, judge that loss too before you
+approve.
 
 - **The published roll loaded again:** the review page excludes as many accounts because the search does not
   list them as it shows as lost. Then approve the coverage exception.
