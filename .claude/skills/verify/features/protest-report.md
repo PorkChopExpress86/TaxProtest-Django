@@ -133,7 +133,7 @@ Preconditions:
   Brazoria. Brazoria also gets no history rows from any seed. No seed adds exemptions or a unit that
   covers part of a property. A change to one of those can't be proven until the seed scripts add those
   inputs. Report it as failed for that reason; don't skip it silently.
-- The CSV and PDF links carry the page's `min_score`. Fetch the URL from the snapshot rather than
+- The CSV and PDF links carry the page's exact `min_score`, also one with decimals. Fetch the URL from the snapshot rather than
   a hand-built one, or you'll prove a different query.
 - The PDF is small (about 2 KB) because the seed is tiny. Check the content type and the `%PDF`
   magic bytes, not the size.

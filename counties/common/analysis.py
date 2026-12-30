@@ -504,7 +504,7 @@ class ComparableShortfall:
 
     @property
     def headline(self) -> str:
-        score = f"{self.min_score:.0f}"
+        score = f"{self.min_score:g}"
         if self.found == 0:
             return f"Comparable shortfall: no comparables meet the minimum score of {score}."
         noun, verb = ("comparable", "meets") if self.found == 1 else ("comparables", "meet")
