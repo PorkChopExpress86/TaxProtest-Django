@@ -676,8 +676,9 @@ docker compose exec -T web sh -c 'cat > "$BCAD_DOWNLOAD_DIR"/bcad_certified_<yea
 docker compose exec web python manage.py refresh_brazos_annual --skip-download --year <year>
 ```
 
-`load_brazos_gis` and `enrich_brazos_coordinates` need only the GIS zip. The first command is under [After
-`load_brazos_cad`](#after-load_brazos_cad), the other is the second one under [The Brazos roll with earlier
+`load_brazos_gis` and `enrich_brazos_coordinates` need only the GIS zip. The command for
+`load_brazos_gis` is under [After `load_brazos_cad`](#after-load_brazos_cad), and the one for
+`enrich_brazos_coordinates` is under [The Brazos roll with earlier
 coordinates](#the-brazos-roll-with-earlier-coordinates).
 
 ### Old import files
@@ -860,10 +861,10 @@ import refuses them. Whichever row applies, do step 4 afterwards too.
 
 Put the certified zip and the GIS zip of the published year in the download folder, if they are not there yet.
 For a zip in a kept folder, use the copy commands in step 1 of [the steps above](#a-lost-file-of-a-brazos-import).
-For one that you downloaded from BCAD's pages, use only the first two commands under [When BCAD posts other
-Brazos files](#when-bcad-posts-other-brazos-files), not yet the refresh.
+For one that you downloaded from BCAD's pages, use its `cat` command at the end of [When BCAD posts other
+Brazos files](#when-bcad-posts-other-brazos-files), but not yet the refresh after it.
 
-Then check that both zips are the versions that you want, and replace one that is not in the same way. The
+Then check that both zips are the versions that you want. If one is not, replace it with the same commands. The
 refresh publishes what lies there, usually at once, also an older zip or one that a recovery import had
 replaced. Do not rely on a warning such as `Using ..., not ..., which import ... downloaded later`: it comes
 only for some of these zips.
