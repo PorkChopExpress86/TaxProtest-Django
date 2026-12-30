@@ -197,31 +197,25 @@
         <div>
           <label for="max_distance" class="block text-sm font-medium text-gray-700 mb-1">Search Radius</label>
           <select name="max_distance" id="max_distance" class="block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm">
-            <option value="5" {% if max_distance == 5.0 %}selected{% endif %}>5 miles</option>
-            <option value="10" {% if max_distance == 10.0 %}selected{% endif %}>10 miles</option>
-            <option value="15" {% if max_distance == 15.0 %}selected{% endif %}>15 miles</option>
-            <option value="20" {% if max_distance == 20.0 %}selected{% endif %}>20 miles</option>
-            <option value="25" {% if max_distance == 25.0 %}selected{% endif %}>25 miles</option>
+            {% for option in distance_options %}
+            <option value="{{ option.value }}" {% if option.selected %}selected{% endif %}>{{ option.label }}</option>
+            {% endfor %}
           </select>
         </div>
         <div>
           <label for="min_score" class="block text-sm font-medium text-gray-700 mb-1">Min Match Score</label>
           <select name="min_score" id="min_score" class="block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm">
-            <option value="10" {% if min_score == 10.0 %}selected{% endif %}>10+</option>
-            <option value="20" {% if min_score == 20.0 %}selected{% endif %}>20+</option>
-            <option value="30" {% if min_score == 30.0 %}selected{% endif %}>30+</option>
-            <option value="40" {% if min_score == 40.0 %}selected{% endif %}>40+</option>
-            <option value="50" {% if min_score == 50.0 %}selected{% endif %}>50+</option>
-            <option value="60" {% if min_score == 60.0 %}selected{% endif %}>60+</option>
-            <option value="70" {% if min_score == 70.0 %}selected{% endif %}>70+</option>
+            {% for option in score_options %}
+            <option value="{{ option.value }}" {% if option.selected %}selected{% endif %}>{{ option.label }}</option>
+            {% endfor %}
           </select>
         </div>
         <div>
           <label for="max_results" class="block text-sm font-medium text-gray-700 mb-1">Max Results</label>
           <select name="max_results" id="max_results" class="block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm">
-            <option value="20" {% if max_results == 20 %}selected{% endif %}>20 results</option>
-            <option value="50" {% if max_results == 50 %}selected{% endif %}>50 results</option>
-            <option value="100" {% if max_results == 100 %}selected{% endif %}>100 results</option>
+            {% for option in result_options %}
+            <option value="{{ option.value }}" {% if option.selected %}selected{% endif %}>{{ option.label }}</option>
+            {% endfor %}
           </select>
         </div>
         <div>

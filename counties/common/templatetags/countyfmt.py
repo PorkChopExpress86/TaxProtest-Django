@@ -40,6 +40,12 @@ def acres(value):
 
 
 @register.filter
+def exact_number(value: float) -> str:
+    """The number for a URL or a form, which reads the same number back: ``70`` or ``37.55``."""
+    return repr(value).removesuffix(".0")
+
+
+@register.filter
 def field(obj, name):
     """Read ``name`` off a row, whether the row is a mapping or an object.
 
