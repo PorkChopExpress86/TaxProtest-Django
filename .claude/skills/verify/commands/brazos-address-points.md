@@ -45,10 +45,10 @@ First it says "Coordinates with source provenance are unavailable", then it list
 
 ## Variations
 
-- **The accuracy of the points:** `$P run --check-accuracy` compares the points of three homes that have a
-  parcel. `BC0000000004` is 10 m from its point and `BC0000000005` 30 m, both `exact`, and `BC0000000006` is
-  2,000 m from a point of another street type. It changes no home, and `accuracy` has the printed numbers. With
-  `--apply` it is refused, and after `stage-no-layer` too.
+- **The accuracy of the points:** `$P run --check-accuracy` after `stage` compares four homes that have a parcel.
+  `BC0000000006` is `exact` and 10 m from its point, `BC0000000007` is `no_street_type` and 2,000 m from it, and
+  the other two have no point. It changes no home, and `accuracy` has the printed numbers. With `--apply` it is
+  refused, and after `stage-no-layer` too.
 - **A service that fails:** `VERIFY_DOWN=points $P run` or `VERIFY_DOWN=geocoder $P run` exits 1 without a
   measurement.
 - **Another year:** `VERIFY_YEAR=2024 $P run` is refused, because the seeded homes are of 2025.

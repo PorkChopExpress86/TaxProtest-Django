@@ -31,9 +31,8 @@ HOMES = {
 #: Homes with a parcel, for ``--check-accuracy``: how many metres north of the parcel their point
 #: is, and its street type. BCAD's roll has "ST", so the last one is in the tier "no_street_type".
 WITH_A_PARCEL = {
-    "BC0000000004": (10, "ST"),
-    "BC0000000005": (30, "ST"),
-    "BC0000000006": (2000, "DR"),
+    "BC0000000006": (10, "ST"),
+    "BC0000000007": (2000, "DR"),
 }
 METRES_IN_A_DEGREE = 111_195
 
