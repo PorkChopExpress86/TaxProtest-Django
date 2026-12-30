@@ -16,7 +16,8 @@ can widen or narrow the search with radius, minimum score and result-count setti
   warning "Weak evidence: these homes are poor matches…" under it. No seeded home shows it: it takes
   three such weak comparables and a low "Min Match Score".
 - `comps-settings`: "Search Radius", "Min Match Score" and "Max Results" with "Update Search"
-  re-run the query.
+  re-run the query. A value outside the lists, from the address, is shown as an extra selected option
+  and survives a change of another setting.
 - `comps-score-details`: each row has an expandable "Score Details" breakdown.
 - `comps-history-notice`: above the assessment history, the notice the
   [protest report](./protest-report.md) prints about it: no history, gaps, or a difference from the
@@ -55,6 +56,8 @@ Preconditions:
 - **Settings.** `browser_select_option` on `role=combobox[name="Min Match Score"]` with `70+`,
   then `browser_click` with target `role=button[name="Update Search"]`. The URL carries
   `min_score=70` and 4 comparables remain; `HC0000000002` (54.6) is gone.
+  Then open `/similar/HT0000000001/?max_distance=50`: "Search Radius" shows "50 miles". Change only "Min
+  Match Score" and update: the URL still carries `max_distance=50`.
 - **Closest matches.** Open `/similar/HT0000000001/?min_score=99`. The page says "No comparable meets
   both the search limits and the minimum score of 99. The closest matches are shown instead." The heading is "Closest Matches", the
   rows are 97.2, 81.7 and 81.1, each labelled "Closest match", and there is no verdict and no percentile.

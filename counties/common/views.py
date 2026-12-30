@@ -7,7 +7,7 @@ neutral records, and does all analysis and presentation here.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import nullcontext
 from functools import wraps
 from typing import Any
@@ -21,6 +21,9 @@ from django.urls import reverse
 from counties.common.analysis import (
     PROTEST_MAX_MIN_SCORE,
     PROTEST_MIN_MIN_SCORE,
+    SIMILAR_FORM_DISTANCES,
+    SIMILAR_FORM_MAX_RESULTS,
+    SIMILAR_FORM_MIN_SCORES,
     ComparablesDossierOutcome,
     DossierStatus,
     ProtestDossierOutcome,
@@ -41,6 +44,7 @@ from counties.common.exports import (
     render_search_csv,
 )
 from counties.common.publication_lock import published_read, snapshot_read_cache
+from counties.common.templatetags.countyfmt import exact_number
 
 
 def consistent_published_read(view):
@@ -216,6 +220,20 @@ def export_csv(request, *, adapter: CountyAdapter):
 # --------------------------------------------------------------------------- comparables
 
 
+def _setting_options(
+    presets: Sequence[float], current: float, unit: str
+) -> list[dict[str, str | bool]]:
+    """The options of one search setting: its presets, and the page's own value if it is another."""
+    return [
+        {
+            "value": exact_number(number),
+            "label": f"{number:g}{unit.removesuffix('s') if number == 1 else unit}",
+            "selected": number == current,
+        }
+        for number in sorted({*presets, current})
+    ]
+
+
 def similar_properties(request, key, *, adapter: CountyAdapter):
     """Comparables ranked by similarity, with a protest recommendation."""
     profile = adapter.profile
@@ -261,6 +279,13 @@ def similar_properties(request, key, *, adapter: CountyAdapter):
         "max_distance": dossier.max_distance,
         "max_results": dossier.max_results,
         "min_score": dossier.min_score,
+        "distance_options": _setting_options(
+            SIMILAR_FORM_DISTANCES, dossier.max_distance, " miles"
+        ),
+        "score_options": _setting_options(SIMILAR_FORM_MIN_SCORES, dossier.min_score, "+"),
+        "result_options": _setting_options(
+            SIMILAR_FORM_MAX_RESULTS, dossier.max_results, " results"
+        ),
         "can_widen_radius": dossier.can_widen_radius,
         "can_lower_score": dossier.can_lower_score,
         "search_url": _county_url(adapter, "index"),

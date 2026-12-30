@@ -271,10 +271,13 @@ SIMILAR_MAX_MAX_RESULTS = 100
 SIMILAR_DEFAULT_MIN_SCORE = 30.0
 SIMILAR_MIN_MIN_SCORE = 0.0
 SIMILAR_MAX_MIN_SCORE = 100.0
-# The last radius and the first minimum score in the form of the comparables page. The page advises
-# nothing beyond them.
-SIMILAR_FORM_MAX_DISTANCE = 25.0
-SIMILAR_FORM_MIN_SCORE = 10.0
+# The presets in the form of the comparables page.
+SIMILAR_FORM_DISTANCES = (5.0, 10.0, 15.0, 20.0, 25.0)
+SIMILAR_FORM_MIN_SCORES = (10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0)
+SIMILAR_FORM_MAX_RESULTS = (20, 50, 100)
+# The last radius and the first minimum score of the presets. The page advises nothing beyond them.
+SIMILAR_FORM_MAX_DISTANCE = SIMILAR_FORM_DISTANCES[-1]
+SIMILAR_FORM_MIN_SCORE = SIMILAR_FORM_MIN_SCORES[0]
 
 
 def clamped_int(value: Any, default: int, lower: int, upper: int) -> int:
@@ -318,7 +321,7 @@ class ComparablesDossier:
 
     @property
     def can_widen_radius(self) -> bool:
-        """Whether the form still offers a larger radius."""
+        """Whether the presets of the form still offer a larger radius."""
         return self.max_distance < SIMILAR_FORM_MAX_DISTANCE
 
 
