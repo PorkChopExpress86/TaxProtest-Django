@@ -244,7 +244,9 @@ What a later import does with these positions depends on what it loads:
 - **An import with parcel data** (`refresh_brazos_annual`, or a [recovery
   import](DATABASE.md#which-source-files-an-import-uses) of a dataset that had it) keeps the position and its
   source year, also in another tax year, when the home is still in the roll with a residential improvement and
-  the same street, city and ZIP. A parcel in the new layer replaces the position. The living area is [looked
+  the same street, city and ZIP. A parcel in the new layer replaces the position. A home whose living area
+  in the new export is too large to be stored does not keep its position either: this command then names it,
+  and places no home until that is corrected. The living area is [looked
   up again](#where-a-brazos-propertys-living-area-comes-from). The review page shows the counts as `carried_positions`, and
   `refresh_brazos_annual` prints them.
 - **An import without parcel data** (`load_brazos_cad`, or a recovery of a dataset without it) loses all of

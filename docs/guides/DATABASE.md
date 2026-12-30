@@ -782,8 +782,9 @@ folder:
   `--download-root` and `--extract-root` as before.
 
 **For Brazos** the full import is `refresh_brazos_annual --year <published year> --force`. Until it has
-published, an import without `--force` can load older files too. It keeps the homes that were [placed by
-their address](GIS.md#properties-that-bcads-parcel-layer-leaves-out).
+published, an import without `--force` can load older files too. The refresh keeps the position of
+a home that was placed by its address, if that address is unchanged. Once it has published, place the homes
+that have no position yet: [GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out).
 
 The refresh fails when BCAD's newest GIS files are of another year. So before you delete the folder,
 copy its GIS zip to the download folder, as shown below. Do not copy it if it is the lost file, or if a

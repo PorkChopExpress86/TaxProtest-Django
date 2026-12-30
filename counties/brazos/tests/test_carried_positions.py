@@ -242,6 +242,35 @@ class CarriedPositionTests(CarriedPositionTestCase):
         self.assertEqual(self.location(HOME.prop_id), self.NOT_PLACED)
         self.assert_counts(candidate, placed=1, no_residential_improvement=1)
 
+    def test_a_residential_improvement_of_an_earlier_tax_year_does_not_count(self):
+        self.publish_placed(HOME)
+        self.stage_roll(replace(HOME, improvement_type="C"), year=NEXT_YEAR)
+        self.stage_layer(NEXT_YEAR, IN_LAYER)
+
+        candidate = self.import_candidate(NEXT_YEAR)
+
+        self.assert_counts(candidate, placed=1, no_residential_improvement=1)
+
+    def test_the_loaded_rows_are_counted_before_the_living_areas_are_read(self):
+        """Without this the first import of a tax year takes minutes longer."""
+        self.publish_placed(HOME)
+        with CaptureQueriesContext(connection) as captured:
+            self.import_candidate()
+
+        statements = [query["sql"] for query in captured]
+        areas = next(i for i, sql in enumerate(statements) if "_export_area" in sql)
+        for table in ("propertyaccount", "propertyimprovement", "propertyimprovementdetail"):
+            with self.subTest(table):
+                counted = statements.index(f'ANALYZE "brazos_cad_{table}"')
+                self.assertLess(counted, areas)
+                loaded = max(
+                    i
+                    for i, sql in enumerate(statements[:areas])
+                    if sql.startswith(("INSERT", "UPDATE", "COPY"))
+                    and f'"brazos_cad_{table}"' in sql
+                )
+                self.assertLess(loaded, counted)
+
     def test_a_row_of_an_earlier_tax_year_is_no_source(self):
         self.publish_placed(HOME)
         self.stage_roll(replace(HOME, street="EGRET"), year=NEXT_YEAR)

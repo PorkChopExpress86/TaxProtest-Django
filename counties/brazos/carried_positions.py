@@ -1,12 +1,16 @@
 """The positions that a Brazos import with parcel data keeps from the published snapshot (#636).
 
-``enrich_brazos_address_points`` places homes that BCAD's parcel layer leaves out. An import creates
-the properties again from BCAD's files, so without this module every import would lose these homes.
+``enrich_brazos_address_points`` places homes that BCAD's parcel layer leaves out. An import that
+loads the certified roll creates the properties again, so without this module one that also loads
+the parcel layer would lose these homes.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+
+from django.db import connection
+from django.db.models import Exists
 
 from counties.brazos.address_point_enrichment import export_living_areas
 from counties.brazos.column_limits import fits_column, limits_by_column
@@ -16,7 +20,9 @@ from counties.brazos.models import (
     CoordinateSource,
     PropertyAccount,
     PropertyImprovement,
+    PropertyImprovementDetail,
 )
+from counties.brazos.readiness import residential_improvements
 
 SITUS_FIELDS = ("situs_address", "situs_city", "situs_zip")
 CARRIED_SOURCES = (CoordinateSource.ADDRESS_POINT, CoordinateSource.STREET_GEOCODE)
@@ -59,12 +65,15 @@ def carry_positions(placements: Sequence[PropertyAccount], tax_year: int) -> Map
         for account in PropertyAccount.objects.filter(tax_year=tax_year, prop_id__in=prop_ids)
     }
     residential = set(
-        PropertyImprovement.objects.filter(
-            tax_year=tax_year, prop_id__in=prop_ids, improvement_type="R"
+        PropertyAccount.objects.filter(
+            Exists(residential_improvements(tax_year)), tax_year=tax_year, prop_id__in=prop_ids
         ).values_list("prop_id", flat=True)
     )
-    # Read before a position is written: it has only homes without one.
-    areas = export_living_areas(tax_year) if placements else {}
+    areas = {}
+    if placements:
+        _refresh_statistics()
+        # Read before a position is written: it has only homes without one.
+        areas = export_living_areas(tax_year)
     limits = limits_by_column(PropertyAccount)["living_area"]
 
     counts = dict.fromkeys(("placed", "carried", *REASONS), 0)
@@ -94,3 +103,15 @@ def carry_positions(placements: Sequence[PropertyAccount], tax_year: int) -> Map
         carried, [*COORDINATE_FIELDS, "living_area"], batch_size=200
     )
     return counts
+
+
+def _refresh_statistics() -> None:
+    """Let PostgreSQL count the loaded rows before it plans the query for the living areas.
+
+    Autovacuum can have counted the candidate's tables while they held only the published year. For
+    another tax year PostgreSQL then expects one row, and reads the whole year again for each home:
+    109 seconds instead of 0.1 for 3,300 homes among 40,000.
+    """
+    with connection.cursor() as cursor:
+        for model in (PropertyAccount, PropertyImprovement, PropertyImprovementDetail):
+            cursor.execute(f"ANALYZE {connection.ops.quote_name(model._meta.db_table)}")
