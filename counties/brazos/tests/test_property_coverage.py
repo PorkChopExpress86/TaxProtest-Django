@@ -96,6 +96,7 @@ def write_gis(root, identities, *, equity=True):
             {
                 "living_are": [1800.0] * len(identities),
                 "class_cd": ["RV3"] * len(identities),
+                "state_cd": ["A1"] * len(identities),
                 "yr_built": [1980] * len(identities),
             }
         )

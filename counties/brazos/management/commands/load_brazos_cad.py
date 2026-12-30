@@ -104,9 +104,10 @@ class Command(BaseCommand):
                 "and apply in Django admin the candidate that it prepares. Without "
                 "--skip-download that command takes only BCAD's newest layer and fails when it is "
                 "of another year: for an older year, add --skip-download and have that year's GIS "
-                "archive on disk. Once the candidate is applied, run enrich_brazos_address_points "
-                "with --apply again: the positions that it had added are lost too. If BCAD has "
-                "only a GIS layer of an earlier year, enrich_brazos_coordinates can take the "
-                "coordinates, and nothing else, from that one."
+                "archive on disk. If BCAD has only a GIS layer of an earlier year, "
+                "enrich_brazos_coordinates with --apply can take the coordinates, and nothing "
+                "else, from that one. Once the candidate or these coordinates are applied, run "
+                "enrich_brazos_address_points with --apply again: the positions and living areas "
+                "that it had added are lost too."
             )
         )

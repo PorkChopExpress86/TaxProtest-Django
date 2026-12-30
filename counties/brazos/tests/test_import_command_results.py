@@ -45,10 +45,10 @@ PARTIAL_2026 = (
     "a GIS layer of 2026, run load_brazos_gis --year 2026, then approve and apply in Django admin "
     "the candidate that it prepares. Without --skip-download that command takes only BCAD's newest "
     "layer and fails when it is of another year: for an older year, add --skip-download and have "
-    "that year's GIS archive on disk. Once the candidate is applied, run "
-    "enrich_brazos_address_points with --apply again: the positions that it had added are lost "
-    "too. If BCAD has only a GIS layer of an earlier year, enrich_brazos_coordinates can take the "
-    "coordinates, and nothing else, from that one."
+    "that year's GIS archive on disk. If BCAD has only a GIS layer of an earlier year, "
+    "enrich_brazos_coordinates with --apply can take the coordinates, and nothing else, from that "
+    "one. Once the candidate or these coordinates are applied, run enrich_brazos_address_points "
+    "with --apply again: the positions and living areas that it had added are lost too."
 )
 
 
@@ -165,6 +165,7 @@ class LoadBrazosCadResultTests(BrazosImportResultTestCase):
     def test_the_advice_after_a_partial_snapshot_gives_a_completed_one_again(self):
         operator = get_user_model().objects.create_superuser("operator")
         publish_annual_snapshot(ACCOUNTS, 2026)
+        PropertyAccount.objects.update(state_class="A1")
         write_pacs(self.root, ACCOUNTS, equity=True)
         write_gis(self.root, ACCOUNTS)
 
@@ -193,7 +194,11 @@ class LoadBrazosCadResultTests(BrazosImportResultTestCase):
             BrazosPropertySnapshot.objects.get(is_active=True).outcome, SnapshotOutcome.COMPLETED
         )
         restored = PropertyAccount.objects.filter(
-            latitude__isnull=False, living_area=1800, year_built=1980, class_code="RV3"
+            latitude__isnull=False,
+            living_area=1800,
+            year_built=1980,
+            class_code="RV3",
+            state_class="A1",
         )
         self.assertEqual(restored.count(), len(ACCOUNTS))
 
