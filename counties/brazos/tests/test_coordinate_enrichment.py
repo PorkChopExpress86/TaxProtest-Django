@@ -463,11 +463,13 @@ class OfflineSourceYearTests(TestCase):
     """With ``--skip-download``, a named source year is the year loaded, or nothing is (#534)."""
 
     APPLY = ("--apply", "--minimum-match-rate", "0.5")
-    ARCHIVE_NOT_FOUND = (
-        "--skip-download set but archive not found: ",
-        "Drop --skip-download so it can be fetched, or name the year of an archive already on "
-        "disk.",
+    ARCHIVE_NOT_FOUND = "--skip-download set but archive not found: "
+    NOT_ON_DISK = (
+        "--skip-download set but no BCAD GIS archive or extracted parcel directory was found"
     )
+    #: Without ``--source-year``, and with it.
+    DOWNLOAD = "or drop --skip-download to fetch BCAD's newest GIS archive"
+    DOWNLOAD_2025 = f"{DOWNLOAD}, which is refused unless it is of 2025."
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -581,25 +583,85 @@ class OfflineSourceYearTests(TestCase):
 
         message = str(raised.exception)
         self.assertTrue(message.startswith(start), message)
-        self.assertTrue(message.endswith(advice), message)
+        self.assertEqual(message.partition(". ")[2], advice)
         self.assertNotIn("--year", message)
+        self.assertNotIn("--source-year", message)
+
+    def _zip_at(self, year: str) -> str:
+        return f"ut a zip that holds one shapefile at {self.downloads}/bcad_gis_{year}.zip"
 
     def test_nothing_on_disk_does_not_advise_the_target_year(self):
+        self._assert_no_archive(self.NOT_ON_DISK, f"P{self._zip_at('<year>')}; {self.DOWNLOAD}.")
+
+        self._stage_zip(2025)
+        self._enrich(*self.APPLY)
+
+        self.assertEqual(self._loaded_years(), [2025, 2025])
+
+    def test_nothing_on_disk_for_a_named_year_advises_its_zip(self):
         self._assert_no_archive(
-            "--skip-download set but no BCAD GIS archive or extracted parcel directory was found",
-            "Drop --skip-download so the archive can be fetched, or name the year of an archive "
-            "already on disk.",
+            self.NOT_ON_DISK,
+            f"P{self._zip_at('2025')}; {self.DOWNLOAD_2025}",
+            "--source-year",
+            "2025",
         )
+
+        self._stage_zip(2025)
+        self._enrich("--source-year", "2025", *self.APPLY)
+
+        self.assertEqual(self._loaded_years(), [2025, 2025])
+
+    def test_the_extracted_folder_alone_advises_to_load_it(self):
+        folder = self.extracted / "gis" / "2025"
+        folder.mkdir(parents=True)
+        write_fixture_shapefile(folder / "Parcels2025.shp")
+        for flags, download in (((), f"{self.DOWNLOAD}."), (("2025",), self.DOWNLOAD_2025)):
+            named = ("--source-year", *flags) if flags else ()
+            with self.subTest(named):
+                self._assert_no_archive(
+                    self.ARCHIVE_NOT_FOUND,
+                    "Add --skip-extract if the files to load are already extracted; or p"
+                    f"{self._zip_at('2025')}; {download}",
+                    *named,
+                )
+
+        self._enrich("--skip-extract", *self.APPLY)
+
+        self.assertEqual(self._loaded_years(), [2025, 2025])
 
     def test_a_missing_archive_does_not_advise_the_target_year(self):
         (self.extracted / "gis" / "2024").mkdir(parents=True)
 
-        self._assert_no_archive(*self.ARCHIVE_NOT_FOUND, "--source-year", "2025")
+        self._assert_no_archive(
+            self.ARCHIVE_NOT_FOUND,
+            f"P{self._zip_at('2025')}; {self.DOWNLOAD_2025}",
+            "--source-year",
+            "2025",
+        )
+
+        self._stage_zip(2025)
+        self._enrich("--source-year", "2025", *self.APPLY)
+
+        self.assertEqual(self._loaded_years(), [2025, 2025])
 
     def test_naming_the_year_of_an_archive_on_disk_loads_it(self):
         (self.extracted / "gis" / "2025").mkdir(parents=True)
         self._stage_zip(2024)
-        self._assert_no_archive(*self.ARCHIVE_NOT_FOUND)
+        self._assert_no_archive(
+            self.ARCHIVE_NOT_FOUND,
+            "Add --skip-extract if the files to load are already extracted; or p"
+            f"{self._zip_at('2025')}; or name the year of an archive already on disk; "
+            f"{self.DOWNLOAD}.",
+        )
+
+        # With a year named already, that is no way out.
+        self._assert_no_archive(
+            self.ARCHIVE_NOT_FOUND,
+            "Add --skip-extract if the files to load are already extracted; or p"
+            f"{self._zip_at('2025')}; {self.DOWNLOAD_2025}",
+            "--source-year",
+            "2025",
+        )
 
         self._enrich("--source-year", "2024", *self.APPLY)
 

@@ -295,6 +295,24 @@ class RestoredFilesTests(RecoveredFilesTestCase):
         self.assert_every_import_loads(FIRST, KEPT)
         self.assert_published(self.run_import(CAD, KEPT, "--skip-extract"), FIRST, parcels=False)
 
+    def test_a_zip_that_was_replaced_is_not_advised_again(self):
+        """The parcel zip in the download folder is that of the replaced dataset (#605)."""
+        first = self.publish_export(FIRST, CAD)
+        (self.downloads / SECOND.names[1]).write_bytes(SECOND.parcels)
+        self.publish_export(SECOND, REFRESH, "--force")
+        self.restore_and_apply(first)
+
+        with self.assertRaises(CommandError) as raised:
+            self.run_import(PARCELS, KEPT)
+
+        message = str(raised.exception)
+        self.assertIn("no BCAD GIS archive or extracted parcel directory", message)
+        self.assertEqual(
+            message.partition(". ")[2],
+            "Drop --skip-download to fetch BCAD's newest GIS archive, which is refused unless it "
+            "is of 2026.",
+        )
+
     def test_imports_after_a_history_import_load_the_restored_files(self):
         first = self.publish_both()
         self.load_history()
