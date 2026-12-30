@@ -1,10 +1,11 @@
-"""CLI adapter for Address-point enrichment."""
+"""CLI adapter for Address-point enrichment, and for the check of its accuracy."""
 
 from collections.abc import Mapping
 
 from django.core.management.base import BaseCommand, CommandError
 
 from counties.brazos.address_point_enrichment import (
+    AddressPointAccuracyReport,
     AddressPointEnrichmentRejected,
     AddressPointEnrichmentReport,
     AddressPointEnrichmentRequest,
@@ -25,7 +26,8 @@ class Command(BaseCommand):
         "One without parcel data, such as load_brazos_cad, loses them all. Once an import is "
         "published, run this command again, first without --apply, to place the homes that have no "
         "position. Do not use --apply while a Brazos candidate waits to be approved or applied. "
-        "--apply is refused before the parcel layer is loaded."
+        "--apply is refused before the parcel layer is loaded. With --check-accuracy, measure "
+        "instead how far the address points are from BCAD's parcels, for the homes that have both."
     )
 
     def add_arguments(self, parser):
@@ -44,6 +46,12 @@ class Command(BaseCommand):
             help="The share of the eligible properties that must be placed (0 to 1). Required with "
             "--apply.",
         )
+        parser.add_argument(
+            "--check-accuracy",
+            action="store_true",
+            help="Match the homes that have a parcel, and print how far the matches are from it. "
+            "This changes no property and does not ask the geocoder.",
+        )
 
     def handle(self, *args, **options):
         request = AddressPointEnrichmentRequest(
@@ -51,9 +59,17 @@ class Command(BaseCommand):
         )
         enrichment = BrazosAddressPointEnrichment(reporter=self)
         minimum = options["minimum_match_rate"]
+        if options["check_accuracy"] and (options["apply"] or minimum is not None):
+            raise CommandError(
+                "--check-accuracy cannot be combined with --apply or --minimum-match-rate."
+            )
         if options["apply"] and minimum is None:
             raise CommandError("--apply requires an explicit --minimum-match-rate.")
         try:
+            if options["check_accuracy"]:
+                self._write_accuracy(enrichment.check_accuracy(request))
+                self.stdout.write(self.style.WARNING("Analysis complete; no property was changed."))
+                return
             if not options["apply"]:
                 self._write_report(enrichment.analyze(request))
                 self.stdout.write(self.style.WARNING("Analysis complete; no property was changed."))
@@ -80,7 +96,7 @@ class Command(BaseCommand):
 
     def _write_report(self, report: AddressPointEnrichmentReport) -> None:
         self._write_counts(
-            "Address-point",
+            "Address-point coverage",
             {
                 "source_year": report.source.source_year,
                 "target_year": report.target_year,
@@ -91,7 +107,7 @@ class Command(BaseCommand):
             },
         )
         geocoder = report.geocoder_counts
-        self._write_counts("Geocoder", geocoder)
+        self._write_counts("Geocoder coverage", geocoder)
         if geocoder["placed_accounts"]:
             self.stdout.write(
                 "The US Census geocoder works out a position along the street from the house "
@@ -100,7 +116,7 @@ class Command(BaseCommand):
                 "properties that it can place have the same position as another one."
             )
         self._write_counts(
-            "Total",
+            "Total coverage",
             {
                 "placed_accounts": report.placed_accounts,
                 "unplaced_accounts": len(report.matches) - report.placed_accounts,
@@ -109,7 +125,19 @@ class Command(BaseCommand):
             },
         )
 
+    def _write_accuracy(self, report: AddressPointAccuracyReport) -> None:
+        self._write_counts(
+            "Accuracy",
+            {
+                "source_year": report.source.source_year,
+                "target_year": report.target_year,
+                **report.counts,
+            },
+        )
+        for tier, distances in report.tiers.items():
+            self._write_counts(f"Accuracy of {tier}", distances)
+
     def _write_counts(self, name: str, counts: Mapping[str, object]) -> None:
         self.stdout.write(
-            f"{name} coverage: " + "; ".join(f"{count}={value}" for count, value in counts.items())
+            f"{name}: " + "; ".join(f"{count}={value}" for count, value in counts.items())
         )

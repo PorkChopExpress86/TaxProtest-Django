@@ -68,7 +68,10 @@ UNIT_WORD = re.compile(r"\S*\d\S*|[A-Z](?:[-&][A-Z]?)?")
 
 
 class MatchTier(StrEnum):
-    """What a match ignored, tightest first. The Import operation stores the values."""
+    """What a match ignored, tightest first. The Import operation stores the values.
+
+    ``enrich_brazos_address_points --check-accuracy`` measures how far each is from the parcels.
+    """
 
     #: Nothing: the number, the street, its type as it is spelled and the unit are the same.
     EXACT = "exact"
@@ -264,7 +267,7 @@ def _position(tier: MatchTier, points: list[AddressPoint]) -> Placement | Unplac
     """The middle of ``points``, when they are one building."""
     # Compared two by two: in a chain of near points, the ends can be far apart.
     places = {(point.latitude, point.longitude) for point in points}
-    if any(_metres(one, other) > BUILDING_METRES for one, other in combinations(places, 2)):
+    if any(metres_between(one, other) > BUILDING_METRES for one, other in combinations(places, 2)):
         return Unplaced.POINTS_APART
     return Placement(
         tier,
@@ -273,7 +276,7 @@ def _position(tier: MatchTier, points: list[AddressPoint]) -> Placement | Unplac
     )
 
 
-def _metres(one: tuple[float, float], other: tuple[float, float]) -> float:
+def metres_between(one: tuple[float, float], other: tuple[float, float]) -> float:
     """The distance between two near positions, taking the ground between them as flat."""
     north = math.radians(one[0] - other[0])
     east = math.radians(one[1] - other[1]) * math.cos(math.radians(one[0]))
