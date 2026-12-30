@@ -245,10 +245,12 @@ The shared web surface reaches the search through each county's `CountyAdapter`:
 - `counties/common/tests/test_similarity_math.py`: the shared math through its public functions.
 - `counties/common/tests/test_nearby_properties.py`: the 2-mile first search returns what one search
   of the full radius does, for Harris and Brazos.
-- `counties/common/tests/test_similarity_golden.py`: golden results for the counties' searches
-  and comparables lookups; every refactor must keep them unchanged.
-- `counties/harris/tests/test_similarity_scoring.py`, `counties/brazos/tests/test_similarity.py`,
-  `counties/brazoria/tests/test_similarity.py`: county scoring through each county's public search.
+- `counties/common/tests/test_similarity_golden.py`: golden results for the searches and
+  comparables lookups of Harris and Brazos; every refactor must keep them unchanged.
+- `counties/harris/tests/test_similarity_scoring.py`, `counties/brazos/tests/test_similarity.py`:
+  county scoring through each county's public search.
+- `counties/brazoria/tests/test_similarity.py`: which Brazoria homes are scored with the land-only
+  weights, without a search.
 - `counties/harris/tests/test_total_home_area.py`: homes with several buildings, in the Harris search
   and on the pages.
 - `counties/brazos/tests/test_comparables_lookup.py`, `counties/brazoria/tests/test_pages.py`: homes

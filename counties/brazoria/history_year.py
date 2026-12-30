@@ -19,7 +19,7 @@ details:
   AssessmentHistory.cap_account     <- "Y" if appraised_value > assessed_value
                                         else "" (a value-capping reduction
                                         was applied that year; see the
-                                        layout's docstring for why this
+                                        layout's comment for why this
                                         reflects the cap specifically and not
                                         an entity-specific exemption)
 
@@ -390,7 +390,7 @@ def _check_values(tax_year: int, rollups: list[YearRollup]) -> tuple[Line | None
         f"Only {fraction:.1%} of tax_year {tax_year} rows have readable values that satisfy "
         f"market >= appraised >= assessed (need >= {MIN_SANE_ORDER_FRACTION:.0%}). "
         "This year's export likely uses a different record layout than the "
-        "ones verified in ENTITY_INFO_LAYOUT's docstring -- refusing to load "
+        "one described above ENTITY_INFO_LAYOUT in parsers/pacs.py -- refusing to load "
         "it rather than write unreliable values. Re-verify the byte offsets "
         "against this year's real export before retrying"
     )

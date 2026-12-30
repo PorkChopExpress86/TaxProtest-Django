@@ -413,7 +413,7 @@ class BrazoriaActiveSnapshotReadiness:
             .values_list("prop_id", "imp_id", "year_built")
         ):
             improvements.setdefault(prop_id, (imp_id, year_built))
-        # imp_id repeats across properties: building facts pair by both keys.
+        # Building facts pair by both columns of the key of PropertyImprovement.
         room_facts = {
             (prop_id, imp_id): bedrooms is not None or bathrooms is not None
             for prop_id, imp_id, bedrooms, bathrooms in (

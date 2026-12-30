@@ -672,8 +672,8 @@ def extract_zip(
     Raises ``CommandError`` for a missing, corrupt or encrypted archive, or one with a file
     name that cannot be decoded, names no file (#399) or leads out of the folder. An archive
     ``zipfile`` can't decompress is extracted with the system ``7z`` binary instead (#314):
-    BCAD's 2023 certified export uses DEFLATE64, which ``zipfile`` has never supported, and a
-    later export could too.
+    Brazos's 2023 certified export uses DEFLATE64, which ``zipfile`` has never supported, and one
+    of Brazoria's could too.
     """
     if not archive.exists():
         raise CommandError(f"Archive not found: {archive}")
@@ -719,8 +719,8 @@ def resolve_timestamped_file(
 
     Real BCAD export filenames carry a "YYYY-MM-DD_HHMMSS_" timestamp prefix
     (e.g. "2025-07-23_002022_APPRAISAL_INFO.TXT") and may sit in a nested
-    directory (confirmed: 2025 extracts flat, 2022 nests everything under
-    "2022 CERTIFICATION EXPORT/"), so ``filename`` is matched by suffix via a
+    directory (of Brazos's exports, 2025 extracts flat and 2022 nests everything
+    under "2022 CERTIFICATION EXPORT/"), so ``filename`` is matched by suffix via a
     recursive search rather than an exact name/path.
 
     Several copies of the same target file are compared by that timestamp,

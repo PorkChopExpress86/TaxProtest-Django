@@ -31,16 +31,16 @@ from pathlib import Path
 from typing import Any, NamedTuple, TextIO, TypedDict, cast
 
 #: Every reader of a PACS ``APPRAISAL_*.TXT`` file decodes with this. Offsets
-#: in the layouts below are byte positions: each file in the real 2026 export
-#: has one uniform byte width per line and no byte above 0x7F, so the true
+#: in the layouts below are byte positions. In Brazos's 2026 export of the same format
+#: each file has one uniform byte width per line and no byte above 0x7F, so the true
 #: charset is unconfirmed. A single-byte decoding maps each byte to exactly one
 #: character, so later fields keep their offsets whatever a future export
 #: carries; at worst a non-ASCII text field reads as the wrong letters.
 PACS_ENCODING = "latin-1"
 
 
-#: How many of a file's first lines show its record length. In every real export (2016 to
-#: 2026) all records of a file have one length.
+#: How many of a file's first lines show its record length. In every Brazos export of the
+#: same format (2016 to 2026) all records of a file have one length.
 _RECORD_LENGTH_SAMPLE = 1000
 
 
@@ -77,7 +77,7 @@ def iter_pacs_records(path: Path) -> Iterator[PacsRecord]:
     """Yield each record of a PACS file, skipping blank lines between records.
 
     A line break typed into a field splits its record over several lines, as in one
-    APPRAISAL_INFO.TXT record of the 2024 export. The pieces are joined only when they
+    APPRAISAL_INFO.TXT record of Brazos's 2024 export. The pieces are joined only when they
     add up exactly to the file's record length, their line breaks included. Any other
     line of another length is yielded alone, and ``is_whole`` is then false.
     """
@@ -290,9 +290,9 @@ def parse_improvement_info_line(line: str) -> dict[str, Any]:
 
 # ---------------------------------------------------------- APPRAISAL_IMPROVEMENT_DETAIL.TXT
 # 622 chars/line. -> brazoria_cad.models.PropertyImprovementDetail
-# detail_unit (122:622) is a free-text tail, NOT a short unit code — real
-# content runs up to ~500 chars (construction/perimeter codes like
-# "R30,U60,L30,D60"), hence the model field is a TextField, not CharField(32).
+# detail_unit (122:622) is a free-text tail, NOT a short unit code. In Brazos's
+# export of the same format it holds construction/perimeter codes like
+# "R30,U60,L30,D60", hence the model field is a TextField, not CharField(32).
 IMPROVEMENT_DETAIL_LAYOUT: tuple[FieldSpec, ...] = (
     FieldSpec("prop_id", 0, 12, _text),
     FieldSpec("tax_year", 12, 16, _int_or_none),

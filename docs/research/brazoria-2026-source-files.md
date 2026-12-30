@@ -26,8 +26,9 @@ kind of values. A rule that was found in Brazos's files was not checked here unl
 patterns for a bath count read one. Most values are numbers whose meaning BCAD does not state. About one
 improvement in nine also names baths, such as `2FB`.
 
-**Storeys** (#614): a home has a detail row of its own for the main area of each storey, 129,919 rows `MAIN AREA`,
-40,842 rows `MAIN AREA 2 STORY` and 99 rows `MAIN AREA 3 STORY`. `SECOND FLOOR`, as Brazos writes it, never occurs. With the improvement
+**Storeys** (#614): a home has a detail row of its own for the main area of each storey. The
+residential (`R`) improvements have 129,919 rows `MAIN AREA`, 40,842 rows `MAIN AREA 2 STORY` and 99 rows
+`MAIN AREA 3 STORY`. `SECOND FLOOR`, as Brazos writes it, never occurs. With the improvement
 that the similarity score uses, 77,963 properties have one storey, 38,619 have two, 90 have three, and 1,849
 have no such row.
 

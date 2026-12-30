@@ -13,7 +13,7 @@ Pipeline:
      verified field layout) and load it via Django ORM bulk_create, scoped to
      (and replacing) only that tax_year's existing rows.
 
-Only fields with reliable evidence from a real export are ingested — see
+Only fields with reliable evidence from an export of this format are ingested — see
 counties/brazoria/models.py and counties/brazoria/parsers/pacs.py docstrings for exactly
 which fields are and aren't populated. On PropertyAccount, the property's street address,
 city and ZIP, the certified market, land and improvement values and the two cap amounts
@@ -193,8 +193,8 @@ _BATHROOM_SLASH_RE = re.compile(r"^(\d+)[/\\](\d+)$")
 
 def _parse_bathrooms(raw: str) -> tuple[Decimal | None, int | None]:
     """Parse a "Plumbing" attribute value into (full_baths, half_baths).
-    Returns (None, None) for the small remainder of unparseable free text
-    (e.g. "1 3/4") rather than guessing."""
+    Returns (None, None) for any other value, which is nearly every one in
+    Brazoria's 2026 roll, rather than guessing."""
     text = raw.strip()
     match = _BATHROOM_FRACTION_RE.match(text)
     if match:
@@ -335,7 +335,7 @@ class CadRefreshStage:
         duplicates = 0
         for source_record in iter_pacs_records(text_file):
             fields = parse_fn(source_record.text)
-            # A digest keeps memory flat on the entity file, the one with the most rows.
+            # A digest keeps memory flat on the largest files.
             fingerprint = row_fingerprint(fields)
             if fingerprint in seen:
                 duplicates += 1
