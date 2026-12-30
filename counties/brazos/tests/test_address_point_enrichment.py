@@ -3,11 +3,14 @@ geocoder can place, and with ``--apply`` places them."""
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
 
 import requests
+from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import DatabaseError, connection
@@ -432,6 +435,17 @@ class ApplyTests(AddressPointTestCase):
                 self.assert_refused("parcel layer is not loaded")
                 self.assertEqual(self.service.queries, [])
                 self.assertEqual(ImportOperation.objects.get().status, "failed")
+
+    def test_that_refusal_names_a_heading_of_the_guide(self):
+        PropertyAccount.objects.filter(prop_id="in the layer").delete()
+        with self.assertRaises(CommandError) as raised:
+            self.apply()
+
+        named = re.search(r'see "(.+)" in (docs/\S+\.md)\.$', str(raised.exception))
+        self.assertIsNotNone(named, str(raised.exception))
+        heading, guide = named.groups()
+        self.assertEqual(heading, "A lost file of a Brazos import")
+        self.assertIn(f"\n#### {heading}\n", (Path(settings.BASE_DIR) / guide).read_text())
 
     def test_parcel_layer_of_an_earlier_year_is_enough(self):
         PropertyAccount.objects.filter(prop_id="in the layer").update(
