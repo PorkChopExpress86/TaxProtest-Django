@@ -258,7 +258,7 @@ class BrazosAddressPointEnrichment:
             source=source,
             matches=matches,
             geocoded=self._geocode(left, source, operation),
-            export_living_areas=_export_living_areas(request.target_year),
+            export_living_areas=export_living_areas(request.target_year),
         )
         operation.evidence["measured"] = report.evidence()
         if reason := _living_area_that_does_not_fit(report):
@@ -403,7 +403,7 @@ def _eligible_accounts(year: int) -> QuerySet[PropertyAccount]:
     ).order_by("prop_id")
 
 
-def _export_living_areas(year: int) -> dict[str, Decimal | None]:
+def export_living_areas(year: int) -> dict[str, Decimal | None]:
     """The certified export's living area of each eligible property that has none.
 
     It is the area of all its residential buildings and mobile homes. A total that is not above zero

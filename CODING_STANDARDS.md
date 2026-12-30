@@ -60,7 +60,7 @@ command's guide:
   "Published baseline changed".
 
 (#608 passed its review with an `--apply` that also ran before the parcel layer was loaded, when it would place
-the homes that have a parcel too. And the next full import loses every home that it placed, #636.)
+the homes that have a parcel too. And until #636 the next full import lost every home that it placed.)
 
 ## Review scope
 

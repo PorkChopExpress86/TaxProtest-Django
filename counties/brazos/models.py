@@ -70,7 +70,8 @@ class CoordinateSource(StrEnum):
     #: The site point of the property's address in Brazos County's 911 data.
     ADDRESS_POINT = "brazos-911-address-point"
     #: A place on the street, which the US Census geocoder works out from the house number. It has
-    #: no year of its own, so its source year is the property's tax year.
+    #: no year of its own, so its source year is the tax year in which the home was placed. A later
+    #: import can keep the position, and then that year is earlier than the property's tax year.
     STREET_GEOCODE = "us-census-geocoder"
 
 

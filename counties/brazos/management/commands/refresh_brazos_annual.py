@@ -81,6 +81,9 @@ class Command(BaseCommand):
                 )
             )
             return
+        if result.carried_positions and result.carried_positions["placed"]:
+            counts = "; ".join(f"{name}={n}" for name, n in result.carried_positions.items())
+            self.stdout.write(f"Positions kept from the published data: {counts}")
         if disposition.kind is ImportDispositionKind.HELD:
             self.stdout.write(self.style.WARNING(disposition.notice))
             return

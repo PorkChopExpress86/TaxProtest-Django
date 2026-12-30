@@ -239,11 +239,28 @@ published one, or when the parcel layer is not loaded. Imports lists the run as 
 and a refused one there keeps its counts too, except for the last two reasons, which are found before
 anything is read.
 
-Every import that publishes Brazos property data creates the properties again without these positions and
-living areas, also a [recovery import](DATABASE.md#which-source-files-an-import-uses). Only `load_brazos_gis`
-keeps them. Run this command with `--apply` again once such an import is published: one that is held for
-review publishes only when it is applied in Django admin. If the import published no parcel data, as
-`load_brazos_cad` does, load the parcel layer first (step 2 of [Old import
+What a later import does with these positions depends on what it loads:
+
+- **An import with parcel data** (`refresh_brazos_annual`, or a [recovery
+  import](DATABASE.md#which-source-files-an-import-uses) of a dataset that had it) keeps the position and its
+  source year, also in another tax year, when the home is still in the roll with a residential improvement and
+  the same street, city and ZIP. A parcel in the new layer replaces the position. The living area is [looked
+  up again](#where-a-brazos-propertys-living-area-comes-from). The review page shows the counts as `carried_positions`, and
+  `refresh_brazos_annual` prints them.
+- **An import without parcel data** (`load_brazos_cad`, or a recovery of a dataset without it) loses all of
+  them, and no later import or recovery brings them back.
+- **`load_brazos_gis`** changes only the homes that its parcel data has.
+
+Run this command again once an import is published, to place new homes and those that were not kept: an import
+that is held for review publishes only when it is applied in Django admin. First measure without `--apply`. The
+minimum is a share of the homes that are left, so a value that fitted the first run is refused when most homes
+kept their position. "No property that owns a residential improvement is without coordinates" and "Neither the
+county's address points nor the US Census geocoder places a property" then mean that there is nothing to add.
+
+A home that keeps its position is not looked up again, so a newer address point or a later change of the
+matching rules does not reach it.
+
+If the import published no parcel data, load the parcel layer first (step 2 of [Old import
 files](DATABASE.md#old-import-files)). Until then every home is without coordinates, so `--apply` is
 refused: it would also place homes that have a parcel, by their address and with the export's living area.
 
@@ -265,8 +282,11 @@ finds only those that the first could not place, and is refused.
   the age and the other building facts come from. A home without such rows gets no living area, so it can be
   compared only as land, and has no report.
 
-No property changes from the parcel data to the export. When `load_brazos_gis` later loads parcel data that has
-a home which was left out before, the parcel's living area replaces the export's, even when it is 0 or empty.
+An import with parcel data looks up again the living area of each home that keeps its position: in the new
+parcel data, and in the new export for a home without one there. So a home with several parcels changes to the
+export's area when a later layer drops it. `load_brazos_gis` changes no home from the parcel data to the export.
+When it loads parcel data that has a home which was left out before, the parcel's living area replaces the
+export's, even when it is 0 or empty.
 
 The two sources nearly always agree. Of the 58,877 homes that had both in December 2026, 717 (1 in 82) differ
 by a square foot or more. In nearly all of these the parcel data has the larger area, and in more than half of
