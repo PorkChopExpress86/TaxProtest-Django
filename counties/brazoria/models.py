@@ -1,7 +1,7 @@
 """Brazoria Central Appraisal District (BCAD) PACS-format models.
 
-Maps to the real BCAD certified-data files (verified against a real 2025
-export; see ``counties/brazoria/parsers/pacs.py`` for the fixed-width field layout):
+Maps to the BCAD certified-data files (see ``counties/brazoria/parsers/pacs.py`` for the
+fixed-width field layout):
   - APPRAISAL_INFO.TXT               -> PropertyAccount (owner_name, mailing_*,
     situs_address, situs_city, situs_zip, certified market/land/improvement values and
     cap amounts)
@@ -246,9 +246,8 @@ class PropertyLand(models.Model):
 class PropertyImprovement(models.Model):
     """Maps to BCAD APPRAISAL_IMPROVEMENT_INFO.TXT — improvement summary per account."""
 
-    # imp_id is NOT globally unique on its own — a handful of real records
-    # reuse the same imp_id across different prop_ids. (prop_id, imp_id,
-    # tax_year) is confirmed unique against the real export.
+    # None of the 260,921 imp_ids of the 2026 roll repeats, but in Brazos's export of the
+    # same format a few do across different prop_ids. So the key has both columns.
     prop_id = models.CharField(max_length=32, db_index=True)
     imp_id = models.CharField(max_length=32, db_index=True)
     tax_year = models.PositiveIntegerField(db_index=True)
@@ -281,9 +280,8 @@ class PropertyImprovement(models.Model):
 class PropertyImprovementDetail(models.Model):
     """Maps to BCAD APPRAISAL_IMPROVEMENT_DETAIL.TXT — line items per improvement."""
 
-    # (imp_id, detail_seq) alone is NOT unique — a real handful of rows collide
-    # across different prop_ids. (prop_id, imp_id, tax_year, detail_seq) is
-    # confirmed unique against the real export.
+    # The key has prop_id too, as for PropertyImprovement: in Brazos's export of the same
+    # format an imp_id can repeat across different prop_ids.
     prop_id = models.CharField(max_length=32, db_index=True)
     imp_id = models.CharField(max_length=32, db_index=True)
     tax_year = models.PositiveIntegerField(db_index=True)
@@ -329,10 +327,9 @@ class PropertyBuildingCharacteristic(models.Model):
     scoring needs columns to compare.
 
     When multiple detail rows within one improvement carry the same
-    attribute type -- rare, ~500/94,291 improvements, excluding the
-    genuinely-multivalued types that live in PropertyExtraFeature instead
-    -- the first value encountered in file order wins. This is a
-    deterministic tiebreak for rare data noise, not a semantic rollup like
+    attribute type (other than the genuinely-multivalued types that live in
+    PropertyExtraFeature instead), the first value encountered in file order wins. This is a
+    deterministic tiebreak, not a semantic rollup like
     year_built's highest-detail_value pick on PropertyImprovement.
 
     No bedroom/bathroom-adjacent "quality" or "condition" rating exists

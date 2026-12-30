@@ -76,7 +76,8 @@ BRAZORIA_PROFILE = CountyProfile(
         "from BCAD's certified export. Situs address comes from the export where present and "
         "from BCAD's current monthly parcel layer where it is not; location and state class come "
         "from that current layer, which is not a tax-year-certified archive and does not cover "
-        "every property. Mineral and personal property accounts are not listed. Comparable and "
+        "every property. Bedroom and bathroom counts are not available for most properties. "
+        "Mineral and personal property accounts are not listed. Comparable and "
         "report links are only shown for properties with the evidence a comparison needs."
     ),
     search_fields=(

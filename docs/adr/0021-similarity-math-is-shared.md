@@ -53,3 +53,8 @@ A shared scoring engine driven by per-county factor sets was rejected for now:
 with two counties it would move county grade and condition semantics into common
 code. Revisit it when a third county arrives or a second factor-level divergence
 appears. Similarity results stay dictionaries.
+
+**Amended 2026-12-29 (#619):** the third county has arrived. Brazoria has a scorer of its own,
+`counties/brazoria/similarity.py`, with the weights of Brazos. A shared scoring engine stays rejected,
+because the counties still differ in where their facts come from and in when a pair is compared as land
+only ([SIMILARITY.md](../guides/SIMILARITY.md#3-building-free-scoring)).

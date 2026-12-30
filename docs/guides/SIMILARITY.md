@@ -12,7 +12,8 @@ It has two layers:
    named constants, the label bands, score assembly, and `nearby_properties`, the one
    nearest-properties search. It names no county model.
 2. **County scorers** ([`counties/harris/similarity.py`](../../counties/harris/similarity.py),
-   [`counties/brazos/similarity.py`](../../counties/brazos/similarity.py)): each county owns its
+   [`counties/brazos/similarity.py`](../../counties/brazos/similarity.py),
+   [`counties/brazoria/similarity.py`](../../counties/brazoria/similarity.py)): each county owns its
    factor list and weights, quality and condition semantics, feature overlap, candidate
    pre-filters, and pair scorer, and exposes `find_similar_properties`.
 
@@ -26,13 +27,13 @@ shared one.
 
 1. **Subject lookup.** The county loads the subject and returns no results when it is missing or
    has no coordinates. Harris requires `is_residential=True` and `is_data_ready=True`; Brazos
-   looks the `prop_id` up in the requested tax year.
+   and Brazoria look the `prop_id` up in the requested tax year.
 2. **County pre-filters.** The county builds the candidate queryset and excludes the subject:
    - Harris: residential, data-ready records. When the subject has an active building and an area,
      candidates must have an active building and an area of 50%-150% of the subject's (the Harris
      living-area window). The area is the total of the home's buildings, see "Data sources". The
      query compares the totals and keeps the candidates without one for step 5.
-   - Brazos: properties in the same tax year. There is no living-area window.
+   - Brazos and Brazoria: properties in the same tax year. There is no living-area window.
 3. **Nearest properties.** `nearby_properties` adds a latitude/longitude bounding box, annotates a
    great-circle `distance` in miles computed in the database (spherical law of cosines, earth
    radius 3,959 miles), keeps candidates within `max_distance_miles`, orders them nearest first
@@ -45,15 +46,15 @@ shared one.
    it searches the full radius, so a search costs at most two of these queries. A radius of 2 miles
    or less is searched once.
 4. **Facts.** Harris bulk-loads candidates' active buildings and active extra features. Brazos
-   loads the subject's and every candidate's scoring facts (primary improvement, characteristics,
+   and Brazoria load the subject's and every candidate's scoring facts (primary improvement, characteristics,
    features, amenities, acreage, stories) with a fixed number of queries, keyed by property and
-   improvement identifier together because BCAD repeats `imp_id` across properties. Neither county
+   improvement identifier together because Brazos's BCAD repeats `imp_id` across properties. No county
    queries per pair.
 5. **Scoring.** With a window, Harris first drops each candidate that has no active building or no
    area, and each one without a total whose first active building is outside the window. These have used
    a place in the cap. Each remaining pair is scored in Python. Results below `min_score` are dropped.
 6. **Selection.** Results are sorted by score descending, then distance ascending, then the
-   county key (Harris `account_number`, Brazos `prop_id`), and truncated to `max_results`. The
+   county key (Harris `account_number`, Brazos and Brazoria `prop_id`), and truncated to `max_results`. The
    shared web layer owns display order. The Brazos and Brazoria adapters ask for every match
    (`max_results=None`), drop the homes that are not comparable-ready or not in the subject's
    comparison mode, and truncate after that.
@@ -63,7 +64,7 @@ shared one.
 
 - Harris (`find_closest_properties`) searches the window again, and searches without it only when the
   window holds no home at all. A candidate still needs an active building and an area.
-- Brazos has no window, so it is the same search at a minimum score of 0.
+- Brazos and Brazoria have no window, so it is the same search at a minimum score of 0.
 
 The page shows the best three, or fewer when its own maximum is lower, with their real scores and a
 notice, and gives no recommendation and no percentile. That holds whatever they score: a home of
@@ -80,7 +81,7 @@ carry `acreage` and `amenities`.
 
 Points are the maximum each component contributes.
 
-| Component | Harris | Brazos | Shared function and curve |
+| Component | Harris | Brazos and Brazoria | Shared function and curve |
 |---|---:|---:|---|
 | Living area | 24 | 24 | percentage difference, `LIVING_AREA_CURVE` |
 | Bedrooms | 14 | 14 | absolute difference, `BEDROOMS_CURVE` |
@@ -94,46 +95,49 @@ Points are the maximum each component contributes.
 | Features | 4 | 4 | county-owned set overlap |
 | Distance | 4 | 4 | fraction of the radius, `DISTANCE_CURVE` |
 
-Both weight sets total 100. Brazos has no whole-building condition rating separate from quality,
-so it folds Harris's quality and condition weights into one 16-point quality component.
+Both weight sets total 100. Brazos and Brazoria have no whole-building condition rating separate from
+quality, so each folds Harris's quality and condition weights into one 16-point quality component.
 
 ### Data sources
 
-| Component | Harris | Brazos |
-|---|---|---|
-| Living area | `PropertyRecord.building_area`, the total of all the home's buildings; when it is empty or 0, the first active building's `heat_area` | `PropertyAccount.living_area`, which has [two sources](GIS.md#where-a-brazos-propertys-living-area-comes-from) |
-| Bedrooms, bathrooms | `BuildingDetail.bedrooms`, `.bathrooms` | `PropertyBuildingCharacteristic.bedrooms`, `.bathrooms` |
-| Land size | `PropertyRecord.land_area` | sum of `PropertyLand.acreage` |
-| Quality | `BuildingDetail.quality_code`, ranked `X=7, A=6, B=5, C=4, D=3, E=2, F=1` | first digit of `PropertyAccount.class_code` |
-| Condition | `BuildingDetail.condition_code`, from the `PCR` rows of `structural_elem1.txt`, ranked `Excellent=8, Very Good=7, Good=6, Average=5, Fair=4, Poor=3, Very Poor=2, Unsound=1`; any other word is unknown | - |
-| Age | first of `effective_year`, `year_remodeled`, `year_built` | primary improvement `year_built`, else `PropertyAccount.year_built` |
-| Stories | `BuildingDetail.stories`, from the `STY` rows of `fixtures.txt` | 2 when the primary improvement has a `SECOND FLOOR` detail row, else 1 |
-| Building character | first comparable of `building_style`, `building_type`, `building_class`; only the type has data, from `impr_tp` in `building_res.txt` | first comparable of `exterior_wall`, `construction_style`, `foundation` |
-| Features | active `ExtraFeature.feature_code` | `PropertyExtraFeature.feature_type`, and a pool, garage or carport among the `PropertyImprovementDetail` rows of any improvement (`AMENITIES`) |
+| Component | Harris | Brazos | Brazoria |
+|---|---|---|---|
+| Living area | `PropertyRecord.building_area`, the total of all the home's buildings; when it is empty or 0, the first active building's `heat_area` | `PropertyAccount.living_area`, which has [two sources](GIS.md#where-a-brazos-propertys-living-area-comes-from) | `PropertyAccount.living_area`: the sum of the certified roll's detail rows whose description starts with `MAIN AREA`, of all the property's improvements |
+| Bedrooms, bathrooms | `BuildingDetail.bedrooms`, `.bathrooms` | `PropertyBuildingCharacteristic.bedrooms`, `.bathrooms` | the same two fields, which are empty for practically every home ([BRAZORIA.md](BRAZORIA.md#data-notes-and-limitations)) |
+| Land size | `PropertyRecord.land_area` | sum of `PropertyLand.acreage` | sum of `PropertyLand.acreage` |
+| Quality | `BuildingDetail.quality_code`, ranked `X=7, A=6, B=5, C=4, D=3, E=2, F=1` | first digit of `PropertyAccount.class_code` | first digit of `PropertyAccount.class_code`, which comes from the most valuable of these main-area rows |
+| Condition | `BuildingDetail.condition_code`, from the `PCR` rows of `structural_elem1.txt`, ranked `Excellent=8, Very Good=7, Good=6, Average=5, Fair=4, Poor=3, Very Poor=2, Unsound=1`; any other word is unknown | - | - |
+| Age | first of `effective_year`, `year_remodeled`, `year_built` | primary improvement `year_built`, else `PropertyAccount.year_built` | primary improvement `year_built`, else `PropertyAccount.year_built`, both from the certified roll |
+| Stories | `BuildingDetail.stories`, from the `STY` rows of `fixtures.txt` | 2 when the primary improvement has a `SECOND FLOOR` detail row, else 1 | the highest storey that a main-area row of the primary improvement names (`MAIN_AREA_STOREYS`); unknown without such a row |
+| Building character | first comparable of `building_style`, `building_type`, `building_class`; only the type has data, from `impr_tp` in `building_res.txt` | first comparable of `exterior_wall`, `construction_style`, `foundation` | as Brazos |
+| Features | active `ExtraFeature.feature_code` | `PropertyExtraFeature.feature_type`, and a pool, garage or carport among the `PropertyImprovementDetail` rows of any improvement (`AMENITIES`) | as Brazos, with other names for a pool, garage or carport (its own `AMENITIES`) |
 
 Feature overlap is the number of shared codes divided by the number of distinct codes on either
 side; it is unavailable when neither side has any. In Brazos and Brazoria, a pool, a garage and a
 carport count once each, whatever their kind and number, and only when the pair is scored with the
 residential weights (section 2). With the land-only weights only the feature types count. Section 3
-says when Brazos uses those. Brazoria uses them unless both homes have a living area and at least two
-comparison facts (`score_pair`).
+says when each county uses those.
 
 The Harris primary building is the account's active building with the lowest id, for the subject and
 the candidates alike (ADR-0021, amended by #477). It gives every building fact except the area. The
 window, the score and the pages all use the area of all the home's buildings, because HCAD's value
 covers all of them (#547, #558). `home_area` in `counties/harris/similarity.py` holds that rule.
 
-The Brazos primary improvement is the first residential (`improvement_type='R'`) improvement, by
+The primary improvement of Brazos and Brazoria is the first residential (`improvement_type='R'`) improvement, by
 `imp_id`, that has a characteristics row, else the first residential improvement.
-`primary_improvement` is the public helper for it. Brazos readiness keeps its own
+`primary_improvement` in each scorer is the public helper for it. Their readiness keeps its own
 primary-improvement rule (ADR-0020).
 
 ---
 
 ## 3. Building-free scoring
 
-When neither property has building facts (Harris: no active building; Brazos: no characteristics
-row on either primary improvement), only three components are scored, with land-only weights:
+Some pairs are scored on three components only, with land-only weights:
+
+- **Harris:** when neither property has an active building.
+- **Brazos:** when neither primary improvement has a characteristics row.
+- **Brazoria:** unless **both** homes have a living area and at least two of these facts: a class code, a year
+  built, bedrooms or bathrooms, land, and a feature. A pool, garage or carport is no such fact.
 
 | Component | Points |
 |---|---:|
@@ -156,7 +160,9 @@ multiplier   = 0.8 + 0.2 x coverage      (1.0 for building-free scoring)
 final_score  = base_score x multiplier x 100, clamped to 0-100, rounded to one decimal
 ```
 
-Missing data therefore lowers a score by up to 20% instead of inflating confidence.
+Missing data therefore lowers a score by up to 20% instead of inflating confidence. In Brazoria bedrooms and
+bathrooms are missing for practically every home. They are 26 of the 100 points, so a residential score there
+is at most 94.8.
 
 ---
 
@@ -191,7 +197,8 @@ These differences are recorded in ADR-0021 as unclassified rather than source-ju
 needs its own approved change.
 
 - **Building-free scoring.** Brazos switches to land-only weights whenever neither side has a
-  characteristics row, even for improved properties.
+  characteristics row, even for improved properties. Brazoria switches whenever one side lacks the facts of
+  section 3.
 - **Harris half-building rule.** When only one side has an active building, Harris keeps the
   residential weights but skips every residential component, so only land size, features and
   distance score, at their residential weights.
@@ -212,7 +219,7 @@ results = find_similar_properties(
     min_score=30.0,
 )
 
-# Brazos also takes the tax year:
+# Brazos and Brazoria also take the tax year:
 # from counties.brazos.similarity import find_similar_properties
 # results = find_similar_properties("123456", tax_year=2025)
 
@@ -225,8 +232,9 @@ for result in results:
 
 The shared web surface reaches the search through each county's `CountyAdapter`:
 
-- Comparables page: `/similar/<key>/` (Harris), `/brazos/similar/<key>/` (Brazos).
-- Protest report: `/protest/<key>/` and `/brazos/protest/<key>/`, with CSV and PDF exports under
+- Comparables page: `/similar/<key>/` (Harris), `/brazos/similar/<key>/` (Brazos),
+  `/brazoria/similar/<key>/` (Brazoria).
+- Protest report: `/protest/<key>/`, `/brazos/protest/<key>/` and `/brazoria/protest/<key>/`, with CSV and PDF exports under
   `export/` and `pdf/`.
 - Search CSV export: `/export/` for counties whose profile supports it.
 
@@ -236,11 +244,11 @@ The shared web surface reaches the search through each county's `CountyAdapter`:
 
 - `counties/common/tests/test_similarity_math.py`: the shared math through its public functions.
 - `counties/common/tests/test_nearby_properties.py`: the 2-mile first search returns what one search
-  of the full radius does, in both counties.
-- `counties/common/tests/test_similarity_golden.py`: golden results for both counties' searches
+  of the full radius does, for Harris and Brazos.
+- `counties/common/tests/test_similarity_golden.py`: golden results for the counties' searches
   and comparables lookups; every refactor must keep them unchanged.
-- `counties/harris/tests/test_similarity_scoring.py`, `counties/brazos/tests/test_similarity.py`:
-  county scoring through each county's public search.
+- `counties/harris/tests/test_similarity_scoring.py`, `counties/brazos/tests/test_similarity.py`,
+  `counties/brazoria/tests/test_similarity.py`: county scoring through each county's public search.
 - `counties/harris/tests/test_total_home_area.py`: homes with several buildings, in the Harris search
   and on the pages.
 - `counties/brazos/tests/test_comparables_lookup.py`, `counties/brazoria/tests/test_pages.py`: homes
