@@ -403,3 +403,61 @@ class SearchReadinessReasonTests(TestCase):
             adapter.capabilities(SUBJECT).reason_for("search"),
             "The active property record has no owner or address.",
         )
+
+
+class SearchSortTests(TestCase):
+    """Properties without land rows have no land value and no acreage, and come last (#615)."""
+
+    #: Land value and acreage of each property that has land, in no order.
+    LAND = {
+        "000000000005": ("20000", "0.2"),
+        "000000000002": ("0", "0"),
+        "000000000006": ("90000", "0.9"),
+        "000000000004": ("20000", "0.2"),
+    }
+    WITHOUT_LAND = ["000000000001", "000000000003", "000000000007"]
+
+    def setUp(self):
+        BrazoriaPropertySnapshot.objects.create(
+            tax_year=2025, outcome=SnapshotOutcome.COMPLETED, cad_source_year=2025
+        )
+        for prop_id in (*self.WITHOUT_LAND, *self.LAND):
+            seed_home(prop_id, acreage=None)
+        for prop_id, (value, acreage) in self.LAND.items():
+            PropertyLand.objects.create(
+                prop_id=prop_id,
+                tax_year=2025,
+                land_seq=1,
+                land_value=Decimal(value),
+                acreage=Decimal(acreage),
+            )
+
+    def orders(self, **params: str) -> list[list[str]]:
+        """The property ids of the search page and of its CSV, in their order."""
+        page = self.client.get(reverse("brazoria_index"), {"owner_name": "OWNER", **params})
+        rows = self.client.get(
+            reverse("brazoria_export_csv"), {"owner_name": "OWNER", **params}
+        ).content.decode()
+        ids = [*self.WITHOUT_LAND, *self.LAND]
+        return [sorted(ids, key=text.index) for text in (page.content.decode(), rows)]
+
+    def test_properties_without_a_sum_come_last_in_both_directions(self):
+        down = ["000000000006", "000000000004", "000000000005", "000000000002"]
+        up = ["000000000002", "000000000004", "000000000005", "000000000006"]
+        for sort in ("land_value", "acreage"):
+            for direction, order in (("desc", down), ("asc", up)):
+                with self.subTest(sort, direction=direction):
+                    expected = [*order, *self.WITHOUT_LAND]
+                    self.assertEqual(self.orders(sort=sort, dir=direction), [expected] * 2)
+
+    def test_the_other_columns_are_sorted_without_a_nulls_option(self):
+        for sort in ("owner_name", "situs_city", "situs_zip", "prop_id"):
+            with self.subTest(sort):
+                sql = str(adapter.search_queryset({"sort": sort, "dir": "desc"}).query)
+                self.assertNotIn("NULLS", sql)
+
+    def test_the_example_zip_code_lies_in_the_county(self):
+        for name, zip_code in (("brazoria_index", "77515"), ("brazos_index", "77801")):
+            with self.subTest(name):
+                page = self.client.get(reverse(name))
+                self.assertContains(page, f'placeholder="{zip_code}"')

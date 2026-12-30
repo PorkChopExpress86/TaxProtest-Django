@@ -47,6 +47,9 @@ Preconditions:
   - `81.1 Highly similar` (HC0000000003)
   - `81.1 Highly similar` (HC0000000004)
   - `54.6 Good match` (HC0000000002)
+- **District.** The last line above the site footer names the source in full: "This page uses Harris
+  County Appraisal District (HCAD) data." The Brazos and Brazoria pages name their own district, and so
+  do the pages of a property without coordinates.
 - **Exclusion.** No row for `HC0000000006`, `HX0000000001`, `HX0000000002`, `HX0000000003` or
   `HX0000000004`.
 - **Settings.** `browser_select_option` on `role=combobox[name="Min Match Score"]` with `70+`,

@@ -563,6 +563,7 @@ def tax_impact_as(county: County, completeness: str):
 PDF_HEAD = {
     "harris": [
         "Harris County Property Tax Protest Evidence Report",
+        "Source: Harris County Appraisal District (HCAD)",
         "Account: SHARED001",
         "Property: 1 Shared St",
         "Assessed Value: $300,000",
@@ -573,6 +574,7 @@ PDF_HEAD = {
     ],
     "brazos": [
         "Brazos County Property Tax Protest Evidence Report",
+        "Source: Brazos Central Appraisal District (BCAD)",
         "Property ID: 000000010013",
         "Property: 100 MAIN ST",
         "Assessed Value: $300,000",
@@ -590,6 +592,7 @@ PDF_HEAD = {
     ],
     "brazoria": [
         "Brazoria County Property Tax Protest Evidence Report",
+        "Source: Brazoria Central Appraisal District (BCAD)",
         "Property ID: 000000010013",
         "Property: 100 MAIN ST",
         "Assessed Value: $300,000",

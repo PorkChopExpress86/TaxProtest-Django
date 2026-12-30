@@ -62,7 +62,8 @@ Preconditions:
   Golden St with scores 97.2, 81.7, 81.1 and 81.1.
 - **PDF.** Fetch the "Download PDF" link URL (`/protest/HT0000000001/pdf/?min_score=70`) with
   `-D`/`-o "$dir/protest.pdf"`. The response is `200 application/pdf`, and the file starts with
-  `%PDF`.
+  `%PDF`. Its second line names the district in full, such as "Source: Harris County Appraisal District
+  (HCAD)".
   To see the layout, run `pdftoppm -png "$dir/protest.pdf" "$dir/protest"`: the Harris warning
   breaks over two lines and nothing passes the right margin.
 - **Brazos.** Repeat from `/brazos/similar/BT0000000001/`. The report is at

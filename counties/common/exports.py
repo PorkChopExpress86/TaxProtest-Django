@@ -361,6 +361,7 @@ def render_protest_pdf(
     assessed = subject.assessed_value
     lines = [
         f"{profile.display_name} Property Tax Protest Evidence Report",
+        f"Source: {profile.district_name} ({profile.district_abbr})",
         f"{profile.key_label}: {subject.key}",
         f"Property: {subject.address_line}",
         f"Assessed Value: ${float(assessed):,.0f}" if assessed else "Assessed Value: unavailable",
