@@ -49,8 +49,9 @@ dir="$(.claude/skills/verify/scripts/verify.sh evidence brazoria-property-import
 - Each import that loads a roll stores two warnings about 6 `Plumbing` values: the staged value is a code
   that the importer leaves empty. So an imported home has no bathrooms.
 
-To see the result as a user does, open `/brazoria/similar/000000010013/`. It shows the assessed value and,
-unless the snapshot is Partial, 3 comparables.
+To see the result as a user does, open `/brazoria/similar/000000010013/`. It shows the assessed value and 3
+comparables. While the snapshot is Partial it shows neither, only "Coordinates with source provenance are
+unavailable."
 
 ## Variations
 
@@ -61,11 +62,13 @@ unless the snapshot is Partial, 3 comparables.
 
 ## Gotchas
 
-- Pass `--year`. Without it `refresh_brazoria_annual` and `load_brazoria_cad` load the newest staged roll.
+- Pass `--year`. Without it `refresh_brazoria_annual` and `load_brazoria_cad` load the staged roll
+  of the latest year, even when another year was staged after it.
 - Look homes up by property ID. An import replaces the owners and addresses of the seed.
 - `log` names a file with the command's whole output. The helper prints its last four lines.
 - `stage` takes the homes and their places from `NEIGHBOURHOOD` in
   `counties/brazoria/tests/test_pages.py`, as the seed does. A home left out of the files would hold the
   import for a loss, and so would one outside the limits in `counties/brazoria/gis_coordinates.py`.
   `000000030002` never gets a parcel.
-- `reset` also deletes the files kept for the published snapshot, so stage both files before the next import.
+- `reset` also deletes the files kept for the published snapshot, so stage both files and run
+  `refresh_brazoria_annual` next: a `load_brazoria_gis` can then not be applied.

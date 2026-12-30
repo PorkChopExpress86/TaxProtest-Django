@@ -23,7 +23,7 @@ Everything runs through one helper, from the checkout root, in Bash (Git Bash on
 ```bash
 .claude/skills/verify/scripts/verify.sh up        # migrate, seed, serve; prints READY <url>
 .claude/skills/verify/scripts/verify.sh doctor    # read-only health check of that instance
-.claude/skills/verify/scripts/verify.sh seed-history   # adds assessment history to the seeded subjects
+.claude/skills/verify/scripts/verify.sh seed-history   # adds assessment history to the Harris and Brazos subjects
 .claude/skills/verify/scripts/verify.sh seed-tax   # adds a source year and tax rows to the Harris subject
 .claude/skills/verify/scripts/verify.sh seed-admin   # adds an admin user and prints its login
 .claude/skills/verify/scripts/verify.sh evidence <name>   # creates and prints an evidence directory
@@ -99,7 +99,7 @@ This instance does not run `scripts/entrypoint.sh`. For what the containers do a
 
 The seed has **no** assessment history, tax-unit rates, exemptions or recorded Harris source year.
 Pages that depend on those show their "unavailable" notices. That is the expected state, not a
-bug. For a change to history, run `verify.sh seed-history`; for one to the Harris tax figures, the
+bug. For a change to Harris or Brazos history, run `verify.sh seed-history`; for one to the Harris tax figures, the
 cap explanation or anything that needs a source year, run `verify.sh seed-tax`. What they add is listed
 in [`features/protest-report.md`](features/protest-report.md). A change that needs any other rows
 needs a seed change, which goes in `scripts/seed.py`.

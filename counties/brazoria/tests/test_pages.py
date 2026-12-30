@@ -61,7 +61,7 @@ def seed_report_ready(county_subject: str = SUBJECT) -> None:
             prop_id,
             owner_name=f"COMP {index}",
             situs_address=f"{100 + index} MAIN ST",
-            latitude=SUBJECT_LATITUDE + Decimal(index) / Decimal("10000"),
+            latitude=NEIGHBOURHOOD[prop_id][0],
         )
 
 
@@ -96,7 +96,7 @@ def seed_home(prop_id: str, *, acreage: str | None = "0.2500", **overrides: Any)
         "situs_city": "ANGLETON",
         "situs_zip": "77515",
         "latitude": SUBJECT_LATITUDE,
-        "longitude": Decimal("-95.4300000"),
+        "longitude": _LONGITUDE,
         "coordinate_source": "brazoria-cad-parcel",
         "coordinate_source_year": 2025,
         "living_area": Decimal("2000"),
