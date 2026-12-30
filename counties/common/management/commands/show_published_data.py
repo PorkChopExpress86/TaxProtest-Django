@@ -1,4 +1,4 @@
-"""Print what each county has published and its tax rates by year, for an operator or agent.
+"""Print what each county has published and how many tax rates it has for each year.
 
 It takes no lock, stores no operation and changes nothing, so it can run during an import. It
 prints no account, owner, address or value.

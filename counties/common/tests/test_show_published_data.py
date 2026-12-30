@@ -1,5 +1,6 @@
 """``show_published_data`` says what each county has published, and changes nothing."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from decimal import Decimal
 from io import StringIO
@@ -162,7 +163,15 @@ class ShowPublishedDataTests(TransactionTestCase):
         self.assertEqual(queries(), before)
 
     def test_it_answers_during_an_import_and_stores_no_operation(self):
-        with audited_operation("brazos", "full"):
-            self.assertEqual(output(), NOTHING)
+        def in_another_session() -> list[str]:
+            try:
+                return output()
+            finally:
+                connection.close()
+
+        # A session can take its own advisory lock again, so the command needs one of its own. The
+        # import ends before the pool does, so a command that waits for its lock fails here.
+        with ThreadPoolExecutor(1) as pool, audited_operation("brazos", "full"):
+            self.assertEqual(pool.submit(in_another_session).result(timeout=10), NOTHING)
 
         self.assertEqual(ImportOperation.objects.count(), 1)

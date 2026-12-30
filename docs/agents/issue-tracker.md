@@ -93,8 +93,8 @@ agent that builds it has nothing else.
   or page, and not by calling a library's helper. Calling Celery's helpers seemed to confirm #461, and a
   real worker disproved it. The `verify` skill runs the pages with a real Celery worker, and
   `scripts/throwaway-stack` shows what the containers do as they start and what they log.
-- **What is live:** take each county's published year and tax rates from `show_published_data`
-  (`AGENTS.md`, "Delivery"), not from an older issue or comment.
+- **What is live:** take each county's published year, and how many tax rates it has for each year, from
+  `show_published_data` (`AGENTS.md`, "Delivery"), not from an older issue or comment.
 - **An order:** when an issue must wait for another one, add GitHub's dependency before you label it
   `ready-for-agent`, as [Wayfinding](wayfinding.md) shows under "Blocking". `scripts/ticket claim` reads the
   dependency, not the brief's text.
