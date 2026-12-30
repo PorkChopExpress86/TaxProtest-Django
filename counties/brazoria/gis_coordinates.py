@@ -1,23 +1,31 @@
 """Internal interpretation of coordinate evidence from a Brazoria parcel layer.
 
-A property's position is a point inside its parcel's shape. The point is found in the layer's own
-State Plane coordinate system and then converted to WGS84 longitude and latitude. The DBF's
-X_COORD/Y_COORD columns are not read: they are 0 for thousands of BCAD's parcels.
+A property's position is a point inside its parcel's shape. The point is found in the State Plane
+coordinate system of BCAD's layer (EPSG:2278) and then converted to WGS84 longitude and latitude.
+The DBF's X_COORD/Y_COORD columns are not read: they are 0 for thousands of BCAD's parcels.
+
+A property with several parcels has the position of its largest one when all of them lie within
+500 metres of each other. Otherwise it has none, also when one of them has no usable point.
 """
 
 from __future__ import annotations
 
 import math
-from collections import Counter
+from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
+from itertools import combinations
 from types import MappingProxyType
 from typing import Any
 
 from django.core.management.base import CommandError
 
 Coordinate = tuple[Decimal, Decimal]
+
+STATE_PLANE = 2278  # EPSG code; its unit is the US survey foot, 1200/3937 of a metre.
+#: How far apart the parcels of one property may lie: 500 metres, in feet.
+MAX_PARCEL_DISTANCE = 500 * 3937 / 1200
 
 # Brazoria County with a margin: every parcel of BCAD's layer of 2026-09-09 lies within
 # latitude 28.80 to 29.60 and longitude -95.88 to -95.05.
@@ -58,10 +66,21 @@ class GisCoordinateEvidence:
     unusable_id_records: int = 0
 
     @property
-    def unambiguous_coordinates(self) -> dict[str, Coordinate]:
-        """The coordinates of the properties that have exactly one parcel row."""
-        repeated = set(self.repeated_source_ids)
-        return {key: place for key, place in self.coordinates.items() if key not in repeated}
+    def unplaced_repeated_ids(self) -> tuple[str, ...]:
+        """The properties that have several parcel rows and no position."""
+        return tuple(key for key in self.repeated_source_ids if key not in self.coordinates)
+
+
+@dataclass(frozen=True, slots=True)
+class _Parcel:
+    """One parcel row: the point inside it in feet, its area, and its position.
+
+    Without a usable position the point means nothing.
+    """
+
+    point: tuple[float, float]
+    area: float
+    position: Coordinate | None
 
 
 def _column(frame: Any, name: str) -> str | None:
@@ -80,16 +99,21 @@ def _is_missing(value: Any) -> bool:
         return False
 
 
-def _points_inside(shapes: Any) -> Any:
-    """Return a point inside each parcel: its centre, or another point when that is outside.
+def _points_and_areas(shapes: Any) -> tuple[Any, Any]:
+    """Return a point inside each parcel and its area.
 
-    An invalid shape is repaired first. The point is missing or empty for a row without a shape,
-    or with a shape that has no area to hold one.
+    The point is the parcel's centre, or another point when that is outside. An invalid shape is
+    repaired first. The point is missing or empty for a row without a shape, or with a shape that
+    has no area to hold one.
     """
     import geopandas as gpd
+    import numpy as np
     import shapely
 
     parcels = shapes.to_numpy().copy()
+    # A shape that could not be converted to these coordinates has infinite ones, and cannot be
+    # repaired.
+    parcels[np.isinf(shapely.bounds(parcels)).any(axis=1)] = None
     invalid = ~shapely.is_valid(parcels)
     # "structure" keeps the area where parts overlap, and empties a polygon that has no area.
     parcels[invalid] = shapely.make_valid(
@@ -98,7 +122,37 @@ def _points_inside(shapes: Any) -> Any:
     points = shapely.centroid(parcels)
     outside = ~shapely.contains(parcels, points)
     points[outside] = shapely.point_on_surface(parcels[outside])
-    return gpd.GeoSeries(points, crs=shapes.crs)
+    return gpd.GeoSeries(points, crs=shapes.crs), shapely.area(parcels)
+
+
+def _usable_position(point: Any) -> Coordinate | None:
+    """The WGS84 point as latitude and longitude, unless it is missing or outside the county."""
+    if (
+        point is None
+        or point.is_empty
+        or not (
+            MIN_LATITUDE <= point.y <= MAX_LATITUDE and MIN_LONGITUDE <= point.x <= MAX_LONGITUDE
+        )
+    ):
+        return None
+    return Decimal(str(point.y)), Decimal(str(point.x))
+
+
+def _property_position(parcels: list[_Parcel]) -> Coordinate | None:
+    """The position of the largest parcel, or None when the parcels do not lie together."""
+    positions = [parcel.position for parcel in parcels if parcel.position is not None]
+    if len(positions) < len(parcels):
+        return None
+    if any(
+        math.dist(one.point, other.point) > MAX_PARCEL_DISTANCE
+        for one, other in combinations(parcels, 2)
+    ):
+        return None
+    # Of parcels with the same area, the southernmost and then the westernmost.
+    _, position = min(
+        (-parcel.area, position) for parcel, position in zip(parcels, positions, strict=True)
+    )
+    return position
 
 
 def interpret_gis_coordinates(frame: Any) -> GisCoordinateEvidence:
@@ -118,13 +172,14 @@ def interpret_gis_coordinates(frame: Any) -> GisCoordinateEvidence:
             invalid_coordinate_records=0,
         )
 
-    points = _points_inside(frame.geometry).to_crs(epsg=4326)
-    normalized_ids: list[str] = []
-    coordinates: dict[str, Coordinate] = {}
+    points, areas = _points_and_areas(frame.geometry.to_crs(epsg=STATE_PLANE))
+    parcels: dict[str, list[_Parcel]] = defaultdict(list)
     invalid_coordinate_records = 0
     zero_id_records = 0
     unusable_id_records = 0
-    for raw_prop_id, point in zip(frame[prop_column], points, strict=True):
+    for raw_prop_id, point, area, converted in zip(
+        frame[prop_column], points, areas, points.to_crs(epsg=4326), strict=True
+    ):
         if _is_missing(raw_prop_id):
             zero_id_records += 1
             continue
@@ -140,26 +195,20 @@ def interpret_gis_coordinates(frame: Any) -> GisCoordinateEvidence:
         if prop_id is None:
             unusable_id_records += 1
             continue
-        normalized_ids.append(prop_id)
-        if (
-            point is None
-            or point.is_empty
-            or not (
-                MIN_LATITUDE <= point.y <= MAX_LATITUDE
-                and MIN_LONGITUDE <= point.x <= MAX_LONGITUDE
-            )
-        ):
+        position = _usable_position(converted)
+        if position is None:
             invalid_coordinate_records += 1
-            continue
-        coordinates[prop_id] = (Decimal(str(point.y)), Decimal(str(point.x)))
+        place = (0.0, 0.0) if position is None else (point.x, point.y)
+        parcels[prop_id].append(_Parcel(place, area, position))
 
-    counts = Counter(normalized_ids)
-    repeated = tuple(sorted(key for key, count in counts.items() if count > 1))
+    positions = {prop_id: _property_position(rows) for prop_id, rows in parcels.items()}
+    coordinates = {key: place for key, place in positions.items() if place is not None}
+    repeated = tuple(sorted(key for key, rows in parcels.items() if len(rows) > 1))
     return GisCoordinateEvidence(
         coordinates=MappingProxyType(coordinates),
         source_records=len(frame),
         usable_coordinate_records=len(coordinates),
-        distinct_source_ids=len(counts),
+        distinct_source_ids=len(parcels),
         duplicate_source_ids=len(repeated),
         invalid_coordinate_records=invalid_coordinate_records,
         repeated_source_ids=repeated,
