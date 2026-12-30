@@ -6,6 +6,9 @@ is converted to a fraction, and rows are written with ``county="brazoria"``.
 Blank, unadopted and "Will not Collect" entries are not stored as zero and remove
 any stale rate for that unit/year (ADR-0019).
 
+The rates are stored only when the heading of the rate column names the year that they are
+stored under. Otherwise the import fails and the stored rates stay.
+
 Usage:
   python manage.py import_brazoria_tax_rates [--year YYYY] [--dry-run]
 """
@@ -13,6 +16,7 @@ Usage:
 from __future__ import annotations
 
 import hashlib
+import re
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -32,6 +36,28 @@ from counties.common.import_writers import fenced_write
 from counties.common.tax_models import TaxUnitRate
 
 SOURCE = "brazoriacad_adopted_rates_xlsx"
+YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
+
+
+def _rate_column(header: list, year: int, url: str) -> int:
+    """The one column whose rate heading names ``year`` and no other year."""
+    headings = {
+        index: str(cell).strip()
+        for index, cell in enumerate(header)
+        if cell is not None and "tax rate" in str(cell).lower()
+    }
+    if not headings:
+        raise CommandError("BCAD tax-rate workbook has no TAX RATE header.")
+    columns = [
+        index for index, heading in headings.items() if set(YEAR.findall(heading)) == {str(year)}
+    ]
+    if len(columns) != 1:
+        named = ", ".join(f"'{heading}'" for heading in headings.values())
+        raise CommandError(
+            f"BCAD's tax-rate workbook {url} does not have one rate column for {year}. Its rate "
+            f"headings: {named}. The rates stored for {year} are unchanged."
+        )
+    return columns[0]
 
 
 class Command(BaseCommand):
@@ -97,9 +123,7 @@ class Command(BaseCommand):
             name_col = header.index("tax entity")
         except ValueError as exc:
             raise CommandError("BCAD tax-rate workbook has no CODE / TAX ENTITY header.") from exc
-        rate_col = next((i for i, cell in enumerate(header) if "tax rate" in cell), None)
-        if rate_col is None:
-            raise CommandError("BCAD tax-rate workbook has no TAX RATE header.")
+        rate_col = _rate_column(rows[0], target_year, url)
 
         parsed: dict[str, tuple[str, Decimal]] = {}
         not_adopted: dict[str, str] = {}

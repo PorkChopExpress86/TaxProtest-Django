@@ -102,9 +102,11 @@ and apply it in Django admin.
   whole-property rows rank the appraisal district (`CAD`) first and Brazoria County (`GBC`) second;
   partial units cover only their share. Only source-verified exemption amounts are stored.
 - **Tax rates** are published as dollars per $100 and stored as fractions. Blank, unadopted and
-  “Will not Collect” entries are not stored as zero and remove stale rates for that year. The
-  evidence-backed non-levying list includes the appraisal district, TIF zones and units marked
-  “Will not Collect” (reviewed against the published workbook).
+  “Will not Collect” entries are not stored as zero and remove stale rates for that year. A year's rates
+  are stored only when the heading of the rate column names that year, as in “2026 TAX RATE”.
+  Otherwise the import fails and the stored rates stay. The evidence-backed non-levying list includes
+  the appraisal district, TIF zones and units marked “Will not Collect” (reviewed against the
+  published workbook).
 - **Assessment history** is imported per certified year with a durable coverage row; unavailable
   older years do not block the active snapshot and a refused year removes earlier rows for that year.
 - **Features** of a home are the attribute rows of the types `Fireplace`, `Generator`, `Elevator`,
