@@ -22,11 +22,10 @@ it. `scripts/ticket` does the mechanical steps; its header lists them.
 5. **Merge and confirm**, when the user has approved merging: run this in the background:
    `cd <main checkout> && scripts/ticket land <pr> <worktree>`. Without the `cd`, the shell around it stays
    in the worktree that it was started in, which cannot be removed until `land` ends. `land` pushes, merges
-   and confirms, and starts over when `main` moved meanwhile. When the
-   branch changes stored import evidence, do not use `land`. Run the `check_running_imports` command from
-   `AGENTS.md`, "Delivery". Only when it lists no `awaiting_review` or `approved` candidate of that county
-   (ADR-0024), run `scripts/ticket merge`, then `scripts/ticket confirm` with the merge commit it prints.
-   Candidates that "could not be listed" are not an empty list.
+   and confirms, and starts over when `main` moved meanwhile. When the branch changes stored import evidence
+   (ADR-0024), add `--no-candidates <county>[,<county>...]` with every county whose evidence changes. `land`
+   then stops before the merge when a candidate of such a county waits, and the operator has to decide about
+   that candidate. It does not stop at a `prepared` one: prepare it again after the release.
 6. **Tidy:** [After your pull request merges](issue-tracker.md#after-your-pull-request-merges), then
    `scripts/worktree-done`.
 
