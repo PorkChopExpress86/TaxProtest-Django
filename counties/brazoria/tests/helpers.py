@@ -220,8 +220,13 @@ def write_cad_files(
     assessed: int = 300000,
     property_types: Mapping[str, str] | None = None,
     shared_owner: str | None = None,
+    assessed_values: Mapping[str, int] | None = None,
+    living_areas: Mapping[str, int] | None = None,
 ) -> None:
     """``property_types`` sets the type of each property it names; the others are ``R``.
+
+    ``assessed_values`` and ``living_areas`` do the same for the assessed value, else ``assessed``,
+    and the living area in whole square feet, else 2,500. A fifth of it is the second storey.
 
     ``shared_owner`` gives every property that one owner name.
     """
@@ -257,10 +262,17 @@ def write_cad_files(
     detail_rows = []
     attr_rows = []
     for prop in identities:
-        detail_rows.append(improvement_detail_line(prop, year, seq=1))
+        area = (living_areas or {}).get(prop, 2500)
+        upstairs = area // 5
+        detail_rows.append(improvement_detail_line(prop, year, seq=1, area=f"{area - upstairs}.00"))
         detail_rows.append(
             improvement_detail_line(
-                prop, year, seq=2, description="MAIN AREA 2 STORY", area="500.00", value="50000.00"
+                prop,
+                year,
+                seq=2,
+                description="MAIN AREA 2 STORY",
+                area=f"{upstairs}.00",
+                value="50000.00",
             )
         )
         attr_rows.append(
@@ -274,6 +286,7 @@ def write_cad_files(
     (extract_dir / IMPROVEMENT_DETAIL_ATTR_DESCRIPTION.filename).write_text(
         "\n".join(attr_rows) + "\n", encoding="utf-8"
     )
+    values = dict.fromkeys(identities, assessed) | dict(assessed_values or {})
     if with_entities:
         (extract_dir / ENTITY_INFO_DESCRIPTION.filename).write_text(
             "\n".join(
@@ -282,10 +295,10 @@ def write_cad_files(
                     year,
                     entity_code=code,
                     entity_id=f"{idx:012d}",
-                    assessed=assessed,
-                    taxable=assessed,
-                    market=assessed,
-                    appraised=assessed,
+                    assessed=values[prop],
+                    taxable=values[prop],
+                    market=values[prop],
+                    appraised=values[prop],
                 )
                 for prop in identities
                 for idx, code in ((49, "CAD"), (50, "GBC"))
@@ -306,6 +319,8 @@ def write_cad_archive(
     assessed: int = 300000,
     property_types: Mapping[str, str] | None = None,
     shared_owner: str | None = None,
+    assessed_values: Mapping[str, int] | None = None,
+    living_areas: Mapping[str, int] | None = None,
 ) -> Path:
     with tempfile.TemporaryDirectory() as tmp:
         extract = Path(tmp) / str(year)
@@ -316,6 +331,8 @@ def write_cad_archive(
             assessed=assessed,
             property_types=property_types,
             shared_owner=shared_owner,
+            assessed_values=assessed_values,
+            living_areas=living_areas,
         )
         with zipfile.ZipFile(path, "w") as archive:
             for source in sorted(extract.iterdir()):

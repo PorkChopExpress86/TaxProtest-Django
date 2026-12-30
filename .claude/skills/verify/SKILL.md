@@ -1,12 +1,12 @@
 ---
 name: verify
-description: Launch a throwaway, seeded instance of the TaxProtest-Django web app (Harris and Brazos property search, comparables, protest report, CSV/PDF exports, import admin) and drive it in a browser or over HTTP to prove a change works the way a user sees it. Use after changing views, templates, adapters, similarity, exports or anything a page renders, after changing either county's history import, a Harris property import, the Harris jurisdiction import or the Brazos address-point enrichment, after changing how Django admin queues, reviews or applies an import, or when asked to verify, demo or screenshot the app.
+description: Launch a throwaway, seeded instance of the TaxProtest-Django web app (Harris, Brazos and Brazoria property search, comparables, protest report, CSV/PDF exports, import admin) and drive it in a browser or over HTTP to prove a change works the way a user sees it. Use after changing views, templates, adapters, similarity, exports or anything a page renders, after changing the Harris or Brazos history import, a Harris or Brazoria property import, the Harris jurisdiction import or the Brazos address-point enrichment, after changing how Django admin queues, reviews or applies an import, or when asked to verify, demo or screenshot the app.
 ---
 
 # Verify TaxProtest-Django
 
 The user surface is the Django web site: one shared set of pages per county (Harris at `/`,
-Brazos at `/brazos/`), rendered from `templates/counties/`. Operators have two more surfaces. Django admin is driven like the public pages, with its own recipe,
+Brazos at `/brazos/`, Brazoria at `/brazoria/`), rendered from `templates/counties/`. Operators have two more surfaces. Django admin is driven like the public pages, with its own recipe,
 [`features/import-admin.md`](features/import-admin.md). The other is management commands. For a change to one, launch the instance the same way, then follow its recipe in
 [`commands/`](commands/) in place of the Drive section:
 
@@ -14,6 +14,7 @@ Brazos at `/brazos/`), rendered from `templates/counties/`. Operators have two m
 - [`import_assessment_history`](commands/harris-history-import.md) (Harris)
 - [`etl_pipeline run`, `import_all_data`, `import_building_data`](commands/harris-property-import.md)
   (Harris property, building and parcel files, also an import that is interrupted)
+- [`refresh_brazoria_annual`, `load_brazoria_cad`, `load_brazoria_gis`](commands/brazoria-property-import.md)
 - [`import_hcad_jur_exempt`](commands/harris-jurisdiction-import.md) (Harris)
 - [`enrich_brazos_address_points`](commands/brazos-address-points.md)
 
@@ -22,7 +23,7 @@ Everything runs through one helper, from the checkout root, in Bash (Git Bash on
 ```bash
 .claude/skills/verify/scripts/verify.sh up        # migrate, seed, serve; prints READY <url>
 .claude/skills/verify/scripts/verify.sh doctor    # read-only health check of that instance
-.claude/skills/verify/scripts/verify.sh seed-history   # adds assessment history to the seeded subjects
+.claude/skills/verify/scripts/verify.sh seed-history   # adds assessment history to the Harris and Brazos subjects
 .claude/skills/verify/scripts/verify.sh seed-tax   # adds a source year and tax rows to the Harris subject
 .claude/skills/verify/scripts/verify.sh seed-admin   # adds an admin user and prints its login
 .claude/skills/verify/scripts/verify.sh evidence <name>   # creates and prints an evidence directory
@@ -86,17 +87,19 @@ This instance does not run `scripts/entrypoint.sh`. For what the containers do a
 ### Seed data
 
 `scripts/seed.py` calls the similarity golden-test builders in
-`counties/common/tests/similarity_scenarios.py`. Every row is synthetic: owners `Owner <key>`,
-street `Golden St`.
+`counties/common/tests/similarity_scenarios.py` for Harris and Brazos: owners `Owner <key>`, street
+`Golden St`. For Brazoria it calls `seed_neighbourhood` in `counties/brazoria/tests/test_pages.py`: owners
+`TARGET OWNER` and `COMP …`, street `MAIN ST`. Every row is synthetic.
 
 | County | Subject | Rows | What is deliberately excluded |
 |---|---|---|---|
 | Harris | `HT0000000001` at `001 Golden St`, ZIP 77040 | 11 `PropertyRecord`s (`HT…`, `HC0000000001`–`06`, `HX0000000001`–`04`) | `HX0000000002` (not data-ready) and `HX0000000003` (not residential) never appear in search; `HX0000000001` (too small), `HX0000000004` (outside radius) and `HC0000000006` (score too low) never appear as comparables |
 | Brazos | `BT0000000001` | `BT…`, `BC…`, `BX…` props in one completed 2025 snapshot, except `BX0000000002`, which is of 2024 | `BX0000000002` never appears in search; the scenario's ineligible and out-of-radius props never appear as comparables |
+| Brazoria | `000000010013` at `100 MAIN ST`, ZIP 77515 | 6 homes in one completed 2025 snapshot: the subject, `000000020001`–`03`, `000000030001` and `000000030002` | `000000030001` (outside radius) and `000000030002` (no coordinates) never appear as comparables |
 
 The seed has **no** assessment history, tax-unit rates, exemptions or recorded Harris source year.
 Pages that depend on those show their "unavailable" notices. That is the expected state, not a
-bug. For a change to history, run `verify.sh seed-history`; for one to the Harris tax figures, the
+bug. For a change to Harris or Brazos history, run `verify.sh seed-history`; for one to the Harris tax figures, the
 cap explanation or anything that needs a source year, run `verify.sh seed-tax`. What they add is listed
 in [`features/protest-report.md`](features/protest-report.md). A change that needs any other rows
 needs a seed change, which goes in `scripts/seed.py`.

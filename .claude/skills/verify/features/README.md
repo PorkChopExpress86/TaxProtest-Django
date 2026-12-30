@@ -13,9 +13,9 @@ instance. Read this index, then follow the matching feature file as the recipe.
 
 ## Driving conventions
 
-- Every public page exists once per county. Harris is at `/` and Brazos at `/brazos/`, with the same
-  templates. A change to a shared view or template is proven in **both** counties. A county
-  adapter change is proven in that county.
+- Every public page exists once per county. Harris is at `/`, Brazos at `/brazos/` and Brazoria at
+  `/brazoria/`, with the same templates. A change to a shared view or template is proven in **all
+  three**. A county adapter change is proven in that county.
 - Target elements with Playwright role selectors on accessible names
   (`role=button[name="Search Properties"]`), not snapshot refs or CSS classes.
 - A change to a layout is also checked at 375, 768 and 1280 px (`browser_resize`). At each width

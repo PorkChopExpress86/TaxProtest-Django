@@ -25,7 +25,7 @@ chart, and the comparable table. They can download the same evidence as CSV or P
 ## How to get to it (user POV)
 
 - On a comparables page, click `⚖ Protest Analysis`: `/protest/<account>/` for Harris,
-  `/brazos/protest/<prop_id>/` for Brazos.
+  `/brazos/protest/<prop_id>/` for Brazos, `/brazoria/protest/<prop_id>/` for Brazoria.
 - On the report: `Back to Similar Properties`, `Download CSV`, `Download PDF`, and a print
   button.
 
@@ -67,9 +67,12 @@ Preconditions:
   breaks over two lines and nothing passes the right margin.
 - **Brazos.** Repeat from `/brazos/similar/BT0000000001/`. The report is at
   `/brazos/protest/BT0000000001/`, and its PDF returns `application/pdf`.
+- **Brazoria.** Repeat from `/brazoria/similar/000000010013/`. The report is at
+  `/brazoria/protest/000000010013/`, with the heading "Potential Equity Protest Case", $25.00/sqft above the
+  median of $125.00/sqft and 3 comparables. Its CSV has 3 data rows, and its PDF returns `application/pdf`.
 
 - **History.** Do this last: it replaces the history notice above. Run `verify.sh seed-history`
-  and reload both reports. The PDF states the same years.
+  and reload the Harris and Brazos reports. It adds nothing for Brazoria. The PDF states the same years.
 
   | County | Year | First value | Its YoY change | Capped value | Its YoY change | Cap status |
   |---|---|---|---|---|---|---|
@@ -123,11 +126,12 @@ Preconditions:
 
 ## Gotchas
 
-- Before `seed-history`, Harris has no history table, and Brazos shows five "Not yet assessed"
+- Before `seed-history`, Harris has no history table, and Brazos and Brazoria show five "Not yet assessed"
   years under the "unavailable" notice.
-- The Tax Impact numbers are "unavailable" for Harris until `seed-tax`, and always for Brazos. No seed
-  adds exemptions or a unit that covers part of a property. A change to one of those can't be proven
-  until the seed scripts add those inputs. Report it as failed for that reason; don't skip it silently.
+- The Tax Impact numbers are "unavailable" for Harris until `seed-tax`, and always for Brazos and
+  Brazoria. Brazoria also gets no history rows from any seed. No seed adds exemptions or a unit that
+  covers part of a property. A change to one of those can't be proven until the seed scripts add those
+  inputs. Report it as failed for that reason; don't skip it silently.
 - The CSV and PDF links carry the page's `min_score`. Fetch the URL from the snapshot rather than
   a hand-built one, or you'll prove a different query.
 - The PDF is small (about 2 KB) because the seed is tiny. Check the content type and the `%PDF`

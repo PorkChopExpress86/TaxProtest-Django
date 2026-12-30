@@ -6,7 +6,7 @@
 #
 #   .claude/skills/verify/scripts/verify.sh up         # migrate, seed, serve; waits until usable
 #   .claude/skills/verify/scripts/verify.sh doctor     # read-only: is this instance worth driving?
-#   .claude/skills/verify/scripts/verify.sh seed-history   # add assessment history to the seeded subjects
+#   .claude/skills/verify/scripts/verify.sh seed-history   # add assessment history to the Harris and Brazos subjects
 #   .claude/skills/verify/scripts/verify.sh seed-tax [<market> <taxed> <unit value>...]
 #                                                      # add tax rows to the Harris subject
 #   .claude/skills/verify/scripts/verify.sh seed-admin # add an admin user and print its login

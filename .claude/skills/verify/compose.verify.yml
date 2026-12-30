@@ -23,6 +23,10 @@ services:
       - HCAD_DOWNLOAD_DIR=/tmp/verify-harris-property/downloads
       - HCAD_EXTRACT_DIR=/tmp/verify-harris-property/extracted
       - HCAD_LOG_DIR=/tmp/verify-harris-property/logs
+      # The same for brazoria-property-import.sh and counties/brazoria/var/.
+      - BRAZORIA_DOWNLOAD_DIR=/tmp/verify-brazoria-property/downloads
+      - BRAZORIA_EXTRACT_DIR=/tmp/verify-brazoria-property/extracted
+      - BRAZORIA_LOG_DIR=/tmp/verify-brazoria-property/logs
     command:
       - sh
       - -c

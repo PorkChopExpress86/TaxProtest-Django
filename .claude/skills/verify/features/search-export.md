@@ -41,6 +41,8 @@ Preconditions:
   data rows, with no `HX0000000002` or `HX0000000003`.
 - **Brazos.** Repeat from a Brazos search for Owner Name `Owner`. The link points at
   `/brazos/export/?...` and returns `text/csv` with 9 rows.
+- **Brazoria.** Repeat from a Brazoria search for Address `MAIN ST`. The link points at
+  `/brazoria/export/?...` and returns `text/csv` with 6 rows.
 - **Limit.** The 9-row seed is far below it. Add 49,992 copies of the subject to the instance, so
   that the same search finds 50,001:
 

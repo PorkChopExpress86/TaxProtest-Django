@@ -1,4 +1,4 @@
-# Opt-in assessment history for the two seeded subjects, run inside `manage.py shell` by
+# Opt-in assessment history for the Harris and Brazos subjects, run inside `manage.py shell` by
 # `verify.sh seed-history`. The default seed leaves history out, so that the "unavailable"
 # notices and the Brazos history import recipe have a clean start. Rerunning it restores
 # these rows.
