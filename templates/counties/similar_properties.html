@@ -313,7 +313,7 @@
       <p class="mt-2 text-gray-500">This search found no comparable home within {{ max_distance|floatformat }} miles.</p>
       {% if can_widen_radius %}
       <div class="mt-6">
-        <a href="?max_distance=25&max_results=100&min_score={{ min_score|floatformat }}"
+        <a href="?max_distance=25&max_results=100&min_score={{ min_score|exact_number }}"
            class="inline-flex items-center px-4 py-2 border border-transparent rounded-lg shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700">
           Search within 25 miles, up to 100 results
         </a>
