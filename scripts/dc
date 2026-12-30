@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run a dev-container command for this checkout, safely alongside other checkouts.
 #
-#   scripts/dc pytest counties/common/tests -q
+#   scripts/dc pytest counties/common/tests/test_shared_pages.py -q
+#   scripts/dc pytest counties/common/tests -q -n 4 --dist loadfile
 #   scripts/dc fmt
 #   scripts/dc check
 #   scripts/dc guards
