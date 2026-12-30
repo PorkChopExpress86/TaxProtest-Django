@@ -45,6 +45,7 @@ from counties.brazos.models import (
     BrazosPropertySnapshot,
     CoordinateSource,
     PropertyAccount,
+    PropertyImprovement,
     PropertyImprovementDetail,
 )
 from counties.brazos.readiness import residential_improvements
@@ -56,9 +57,11 @@ from counties.common.models import ImportOperation
 #: The answers of the county's points after which the geocoder is asked. When BCAD and the county
 #: disagree about the direction it is not: it does not say which side it chose.
 ASKED_OF_GEOCODER = frozenset({Unplaced.NO_ADDRESS_POINT, Unplaced.POINTS_APART})
-#: The detail rows of an improvement that add up to its living area. For about 91% of the homes
-#: that have both, the sum is the parcel layer's living area (measured 2026-12-28).
+#: The detail rows that add up to the living area of a home, and the types of the improvements whose
+#: rows count: residential and mobile home. For about 99% of the homes that have both, the sum is
+#: the parcel layer's living area to the square foot (measured 2026-12-30).
 LIVING_AREA_ROWS = ("MAIN AREA", "SECOND FLOOR")
+LIVING_AREA_IMPROVEMENTS = ("R", "M")
 
 
 class InvalidAddressPointEnrichmentRequest(ValueError):
@@ -403,13 +406,18 @@ def _eligible_accounts(year: int) -> QuerySet[PropertyAccount]:
 def _export_living_areas(year: int) -> dict[str, Decimal | None]:
     """The certified export's living area of each eligible property that has none.
 
-    It is the area of the improvement that the readiness rule takes, the first residential one, and
-    never that of a later one. A total that is not above zero says nothing about the home.
+    It is the area of all its residential buildings and mobile homes. A total that is not above zero
+    says nothing about the home.
     """
+    homes = PropertyImprovement.objects.filter(
+        prop_id=OuterRef(OuterRef("prop_id")),
+        tax_year=year,
+        improvement_type__in=LIVING_AREA_IMPROVEMENTS,
+    )
     area = (
         PropertyImprovementDetail.objects.filter(
             prop_id=OuterRef("prop_id"),
-            imp_id=OuterRef("_imp_id"),
+            imp_id__in=homes.values("imp_id"),
             tax_year=year,
             detail_description__in=LIVING_AREA_ROWS,
         )
@@ -420,7 +428,6 @@ def _export_living_areas(year: int) -> dict[str, Decimal | None]:
     areas = (
         _eligible_accounts(year)
         .filter(living_area__isnull=True)
-        .annotate(_imp_id=Subquery(residential_improvements(year).values("imp_id")[:1]))
         .annotate(_export_area=Subquery(area))
         .values_list("prop_id", "_export_area")
     )

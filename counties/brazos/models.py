@@ -323,9 +323,9 @@ class PropertyAccount(models.Model):
     coordinate_source = models.CharField(max_length=64, blank=True, db_default="")
     coordinate_source_year = models.PositiveIntegerField(null=True, blank=True)
     # From BCAD's parcel layer where it has the property. For a home without a living area that
-    # enrich_brazos_address_points places, it is the main area and second floor of its first
-    # residential improvement in the certified export, which is often the smaller of the two
-    # where they differ (docs/guides/GIS.md). No column says which of the two a row holds.
+    # enrich_brazos_address_points places, it is the main area and second floor of all its
+    # residential buildings and mobile homes in the certified export (docs/guides/GIS.md). No
+    # column says which of the two a row holds.
     living_area = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     year_built = models.IntegerField(null=True, blank=True)
     class_code = models.CharField(max_length=16, blank=True)
