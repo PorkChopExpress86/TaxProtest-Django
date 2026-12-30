@@ -10,6 +10,7 @@ from django.test import TestCase
 from counties.brazoria.models import BrazoriaPropertySnapshot, SnapshotOutcome
 from counties.brazoria.portal import PCloudFile
 from counties.brazoria.source_check import run_source_check
+from counties.brazoria.tests.test_portal import offered_names
 from counties.common.models import ImportCandidate, ImportOperation
 
 
@@ -94,6 +95,27 @@ class BrazoriaSourceCheckTests(TestCase):
         self.assertIn("another 2025 tax-rate workbook", warnings)
         self.assertIn("rates.xlsx", warnings)
         self.assertEqual(BrazoriaPropertySnapshot.objects.get().tax_year, 2025)
+
+    def test_a_roll_exported_again_in_the_next_year_is_not_a_newer_roll(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._publish_sources(Path(tmp))
+            offered = offered_names("2026-01-15_2025_BRAZORIA_COUNTY_CERTIFIED.zip")
+            parcel = PCloudFile("PARCELS_W_OWNER.zip", 2, 1, "", "", "PARCELS")
+            with (
+                patch(
+                    "counties.brazoria.source_check._fetch_offered",
+                    return_value=(offered, parcel, {2025: ["https://example.test/rates.xlsx"]}),
+                ),
+                patch(
+                    "counties.brazoria.source_check.select_rate_workbook",
+                    return_value=("https://example.test/rates.xlsx", 2025),
+                ),
+                patch("counties.brazoria.source_check.requests.head") as head,
+            ):
+                head.return_value.headers = {"Content-Length": "1"}
+                head.return_value.raise_for_status.return_value = None
+                operation = run_source_check(origin="test")
+        self.assertNotIn("2026 certified roll", " ".join(operation.warnings))
 
     def test_unreachable_public_downloads_becomes_a_warning(self):
         with tempfile.TemporaryDirectory() as tmp:

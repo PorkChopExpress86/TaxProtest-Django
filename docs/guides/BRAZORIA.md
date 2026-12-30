@@ -13,7 +13,9 @@ pCloud API (`https://api.pcloud.com/showpublink`, `getpublinkdownload`) and sele
 - the main certified appraisal roll for the requested year (PACS 8.0.34 fixed-width exports).
   Preliminary exports, supplements, the separate mineral roll and legacy CSV-only copies are
   ignored. When BCAD lists several full-roll variants for one year, the portal uses the full
-  `CERTIFIED_ALL`/`BRAZORIA_COUNTY_CERTIFIED` archive and refuses an ambiguous choice;
+  `CERTIFIED_ALL`/`BRAZORIA_COUNTY_CERTIFIED` archive and refuses an ambiguous choice. The tax
+  year of a roll is the year in its file name after the export date, and the year of the export date
+  only when the name has no other;
 - the current owner-joined parcel layer (`PARCELS_W_OWNER.zip`, excluding the old-files folder);
 - the annual adopted tax-rate workbook from BCAD's current tax-rate page
   (<https://brazoriacad.org/2026-tax-rates-3/>) and historical tax-rate page
