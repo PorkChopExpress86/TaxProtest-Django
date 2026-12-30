@@ -28,6 +28,19 @@ SUBJECT = "000000010013"
 SUBJECT_LATITUDE = Decimal("29.1700000")
 #: The homes of ``seed_report_ready`` that can be compared with the subject, nearest first.
 GOOD_HOMES = ["000000020001", "000000020002", "000000020003"]
+#: Homes like the subject that are no comparables of it: one is 30 miles away, one has no place.
+FAR_HOME, UNPLACED_HOME = "000000030001", "000000030002"
+_LONGITUDE = Decimal("-95.4300000")
+#: Where each home of ``seed_neighbourhood`` is, as latitude and longitude. All lie in the county.
+NEIGHBOURHOOD: dict[str, tuple[Decimal, Decimal] | None] = {
+    SUBJECT: (SUBJECT_LATITUDE, _LONGITUDE),
+    **{
+        prop_id: (SUBJECT_LATITUDE + Decimal(index) / Decimal("10000"), _LONGITUDE)
+        for index, prop_id in enumerate(GOOD_HOMES, start=1)
+    },
+    FAR_HOME: (Decimal("29.6000000"), _LONGITUDE),
+    UNPLACED_HOME: None,
+}
 
 
 def seed_report_ready(county_subject: str = SUBJECT) -> None:
@@ -50,6 +63,29 @@ def seed_report_ready(county_subject: str = SUBJECT) -> None:
             situs_address=f"{100 + index} MAIN ST",
             latitude=SUBJECT_LATITUDE + Decimal(index) / Decimal("10000"),
         )
+
+
+def seed_neighbourhood() -> None:
+    """The homes of ``NEIGHBOURHOOD``, for an instance of the ``verify`` skill."""
+    seed_report_ready()
+    far = NEIGHBOURHOOD[FAR_HOME]
+    assert far is not None
+    seed_home(
+        FAR_HOME,
+        owner_name="COMP FAR",
+        situs_address="200 MAIN ST",
+        latitude=far[0],
+        longitude=far[1],
+    )
+    seed_home(
+        UNPLACED_HOME,
+        owner_name="COMP UNPLACED",
+        situs_address="201 MAIN ST",
+        latitude=None,
+        longitude=None,
+        coordinate_source="",
+        coordinate_source_year=None,
+    )
 
 
 def seed_home(prop_id: str, *, acreage: str | None = "0.2500", **overrides: Any) -> None:

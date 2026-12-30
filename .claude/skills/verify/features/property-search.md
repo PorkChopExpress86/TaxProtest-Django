@@ -2,23 +2,25 @@
 
 A user picks a county, fills in at least one field of the search form, and gets a paginated,
 sortable table of matching residential properties. Each row has a "Similar" link to that
-property's comparables ("Find" on screens under 640 px wide). A Brazos row that is not
-comparable-ready has no such link.
+property's comparables ("Find" on screens under 640 px wide). A Brazos or Brazoria row that is
+not comparable-ready has no such link.
 
 ## Sub-features
 
 - `search-submit`: submitting the form shows "Search Results" and "Found N matching properties".
 - `search-eligibility`: Harris shows only residential, data-ready records.
 - `search-sort`: column header links re-sort the table (the default is the first sortable
-  column, ascending: Owner for Harris, Prop ID for Brazos).
-- `search-county-switch`: the "Harris County" / "Brazos County" nav links switch the whole page.
+  column, ascending: Owner for Harris, Prop ID for Brazos and Brazoria).
+- `search-county-switch`: the "Harris County" / "Brazos County" / "Brazoria County" nav links switch the
+  whole page.
 - `search-empty`: a query that matches nothing shows "No properties found".
 
 ## How to get to it (user POV)
 
-- Open `/` (Harris) or choose `Brazos County` in the top nav (`/brazos/`).
+- Open `/` (Harris) or choose `Brazos County` (`/brazos/`) or `Brazoria County`
+  (`/brazoria/`) in the top nav.
 - Harris fields: First Name, Last Name, Address, Street Name, Zip Code.
-- Brazos fields: Owner Name, Address, Zip Code.
+- Brazos and Brazoria fields: Owner Name, Address, Zip Code.
 - Click `Search Properties`.
 
 ## Driving it with Playwright MCP
@@ -43,6 +45,9 @@ Preconditions:
   `browser_type` with target `role=textbox[name="Owner Name"]` and text `Owner`. Click
   `Search Properties`. Results show "Found 9 matching", with "Similar" links to
   `/brazos/similar/<prop_id>/`, including `BT0000000001`.
+- **Brazoria search.** `browser_click` with target `role=link[name="Brazoria County"]`. Search the Address
+  `MAIN ST`. Results show "Found 6 matching properties (tax year 2025)". Every row has a "Similar" link to
+  `/brazoria/similar/<prop_id>/` except `000000030002`, which has no coordinates.
 - **Empty.** On Harris, search Street Name `Nowhere`. The page shows "No properties found" and no results
   table.
 - **Proof.** After each step, `browser_snapshot` with `filename: <evidence dir>/<step>.yml`

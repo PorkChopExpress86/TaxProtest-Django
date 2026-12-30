@@ -26,7 +26,7 @@ can widen or narrow the search with radius, minimum score and result-count setti
 ## How to get to it (user POV)
 
 - Click "Similar" on a search result row: `/similar/<account>/` for Harris,
-  `/brazos/similar/<prop_id>/` for Brazos.
+  `/brazos/similar/<prop_id>/` for Brazos, `/brazoria/similar/<prop_id>/` for Brazoria.
 - On the page, "Back to Search" returns to the county search, and "⚖ Protest Analysis" opens
   the [protest report](./protest-report.md).
 
@@ -65,6 +65,10 @@ Preconditions:
   `verify.sh seed-history` the notice is the report's; see "History" there.
 - **Brazos.** From a Brazos search for `Owner`, click the `BT0000000001` row's "Similar". The
   heading shows "4 matching properties sorted…", and the first comparable is `BC0000000001`.
+- **Brazoria.** From a Brazoria search for the Address `MAIN ST`, click the `000000010013` row's "Similar".
+  The page shows "3 matching properties sorted…": `000000020001` to `000000020003` at 101, 102 and 103
+  MAIN ST, each `99.2 Best match`. 200 MAIN ST (outside the radius) and 201 MAIN ST (no coordinates) have no
+  row. The verdict is "Recommend protesting".
 - **Not found.** `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18020/similar/NOPE/`
   returns `404`.
 
