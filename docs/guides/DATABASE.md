@@ -648,11 +648,8 @@ was loaded without one.
 **What to do** when a warning names `refresh_brazos_annual`:
 
 1. Run the command. It publishes at once, unless its candidate is held for review: then approve and apply
-   it in Django admin. The first import that stores `property_type` is held with `search: unexplained loss
-   exceeds 1%`: the published accounts have no type yet, so the mineral and personal property accounts (45,912
-   in the 2026 roll) count as lost from the search. Compare the number of lost accounts on the review page with
-   the accounts that it excludes because the search does not list them, and approve the coverage exception when
-   they agree. The next import shows no such loss.
+   it in Django admin. The first import that stores `property_type` is held, for the reason
+   [below](#the-first-import-that-stores-property_type).
 2. Once it is published, place the homes that BCAD's parcel layer leaves out and that have no position yet:
    [GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out). The refresh keeps the position of the
    others.
@@ -685,6 +682,19 @@ docker compose exec web python manage.py refresh_brazos_annual --skip-download -
 `load_brazos_gis` is under [After `load_brazos_cad`](#after-load_brazos_cad), and the one for
 `enrich_brazos_coordinates` is under [The Brazos roll with earlier
 coordinates](#the-brazos-roll-with-earlier-coordinates).
+
+#### The first import that stores `property_type`
+
+The first Brazos property import after the release that added this column (December 2026) is held with
+`search: unexplained loss exceeds 1%`. The published accounts have no type yet, so the mineral and personal
+property accounts (45,912 in the 2026 roll) count as lost from the search. The next import shows no such loss.
+
+- **The published roll loaded again:** the review page excludes as many accounts because the search does not
+  list them as it shows as lost. Then approve the coverage exception.
+- **Another roll** can have other accounts, so these two numbers can differ. Download the full evidence from the
+  review page. Under `coverage.outcomes.search`, each account of `lost_identities` should have that reason in
+  `exclusion_reasons`, or be absent there because it is not in the new roll. Approve when no lost account has
+  another reason, and the number that left the roll is plausible.
 
 ### Old import files
 
@@ -893,7 +903,9 @@ docker compose exec web python manage.py enrich_brazos_coordinates --year <year>
   --source-year <earlier year> --skip-download --apply --minimum-match-rate <0 to 1>
 ```
 
-Both write at once. Then place the homes that have no position:
+Both write at once, unless the candidate of the first is held for review, as [the first import that stores
+`property_type`](#the-first-import-that-stores-property_type) is. Then approve and apply it in Django admin before
+you run the second. After both, place the homes that have no position:
 [GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out).
 
 ##### After `load_brazos_cad`
