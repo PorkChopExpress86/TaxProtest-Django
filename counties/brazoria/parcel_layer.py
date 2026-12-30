@@ -258,8 +258,12 @@ class ParcelLayerStage:
         source_year = options.source_year or target_year
         if archive.exists():
             source_identity, modified, _ = read_archive_provenance(archive)
-            source_as_of = _modified_date(modified) or date.fromtimestamp(archive.stat().st_mtime)
-            source_year = source_as_of.year
+            source_as_of = _modified_date(modified)
+            # A zip that is not from BCAD has its own name here. BCAD's own can lack a date.
+            if source_as_of is None and source_identity == archive.name:
+                source_as_of = date.fromtimestamp(archive.stat().st_mtime)
+            if source_as_of is not None:
+                source_year = source_as_of.year
         extract_dir = extract_root / "gis" / str(source_year)
         if chosen.warning is not None:
             self.stdout.write(self.style.WARNING(chosen.warning))

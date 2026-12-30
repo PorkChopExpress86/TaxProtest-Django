@@ -382,7 +382,8 @@ This holds for both counties. An import keeps its downloads in its own copy,
 from the newest successful import's copy, file by file:
 
 - **A zip added, changed or removed in the download folder** since that import wins. To load another
-  version of a zip, put it there.
+  version of a zip, put it there. A Brazoria parcel layer put there is used only with
+  `--skip-download`.
 - **Any other zip** is the copy's version, so a newer download is kept.
 - **Extracted files** are taken a whole folder at a time, from one side or the other.
 - **A download still in progress**, `<name>.part`, is left out.
@@ -455,6 +456,9 @@ so takes from disk. If you rejected the candidate because of the file, load anot
 
 - **Put the other version in the download folder**, then import again. For Harris use
   `etl_pipeline run` with `--skip-download`, because without it the import downloads the zip instead.
+  For a Brazoria parcel layer add `--skip-download` too, because without it the import takes BCAD's
+  layer. If no Brazoria import has succeeded yet, also put the certified roll there, as
+  `brazoria_certified_<year>.zip`, because `--skip-download` takes both from disk.
   Putting the zip there that already lies there changes nothing. The Harris history import has a
   folder of its own: put its zip in `assessment_history/<year>/` inside the download folder, and run
   `import_assessment_history --skip-download` with `--start-year` and `--end-year` set to that year.

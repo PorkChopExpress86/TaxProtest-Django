@@ -42,6 +42,8 @@ class FakeBcad:
     requested: list[str] = field(default_factory=list)
     #: What a request of this kind meets instead of an answer: a status code, or an exception.
     failures: dict[str, int | Exception] = field(default_factory=dict)
+    #: What a download of this name holds instead of the file.
+    bodies: dict[str, bytes] = field(default_factory=dict)
 
     def offer(self, code: str, name: str, content: bytes, modified: str) -> None:
         number = 1 + max((number for _, number, _, _ in self.files.values()), default=0)
@@ -69,6 +71,7 @@ class FakeBcad:
             kind, body = f"address {query['code']}", self._address(query["code"])
         else:
             kind, _, _, body = self.files[address.path.strip("/")]
+            body = self.bodies.get(kind, body)
         self.requested.append(kind)
         failure = self.failures.get(kind, 200)
         if isinstance(failure, Exception):
@@ -268,6 +271,16 @@ class OfferedFileTests(TestCase):
         self.assertEqual(self.latitude()[:5], "29.17")
         self.assertEqual(self.snapshot().parcel_source_identity, f"PARCELS/{LAYER}")
 
+    def test_a_layer_without_a_date_has_none_on_the_first_import_and_later(self):
+        for modified in ("", "not a date"):
+            self.bcad.offer_layer(modified=modified)
+            for downloads in ([LAYER], []):
+                with self.subTest(modified, downloads=downloads):
+                    self.publish()
+                    self.assertEqual([n for n in self.bcad.downloads if n == LAYER], downloads)
+                    self.assertIsNone(self.snapshot().parcel_source_as_of)
+                    self.assertEqual(self.snapshot().parcel_source_identity, f"PARCELS/{LAYER}")
+
     # ------------------------------------------------------------------ the certified roll
 
     def test_a_kept_roll_is_used_with_a_warning_until_force(self):
@@ -315,6 +328,20 @@ class OfferedFileTests(TestCase):
         self.assertEqual(self.bcad.downloads, [LAYER])
         self.assertEqual(self.file_warnings(candidate.operation), [])
 
+    def test_a_roll_of_another_size_put_in_the_folder_gives_the_warning(self):
+        own = self.downloads / f"brazoria_certified_{YEAR}.zip"
+        own.write_bytes(self.bcad.files["CERT"][3])
+        self.bcad.offer_roll(padding=50)
+
+        candidate = self.publish()
+
+        self.assertEqual(self.bcad.downloads, [LAYER])
+        self.assertEqual(
+            self.file_warnings(candidate.operation),
+            [self.roll_warning(own.stat().st_size, self.size("CERT"), JULY)],
+        )
+        self.assertFalse(self.zip_addresses(candidate)["cad"])
+
     # ------------------------------------------------------------------ failures
 
     def test_an_unreadable_page_fails_the_import_unless_nothing_is_asked(self):
@@ -342,7 +369,9 @@ class OfferedFileTests(TestCase):
                 self.assertEqual(
                     str(failed.exception), f"Failed to download PARCELS/{LAYER}: {reason}"
                 )
+                # Neither may be shown with it: their text holds the address.
                 self.assertTrue(failed.exception.__suppress_context__)
+                self.assertIsNone(failed.exception.__cause__)
 
     # ------------------------------------------------------------------ the history import
 
@@ -366,3 +395,45 @@ class OfferedFileTests(TestCase):
 
         self.assertEqual(self.bcad.downloads, [ROLL])
         self.assertEqual(self.file_warnings(operation), [])
+
+    def test_a_dry_run_of_the_history_import_never_downloads(self):
+        years = ("--start-year", str(YEAR), "--end-year", str(YEAR), "--all-accounts", "--dry-run")
+        history = "import_brazoria_assessment_history"
+
+        operation = self.run_import(*years, command=history)
+
+        self.assertEqual(self.bcad.downloads, [])
+        self.assertIn(f"cannot verify {YEAR}: archive not downloaded", operation.warnings)
+
+        self.publish()
+        kept = self.size("CERT")
+        self.bcad.offer_roll(assessed=350000, modified=SEPTEMBER, padding=900)
+
+        operation = self.run_import(*years, "--force", command=history)
+
+        self.assertEqual(self.bcad.downloads, [])
+        self.assertEqual(
+            self.file_warnings(operation),
+            [self.roll_warning(kept, self.size("CERT"), SEPTEMBER)],
+        )
+        self.publish()  # The dry run left the files of the published import as they were.
+
+    def test_a_download_with_other_contents_is_not_taken_for_the_offered_file(self):
+        years = ("--start-year", str(YEAR), "--end-year", str(YEAR), "--all-accounts")
+        history = "import_brazoria_assessment_history"
+        wrong = b"<html>Try later</html>"
+        self.bcad.bodies[ROLL] = wrong
+        self.run_import(*years, command=history)
+        self.assertEqual(self.bcad.downloads, [ROLL])
+        self.bcad.bodies.clear()
+
+        operation = self.run_import(*years, command=history)
+
+        self.assertEqual(
+            self.file_warnings(operation), [self.roll_warning(len(wrong), self.size("CERT"), JULY)]
+        )
+
+        operation = self.run_import(*years, "--force", command=history)
+
+        self.assertEqual(self.bcad.downloads, [ROLL])
+        self.assertEqual(operation.warnings, [])

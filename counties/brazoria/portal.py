@@ -474,8 +474,9 @@ def fetch_pcloud_file(
 ) -> ChosenArchive:
     """Use the archive on disk or download ``file``, which BCAD offers now.
 
-    An archive on disk that is not ``file`` is used, with a warning, unless ``replace_other``. Then
-    it is replaced, also when its provenance is unknown. ``dry_run`` never downloads.
+    An archive on disk that is not ``file`` is used, with a warning, unless ``force`` or
+    ``replace_other`` replaces it. ``replace_other`` also replaces one of unknown provenance, and
+    ``force`` one that is ``file``. ``dry_run`` never downloads, whatever the others say.
     """
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.exists() and destination.stat().st_size > 0:
@@ -501,14 +502,13 @@ def _is_offered_file(archive: Path, file: PCloudFile, *, size_is_enough: bool) -
     ``size_is_enough`` lets the size alone decide for an archive of unknown provenance, such as one
     that an operator put there.
     """
+    # The size on disk and not the stored one, because a download can hold something else.
+    if archive.stat().st_size != file.size:
+        return False
     kept = _provenance(archive)
     if kept is None:
-        return size_is_enough and archive.stat().st_size == file.size
-    return (kept.get("fileid"), kept.get("modified"), kept.get("size")) == (
-        file.fileid,
-        file.modified,
-        file.size,
-    )
+        return size_is_enough
+    return (kept.get("fileid"), kept.get("modified")) == (file.fileid, file.modified)
 
 
 def _warn_of_offered_file(archive: Path, file: PCloudFile) -> None:
