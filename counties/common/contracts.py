@@ -210,7 +210,8 @@ class CountyProfile:
     display_name: str
     #: "HCAD" — the appraisal district's abbreviation.
     district_abbr: str
-    #: "Harris County Appraisal District" — spelled out in the disclaimer.
+    #: "Harris County Appraisal District" — names the source in full on the comparables page, the
+    #: protest report and its PDF.
     district_name: str
     #: What a property is called here: "Account" for Harris, "Property ID" for Brazos.
     key_label: str

@@ -450,7 +450,7 @@ class SearchSortTests(TestCase):
                     expected = [*order, *self.WITHOUT_LAND]
                     self.assertEqual(self.orders(sort=sort, dir=direction), [expected] * 2)
 
-    def test_the_other_columns_keep_the_order_that_their_index_has(self):
+    def test_the_other_columns_are_sorted_without_a_nulls_option(self):
         for sort in ("owner_name", "situs_city", "situs_zip", "prop_id"):
             with self.subTest(sort):
                 sql = str(adapter.search_queryset({"sort": sort, "dir": "desc"}).query)

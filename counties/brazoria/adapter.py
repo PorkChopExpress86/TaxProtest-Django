@@ -173,7 +173,7 @@ class BrazoriaAdapter(CountyAdapter):
         if params.get("dir") != "desc":
             return qs.order_by(primary, "prop_id")
         # A property without land rows has no sum, and PostgreSQL would list it first. The other
-        # columns are never null, and could not use their index with this option.
+        # columns are never null, and an index on owner_name or prop_id could not give this order.
         nulls_last = True if primary in LAND_SUMS else None
         return qs.order_by(F(primary).desc(nulls_last=nulls_last), "prop_id")
 
