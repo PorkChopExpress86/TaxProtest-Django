@@ -6,7 +6,8 @@ places a property that has exactly one parcel row at a point inside that parcel'
 shape, if there is such a point within the county's limits (converted from the
 layer's coordinate system, never read from its coordinate columns), uses its
 verified site/state-class fields, and never writes rolling dollar values or
-certified living-area/year-built/class facts.
+certified living-area/year-built/class facts. A state code that does not fit its
+column is ignored, never cut, and one warning names the properties.
 """
 
 from __future__ import annotations
@@ -83,6 +84,15 @@ def _row_value(row: Any, name: str) -> Any:
     return None
 
 
+def _state_class(row: Any) -> tuple[str, bool]:
+    """The state code of a parcel row, and whether one was ignored that does not fit its column."""
+    code = _clean_str(_row_value(row, "state_cd"))
+    limit = PropertyAccount._meta.get_field("state_class").max_length
+    if limit is not None and len(code) > limit:
+        return "", True
+    return code, False
+
+
 def _modified_date(raw: str) -> date | None:
     try:
         return parsedate_to_datetime(raw).date()
@@ -148,10 +158,11 @@ class ParcelLayerStage:
             if prop_id is None or prop_id in repeated:
                 continue
             latitude, longitude = coordinates.get(prop_id, (None, None))
+            state_class, _ = _state_class(row)
             updates[prop_id] = {
                 "situs_address": _clean_str(_row_value(row, "situs_disp")),
                 "situs_state": "TX",
-                "state_class": _clean_str(_row_value(row, "state_cd")),
+                "state_class": state_class,
                 "latitude": latitude,
                 "longitude": longitude,
                 "coordinate_source": COORDINATE_SOURCE if latitude is not None else "",
@@ -329,13 +340,39 @@ def shapefile_files(shapefile_path: Path) -> list[Path]:
     return sorted(path for path in beside if path.is_file())
 
 
+def _named(prop_ids: tuple[str, ...]) -> str:
+    named = ", ".join(prop_ids[:NAMED_PROPERTY_LIMIT])
+    others = len(prop_ids) - NAMED_PROPERTY_LIMIT
+    return f"{named} and {others} more" if others > 0 else named
+
+
 def _split_parcels_warning(prop_ids: tuple[str, ...]) -> str:
     count = len(prop_ids)
     affected = "1 property, which gets" if count == 1 else f"{count} properties, which get"
-    named = ", ".join(prop_ids[:NAMED_PROPERTY_LIMIT])
-    others = f" and {count - NAMED_PROPERTY_LIMIT} more" if count > NAMED_PROPERTY_LIMIT else ""
     return (
-        f"BCAD's parcel layer has several parcels for {affected} no coordinates: {named}{others}."
+        f"BCAD's parcel layer has several parcels for {affected} no coordinates: "
+        f"{_named(prop_ids)}."
+    )
+
+
+def _ignored_state_codes(frame: Any, repeated: tuple[str, ...]) -> tuple[str, ...]:
+    """The properties whose state code ``ParcelLayerStage._load`` ignores, in order.
+
+    It loads no row of a property that has several, so those are not among them.
+    """
+    ignored = set()
+    for row in frame.itertuples(index=False):
+        prop_id = normalize_prop_id(_row_value(row, "prop_id"))
+        if prop_id is not None and _state_class(row)[1]:
+            ignored.add(prop_id)
+    return tuple(sorted(ignored.difference(repeated)))
+
+
+def _ignored_state_codes_warning(prop_ids: tuple[str, ...]) -> str:
+    properties = "1 property" if len(prop_ids) == 1 else f"{len(prop_ids)} properties"
+    return (
+        f"Ignored a state code that does not fit its column for {properties} of BCAD's parcel "
+        f"layer: {_named(prop_ids)}."
     )
 
 
@@ -368,6 +405,9 @@ def inspect_parcel_layer(operation: ImportOperation, preparation: StagePreparati
         operation.warnings.append(
             f"Skipped {parcels} of BCAD's parcel layer whose prop_id is empty or 0."
         )
+    ignored = _ignored_state_codes(frame, evidence.repeated_source_ids)
+    if ignored:
+        operation.warnings.append(_ignored_state_codes_warning(ignored))
     return StageResult(
         name="gis",
         metrics={
