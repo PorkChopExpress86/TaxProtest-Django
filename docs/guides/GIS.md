@@ -261,8 +261,9 @@ finds only those that the first could not place, and is refused.
 - **The certified export**, for a home that the parcel data leaves out and that `enrich_brazos_address_points`
   placed. The living area is the sum of the `MAIN AREA` and `SECOND FLOOR` rows of all residential buildings
   and mobile homes of the property (improvement types `R` and `M`). Buildings of other types, such as a shop,
-  do not count. The age and the other building facts still come from the first residential building alone. A
-  home without such rows gets no living area, so it can be compared only as land, and has no report.
+  do not count. This rule is for the living area only: [Data sources](SIMILARITY.md#data-sources) says where
+  the age and the other building facts come from. A home without such rows gets no living area, so it can be
+  compared only as land, and has no report.
 
 No property changes from the parcel data to the export. When `load_brazos_gis` later loads parcel data that has
 a home which was left out before, the parcel's living area replaces the export's, even when it is 0 or empty.

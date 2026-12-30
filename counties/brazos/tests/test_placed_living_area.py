@@ -126,6 +126,7 @@ class LivingAreaTests(PlacedHomeTestCase):
         self.add_rows("another property", "10", ("MAIN AREA", "3"))
         self.add_improvement("2", "10", ("MAIN AREA", "8000"), improvement_type="C")
         self.add_improvement("1", "1", ("MAIN AREA", "5"), year=YEAR - 1)
+        self.add_improvement("1", "0", ("MAIN AREA", "4"), year=YEAR - 1)
         self.add_rows("1", "10", ("MAIN AREA", "6"), year=YEAR - 1)
         self.add_home("3", ("MAIN AREA", "1000"), ("SECOND FLOOR", "200"))
         self.add_improvement("3", "3", ("MAIN AREA", "800"), improvement_type="M")
