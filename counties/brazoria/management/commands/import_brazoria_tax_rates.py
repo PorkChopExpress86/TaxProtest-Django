@@ -1,10 +1,10 @@
 """Import BCAD's published annual adopted tax rates into shared TaxUnitRate rows.
 
-BCAD publishes rates as an annual xlsx workbook (sheet ``Entities``) with rates in
-dollars per $100 of value. The workbook is retained as source evidence, the rate
-is converted to a fraction, and rows are written with ``county="brazoria"``.
-Blank, unadopted and "Will not Collect" entries are not stored as zero and remove
-any stale rate for that unit/year (ADR-0019).
+BCAD publishes rates as an annual workbook (sheet ``Entities``) with rates in dollars
+per $100 of value. Only an xlsx workbook can be read, not one of BCAD's old xls files.
+The workbook is retained as source evidence, the rate is converted to a fraction, and
+rows are written with ``county="brazoria"``. Blank, unadopted and "Will not Collect"
+entries are not stored as zero and remove any stale rate for that unit/year (ADR-0019).
 
 The rates are stored only when the heading of the rate column names the year that they are
 stored under. Otherwise the import fails and the stored rates stay.
@@ -36,6 +36,7 @@ from counties.common.import_writers import fenced_write
 from counties.common.tax_models import TaxUnitRate
 
 SOURCE = "brazoriacad_adopted_rates_xlsx"
+OLD_XLS = bytes.fromhex("D0CF11E0A1B11AE1")  # What each of BCAD's .xls files starts with.
 YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 
 
@@ -114,6 +115,11 @@ class Command(BaseCommand):
         try:
             rows = read_xlsx_rows(content)
         except ValueError as exc:
+            if content.startswith(OLD_XLS):
+                raise CommandError(
+                    f"BCAD's tax-rate workbook {url} is in the old .xls format, which the import "
+                    f"cannot read. The rates stored for {target_year} are unchanged."
+                ) from exc
             raise CommandError(f"Could not read BCAD tax-rate workbook: {exc}") from exc
         if not rows:
             raise CommandError("BCAD tax-rate workbook is empty.")
