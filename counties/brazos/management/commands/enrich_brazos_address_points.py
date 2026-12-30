@@ -24,8 +24,8 @@ class Command(BaseCommand):
         "A later import with parcel data keeps the position of a home whose address is unchanged. "
         "One without parcel data, such as load_brazos_cad, loses them all. Once an import is "
         "published, run this command again, first without --apply, to place the homes that have no "
-        "position. Do not use --apply while a Brazos candidate waits for review. --apply is "
-        "refused before the parcel layer is loaded."
+        "position. Do not use --apply while a Brazos candidate waits to be approved or applied. "
+        "--apply is refused before the parcel layer is loaded."
     )
 
     def add_arguments(self, parser):

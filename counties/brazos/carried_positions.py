@@ -59,6 +59,8 @@ def carry_positions(placements: Sequence[PropertyAccount], tax_year: int) -> Map
     position keeps its source year. A living area is never copied, because the new certified export
     has its own.
     """
+    if placements:
+        _refresh_statistics()
     prop_ids = [placement.prop_id for placement in placements]
     accounts = {
         account.prop_id: account
@@ -69,11 +71,8 @@ def carry_positions(placements: Sequence[PropertyAccount], tax_year: int) -> Map
             Exists(residential_improvements(tax_year)), tax_year=tax_year, prop_id__in=prop_ids
         ).values_list("prop_id", flat=True)
     )
-    areas = {}
-    if placements:
-        _refresh_statistics()
-        # Read before a position is written: it has only homes without one.
-        areas = export_living_areas(tax_year)
+    # Read before a position is written: it has only homes without one.
+    areas = export_living_areas(tax_year) if placements else {}
     limits = limits_by_column(PropertyAccount)["living_area"]
 
     counts = dict.fromkeys(("placed", "carried", *REASONS), 0)
@@ -106,7 +105,7 @@ def carry_positions(placements: Sequence[PropertyAccount], tax_year: int) -> Map
 
 
 def _refresh_statistics() -> None:
-    """Let PostgreSQL count the loaded rows before it plans the query for the living areas.
+    """Let PostgreSQL count the loaded rows before it plans the next queries.
 
     Autovacuum can have counted the candidate's tables while they held only the published year. For
     another tax year PostgreSQL then expects one row, and reads the whole year again for each home:

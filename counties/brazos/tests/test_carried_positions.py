@@ -251,21 +251,26 @@ class CarriedPositionTests(CarriedPositionTestCase):
 
         self.assert_counts(candidate, placed=1, no_residential_improvement=1)
 
-    def test_the_loaded_rows_are_counted_before_the_living_areas_are_read(self):
+    def test_the_loaded_rows_are_counted_before_they_are_searched(self):
         """Without this the first import of a tax year takes minutes longer."""
         self.publish_placed(HOME)
         with CaptureQueriesContext(connection) as captured:
             self.import_candidate()
 
         statements = [query["sql"] for query in captured]
-        areas = next(i for i, sql in enumerate(statements) if "_export_area" in sql)
+        # The first query that looks for the improvements of each placed home.
+        search = next(
+            i
+            for i, sql in enumerate(statements)
+            if sql.startswith("SELECT") and "EXISTS" in sql and "\"improvement_type\" = 'R'" in sql
+        )
         for table in ("propertyaccount", "propertyimprovement", "propertyimprovementdetail"):
             with self.subTest(table):
                 counted = statements.index(f'ANALYZE "brazos_cad_{table}"')
-                self.assertLess(counted, areas)
+                self.assertLess(counted, search)
                 loaded = max(
                     i
-                    for i, sql in enumerate(statements[:areas])
+                    for i, sql in enumerate(statements[:search])
                     if sql.startswith(("INSERT", "UPDATE", "COPY"))
                     and f'"brazos_cad_{table}"' in sql
                 )
