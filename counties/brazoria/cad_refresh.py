@@ -5,8 +5,8 @@ Pipeline:
      certified roll for --year (the latest one when --year is omitted). Refuse an
      ambiguous choice when a year has more than one full roll.
   2. Stream-download the archive into BRAZORIA_DOWNLOAD_DIR. Without --force, a
-     zip already there is used instead, with a warning unless BCAD's file is
-     known to have the same size.
+     zip already there is used instead, with a warning when it is not the file
+     BCAD offers now. A zip that was not downloaded is compared by its size.
   3. Extract the archive to BRAZORIA_EXTRACT_DIR/<year>/ and locate the real
      (timestamp-prefixed) APPRAISAL_*.TXT files.
   4. Parse each fixed-width .TXT file (see counties/brazoria/parsers/pacs.py for the
@@ -703,18 +703,6 @@ class CadRefreshStage:
 
         source_file = None
         url: str | None = None
-        existing_archive = (
-            download_dir / certified_archive_name(options.tax_year)
-            if options.tax_year is not None
-            else None
-        )
-        use_existing = bool(
-            options.tax_year is not None
-            and not options.force
-            and existing_archive is not None
-            and existing_archive.exists()
-            and existing_archive.stat().st_size > 0
-        )
         if options.skip_download:
             source_year = select_offline_source_year(options.tax_year, download_dir, extract_root)
             if source_year is None:
@@ -723,8 +711,6 @@ class CadRefreshStage:
                     "--skip-download. Drop --skip-download to fetch from BCAD, or place the "
                     "archive under the Brazoria downloads directory."
                 )
-        elif use_existing:
-            source_year = options.tax_year or 0
         else:
             source_file, source_year = self._choose_export(options.tax_year)
             if not source_year:

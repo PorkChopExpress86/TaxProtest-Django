@@ -374,15 +374,16 @@ them stops at once with an error while one of them is already running.
 
 ### Which source files an import uses
 
-`import_hcad_jur_exempt` and `import_brazos_tax_rates` supply nothing: the next import starts as if
-they had not run. This section is about the other imports.
+`import_hcad_jur_exempt`, `import_brazos_tax_rates` and `import_brazoria_tax_rates` supply nothing: the
+next import starts as if they had not run. This section is about the other imports.
 
-This holds for both counties. An import keeps its downloads in its own copy,
+This holds for every county. An import keeps its downloads in its own copy,
 `.imports/<operation id>/`, and never changes the download folder itself. The next import starts
 from the newest successful import's copy, file by file:
 
 - **A zip added, changed or removed in the download folder** since that import wins. To load another
-  version of a zip, put it there.
+  version of a zip, put it there. A Brazoria parcel layer put there is used only with
+  `--skip-download`.
 - **Any other zip** is the copy's version, so a newer download is kept.
 - **Extracted files** are taken a whole folder at a time, from one side or the other.
 - **A download still in progress**, `<name>.part`, is left out.
@@ -393,9 +394,12 @@ A Brazos import that finds a zip for the year this way uses it, also after BCAD 
 file, unless you give `--force` without `--skip-download`. Without `--skip-download` it asks BCAD for
 the size of the file it offers now, and stores a warning when that is another size or BCAD does not
 give one. To load BCAD's file, import again with `--force` and without `--skip-download` or
-`--skip-extract`. Two cases need more:
+`--skip-extract`. This holds for a Brazoria certified roll too, which is compared by BCAD's file number
+and date as well as its size. A Brazoria import without `--skip-download` always takes BCAD's current
+parcel layer, also without `--force`. Two cases need more:
 
-- **A dry run of `import_brazos_assessment_history`, or of `load_brazos_cad --skip-ingest`,**
+- **A dry run of `import_brazos_assessment_history`, `import_brazoria_assessment_history` or
+  `load_brazos_cad --skip-ingest`**
   downloads nothing and gives the same warning with `--force`, so leave out `--dry-run` too.
 - **After `load_brazos_gis` has published**, it refuses to run again. Use `refresh_brazos_annual --force`.
 
@@ -452,11 +456,17 @@ so takes from disk. If you rejected the candidate because of the file, load anot
 
 - **Put the other version in the download folder**, then import again. For Harris use
   `etl_pipeline run` with `--skip-download`, because without it the import downloads the zip instead.
+  For a Brazoria parcel layer add `--skip-download` and `--year` too, because without
+  `--skip-download` the import takes BCAD's layer. `--skip-download` takes the certified roll from disk
+  as well, so also put the roll of that year there, as `brazoria_certified_<year>.zip`, unless the
+  newest successful import's copy has it.
   Putting the zip there that already lies there changes nothing. The Harris history import has a
   folder of its own: put its zip in `assessment_history/<year>/` inside the download folder, and run
   `import_assessment_history --skip-download` with `--start-year` and `--end-year` set to that year.
 - **Or download it, once the county has posted a corrected one**, with an import that downloads. For
-  Brazos add `--force`, because its imports do not download a zip that is already on disk.
+  Brazos add `--force`, because its imports do not download a zip that is already on disk. A Brazoria
+  certified roll needs `--force` too. A Brazoria parcel layer is downloaded again while BCAD offers it,
+  also the one of the rejected candidate, unless you give `--skip-download`.
 
 **To move a source folder**, which is a county's download folder or its folder of extracted files, wait
 until no import runs, and move all of it, including every `.imports/` in it. Then:

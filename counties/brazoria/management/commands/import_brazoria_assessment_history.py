@@ -195,7 +195,7 @@ class Command(BaseCommand):
             dry_run=dry_run,
             log=lambda msg: self._log(f"  {msg}"),
         )
-        return chosen.url or source_file.identity
+        return chosen.url
 
     def _extract(self, archive: Path, extract_dir: Path, *, dry_run: bool) -> None:
         extract_zip(

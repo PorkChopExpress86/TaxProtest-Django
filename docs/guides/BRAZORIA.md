@@ -68,6 +68,19 @@ python manage.py import_brazoria_assessment_history --start-year 2022 --end-year
 python manage.py import_brazoria_tax_rates --year 2026
 ```
 
+Without `--skip-download`, a property import asks BCAD which files it offers now:
+
+- **The parcel layer** is always BCAD's current one. A kept copy is used only when it is that file.
+- **The certified roll** on disk is used, with a warning when BCAD offers another one. `--force` loads
+  BCAD's. A roll that you put there yourself is compared by its size.
+- **When BCAD's page, a folder or the file for the year cannot be read,** the import fails and the
+  published data stays.
+
+`--skip-download` makes no request and uses what is on disk: when BCAD's site is down, for an older
+parcel layer, or for a parcel layer that you put there yourself. Add it too when `--skip-extract` is
+refused because BCAD has a newer parcel layer than the extracted one. The assessment-history import
+uses a year's roll from disk in the same way, with the same warning, and `--force` loads BCAD's.
+
 The property-import commands accept `--skip-download`, `--skip-extract` and `--force`, and report
 the shared Import disposition from `counties/common/import_disposition.py` (ADR-0023). The tax-rate
 and assessment-history commands record their own Import operations and print their own summaries. A first property import into an empty database is held for

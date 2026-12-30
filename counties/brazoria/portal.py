@@ -32,7 +32,7 @@ from bs4 import BeautifulSoup
 from compression.zstd import ZstdError
 from django.core.management.base import CommandError
 
-from counties.common.import_source_digests import PART_SUFFIX
+from counties.common.import_source_digests import PART_SUFFIX, file_digest
 from counties.common.import_source_selection import warn_of_newer_version
 
 logger = logging.getLogger("brazoria_cad")
@@ -429,27 +429,38 @@ def _provenance_path(archive: Path) -> Path:
 
 
 def write_archive_provenance(archive: Path, file: PCloudFile) -> None:
-    """Store the offered file's identity and modified time beside its archive."""
+    """Store beside a downloaded archive which of BCAD's files it is."""
     data = {
         "identity": file.identity,
         "modified": file.modified,
         "size": file.size,
         "fileid": file.fileid,
+        "sha256": file_digest(archive),
     }
     _provenance_path(archive).write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
 
 
-def read_archive_provenance(archive: Path) -> tuple[str, str, int]:
-    """Read cached pCloud provenance beside an archive as (identity, modified, size)."""
+def _provenance(archive: Path) -> dict[str, Any] | None:
+    """What is stored beside ``archive``, or None unless it was stored for these very bytes.
+
+    Another zip can take the place of a downloaded one, so a digest that is missing or differs says
+    that nothing is known about where this zip came from.
+    """
     try:
         data = json.loads(_provenance_path(archive).read_text(encoding="utf-8"))
-        return (
-            str(data.get("identity") or archive.name),
-            str(data.get("modified") or ""),
-            int(data.get("size") or 0),
-        )
-    except (OSError, ValueError, TypeError):
-        return archive.name, "", 0
+        return data if data["sha256"] == file_digest(archive) else None
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def read_archive_provenance(archive: Path) -> tuple[str, str, int]:
+    """Read cached pCloud provenance beside an archive as (identity, modified, size)."""
+    data = _provenance(archive) or {}
+    return (
+        str(data.get("identity") or archive.name),
+        str(data.get("modified") or ""),
+        int(data.get("size") or 0),
+    )
 
 
 def fetch_pcloud_file(
@@ -459,78 +470,67 @@ def fetch_pcloud_file(
     force: bool,
     dry_run: bool,
     log: Callable[[str], None],
+    replace_other: bool = False,
 ) -> ChosenArchive:
-    url = fetch_pcloud_download_url(file)
+    """Use the archive on disk or download ``file``, which BCAD offers now.
+
+    An archive on disk that is not ``file`` is used, with a warning, unless ``force`` or
+    ``replace_other`` replaces it. ``replace_other`` also replaces one of unknown provenance, and
+    ``force`` one that is ``file``. ``dry_run`` never downloads, whatever the others say.
+    """
     destination.parent.mkdir(parents=True, exist_ok=True)
-    source = download_archive(
-        url,
-        destination,
-        force=force,
-        dry_run=dry_run,
-        log=log,
-        expected_size=file.size,
-    )
-    if not dry_run and destination.exists() and source:
-        write_archive_provenance(destination, file)
-    return ChosenArchive(destination, source, warn_of_newer_version(destination))
+    if destination.exists() and destination.stat().st_size > 0:
+        offered = _is_offered_file(destination, file, size_is_enough=not replace_other)
+        if dry_run or not (force or (replace_other and not offered)):
+            log(f"Archive already on disk: {destination}")
+            if not offered:
+                _warn_of_offered_file(destination, file)
+            url = fetch_pcloud_download_url(file) if offered else ""
+            return ChosenArchive(destination, url, warn_of_newer_version(destination))
+    if dry_run:
+        log(f"[dry-run] would download {file.identity} -> {destination}")
+        return ChosenArchive(destination, "", None)
+    url = fetch_pcloud_download_url(file)
+    download_archive(file, url, destination, log=log)
+    write_archive_provenance(destination, file)
+    return ChosenArchive(destination, url, warn_of_newer_version(destination))
 
 
-def _offered_size(url: str) -> int | None:
-    """Ask BCAD how many bytes the file at ``url`` has. ``None`` when it does not say."""
-    try:
-        response = requests.head(
-            url, headers={"User-Agent": USER_AGENT}, timeout=30, allow_redirects=True
-        )
-        response.raise_for_status()
-        return int(response.headers.get("Content-Length", 0)) or None
-    except (OSError, ValueError):
-        return None
+def _is_offered_file(archive: Path, file: PCloudFile, *, size_is_enough: bool) -> bool:
+    """Say whether the archive on disk is ``file``.
+
+    ``size_is_enough`` lets the size alone decide for an archive of unknown provenance, such as one
+    that an operator put there.
+    """
+    # The size on disk and not the stored one, because a download can hold something else.
+    if archive.stat().st_size != file.size:
+        return False
+    kept = _provenance(archive)
+    if kept is None:
+        return size_is_enough
+    return (kept.get("fileid"), kept.get("modified")) == (file.fileid, file.modified)
 
 
-def _is_offered_file(archive: Path, url: str, expected_size: int | None = None) -> bool:
-    """Compare the zip on disk with the file BCAD offers, by size, and warn unless they match."""
-    size = archive.stat().st_size
-    offered = expected_size if expected_size is not None else _offered_size(url)
-    if offered == size:
-        return True
-    using = f"Using {archive.name} from disk ({size:,} bytes)"
-    if offered is None:
-        using += f". BCAD did not give the size of {url}, so it can be another file."
-    else:
-        using += f", not the file BCAD offers now: {url} ({offered:,} bytes)."
+def _warn_of_offered_file(archive: Path, file: PCloudFile) -> None:
     logger.warning(
-        "%s To load BCAD's file, run this again without --dry-run or --skip-extract, "
-        "adding --force.",
-        using,
+        "Using %s from disk (%s bytes), not the file BCAD offers now: %s (%s bytes, modified %s). "
+        "To load BCAD's file, run this again without --dry-run or --skip-extract, adding --force.",
+        archive.name,
+        f"{archive.stat().st_size:,}",
+        file.identity,
+        f"{file.size:,}",
+        file.modified or "unknown",
     )
-    return False
 
 
 def download_archive(
-    url: str,
-    destination: Path,
-    *,
-    force: bool,
-    dry_run: bool,
-    log: Callable[[str], None],
-    expected_size: int | None = None,
-) -> str:
-    """Stream-download ``url`` to ``destination``, unless a zip is there to use."""
-    parsed = urlparse(url)
-    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
-        raise CommandError(f"Unsupported download URL: {url}")
+    file: PCloudFile, url: str, destination: Path, *, log: Callable[[str], None]
+) -> None:
+    """Stream-download ``file`` to ``destination``.
 
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    on_disk = destination.exists() and destination.stat().st_size > 0
-    if on_disk and (dry_run or not force):
-        log(f"Archive already on disk: {destination}")
-        return url if _is_offered_file(destination, url, expected_size) else ""
-
-    if dry_run:
-        log(f"[dry-run] would download {url} -> {destination}")
-        return ""
-
-    log(f"Downloading {url} -> {destination}")
+    Messages name the file and never ``url``, which is a pCloud address that expires.
+    """
+    log(f"Downloading {file.identity} -> {destination}")
     part = destination.with_name(destination.name + PART_SUFFIX)
     try:
         with requests.get(
@@ -544,9 +544,11 @@ def download_archive(
     except BaseException as exc:
         part.unlink(missing_ok=True)
         if isinstance(exc, requests.RequestException):
-            raise CommandError(f"Failed to download {url}: {exc}") from exc
+            answer = exc.response
+            reason = type(exc).__name__ if answer is None else f"HTTP {answer.status_code}"
+            # Not chained: the text of ``exc`` holds the address.
+            raise CommandError(f"Failed to download {file.identity}: {reason}") from None
         raise
-    return url
 
 
 def _run_7z(action: str, archive: Path, *arguments: str) -> None:
