@@ -14,14 +14,10 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from counties.brazoria import models as brazoria
+from counties.brazoria.adapter import BrazoriaAdapter
+from counties.brazos import models as brazos
 from counties.brazos.adapter import BrazosAdapter
-from counties.brazos.models import (
-    BrazosPropertySnapshot,
-    PropertyAccount,
-    PropertyExtraFeature,
-    PropertyLand,
-    SnapshotOutcome,
-)
 from counties.common import exports, views
 from counties.harris.adapter import HarrisAdapter
 from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
@@ -30,6 +26,7 @@ from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 SEARCHES = (
     ("", "Account Number", {"zip_code": "77433", "sort": "owner_name", "dir": "desc"}),
     ("brazos_", "Prop ID", {"zip_code": "77845", "sort": "owner_name", "dir": "desc"}),
+    ("brazoria_", "Prop ID", {"zip_code": "77515", "sort": "owner_name", "dir": "desc"}),
 )
 
 #: What the page says in place of the export link, for a search that the export refuses.
@@ -41,6 +38,7 @@ REFUSED = (
 COUNTIES = (
     ("", HarrisAdapter, "last_name", "77433"),
     ("brazos_", BrazosAdapter, "owner_name", "77845"),
+    ("brazoria_", BrazoriaAdapter, "owner_name", "77515"),
 )
 
 
@@ -83,32 +81,33 @@ def create_homes(count):
         for home in homes
     )
 
-    BrazosPropertySnapshot.objects.create(
-        tax_year=2025,
-        outcome=SnapshotOutcome.COMPLETED,
-        cad_source_year=2025,
-        gis_source_year=2025,
+    brazos.BrazosPropertySnapshot.objects.create(
+        tax_year=2025, outcome="completed", cad_source_year=2025, gis_source_year=2025
     )
-    accounts = PropertyAccount.objects.bulk_create(
-        PropertyAccount(
-            prop_id=f"{index:012d}",
-            tax_year=2025,
-            owner_name=owner,
-            situs_address=f"{index} EXPORT ST",
-            situs_zip="77845",
+    brazoria.BrazoriaPropertySnapshot.objects.create(
+        tax_year=2025, outcome="completed", cad_source_year=2025
+    )
+    for county, zip_code in ((brazos, "77845"), (brazoria, "77515")):
+        accounts = county.PropertyAccount.objects.bulk_create(
+            county.PropertyAccount(
+                prop_id=f"{index:012d}",
+                tax_year=2025,
+                owner_name=owner,
+                situs_address=f"{index} EXPORT ST",
+                situs_zip=zip_code,
+            )
+            for index, owner in enumerate(owners)
         )
-        for index, owner in enumerate(owners)
-    )
-    PropertyLand.objects.bulk_create(
-        PropertyLand(
-            prop_id=account.prop_id, tax_year=2025, land_seq=1, land_value=index, acreage=1
+        county.PropertyLand.objects.bulk_create(
+            county.PropertyLand(
+                prop_id=account.prop_id, tax_year=2025, land_seq=1, land_value=index, acreage=1
+            )
+            for index, account in enumerate(accounts)
         )
-        for index, account in enumerate(accounts)
-    )
-    PropertyExtraFeature.objects.bulk_create(
-        PropertyExtraFeature(prop_id=account.prop_id, tax_year=2025, feature_type="POOL")
-        for account in accounts
-    )
+        county.PropertyExtraFeature.objects.bulk_create(
+            county.PropertyExtraFeature(prop_id=account.prop_id, tax_year=2025, feature_type="POOL")
+            for account in accounts
+        )
 
 
 def create_equal_harris_homes(count):
@@ -225,7 +224,7 @@ class SearchExportTests(TestCase):
     def test_a_search_that_the_export_refuses_is_offered_no_cut_file(self):
         create_homes(5)
         with patch.object(views, "EXPORT_CSV_MAX_ROWS", 4):
-            for prefix, text_filter in (("", "last_name"), ("brazos_", "owner_name")):
+            for prefix, _adapter, text_filter, _zip_code in COUNTIES:
                 with self.subTest(county=prefix):
                     refused = {text_filter: "OW"}
                     self._assert_refused(prefix, refused)

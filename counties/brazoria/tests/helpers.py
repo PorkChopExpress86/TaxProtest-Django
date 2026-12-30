@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import tempfile
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -338,6 +338,18 @@ def write_cad_archive(
             for source in sorted(extract.iterdir()):
                 archive.write(source, prefix + source.name)
     return path
+
+
+def edit_member(archive: Path, filename: str, edit: Callable[[list[str]], list[str]]) -> None:
+    """Rewrite the lines of the one file of a zip whose name ends in ``filename``."""
+    with zipfile.ZipFile(archive) as source:
+        members = {name: source.read(name) for name in source.namelist()}
+    (member,) = (name for name in members if name.endswith(filename))
+    lines = edit(members[member].decode().splitlines())
+    members[member] = ("\n".join(lines) + "\n").encode()
+    with zipfile.ZipFile(archive, "w") as target:
+        for name, content in members.items():
+            target.writestr(name, content)
 
 
 def write_parcel_zip(path: Path, rows: list[dict[str, object]], *, crs: bool = True) -> Path:

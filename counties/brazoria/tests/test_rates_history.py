@@ -6,7 +6,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.test import TestCase
 
 from counties.brazoria.models import (
@@ -86,6 +86,30 @@ class BrazoriaTaxRatesImportTests(TestCase):
                 stdout=out,
             )
         self.assertIn("BAD", out.getvalue())
+
+    def test_a_rate_out_of_range_stops_the_import_and_keeps_the_stored_rates(self):
+        TaxUnitRate.objects.create(
+            county="brazoria", tax_year=2026, tax_unit_code="GBC", adopted_rate="0.0026"
+        )
+        for rate, refused in (("-0.01", True), (100, True), (250, True), (99.9, False)):
+            content = write_xlsx_bytes(
+                [["CODE", "TAX ENTITY", "2026 TAX RATE"], ["GBC", "Brazoria County", rate]]
+            )
+            response = Mock(content=content)
+            response.raise_for_status.return_value = None
+            with (
+                self.subTest(rate=rate),
+                patch("counties.brazoria.portal.requests.get", return_value=response),
+            ):
+                flags = ("--year", "2026", "--url", "https://example.test/rates.xlsx")
+                if refused:
+                    with self.assertRaisesMessage(CommandError, "Out-of-range tax rate") as raised:
+                        call_command("import_brazoria_tax_rates", *flags, stdout=StringIO())
+                    self.assertTrue(str(raised.exception).endswith(" for GBC"))
+                else:
+                    call_command("import_brazoria_tax_rates", *flags, stdout=StringIO())
+                (stored,) = TaxUnitRate.objects.filter(county="brazoria", tax_year=2026)
+                self.assertEqual(stored.adopted_rate, Decimal("0.0026" if refused else "0.999"))
 
     def test_stale_rates_for_year_are_removed_and_dry_run_writes_nothing(self):
         TaxUnitRate.objects.create(

@@ -1,0 +1,90 @@
+"""Which parcel layer is taken from BCAD's folders, and which archives are refused (#618)."""
+
+from __future__ import annotations
+
+import tempfile
+import zipfile
+from io import StringIO
+from pathlib import Path
+
+import geopandas as gpd
+from django.core.management import CommandError, call_command
+from django.test import SimpleTestCase, TestCase
+from shapely.geometry import box
+
+from counties.brazoria.models import BrazoriaPropertySnapshot
+from counties.brazoria.portal import PCloudFile, offered_parcel_layer
+from counties.brazoria.tests import test_cad_import as cad
+from counties.brazoria.tests.helpers import PROP, YEAR, write_cad_archive, write_parcel_zip
+from counties.brazoria.tests.test_portal import PAGE_URL, folder
+
+
+def layer_file(number: int) -> dict[str, object]:
+    return {"name": "PARCELS_W_OWNER.zip", "id": number, "size": 10}
+
+
+def offered(listing: dict) -> PCloudFile:
+    page = '<a href="https://u.pcloud.link/publink/show?code=PARCELS">PARCELS</a>'
+    return offered_parcel_layer(page, PAGE_URL, fetch_metadata=lambda code: listing)
+
+
+class OfferedLayerTests(SimpleTestCase):
+    def test_two_layers_in_folders_of_one_depth_are_refused(self):
+        listing = folder(
+            "layers", [], [folder("August", [layer_file(1)]), folder("September", [layer_file(2)])]
+        )
+
+        with self.assertRaisesRegex(
+            CommandError,
+            "BCAD lists more than one current parcel layer: .*August.*, .*September.*",
+        ):
+            offered(listing)
+
+    def test_the_layer_nearer_the_top_wins(self):
+        deep = folder("A", [], [folder("B", [layer_file(1)])])
+        for name, listing in (
+            ("in the top folder", folder("layers", [layer_file(2)], [deep])),
+            ("one folder deep", folder("layers", [], [deep, folder("C", [layer_file(2)])])),
+        ):
+            with self.subTest(name):
+                self.assertEqual(offered(listing).fileid, 2)
+
+
+class RefusedLayerTests(TestCase):
+    setUp = cad.BrazoriaCadImportTests.setUp
+
+    def assert_refused(self, error: str) -> None:
+        write_cad_archive(self.downloads / f"brazoria_certified_{YEAR}.zip")
+        for flags in ((), ("--dry-run",)):
+            with self.subTest(flags=flags), self.assertRaisesRegex(CommandError, error):
+                call_command(
+                    "refresh_brazoria_annual",
+                    *("--year", str(YEAR), "--skip-download", *flags),
+                    stdout=StringIO(),
+                    stderr=StringIO(),
+                )
+        self.assertFalse(BrazoriaPropertySnapshot.objects.exists())
+
+    @property
+    def layer(self) -> Path:
+        return self.downloads / "brazoria_parcels_w_owner.zip"
+
+    def test_a_layer_without_property_ids_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            frame = gpd.GeoDataFrame(
+                {"state_cd": ["A1"]}, geometry=[box(3100000, 13600000, 3100050, 13600050)], crs=2278
+            )
+            frame.to_file(Path(tmp) / "PARCELS_W_OWNER.shp")
+            with zipfile.ZipFile(self.layer, "w") as archive:
+                for part in Path(tmp).iterdir():
+                    archive.write(part, part.name)
+
+        self.assert_refused("BCAD parcel layer has no prop_id column.")
+
+    def test_an_archive_with_two_shapefiles_is_refused(self):
+        write_parcel_zip(self.layer, [{"prop_id": int(PROP)}])
+        with zipfile.ZipFile(self.layer, "a") as archive:
+            for name in archive.namelist():
+                archive.writestr(f"older/{name}", archive.read(name))
+
+        self.assert_refused("Expected one shapefile under .*, found 2: .*PARCELS_W_OWNER.shp")

@@ -1,6 +1,6 @@
 """Every surface says when the report year's history differs from the published values (#319).
 
-Driven through the four shared routes against both real county adapters, with real records on
+Driven through the four shared routes against the real county adapters, with real records on
 both sides of the comparison. The sentences are written out here as literals from the ticket.
 """
 
@@ -16,6 +16,7 @@ from typing import NamedTuple
 from django.test import SimpleTestCase, TestCase
 from django.utils.html import strip_tags
 
+from counties.brazoria.models import PropertyAccount as BrazoriaPropertyAccount
 from counties.brazos.models import PropertyAccount
 from counties.common.contracts import Comp
 from counties.common.exports import _pdf_text_width
@@ -24,6 +25,7 @@ from counties.common.tax_models import AssessmentHistory, PropertyJurisdictionEx
 from counties.common.tests.test_pdf_comparable_cap import comps_best_first, pdf_pages, texts
 from counties.common.tests.test_shared_pages import comparables_at
 from counties.common.tests.test_shared_route_characterization import (
+    BRAZORIA,
     BRAZOS,
     COMPARABLES,
     CSV,
@@ -286,25 +288,34 @@ class PdfPageTests(TestCase):
         )
 
 
-class BrazosTests(SurfaceTestCase):
-    """BCAD's subject has no market value of its own, so only the value after any cap counts."""
+class BcadTests(SurfaceTestCase):
+    """A BCAD subject has no market value of its own, so only the value after any cap counts."""
+
+    COUNTIES = ((BRAZOS, PropertyAccount), (BRAZORIA, BrazoriaPropertyAccount))
 
     def setUp(self):
-        BRAZOS.make_subject()
+        for county, _accounts in self.COUNTIES:
+            county.make_subject()
 
     def test_a_different_history_value_is_stated_on_every_surface_with_its_own_year(self):
-        add_year(BRAZOS, 2025, assessed="290000", appraised="310000")
+        for county, _accounts in self.COUNTIES:
+            with self.subTest(county=county.slug):
+                add_year(county, 2025, assessed="290000", appraised="310000")
 
-        self.assert_every_surface_prints_once(BRAZOS, difference(2025))
+                self.assert_every_surface_prints_once(county, difference(2025))
 
     def test_values_before_the_cap_are_not_compared(self):
-        PropertyAccount.objects.filter(prop_id=BRAZOS.key).update(total_value=Decimal("650000"))
-        add_year(BRAZOS, 2025, assessed="300000", appraised="310000", market_value="700000")
+        for county, accounts in self.COUNTIES:
+            with self.subTest(county=county.slug):
+                accounts.objects.filter(prop_id=county.key).update(total_value=Decimal("650000"))
+                add_year(county, 2025, assessed="300000", appraised="310000", market_value="700000")
 
-        self.assert_no_surface_states_a_difference(BRAZOS)
+                self.assert_no_surface_states_a_difference(county)
 
-        AssessmentHistory.objects.filter(county="brazos").update(assessed_value=Decimal("310000"))
-        self.assert_every_surface_prints_once(BRAZOS, difference(2025))
+                AssessmentHistory.objects.filter(county=county.slug).update(
+                    assessed_value=Decimal("310000")
+                )
+                self.assert_every_surface_prints_once(county, difference(2025))
 
 
 class ComparisonTests(SimpleTestCase):

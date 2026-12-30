@@ -1,6 +1,6 @@
 """The report page, CSV and PDF state one cap explanation, read from real records (#293).
 
-Driven through the shared routes against both real county adapters, as the characterization
+Driven through the shared routes against the real county adapters, as the characterization
 pins are. The choice between cases is tested in ``test_cap_explanation.py``. The sentences
 are written out here as literals from the ticket.
 """
@@ -19,6 +19,7 @@ from django.test import SimpleTestCase, TestCase
 from counties.common.tax_models import AssessmentHistory, PropertyJurisdictionExemption, TaxUnitRate
 from counties.common.tests.test_shared_pages import comparables_at
 from counties.common.tests.test_shared_route_characterization import (
+    BRAZORIA,
     BRAZOS,
     CSV,
     HARRIS,
@@ -319,30 +320,35 @@ class HarrisUnitsWithDifferentBasesTests(SurfaceTestCase):
         self.assert_every_surface_states(HARRIS, self.MEDIAN_480K, f"{DIRECT} {NO_TAX_SAVING_NOTE}")
 
 
-class BrazosTests(SurfaceTestCase):
-    """BCAD's data never says which cap applied, so the explanation never says so either."""
+class BcadTests(SurfaceTestCase):
+    """The data of Brazos and Brazoria never says which cap applied, so neither does the text."""
+
+    COUNTIES = (BRAZOS, BRAZORIA)
 
     #: At and above the subject's $300,000 assessed value for 2,000 sqft.
     MEDIANS = (150, 160)
 
     def setUp(self):
-        BRAZOS.make_subject()
+        for county in self.COUNTIES:
+            county.make_subject()
 
     def _history(self, cap_account: str) -> None:
-        AssessmentHistory.objects.create(
-            county="brazos",
-            account_number=BRAZOS.key,
-            tax_year=2025,
-            assessed_value=Decimal("300000"),
-            appraised_value=Decimal("340000"),
-            market_value=Decimal("340000"),
-            cap_account=cap_account,
-        )
+        for county in self.COUNTIES:
+            AssessmentHistory.objects.create(
+                county=county.slug,
+                account_number=county.key,
+                tax_year=2025,
+                assessed_value=Decimal("300000"),
+                appraised_value=Decimal("340000"),
+                market_value=Decimal("340000"),
+                cap_account=cap_account,
+            )
 
     def _assert_states(self, text: str) -> None:
-        for median in self.MEDIANS:
-            with self.subTest(median=median):
-                self.assert_every_surface_states(BRAZOS, comparables_at(*[median] * 3), text)
+        for county in self.COUNTIES:
+            for median in self.MEDIANS:
+                with self.subTest(median=median):
+                    self.assert_every_surface_states(county, comparables_at(*[median] * 3), text)
         for name in ("10%", "20%", "homestead", "circuit breaker", "circuit-breaker"):
             self.assertNotIn(name, text.lower())
 
@@ -362,7 +368,7 @@ class BrazosTests(SurfaceTestCase):
 
 class NoComparablesTests(TestCase):
     def test_the_notice_only_row_keeps_its_shortfall_column_and_leaves_the_explanation_blank(self):
-        for county in (HARRIS, BRAZOS):
+        for county in (HARRIS, BRAZOS, BRAZORIA):
             county.make_subject()
             with self.subTest(county=county.slug):
                 response = get(self.client, county, CSV, county.key, [])
