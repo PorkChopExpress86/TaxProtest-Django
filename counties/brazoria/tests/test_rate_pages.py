@@ -37,7 +37,7 @@ def menu(*years: int) -> str:
 
 
 def books(*years: int) -> str:
-    return "".join(link(f"/files/{year}-rates.xlsx", f"{year} spreadsheet") for year in years)
+    return "".join(link(f"/files/{year}-rates.xlsx", f"{year} Tax Rates") for year in years)
 
 
 def current(year: int) -> str:
@@ -61,10 +61,9 @@ class RatePageTests(TestCase):
             current(2026): menu(2026) + books(2026),
         }
         self.head: list[tuple[int, dict[str, str]]] = []
-        for name in ("get",):
-            patcher = patch(f"requests.{name}", side_effect=getattr(self, name))
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        patcher = patch("requests.get", side_effect=self.get)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def get(self, url: str, **options: object) -> requests.Response:
         response = requests.Response()
@@ -167,7 +166,8 @@ class RatePageTests(TestCase):
 
     def test_the_current_page_is_found_through_the_menu(self):
         """In 2027 the menu leads to a new page, whether the old one is still there or not."""
-        self.pages[RATES_HISTORICAL_URL] = menu(2027) + books(2024, 2025, 2026)
+        old = link("/files/2015-rates.xls", "2015 Tax Rates")
+        self.pages[RATES_HISTORICAL_URL] = menu(2027) + old + books(2024, 2025, 2026)
         self.pages[current(2027)] = menu(2027) + books(2027)
         for home in (menu(2027), DOWN, menu()):
             for old_page in (self.pages[current(2026)], DOWN):
@@ -183,6 +183,16 @@ class RatePageTests(TestCase):
                             "2026. Run import_brazoria_tax_rates --year 2027."
                         ],
                     )
+
+    def test_a_malformed_link_to_something_else_does_no_harm(self):
+        malformed = link("http://[site_url]/contact", "Contact")
+        self.pages[HOME_URL] = malformed + menu(2026)
+        self.pages[RATES_HISTORICAL_URL] = malformed + menu(2026) + books(2025)
+        for home in (self.pages[HOME_URL], DOWN):
+            with self.subTest(home), patch.dict(self.pages, {HOME_URL: home}):
+                TaxUnitRate.objects.all().delete()
+                self.assertEqual((self.run_import().warnings, self.stored()), ([], [2026]))
+                self.assertEqual(self.rate_warnings(), [])
 
     def test_no_workbook_at_all_keeps_its_message(self):
         self.pages.clear()

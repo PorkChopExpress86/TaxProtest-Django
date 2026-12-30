@@ -323,13 +323,14 @@ def _current_rates_urls(page: str, page_url: str) -> list[str]:
     for anchor in BeautifulSoup(page, "lxml").find_all("a", href=True):
         href = str(anchor["href"])
         text = anchor.get_text(" ", strip=True).lower()
-        if not href.startswith(("http", "/")):
+        # Only a matching address is parsed: another one on the page can be malformed.
+        if not href.startswith(("http", "/")) or not (
+            "tax rate" in text or "tax-rates" in href.lower()
+        ):
             continue
         address = urljoin(page_url, href)
         is_file = urlparse(address).path.lower().endswith((".pdf", ".xls", ".xlsx"))
-        if is_file or "historical" in address:
-            continue
-        if ("tax rate" in text or "tax-rates" in href.lower()) and address not in urls:
+        if not is_file and "historical" not in address and address not in urls:
             urls.append(address)
     return urls
 
