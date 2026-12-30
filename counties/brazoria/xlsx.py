@@ -5,7 +5,22 @@ from __future__ import annotations
 import io
 import re
 import zipfile
+import zlib
+from lzma import LZMAError
 from xml.etree import ElementTree as ET
+
+#: What ``zipfile`` raises for a damaged or encrypted member. An encrypted one gives a
+#: ``RuntimeError``, an unknown compression method its subclass ``NotImplementedError``, and a
+#: wrong place in the zip's directory a ``ValueError`` or an ``EOFError``.
+DAMAGED_MEMBER = (
+    zipfile.BadZipFile,
+    zlib.error,
+    LZMAError,
+    EOFError,
+    OSError,
+    RuntimeError,
+    ValueError,
+)
 
 
 def _local(tag: str) -> str:
@@ -22,12 +37,30 @@ def _column_index(reference: str) -> int:
     return index - 1
 
 
+def _read_xml(archive: zipfile.ZipFile, member: str, name: str) -> ET.Element:
+    """The root of a member's XML. ``name`` is what an error calls the member.
+
+    Raises ``KeyError`` when there is no such member, ``ET.ParseError`` when it is not valid XML,
+    and ``ValueError`` when it cannot be read at all.
+    """
+    try:
+        data = archive.read(member)
+    except DAMAGED_MEMBER as exc:
+        reason = str(exc) or type(exc).__name__
+        raise ValueError(f"Workbook {name} cannot be read: {reason}") from exc
+    try:
+        return ET.fromstring(data)
+    except (LookupError, ValueError) as exc:  # The XML names an encoding that is not supported.
+        raise ValueError(f"Workbook {name} cannot be read: {exc}") from exc
+
+
 def _shared_strings(archive: zipfile.ZipFile) -> list[str]:
     try:
-        data = archive.read("xl/sharedStrings.xml")
+        root = _read_xml(archive, "xl/sharedStrings.xml", "shared strings")
     except KeyError:
         return []
-    root = ET.fromstring(data)
+    except ET.ParseError as exc:
+        raise ValueError(f"Workbook shared strings cannot be read: {exc}") from exc
     strings: list[str] = []
     for si in root:
         if _local(si.tag) != "si":
@@ -38,8 +71,8 @@ def _shared_strings(archive: zipfile.ZipFile) -> list[str]:
 
 def _sheet_path(archive: zipfile.ZipFile, sheet_name: str | None) -> str:
     try:
-        workbook = ET.fromstring(archive.read("xl/workbook.xml"))
-        rels = ET.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
+        workbook = _read_xml(archive, "xl/workbook.xml", "member xl/workbook.xml")
+        rels = _read_xml(archive, "xl/_rels/workbook.xml.rels", "member xl/_rels/workbook.xml.rels")
     except (KeyError, ET.ParseError):
         if sheet_name and sheet_name != "Entities":
             raise ValueError(f"Workbook has no {sheet_name} sheet") from None
@@ -75,13 +108,13 @@ def read_xlsx_rows(data: bytes, *, sheet_name: str | None = "Entities") -> list[
     """Read one worksheet (default ``Entities``) into rows of cell values."""
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile as exc:
+    except (zipfile.BadZipFile, NotImplementedError, ValueError) as exc:
         raise ValueError(f"Workbook is not a valid xlsx file: {exc}") from exc
     with archive:
         shared = _shared_strings(archive)
         path = _sheet_path(archive, sheet_name)
         try:
-            sheet = ET.fromstring(archive.read(path))
+            sheet = _read_xml(archive, path, "worksheet")
         except (KeyError, ET.ParseError) as exc:
             raise ValueError(f"Workbook worksheet cannot be read: {exc}") from exc
     rows: list[list[object]] = []

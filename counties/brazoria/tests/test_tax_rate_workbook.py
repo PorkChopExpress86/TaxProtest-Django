@@ -1,8 +1,10 @@
-"""Which of BCAD's tax-rate workbooks the import reads, and which it refuses (#612, #629)."""
+"""Which of BCAD's tax-rate workbooks the import reads, and which it refuses (#612, #629, #639)."""
 
 from __future__ import annotations
 
-from io import StringIO
+import zipfile
+from collections.abc import Callable
+from io import BytesIO, StringIO
 from unittest.mock import patch
 
 import requests
@@ -22,6 +24,62 @@ def workbook(*headings: str) -> bytes:
     """A workbook with these rate columns: the first has the rate 0.1, the second 0.2."""
     rates = [(index + 1) / 10 for index in range(len(headings))]
     return write_xlsx_bytes([["CODE", "TAX ENTITY", *headings], ["GBC", "Brazoria County", *rates]])
+
+
+SHEET, SHARED = "xl/worksheets/sheet1.xml", "xl/sharedStrings.xml"
+WORKBOOK, RELATIONS = "xl/workbook.xml", "xl/_rels/workbook.xml.rels"
+NAMES = {
+    SHEET: "worksheet",
+    SHARED: "shared strings",
+    WORKBOOK: f"member {WORKBOOK}",
+    RELATIONS: f"member {RELATIONS}",
+}
+
+
+def workbook_with(
+    changed: dict[str, bytes | None] | None = None, *, method: int = zipfile.ZIP_DEFLATED
+) -> bytes:
+    """A good workbook whose code ``GBC`` is a shared string, with members changed or left out."""
+    with zipfile.ZipFile(BytesIO(workbook("2026 TAX RATE"))) as source:
+        members: dict[str, bytes | None] = {name: source.read(name) for name in source.namelist()}
+    sheet = members[SHEET] or b""
+    members[SHEET] = sheet.replace(b't="inlineStr"><is><t>GBC</t></is>', b't="s"><v>0</v>')
+    assert members[SHEET] != sheet
+    members[SHARED] = b"<sst><si><t>GBC</t></si></sst>"
+    members.update(changed or {})
+    out = BytesIO()
+    with zipfile.ZipFile(out, "w", method) as archive:
+        for name, data in members.items():
+            if data is not None:
+                archive.writestr(name, data)
+    return out.getvalue()
+
+
+def damaged(member: str, offset: int, value: bytes) -> bytes:
+    """The workbook with ``value`` at this offset of the member's entry in the zip's directory."""
+    content = bytearray(workbook_with())
+    entry = content.rindex(member.encode()) - 46  # The name follows the 46 bytes of the entry.
+    assert content[entry : entry + 4] == b"PK\x01\x02"
+    content[entry + offset : entry + offset + len(value)] = value
+    return bytes(content)
+
+
+def with_damaged_data(member: str, method: int, offset: int) -> bytes:
+    content = bytearray(workbook_with(method=method))
+    data = content.index(member.encode()) + len(member) + offset
+    content[data : data + 4] = b"\xff" * 4
+    return bytes(content)
+
+
+def with_unknown_method(member: str) -> bytes:
+    """The method stands in the zip's directory and before the member's data."""
+    content = bytearray(damaged(member, 10, b"\x63"))
+    content[content.index(member.encode()) - 22] = 0x63
+    return bytes(content)
+
+
+def in_encoding(encoding: str) -> bytes:
+    return f'<?xml version="1.0" encoding="{encoding}"?><a/>'.encode()
 
 
 class TaxRateWorkbookTests(TestCase):
@@ -133,3 +191,91 @@ class TaxRateWorkbookTests(TestCase):
             "--url",
             URL,
         )
+
+    def assert_unreadable(self, content: bytes, reason: str) -> None:
+        self.content = content
+        self.assert_refused(
+            f"Could not read BCAD tax-rate workbook: {reason}", "--year", "2026", "--url", URL
+        )
+
+    def test_a_member_that_cannot_be_read_is_named(self):
+        damages: tuple[tuple[Callable[[str], bytes], str], ...] = (
+            (
+                lambda member: with_damaged_data(member, zipfile.ZIP_DEFLATED, 0),
+                "Error -3 while decompressing data: invalid block type",
+            ),
+            (
+                lambda member: with_damaged_data(member, zipfile.ZIP_BZIP2, 4),
+                "Invalid data stream",
+            ),
+            (
+                lambda member: with_damaged_data(member, zipfile.ZIP_LZMA, 9),
+                "Corrupt input data",
+            ),
+            (lambda member: damaged(member, 16, b"\0" * 4), "Bad CRC-32 for file '{member}'"),
+            (
+                lambda member: damaged(member, 8, b"\1"),
+                "File '{member}' is encrypted, password required for extraction",
+            ),
+            (with_unknown_method, "That compression method is not supported"),
+            (
+                lambda member: workbook_with({member: in_encoding("no-such")}),
+                "unknown encoding: no-such",
+            ),
+            (
+                lambda member: workbook_with({member: in_encoding("big5")}),
+                "multi-byte encodings are not supported",
+            ),
+        )
+        for damage, error in damages:
+            for member, name in NAMES.items():
+                with self.subTest(member, error=error):
+                    self.assert_unreadable(
+                        damage(member),
+                        f"Workbook {name} cannot be read: {error.format(member=member)}",
+                    )
+
+    def test_a_damaged_version_number_is_refused(self):
+        self.assert_unreadable(
+            damaged(SHARED, 6, b"\xff"), "Workbook is not a valid xlsx file: zip file version 25.5"
+        )
+
+    def test_a_damaged_directory_is_refused(self):
+        misplaced = bytearray(workbook_with(method=zipfile.ZIP_STORED))
+        misplaced[misplaced.rindex(b"PK\x05\x06") + 17] = 0xFF
+        # The data starts after the end of the file, and zipfile's own check of that is misled.
+        past_the_end = bytearray(damaged(RELATIONS, 44, b"\x27"))
+        past_the_end[past_the_end.index(SHARED.encode()) - 1] = 0xA4
+        name = bytearray(damaged(SHARED, 9, b"\x08"))  # The name is said to be UTF-8.
+        name[name.rindex(SHARED.encode())] = 0xFF
+        for content, reason in (
+            (misplaced, "Workbook shared strings cannot be read: negative seek value -63100"),
+            (past_the_end, "Workbook shared strings cannot be read: EOFError"),
+            (
+                name,
+                "Workbook is not a valid xlsx file: 'utf-8' codec can't decode byte 0xff in "
+                "position 0: invalid start byte",
+            ),
+        ):
+            with self.subTest(reason):
+                self.assert_unreadable(bytes(content), reason)
+
+    def test_shared_strings_and_a_worksheet_that_are_not_xml_are_refused(self):
+        for member, data, error in (
+            (SHARED, b"<sst>", "no element found: line 1, column 5"),
+            (SHARED, b"", "no element found: line 1, column 0"),
+            (SHEET, b"<worksheet>", "no element found: line 1, column 11"),
+        ):
+            with self.subTest(member, data=data):
+                self.assert_unreadable(
+                    workbook_with({member: data}),
+                    f"Workbook {NAMES[member]} cannot be read: {error}",
+                )
+
+    def test_a_workbook_that_can_be_read_is_imported(self):
+        for changed in ({}, {WORKBOOK: None}, {RELATIONS: b"<"}):
+            with self.subTest(changed):
+                TaxUnitRate.objects.all().delete()
+                self.content = workbook_with(changed)
+                self.run_import("--year", "2026", "--url", URL)
+                self.assertEqual(self.rates(), {"GBC": "0.001"})
