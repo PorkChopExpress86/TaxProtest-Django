@@ -59,8 +59,13 @@ docker compose version
 - Enable WSL2 backend
 - Run the `scripts/` commands in Git Bash, and write `python` where this guide says `python3`
 - Check the memory that Docker's virtual machine has, which can be much less than the computer's:
-  `docker info --format '{{.MemTotal}}'` prints it in bytes. Where Docker Desktop offers a memory limit,
-  it is under Settings > Resources
+  `docker info --format '{{.MemTotal}}'` prints it in bytes. To raise it with the WSL2 backend, set
+  `memory=12GB`, for example, under `[wsl2]` in `%UserProfile%\.wslconfig`, quit Docker Desktop, run
+  `wsl --shutdown` and start Docker Desktop again. With another backend the limit is in Docker Desktop
+  under Settings > Resources. Both ways stop all running containers
+- A virtual environment is optional and serves only the editor: run `pip install -r requirements/dev.txt`
+  in one made with standard Python, not the free-threaded build (`3.15t`). Run the tests and Django
+  commands in Docker with `scripts/dc`
 
 ### System Requirements
 

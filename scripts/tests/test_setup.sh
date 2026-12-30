@@ -91,7 +91,7 @@ expect_success "Windows, where only python is Python"
 [ "$(cat "$PYTHONS")" = "python scripts/env_setup.py" ] || fail "unexpected Python: $(cat "$PYTHONS")"
 
 run_setup "" FAKE_NO_PYTHON3=1 FAKE_NO_PYTHON=1
-expect_failure "no Python" "Python 3 is not installed"
+expect_failure "no Python" "Neither python3 nor python runs Python 3"
 [ ! -s "$CALLS" ] || fail "starts the containers without Python"
 
 run_setup "" FAKE_ENV_STATUS=1

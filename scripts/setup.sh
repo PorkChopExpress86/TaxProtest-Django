@@ -28,7 +28,8 @@ command -v docker &> /dev/null || die "Docker is not installed."
 PYTHON=python3
 if ! python3 -c "" &> /dev/null; then
     PYTHON=python
-    python -c "" &> /dev/null || die "Python 3 is not installed."
+    python -c 'import sys; sys.exit(sys.version_info < (3,))' &> /dev/null ||
+        die "Neither python3 nor python runs Python 3. Install Python 3, or add it to PATH."
 fi
 
 # Create .env, or fill any generated secret it is missing
