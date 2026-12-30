@@ -122,15 +122,55 @@ class ImportBrazosTaxRatesTests(TestCase):
 
         self.assertEqual(result.current_tax_owed, Decimal("839.40"))
 
-    def test_explicit_year_overrides_heading(self):
-        with patch(
-            "counties.brazos.management.commands.import_brazos_tax_rates.requests.get",
-            return_value=_mock_response(FIXTURE_HTML),
-        ):
-            call_command("import_brazos_tax_rates", "--year", "2026")
+    def test_a_page_headed_for_another_year_is_refused(self):
+        rate = TaxUnitRate.objects.create(
+            county="brazos", tax_year=2026, tax_unit_code="G1", adopted_rate=Decimal("0.005")
+        )
+        for dry_run in (False, True):
+            with (
+                self.subTest(dry_run=dry_run),
+                patch("requests.get", return_value=_mock_response(FIXTURE_HTML)),
+                self.assertRaises(CommandError) as raised,
+            ):
+                call_command("import_brazos_tax_rates", year=2026, dry_run=dry_run)
+            self.assertEqual(
+                str(raised.exception),
+                "BCAD's tax-rate page is headed 2025, not 2026. The rates stored for 2026 are "
+                "unchanged. Without --year, the command stores the page's rates for 2025.",
+            )
+            stored = TaxUnitRate.objects.get()
+            self.assertEqual((stored.pk, stored.adopted_rate), (rate.pk, Decimal("0.005")))
+            operation = ImportOperation.objects.get(evidence__dry_run=dry_run)
+            self.assertEqual(operation.status, "failed")
+            self.assertEqual(operation.warnings, [])
+            self.assertEqual(
+                (operation.evidence["source_year"], operation.evidence["target_year"]),
+                (2025, 2026),
+            )
+            self.assertEqual("sources" in operation.evidence, not dry_run)
+            self.assertNotIn("committed", operation.evidence)
+            self.assertNotIn("rows_parsed", operation.evidence)
 
-        self.assertTrue(TaxUnitRate.objects.filter(county="brazos", tax_year=2026).exists())
-        self.assertFalse(TaxUnitRate.objects.filter(county="brazos", tax_year=2025).exists())
+    def test_the_year_of_the_heading_may_be_given(self):
+        with patch("requests.get", return_value=_mock_response(FIXTURE_HTML)):
+            call_command("import_brazos_tax_rates", year=2025)
+
+        self.assertEqual(self.stored_years(), [2025, 2025])
+
+    def test_a_heading_without_a_year_needs_the_option(self):
+        page = FIXTURE_HTML.replace("2025 TAX RATES", "TAX RATES")
+        with patch("requests.get", return_value=_mock_response(page)):
+            with self.assertRaisesMessage(CommandError, "Pass --year YYYY."):
+                call_command("import_brazos_tax_rates")
+            self.assertEqual(self.stored_years(), [])
+            call_command("import_brazos_tax_rates", year=2026)
+
+        self.assertEqual(self.stored_years(), [2026, 2026])
+
+    @staticmethod
+    def stored_years() -> list[int]:
+        rates = TaxUnitRate.objects.filter(county="brazos")
+        return list(rates.values_list("tax_year", flat=True))
 
     def test_dry_run_writes_nothing(self):
         with patch(
