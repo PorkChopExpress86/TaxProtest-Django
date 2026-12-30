@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
-from django.db.models import OuterRef, Subquery, Sum
+from django.db.models import F, OuterRef, Subquery, Sum
 from django.urls import reverse
 
 from counties.brazoria.models import (
@@ -53,6 +53,7 @@ SORT_MAP = {
     "land_value": "_land_total",
     "acreage": "_acreage_total",
 }
+LAND_SUMS = ("_land_total", "_acreage_total")
 
 BRAZORIA_PROFILE = CountyProfile(
     slug=COUNTY_SLUG,
@@ -77,7 +78,7 @@ BRAZORIA_PROFILE = CountyProfile(
     search_fields=(
         SearchField("owner_name", "Owner Name", placeholder="Smith"),
         SearchField("address", "Address", placeholder="123 Main St"),
-        SearchField("zip_code", "Zip Code", placeholder="77801", maxlength=10),
+        SearchField("zip_code", "Zip Code", placeholder="77515", maxlength=10),
     ),
     search_columns=(
         Column("Prop ID", "prop_id", format="mono", sort_key="prop_id"),
@@ -169,8 +170,12 @@ class BrazoriaAdapter(CountyAdapter):
             qs = qs.filter(situs_zip__icontains=params["zip_code"])
 
         primary = SORT_MAP.get(params.get("sort", ""), "owner_name")
-        prefix = "-" if params.get("dir") == "desc" else ""
-        return qs.order_by(f"{prefix}{primary}", "prop_id")
+        if params.get("dir") != "desc":
+            return qs.order_by(primary, "prop_id")
+        # A property without land rows has no sum, and PostgreSQL would list it first. The other
+        # columns are never null, and could not use their index with this option.
+        nulls_last = True if primary in LAND_SUMS else None
+        return qs.order_by(F(primary).desc(nulls_last=nulls_last), "prop_id")
 
     def search_context(self, params: Mapping[str, str]) -> dict[str, Any]:
         snapshot = self._readiness.active_snapshot()

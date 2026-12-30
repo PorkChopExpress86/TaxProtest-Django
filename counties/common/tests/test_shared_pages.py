@@ -389,6 +389,40 @@ class NoLocationSubjectTests(TestCase):
         self.assertIn(b"does not have location data", response.content)
 
 
+class DistrictNameTests(TestCase):
+    """Two districts share an abbreviation, so each page names its own in full (#615)."""
+
+    DISTRICTS = {
+        "harris": "Harris County Appraisal District (HCAD)",
+        "brazos": "Brazos Central Appraisal District (BCAD)",
+        "brazoria": "Brazoria Central Appraisal District (BCAD)",
+    }
+
+    def test_every_page_about_a_property_names_the_district(self):
+        for county, key, seed in REPORT_READY_SUBJECTS:
+            slug = county.profile.slug
+            line = f"This page uses {self.DISTRICTS[slug]} data."
+            pages = {
+                name: reverse(county.profile.url_name(name), args=[key])
+                for name in ("similar_properties", "protest_analysis", "protest_analysis_pdf")
+            }
+            with self.subTest(slug):
+                seed()
+                self.assertContains(self.client.get(pages["similar_properties"]), line, count=1)
+                report = self.client.get(pages["protest_analysis"])
+                self.assertContains(report, self.DISTRICTS[slug], count=1)
+                pdf = b"".join(self.client.get(pages["protest_analysis_pdf"])).decode("latin-1")
+                escaped = self.DISTRICTS[slug].replace("(", "\\(").replace(")", "\\)")
+                self.assertIn(f"Source: {escaped}", pdf)
+
+                model = type(county.search_queryset({})[0])
+                model.objects.update(latitude=None, longitude=None)
+                for name in ("similar_properties", "protest_analysis"):
+                    page = self.client.get(pages[name])
+                    self.assertTrue(page.context["error"])
+                    self.assertContains(page, line, count=1)
+
+
 class HarrisPagesStillUseTheirOwnLabelsTests(TestCase):
     """Sharing the templates must not flatten each county's own vocabulary."""
 
