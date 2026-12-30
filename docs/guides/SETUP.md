@@ -64,8 +64,9 @@ docker compose version
   `wsl --shutdown` and start Docker Desktop again. With another backend the limit is in Docker Desktop
   under Settings > Resources. Both ways stop all running containers
 - A virtual environment is optional and serves only the editor: run `pip install -r requirements/dev.txt`
-  in one made with standard Python, not the free-threaded build (`3.15t`). Run the tests and Django
-  commands in Docker with `scripts/dc`
+  in one made with standard Python, not the free-threaded build (`3.15t`). Run the tests and code
+  checks in Docker with `scripts/dc`. It has a database of its own: the Django commands in this guide run
+  in the started containers with `docker compose exec web`
 
 ### System Requirements
 

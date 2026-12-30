@@ -35,11 +35,13 @@ case "$*" in
 esac
 FAKE
 # FAKE_NO_PYTHON3 is the Microsoft Store link of Windows, and FAKE_NO_PYTHON a computer without Python.
+# With FAKE_PYTHON2, python is Python 2: only the version check fails.
 cat >"$TEST_ROOT/bin/python3" <<'FAKE'
 #!/usr/bin/env bash
 name="$(basename "$0")"
 [ "$name" = python ] || [ -z "${FAKE_NO_PYTHON3:-}" ] || exit 49
 [ -z "${FAKE_NO_PYTHON:-}" ] || exit 49
+[ -z "${FAKE_PYTHON2:-}" ] || [[ "$*" != *version_info* ]] || exit 1
 [ "$1" != -c ] || exit 0
 echo "$name $*" >>"$PYTHONS"
 exit "${FAKE_ENV_STATUS:-0}"
@@ -93,6 +95,11 @@ expect_success "Windows, where only python is Python"
 run_setup "" FAKE_NO_PYTHON3=1 FAKE_NO_PYTHON=1
 expect_failure "no Python" "Neither python3 nor python runs Python 3"
 [ ! -s "$CALLS" ] || fail "starts the containers without Python"
+
+run_setup "" FAKE_NO_PYTHON3=1 FAKE_PYTHON2=1
+expect_failure "only Python 2" "Neither python3 nor python runs Python 3"
+[ ! -s "$PYTHONS" ] || fail "runs a script with Python 2"
+[ ! -s "$CALLS" ] || fail "starts the containers with Python 2"
 
 run_setup "" FAKE_ENV_STATUS=1
 [ "$CODE" -eq 1 ] || fail "goes on without a .env"
