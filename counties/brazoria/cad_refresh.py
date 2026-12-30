@@ -193,8 +193,8 @@ _BATHROOM_SLASH_RE = re.compile(r"^(\d+)[/\\](\d+)$")
 
 def _parse_bathrooms(raw: str) -> tuple[Decimal | None, int | None]:
     """Parse a "Plumbing" attribute value into (full_baths, half_baths).
-    Returns (None, None) for any other value, which is nearly every one in
-    Brazoria's 2026 roll, rather than guessing."""
+    Reads values such as "2/1", "2.5" and "2 1/2". Returns (None, None) for any other
+    value, which is nearly every one in Brazoria's 2026 roll, rather than guessing."""
     text = raw.strip()
     match = _BATHROOM_FRACTION_RE.match(text)
     if match:
@@ -205,8 +205,8 @@ def _parse_bathrooms(raw: str) -> tuple[Decimal | None, int | None]:
     match = _BATHROOM_SLASH_RE.match(text)
     if match:
         return Decimal(match.group(1)), int(match.group(2))
-    # Brazoria's Plumbing values are PACS codes (e.g. "10", "8"), not counts;
-    # leave a code unparsed rather than presenting it as a bath count.
+    # Most of Brazoria's values are numbers (e.g. "10", "8") whose meaning BCAD does not state,
+    # so a plain number is left unread rather than shown as a bath count.
     return None, None
 
 

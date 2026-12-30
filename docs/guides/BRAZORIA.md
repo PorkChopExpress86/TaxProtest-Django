@@ -88,8 +88,9 @@ review: open Django admin, review the candidate, approve it, and apply it. A lat
 once, unless its comparison with the published data holds or blocks it. It is held for the same review when
 more than 1% of the homes that were ready for an outcome are lost, or when it supports an outcome that no
 published home was ready for. It is blocked, and no approval releases it, when no home is ready for an
-outcome that it supports. [ADR-0010](../adr/0010-property-publication-reviews-coverage-loss.md) has the rule
-and the losses that are only recorded.
+outcome that it supports. `compare_coverage` in `counties/common/import_coverage.py` is the rule, and
+[ADR-0010](../adr/0010-property-publication-reviews-coverage-loss.md) has the policy behind it and the losses
+that are only recorded.
 
 A full import needs much memory and time. On 2026-12-29 the real 2026 files took 27 minutes and 5.3 GB
 of memory, and each extracted copy took about 10 GB of disk. With a limit of 5 GB the import was killed
