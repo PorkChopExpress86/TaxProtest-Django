@@ -676,8 +676,9 @@ docker compose exec -T web sh -c 'cat > "$BCAD_DOWNLOAD_DIR"/bcad_certified_<yea
 docker compose exec web python manage.py refresh_brazos_annual --skip-download --year <year>
 ```
 
-`load_brazos_gis` and `enrich_brazos_coordinates` need only the GIS zip. Their commands are under [After
-`load_brazos_cad`](#after-load_brazos_cad).
+`load_brazos_gis` and `enrich_brazos_coordinates` need only the GIS zip. The first command is under [After
+`load_brazos_cad`](#after-load_brazos_cad), the other is the second one under [The Brazos roll with earlier
+coordinates](#the-brazos-roll-with-earlier-coordinates).
 
 ### Old import files
 
@@ -806,7 +807,10 @@ For a Brazos import, follow [the steps for a lost file](#a-lost-file-of-a-brazos
 
 #### A lost file of a Brazos import
 
-Do this when `show_import_sources` says to delete a folder and run a full import. Below, `<year>` is the
+If no file is lost and only the parcel data is missing, go to [After `load_brazos_cad`](#after-load_brazos_cad).
+
+Do this when `show_import_sources`, or the text above, says to run a full import. Delete the folder in step 2
+only if the step that you follow says so. If the folder is gone, skip step 1 too. Below, `<year>` is the
 published year, and `<earlier year>` one before it. The first two points of the list above, about recovery
 imports, hold here too.
 
@@ -819,11 +823,16 @@ imports, hold here too.
    docker compose exec web sh -c 'cp <folder>/bcad_gis_<year of the GIS zip>.zip "$BCAD_DOWNLOAD_DIR"/'
    ```
 
-2. Delete the folder, and run the full import. It downloads both zips again. Until it has published, an
-   import without `--force` can load older files.
+2. Delete the folder, if the step says so:
 
    ```bash
    docker compose exec web rm -r <folder>
+   ```
+
+   Then run the full import. It downloads both zips again. Until it has published, an import without
+   `--force` can load older files.
+
+   ```bash
    docker compose exec web python manage.py refresh_brazos_annual --year <year> --force
    ```
 
@@ -839,7 +848,7 @@ imports, hold here too.
 downloads no other. What to do depends on the GIS zips that you can get: from the download folder, from a kept
 folder, or from [BCAD's GIS page](https://brazoscad.org/tax-information/gis/), which lists older years too and
 from where you can download by hand. The zips of 2020 to 2024 there hold several parcel layers, and every
-import refuses them.
+import refuses them. Whichever row applies, do step 4 afterwards too.
 
 | GIS zip that you can get | BCAD's newest | What to do | Result |
 |---|---|---|---|
@@ -849,11 +858,13 @@ import refuses them.
 
 ##### Both Brazos zips from disk
 
-The command publishes what lies in the download folder, usually at once. So first check that both zips there
-are the versions that you want. An older one, or one that a recovery import had replaced, is published too,
-and the only sign is a warning such as `Using ..., not ..., which import ... downloaded later`. Replace such a
-zip with the copy from the kept folder, or with the one from BCAD's page: [When BCAD posts other Brazos
-files](#when-bcad-posts-other-brazos-files) has the commands to put a zip there. Then run:
+Put the certified zip and the GIS zip of the published year in the download folder, if they are not there yet:
+from a kept folder, or from BCAD's pages. [When BCAD posts other Brazos files](#when-bcad-posts-other-brazos-files)
+has the commands.
+
+The refresh below publishes what lies there, usually at once. So first check that both zips are the versions
+that you want. An older one, or one that a recovery import had replaced, is published too, and the only sign is
+a warning such as `Using ..., not ..., which import ... downloaded later`.
 
 ```bash
 docker compose exec web python manage.py refresh_brazos_annual --skip-download --year <year>
