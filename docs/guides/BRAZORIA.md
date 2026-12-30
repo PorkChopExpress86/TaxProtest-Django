@@ -103,6 +103,8 @@ and apply it in Django admin.
   `IGNORED_ATTRIBUTE_TYPES` in `counties/brazoria/cad_refresh.py`. A change to either list reaches
   the published features only when a property import that reads the certified roll after the change
   is published.
+- **State codes** come from the parcel layer. A code that does not fit its column is ignored, not cut:
+  the rest of the property loads, and the import stores one warning that names the properties.
 - **Mineral roll** and mineral/utility protest analysis are out of scope for this county intake.
 - **Mineral and personal property accounts** (`MN` and `P`) are also in the certified roll. They
   are imported, but the search does not list them. Mobile homes (`MH`) are listed.
