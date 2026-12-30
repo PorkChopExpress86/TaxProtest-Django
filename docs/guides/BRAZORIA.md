@@ -128,8 +128,10 @@ and apply it in Django admin.
 - The scheduled `counties.brazoria.tasks.check_brazoria_sources` task warns when BCAD offers a newer
   roll, changed parcel layer or changed tax-rate workbook, without loading data. It checks each source
   on its own: one that could not be read gives a warning that names it, and the others are still
-  checked. The workbook is compared with the one whose rates are stored for the published year. Shared
-  source cleanup retains and removes files only under Brazoria's registered runtime roots.
+  checked. The roll and the parcel layer are found through BCAD's downloads page: when that page cannot
+  be read, the warning names the page, and neither of the two is checked. The workbook is compared with
+  the one whose rates are stored for the published year. Shared source cleanup retains and removes files
+  only under Brazoria's registered runtime roots.
 
 ## Review and release
 
