@@ -41,10 +41,10 @@ USER_AGENT = "TaxProtest-Django/1.0 (+brazoria_cad loader)"
 DOWNLOAD_TIMEOUT = 300  # seconds
 SEVEN_ZIP_TIMEOUT = 300  # seconds
 YEAR_RE = re.compile(r"(19|20)\d{2}")
-#: A year that stands alone in a roll's name, unlike the "2012" in the time "002012".
+#: A year that stands alone in a roll's name, unlike the one in the time "002012" or "201530".
 ROLL_YEAR_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 #: The date of the export in a roll's name, such as "2026-07-23" or "2015-2-3".
-EXPORT_DATE_RE = re.compile(r"(?<!\d)\d{4}-\d{1,2}-\d{1,2}(?!\d)")
+EXPORT_DATE_RE = re.compile(r"\d{4}-\d{1,2}-\d{1,2}")
 ZIP_RE = re.compile(r"\.zip$", re.IGNORECASE)
 #: The prefix BCAD gives an export file's name, "YYYY-MM-DD_HHMMSS_".
 EXPORT_TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}_\d{6}_")

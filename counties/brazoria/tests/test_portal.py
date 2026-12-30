@@ -166,6 +166,7 @@ class RollYearTests(SimpleTestCase):
             ("2009-08-07_BRAZORIA_COUNTY_2009_CERTIFIED.zip", 2009),
             ("2007-07-23_Brazoria_APPRAISAL_CERTIFIED.zip", 2007),
             ("2026-07-23_002012_CERTIFIED.zip", 2026),
+            ("2026-07-23_201530_CERTIFIED.zip", 2026),
         ):
             with self.subTest(name):
                 offered = offered_names(name)
