@@ -86,6 +86,10 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.WARNING(
                 f"Brazoria CAD recovery published a Partial property snapshot for "
-                f"tax_year={result.tax_year}; the current parcel layer is still unavailable."
+                f"tax_year={result.tax_year} without the parcel layer. It has no coordinates and "
+                "no state codes, so no comparables, protest reports or tax estimates. To get them "
+                "back once BCAD offers the parcel layer, run load_brazoria_gis "
+                f"--year {result.tax_year}, then approve and apply in Django admin the candidate "
+                "that it prepares."
             )
         )
