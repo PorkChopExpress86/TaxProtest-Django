@@ -17,6 +17,8 @@ existing in both counties' data independently).
 
 Usage:
   python manage.py import_brazos_tax_rates [--year YYYY] [--dry-run]
+
+--year must be the year in the page's heading. It decides only when the heading names none.
 """
 
 from __future__ import annotations
@@ -52,8 +54,8 @@ class Command(BaseCommand):
         parser.add_argument(
             "--year",
             type=int,
-            help="Tax year to record these rates under. If omitted, parsed from the "
-            "page's own '<year> TAX RATES' heading.",
+            help="Tax year of the rates. It must be the year in the page's '<year> TAX RATES' "
+            "heading, and is only needed when the heading names none.",
         )
         parser.add_argument(
             "--dry-run",
@@ -111,12 +113,6 @@ class Command(BaseCommand):
         target_year = requested_year or (source_year or 0)
         if not dry_run and operation.evidence.get("sources"):
             operation.evidence["sources"][-1]["source_year"] = source_year
-        if requested_year and source_year and requested_year != source_year:
-            warning = (
-                f"Requested --year {requested_year} differs from page heading year {source_year}"
-            )
-            operation.warnings.append(warning)
-            self.stdout.write(self.style.WARNING(warning))
         operation.evidence.update(
             source_url=BCAD_RATES_URL,
             source_sha256=hashlib.sha256(response.content).hexdigest(),
@@ -124,6 +120,12 @@ class Command(BaseCommand):
             target_year=target_year,
             dry_run=dry_run,
         )
+        if source_year and target_year != source_year:
+            raise CommandError(
+                f"BCAD's tax-rate page is headed {source_year}, not {target_year}. The rates "
+                f"stored for {target_year} are unchanged. Without --year, the command stores the "
+                f"page's rates for {source_year}."
+            )
         if not target_year:
             raise CommandError(
                 f"Could not determine a tax year from heading {heading_text!r}. Pass --year YYYY."
