@@ -38,6 +38,18 @@ from counties.common.models import ImportCandidate, ImportOperation
 
 OFFLINE_2026 = ("--skip-download", "--skip-extract", "--year", "2026")
 ACCOUNTS = [str(number + 10013).zfill(12) for number in range(4)]
+PARTIAL_2026 = (
+    "Brazos CAD recovery published a Partial property snapshot for tax_year=2026 without "
+    "year-matched GIS. It has no coordinates, state codes, living areas, years built or class "
+    "codes, so no comparables, protest reports or tax estimates. To get them back once BCAD offers "
+    "a GIS layer of 2026, run load_brazos_gis --year 2026, then approve and apply in Django admin "
+    "the candidate that it prepares. Without --skip-download that command takes only BCAD's newest "
+    "layer and fails when it is of another year: for an older year, add --skip-download and have "
+    "that year's GIS archive on disk. Once the candidate is applied, run "
+    "enrich_brazos_address_points with --apply again: the positions that it had added are lost "
+    "too. If BCAD has only a GIS layer of an earlier year, enrich_brazos_coordinates can take the "
+    "coordinates, and nothing else, from that one."
+)
 
 
 def success(text):
@@ -148,13 +160,42 @@ class LoadBrazosCadResultTests(BrazosImportResultTestCase):
         lines = self.call("load_brazos_cad", *OFFLINE_2026)
 
         self.finished("published", "published")
-        self.assertEqual(
-            lines[-1],
-            warning(
-                "Brazos CAD recovery published a Partial property snapshot for "
-                "tax_year=2026; year-matched GIS is still unavailable."
-            ),
+        self.assertEqual(lines[-1], warning(PARTIAL_2026))
+
+    def test_the_advice_after_a_partial_snapshot_gives_a_completed_one_again(self):
+        operator = get_user_model().objects.create_superuser("operator")
+        publish_annual_snapshot(ACCOUNTS, 2026)
+        write_pacs(self.root, ACCOUNTS, equity=True)
+        write_gis(self.root, ACCOUNTS)
+
+        lines = self.call("load_brazos_cad", *OFFLINE_2026)
+
+        self.assertEqual(lines[-1], warning(PARTIAL_2026))
+        self.finished("published", "published")
+        lost = PropertyAccount.objects.filter(
+            latitude=None, living_area=None, year_built=None, class_code="", state_class=""
         )
+        self.assertEqual(lost.count(), len(ACCOUNTS))
+
+        self.call("load_brazos_gis", *OFFLINE_2026)
+        candidate = ImportCandidate.objects.latest("operation__started_at")
+        review_candidate(
+            candidate,
+            user=operator,
+            reason="No earlier comparables",
+            decision="approved",
+            expected_binding=captured_binding(candidate),
+        )
+        candidate.refresh_from_db()
+        apply(candidate, user=operator, reason="Complete the snapshot")
+
+        self.assertEqual(
+            BrazosPropertySnapshot.objects.get(is_active=True).outcome, SnapshotOutcome.COMPLETED
+        )
+        restored = PropertyAccount.objects.filter(
+            latitude__isnull=False, living_area=1800, year_built=1980, class_code="RV3"
+        )
+        self.assertEqual(restored.count(), len(ACCOUNTS))
 
     def assert_comparables_left_out(self, candidate):
         """The candidate gives up all comparables that are published now, without a review."""
