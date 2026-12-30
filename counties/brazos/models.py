@@ -10,7 +10,7 @@ export; see ``counties/brazos/parsers/pacs.py`` for the fixed-width field layout
   - APPRAISAL_IMPROVEMENT_DETAIL.TXT -> PropertyImprovementDetail
   - APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT -> PropertyBuildingCharacteristic
     (bedrooms/bathrooms/room count/material codes, aggregated wide) and
-    PropertyExtraFeature (fireplaces/patios/carports/pools/etc, one row per
+    PropertyExtraFeature (fireplaces/patios/some carports/etc, one row per
     feature) — see both models' docstrings for why the split
   - APPRAISAL_ENTITY.TXT             -> PropertyEntity (id/code lookup only,
     NOT currently ingested — this file has no entity_name/type/rate columns,

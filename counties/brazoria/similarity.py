@@ -151,8 +151,8 @@ def _building_character_similarity(
 def _feature_similarity(
     target_features: list[PropertyExtraFeature] | None,
     candidate_features: list[PropertyExtraFeature] | None,
-    target_amenities: frozenset[str] = frozenset(),
-    candidate_amenities: frozenset[str] = frozenset(),
+    target_amenities: frozenset[str],
+    candidate_amenities: frozenset[str],
 ) -> float | None:
     if target_features is None or candidate_features is None:
         return None

@@ -116,8 +116,10 @@ and apply it in Django admin.
 - **Assessment history** is imported per certified year with a durable coverage row; unavailable
   older years do not block the active snapshot and a refused year removes earlier rows for that year.
 - **Features** of a home are the attribute rows of the types `Fireplace`, `Generator`, `Elevator`,
-  `Elevators Commercial`, `BALCONY`, `Dock` and `Built-ins`. Only they are stored, shown, scored and
-  counted as a comparison fact. Other known types, such as `Factor 1`, are not stored. An import that
+  `Elevators Commercial`, `BALCONY`, `Dock` and `Built-ins`. Only they are stored as
+  features and counted as a comparison fact. A pool, garage or carport comes from the improvement
+  detail instead (`AMENITIES` in `counties/brazoria/similarity.py`): it is shown with the features, and
+  scored with them except in a land-only comparison. Other known types, such as `Factor 1`, are not stored. An import that
   meets a type it does not know does not store it either, and its Import operation in Django admin
   warns with the type's name and number of rows (a dry run does not). Then decide for each new type
   whether it is a feature, and add its exact name to `FEATURE_ATTRIBUTE_TYPES` or

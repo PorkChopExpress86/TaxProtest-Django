@@ -187,6 +187,18 @@ class AmenityTests(TestCase):
             # The subject's card, its row and the row of the home.
             self.assertContains(self.client.get(url), "Garage, Pool", count=3)
 
+    def test_other_features_do_not_push_an_amenity_from_the_page(self):
+        for county in self.each_county():
+            for home in (SUBJECT, HOMES[0]):
+                self.add(county, home, county.pools[0], county.garages[0])
+                for name in ("Balcony", "Dock", "Elevator", "Fireplace", "Generator", "Hot Tub"):
+                    self.add_feature(county, home, name)
+            url = reverse(county.adapter.profile.url_name("similar_properties"), args=[SUBJECT])
+            # The limit of five for a comparable holds for the rows of the attribute file.
+            text = "Balcony (2), Dock (2), Elevator (2), Fireplace (2), Garage, Generator (2), Pool"
+            self.assertEqual(self.comps(county)[HOMES[0]].features, text)
+            self.assertContains(self.client.get(url), text)
+
     def test_a_carport_of_both_sources_is_one_carport(self):
         """Only the attribute file of Brazos has carports."""
         for county in self.each_county():
@@ -211,7 +223,11 @@ class AmenityTests(TestCase):
             self.assertEqual(self.points(county), [10.0, 0.0, 0.0])
 
     def test_readiness_does_not_see_them(self):
-        """A home with a living area and one more fact is compared by its land. Two would do."""
+        """For readiness, a home with a living area and one more fact is compared by its land.
+
+        Two would do. Brazoria scores by the same rule. Brazos scores by land here because no home
+        has a characteristics row.
+        """
         for county in self.each_county():
             self.leave_only_the_land(county, class_code="", year_built=None)
             before = [county.adapter.capabilities(home) for home in (SUBJECT, HOMES[0])]

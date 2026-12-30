@@ -109,7 +109,7 @@ BRAZORIA_PROFILE = CountyProfile(
 
 def _format_feature_list(
     features: Sequence[PropertyExtraFeature],
-    amenities: frozenset[str] = frozenset(),
+    amenities: frozenset[str],
     max_features: int = 10,
 ) -> str:
     """Brazoria analog of Harris's ``format_feature_list``.
@@ -123,13 +123,12 @@ def _format_feature_list(
         if feature.feature_value:
             label = f"{label} ({feature.feature_value})"
         counts[label] = counts.get(label, 0) + 1
-    for amenity in amenities:
-        counts[amenity] = 1
 
-    items = [
-        f"{label} x{count}" if count > 1 else label
-        for label, count in sorted(counts.items())[:max_features]
-    ]
+    # The limit is for the feature rows: an amenity counts in the score, so it is always named.
+    shown = sorted(counts.items())[:max_features]
+    shown += [(amenity, 1) for amenity in amenities]
+
+    items = [f"{label} x{count}" if count > 1 else label for label, count in sorted(shown)]
     return ", ".join(items) if items else "None"
 
 
