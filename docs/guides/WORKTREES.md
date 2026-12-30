@@ -8,7 +8,8 @@ agents each working one ticket.
 Run every dev-container command through the checkout's own wrapper:
 
 ```bash
-scripts/dc pytest counties/brazos/tests -q
+scripts/dc pytest counties/brazos/tests/test_views.py -q              # one file
+scripts/dc pytest counties/brazos/tests -q -n 4 --dist loadfile       # all tests of a county
 scripts/dc fmt     # ruff --fix, then black; it fails and lists the long lines black cannot wrap
 scripts/dc check   # ruff, black --check, mypy, makemigrations --check in one container
 scripts/dc guards  # the source-text guard tests, after a deletion, move, or rename (also of a Markdown file or heading), or a change to a candidate-lifecycle file

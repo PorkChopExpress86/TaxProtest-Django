@@ -4,6 +4,8 @@ This project is **Docker-first** for development and validation.
 
 Do not assume host Python tooling is installed. Use `scripts/dc` for linting and tests, and Docker Compose for ingestion, refresh, and app workflows.
 
+On the deployment host, plain `docker compose` in the main checkout acts on the live site. To try an ingestion, refresh, or app workflow there, use `scripts/throwaway-stack`. The rules are in `AGENTS.md`, "Running tests and quality gates".
+
 ## Recommended Agent Roles
 
 ### Data Ingestion Agent
