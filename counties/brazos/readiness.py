@@ -43,6 +43,10 @@ _CHUNK = 2000
 # The subject plus at least three other same-mode report-pool members (ADR-0020).
 REPORT_POOL_SIZE = MIN_COMPS_FOR_RECOMMENDATION + 1
 
+#: Mineral and personal property accounts, which are no homes. An account without a type stays
+#: listed: every account imported before the type was stored has none.
+UNSEARCHED_PROPERTY_TYPES = ("MN", "P")
+
 #: BCAD's assessed value already has any cap taken off, so it is never market value. Its
 #: appraised value is before any cap. The county's profile takes the basis from here, because
 #: the adapter imports this module.
@@ -319,6 +323,7 @@ class BrazosActiveSnapshotReadiness:
         return (
             PropertyAccount.objects.filter(tax_year=snapshot.tax_year)
             .exclude(prop_id="")
+            .exclude(property_type__in=UNSEARCHED_PROPERTY_TYPES)
             .annotate(
                 _ready_owner_name=Trim("owner_name"),
                 _ready_situs_address=Trim("situs_address"),
@@ -473,7 +478,9 @@ class BrazosActiveSnapshotReadiness:
         facts: set[str],
     ) -> BrazosReadinessProjection:
         reasons: dict[str, str] = {}
-        if not search_ready:
+        if account.property_type in UNSEARCHED_PROPERTY_TYPES:
+            reasons["search"] = "The search does not list mineral and personal property accounts."
+        elif not search_ready:
             reasons["search"] = "The active property record has no owner or address."
 
         has_coordinates = bool(

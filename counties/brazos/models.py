@@ -280,6 +280,10 @@ class PropertyAccount(models.Model):
 
     owner_name = models.CharField(max_length=255, blank=True, db_index=True)
 
+    # BCAD's prop_type_cd: R real, MH mobile home, MN mineral, P personal property. Empty in rows
+    # that were imported before the column existed (#626).
+    property_type = models.CharField(max_length=8, blank=True, db_default="")
+
     # Certified values from APPRAISAL_INFO.TXT, loaded by load_brazos_cad (see
     # docs/research/brazos-values.md). Do not fill them from the GIS shapefile:
     # its market/Land_Val/Imprv_Val fields are current/preliminary, not
