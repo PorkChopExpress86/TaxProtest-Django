@@ -4,7 +4,7 @@ The pure similarity math (numeric helpers, tuning curves, per-factor
 similarity functions, label bands and score assembly) is shared with Harris
 in counties/common/similarity_math.py (ADR-0021). This module owns what is
 Brazoria-specific: the factor list and weights, the class-code quality tier,
-the SECOND-FLOOR stories proxy, primary-improvement selection, candidate
+the number of storeys, primary-improvement selection, candidate
 pre-filters, and the pair scorer.
 
 Weighting differs from Harris's RESIDENTIAL_WEIGHTS in one structural way:
@@ -15,17 +15,17 @@ into two independent axes the way Harris's quality_code/condition_code do.
 Their weights (10% + 6%) are combined into one 16% "quality" factor here
 rather than faking a second, perfectly-correlated component.
 
-Also per ticket #12: "stories" has no numeric field, but the real export's
-detail_description carries a literal "SECOND FLOOR" value (no "THIRD FLOOR"
-or higher exists) -- used here as a binary 1-vs-2 proxy, same 4% weight
-Harris gives its own (numeric, finer-grained) stories field.
+"stories" has no numeric field. BCAD's improvement detail has a row of its own
+for each storey's main area: "MAIN AREA", "MAIN AREA 2 STORY" and "MAIN AREA 3
+STORY". The number is the highest storey that such a row of the primary
+improvement names, because a few homes have a row for the second storey only.
+Without such a row it is unknown and left out of the score. A detached living
+area is no storey of the home.
 
-A property can have multiple improvements (20.4% of real properties do,
-e.g. a detached garage alongside the main house). improvement_type='R'
-("RESIDENTIAL", confirmed via real data: 74,059/94,291 improvement rows)
-selects the main structure(s); among ties, the first (by imp_id) that has a
-PropertyBuildingCharacteristic row wins -- a simple deterministic pick for
-an edge case, not a semantic ranking.
+A property can have multiple improvements, e.g. a detached garage alongside the
+main house. improvement_type='R' ("RESIDENTIAL") selects the main structure(s);
+among ties, the first (by imp_id) that has a PropertyBuildingCharacteristic row
+wins -- a simple deterministic pick for an edge case, not a semantic ranking.
 """
 
 from __future__ import annotations
@@ -94,6 +94,9 @@ COMPONENT_LABELS = {
     "features": "Features",
     "distance": "Distance",
 }
+
+#: The storey that each whole ``detail_description`` of a main area names.
+MAIN_AREA_STOREYS = {"MAIN AREA": 1.0, "MAIN AREA 2 STORY": 2.0, "MAIN AREA 3 STORY": 3.0}
 
 CLASS_CODE_DIGIT_RE = re.compile(r"(\d)")
 
@@ -164,7 +167,7 @@ def primary_improvement(
 ) -> tuple[PropertyImprovement | None, PropertyBuildingCharacteristic | None]:
     """Pick the residential improvement + its characteristics row that scoring
     uses to represent this property. See module docstring for why 'R'/first-match
-    is the tiebreak for the 20.4% of properties with multiple improvements.
+    is the tiebreak for properties with multiple improvements.
     Readiness keeps its own primary-improvement rule (ADR-0020)."""
     improvements = list(
         PropertyImprovement.objects.filter(
@@ -238,11 +241,12 @@ def load_scoring_facts(accounts: list[PropertyAccount], tax_year: int) -> dict[s
         if acreage is not None:
             acreage_by_prop[land_prop_id] = acreage_by_prop.get(land_prop_id, 0.0) + float(acreage)
 
-    second_floors = set(
-        PropertyImprovementDetail.objects.filter(
-            prop_id__in=prop_ids, tax_year=tax_year, detail_description="SECOND FLOOR"
-        ).values_list("prop_id", "imp_id")
-    )
+    storeys: dict[tuple[str, str], float] = {}
+    for detail_prop_id, imp_id, description in PropertyImprovementDetail.objects.filter(
+        prop_id__in=prop_ids, tax_year=tax_year, detail_description__in=MAIN_AREA_STOREYS
+    ).values_list("prop_id", "imp_id", "detail_description"):
+        key = (detail_prop_id, imp_id)
+        storeys[key] = max(storeys.get(key, 0.0), MAIN_AREA_STOREYS[description])
 
     facts = {}
     for account in accounts:
@@ -250,16 +254,13 @@ def load_scoring_facts(accounts: list[PropertyAccount], tax_year: int) -> dict[s
             improvements_by_prop.get(account.prop_id, []),
             characteristics_by_prop.get(account.prop_id, {}),
         )
-        stories = None
-        if improvement is not None:
-            stories = 2.0 if (account.prop_id, improvement.imp_id) in second_floors else 1.0
         facts[account.prop_id] = ScoringFacts(
             account=account,
             improvement=improvement,
             building=building,
             features=features_by_prop.get(account.prop_id, []),
             acreage=acreage_by_prop.get(account.prop_id),
-            stories=stories,
+            stories=storeys.get((account.prop_id, improvement.imp_id)) if improvement else None,
         )
     return facts
 

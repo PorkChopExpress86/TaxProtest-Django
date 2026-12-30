@@ -15,6 +15,7 @@ from counties.brazoria.models import (
     PropertyBuildingCharacteristic,
     PropertyExtraFeature,
     PropertyImprovement,
+    PropertyImprovementDetail,
     PropertyLand,
     SnapshotOutcome,
 )
@@ -125,6 +126,13 @@ def seed_home(prop_id: str, *, acreage: str | None = "0.2500", **overrides: Any)
         imp_id="000000000001",
         bedrooms=3,
         bathrooms=Decimal("2"),
+    )
+    PropertyImprovementDetail.objects.create(
+        prop_id=prop_id,
+        tax_year=2025,
+        imp_id="000000000001",
+        detail_seq=1,
+        detail_description="MAIN AREA",
     )
     PropertyExtraFeature.objects.create(
         prop_id=prop_id,
