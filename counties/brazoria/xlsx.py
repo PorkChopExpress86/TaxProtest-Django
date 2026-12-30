@@ -10,8 +10,17 @@ from lzma import LZMAError
 from xml.etree import ElementTree as ET
 
 #: What ``zipfile`` raises for a damaged or encrypted member. An encrypted one gives a
-#: ``RuntimeError``, and an unknown compression method its subclass ``NotImplementedError``.
-DAMAGED_MEMBER = (zipfile.BadZipFile, zlib.error, LZMAError, OSError, RuntimeError)
+#: ``RuntimeError``, an unknown compression method its subclass ``NotImplementedError``, and a
+#: wrong place in the zip's directory a ``ValueError`` or an ``EOFError``.
+DAMAGED_MEMBER = (
+    zipfile.BadZipFile,
+    zlib.error,
+    LZMAError,
+    EOFError,
+    OSError,
+    RuntimeError,
+    ValueError,
+)
 
 
 def _local(tag: str) -> str:
@@ -37,7 +46,8 @@ def _read_xml(archive: zipfile.ZipFile, member: str, name: str) -> ET.Element:
     try:
         data = archive.read(member)
     except DAMAGED_MEMBER as exc:
-        raise ValueError(f"Workbook {name} cannot be read: {exc}") from exc
+        reason = str(exc) or type(exc).__name__
+        raise ValueError(f"Workbook {name} cannot be read: {reason}") from exc
     try:
         return ET.fromstring(data)
     except (LookupError, ValueError) as exc:  # The XML names an encoding that is not supported.
@@ -98,7 +108,7 @@ def read_xlsx_rows(data: bytes, *, sheet_name: str | None = "Entities") -> list[
     """Read one worksheet (default ``Entities``) into rows of cell values."""
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
-    except (zipfile.BadZipFile, NotImplementedError) as exc:
+    except (zipfile.BadZipFile, NotImplementedError, ValueError) as exc:
         raise ValueError(f"Workbook is not a valid xlsx file: {exc}") from exc
     with archive:
         shared = _shared_strings(archive)

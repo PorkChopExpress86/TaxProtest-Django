@@ -240,6 +240,26 @@ class TaxRateWorkbookTests(TestCase):
             damaged(SHARED, 6, b"\xff"), "Workbook is not a valid xlsx file: zip file version 25.5"
         )
 
+    def test_a_damaged_directory_is_refused(self):
+        misplaced = bytearray(workbook_with(method=zipfile.ZIP_STORED))
+        misplaced[misplaced.rindex(b"PK\x05\x06") + 17] = 0xFF
+        # The data starts after the end of the file, and zipfile's own check of that is misled.
+        past_the_end = bytearray(damaged(RELATIONS, 44, b"\x27"))
+        past_the_end[past_the_end.index(SHARED.encode()) - 1] = 0xA4
+        name = bytearray(damaged(SHARED, 9, b"\x08"))  # The name is said to be UTF-8.
+        name[name.rindex(SHARED.encode())] = 0xFF
+        for content, reason in (
+            (misplaced, "Workbook shared strings cannot be read: negative seek value -63100"),
+            (past_the_end, "Workbook shared strings cannot be read: EOFError"),
+            (
+                name,
+                "Workbook is not a valid xlsx file: 'utf-8' codec can't decode byte 0xff in "
+                "position 0: invalid start byte",
+            ),
+        ):
+            with self.subTest(reason):
+                self.assert_unreadable(bytes(content), reason)
+
     def test_shared_strings_and_a_worksheet_that_are_not_xml_are_refused(self):
         for member, data, error in (
             (SHARED, b"<sst>", "no element found: line 1, column 5"),
