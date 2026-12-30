@@ -73,7 +73,10 @@ class GisCoordinateEvidence:
 
 @dataclass(frozen=True, slots=True)
 class _Parcel:
-    """One parcel row: the point inside it in feet, its area, and its position if that is usable."""
+    """One parcel row: the point inside it in feet, its area, and its position.
+
+    Without a usable position the point means nothing.
+    """
 
     point: tuple[float, float]
     area: float
@@ -104,9 +107,13 @@ def _points_and_areas(shapes: Any) -> tuple[Any, Any]:
     has no area to hold one.
     """
     import geopandas as gpd
+    import numpy as np
     import shapely
 
     parcels = shapes.to_numpy().copy()
+    # A shape that could not be converted to these coordinates has infinite ones, and cannot be
+    # repaired.
+    parcels[np.isinf(shapely.bounds(parcels)).any(axis=1)] = None
     invalid = ~shapely.is_valid(parcels)
     # "structure" keeps the area where parts overlap, and empties a polygon that has no area.
     parcels[invalid] = shapely.make_valid(

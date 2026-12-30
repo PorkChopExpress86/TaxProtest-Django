@@ -136,6 +136,7 @@ class SplitParcelTests(layers.ParcelLayerTestCase):
         self.assertEqual(self.layer_warnings(operation), [split_warning(layers.OTHER)])
         self.assertIsNotNone(self.place())
         self.assertIsNone(self.place(layers.OTHER))
+        self.assertEqual(self.account(layers.OTHER).situs_state, "")
 
     def test_a_long_list_names_the_first_hundred_and_counts_the_rest(self):
         split = [
@@ -210,3 +211,13 @@ class PositionRuleTests(SimpleTestCase):
 
         self.assertEqual(list(evidence.coordinates), ["000000000001"])
         self.assertEqual(evidence.unplaced_repeated_ids, ("000000000002",))
+
+    def test_a_shape_that_the_plane_cannot_hold_is_only_counted(self):
+        good = box(-95.431, 29.169, -95.429, 29.171)
+        swapped = box(29.169, -95.431, 29.171, -95.429)
+        layer = gpd.GeoDataFrame({"prop_id": [1, 2]}, geometry=[good, swapped], crs=4326)
+
+        evidence = interpret_gis_coordinates(layer)
+
+        self.assertEqual(list(evidence.coordinates), ["000000000001"])
+        self.assertEqual(evidence.invalid_coordinate_records, 1)
