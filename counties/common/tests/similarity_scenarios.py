@@ -1,11 +1,11 @@
-"""Comparable scenarios shared by the similarity golden tests of both counties.
+"""Comparable scenarios shared by the similarity golden tests of the counties.
 
 Each builder writes one multi-candidate neighbourhood around a subject and
 returns the subject key. The candidates are chosen to exercise the rules a
 score-neutral refactor must keep: ranking and tie-breaks, the minimum score,
 the search radius, each county's pre-filters, half-building and
-building-free scoring, and (for Brazos) the comparables lookup's
-eligibility filtering.
+building-free scoring, and (for Brazos and Brazoria) the comparables
+lookup's eligibility filtering.
 
 Every Brazos property gets its own improvement identifiers. BCAD repeats
 ``imp_id`` values across properties in real data, so a fixture that shares
@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections import defaultdict
 from decimal import Decimal
 
+from counties.brazoria import models as brazoria
 from counties.brazos.models import (
     BrazosPropertySnapshot,
     PropertyAccount,
@@ -30,11 +31,14 @@ from counties.brazos.models import (
 from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 
 BRAZOS_TAX_YEAR = 2025
+BRAZORIA_TAX_YEAR = 2025
 
 HARRIS_LAT = Decimal("29.8000000")
 HARRIS_LON = Decimal("-95.5000000")
 BRAZOS_LAT = Decimal("30.6700000")
 BRAZOS_LON = Decimal("-96.3700000")
+BRAZORIA_LAT = Decimal("29.1700000")
+BRAZORIA_LON = Decimal("-95.4300000")
 
 
 # ---------------------------------------------------------------- Harris
@@ -470,3 +474,203 @@ def build_brazos_building_free_scenario() -> str:
     )
     assert_brazos_improvement_ids_distinct()
     return "BF0000000001"
+
+
+# ---------------------------------------------------------------- Brazoria
+
+
+def _brazoria_snapshot() -> None:
+    brazoria.BrazoriaPropertySnapshot.objects.create(
+        tax_year=BRAZORIA_TAX_YEAR, outcome="completed", cad_source_year=BRAZORIA_TAX_YEAR
+    )
+
+
+def brazoria_property(
+    prop_id: str,
+    *,
+    lat_offset: str = "0",
+    lon_offset: str = "0",
+    improvements: tuple[dict, ...] = (),
+    acreage: tuple[str, ...] = (),
+    features: tuple[str, ...] = (),
+    **overrides,
+) -> None:
+    """Write one Brazoria property.
+
+    Each improvement dict may carry ``building`` (characteristics fields, or absent for none) and
+    ``details``, the descriptions of its detail rows: main areas, and a pool, garage or carport.
+    Bedrooms and bathrooms are empty unless given, as in BCAD's roll.
+    """
+    fields = {
+        "prop_id": prop_id,
+        "tax_year": BRAZORIA_TAX_YEAR,
+        "owner_name": f"OWNER {prop_id}",
+        "situs_address": f"{prop_id[-3:]} GOLDEN ST",
+        "situs_city": "ANGLETON",
+        "situs_zip": "77515",
+        "assessed_value": Decimal("300000"),
+        "living_area": Decimal("2200"),
+        "latitude": BRAZORIA_LAT + Decimal(lat_offset),
+        "longitude": BRAZORIA_LON + Decimal(lon_offset),
+        "coordinate_source": "brazoria-cad-parcel",
+        "coordinate_source_year": BRAZORIA_TAX_YEAR,
+        "class_code": "4",
+        "year_built": 2005,
+    }
+    fields.update(overrides)
+    year = fields["tax_year"]
+    brazoria.PropertyAccount.objects.create(**fields)
+    for number, spec in enumerate(improvements, start=1):
+        key = {"prop_id": prop_id, "imp_id": f"IMP-{prop_id}-{number}", "tax_year": year}
+        brazoria.PropertyImprovement.objects.create(
+            **key,
+            improvement_type=spec.get("improvement_type", "R"),
+            year_built=spec.get("year_built"),
+        )
+        if "building" in spec:
+            brazoria.PropertyBuildingCharacteristic.objects.create(
+                **key, **{"exterior_wall": "R1", **spec["building"]}
+            )
+        for seq, description in enumerate(spec.get("details", ()), start=1):
+            brazoria.PropertyImprovementDetail.objects.create(
+                **key, detail_seq=seq, detail_description=description
+            )
+    for seq, value in enumerate(acreage, start=1):
+        brazoria.PropertyLand.objects.create(
+            prop_id=prop_id, tax_year=year, land_seq=seq, acreage=Decimal(value)
+        )
+    for seq, feature_type in enumerate(features, start=1):
+        brazoria.PropertyExtraFeature.objects.create(
+            prop_id=prop_id,
+            imp_id=f"IMP-{prop_id}-1",
+            tax_year=year,
+            detail_seq=seq,
+            feature_type=feature_type,
+        )
+
+
+def build_brazoria_residential_scenario() -> str:
+    """A residential Brazoria subject with ranked, ineligible and filtered-out candidates."""
+    _brazoria_snapshot()
+    two_storeys = ("MAIN AREA", "MAIN AREA 2 STORY")
+    brazoria_property(
+        "AT0000000001",
+        improvements=(
+            {"year_built": 2006, "building": {}, "details": (*two_storeys, "GUNITE POOL")},
+        ),
+        acreage=("0.25",),
+        features=("Fireplace",),
+    )
+
+    # Near-identical, closest. It has no pool.
+    brazoria_property(
+        "AC0000000001",
+        lat_offset="0.002",
+        living_area=Decimal("2150"),
+        improvements=({"year_built": 2004, "building": {}, "details": two_storeys},),
+        acreage=("0.27",),
+        features=("Fireplace",),
+    )
+    # Moderate differences; improvement has no year, so the account year applies.
+    brazoria_property(
+        "AC0000000002",
+        lat_offset="0.010",
+        lon_offset="0.010",
+        living_area=Decimal("2640"),
+        class_code="5",
+        year_built=1994,
+        improvements=(
+            {"building": {"exterior_wall": "F1"}, "details": ("MAIN AREA", "BRICK GARAGE")},
+        ),
+        acreage=("0.30", "0.10"),
+    )
+    # Several improvements: the first residential one with characteristics wins.
+    brazoria_property(
+        "AC0000000003",
+        lat_offset="-0.005",
+        living_area=Decimal("1900"),
+        class_code="3",
+        improvements=(
+            {"improvement_type": "M", "building": {}, "details": two_storeys},
+            {"year_built": 1999, "details": two_storeys},
+            {
+                "year_built": 1998,
+                "building": {"exterior_wall": "", "construction_style": "FR", "bedrooms": 3},
+                "details": ("MAIN AREA", "MAIN AREA 2 STORY", "MAIN AREA 3 STORY"),
+            },
+        ),
+        acreage=("0.22",),
+    )
+    # High-ranking but lacks coordinate provenance: searched, not comparable-ready.
+    brazoria_property(
+        "AC0000000004",
+        lat_offset="0.003",
+        coordinate_source="",
+        improvements=(
+            {"year_built": 2006, "building": {}, "details": (*two_storeys, "GUNITE POOL")},
+        ),
+        acreage=("0.25",),
+        features=("Fireplace",),
+    )
+    # Land mode (no living area): searched, but a different comparison mode.
+    brazoria_property("AC0000000005", lat_offset="0.006", living_area=None, acreage=("0.26",))
+    # Residential with no land rows, no characteristics row and no main area.
+    brazoria_property(
+        "AC0000000006",
+        lat_offset="0.020",
+        lon_offset="-0.015",
+        living_area=Decimal("2450"),
+        improvements=({"year_built": 2010},),
+    )
+    # Very different: below the minimum score.
+    brazoria_property(
+        "AC0000000007",
+        lat_offset="0.130",
+        living_area=Decimal("4500"),
+        class_code="9",
+        year_built=1950,
+        improvements=(
+            {
+                "year_built": 1950,
+                "building": {"exterior_wall": "ZZ"},
+                "details": ("MAIN AREA", "MAIN AREA 2 STORY", "MAIN AREA 3 STORY"),
+            },
+        ),
+        acreage=("4.00",),
+        features=("Dock",),
+    )
+    # Outside the ten-mile radius.
+    brazoria_property(
+        "AX0000000001", lat_offset="0.200", improvements=({"building": {}},), acreage=("0.25",)
+    )
+    # A different tax year is never searched.
+    brazoria_property("AX0000000002", lat_offset="0.001", tax_year=BRAZORIA_TAX_YEAR - 1)
+    return "AT0000000001"
+
+
+def build_brazoria_land_scenario() -> str:
+    """A Brazoria subject without a living area: land-only scoring of every pair."""
+    _brazoria_snapshot()
+    land = {"living_area": None, "class_code": "", "year_built": None}
+    brazoria_property("AL0000000001", acreage=("1.50", "0.50"), features=("Dock",), **land)
+    # Its pool does not count in a land-only comparison, so its features match in full.
+    brazoria_property(
+        "AL0000000002",
+        lat_offset="0.060",
+        acreage=("2.10",),
+        features=("Dock",),
+        improvements=({"details": ("GUNITE POOL",)},),
+        **land,
+    )
+    # The same area, no feature.
+    brazoria_property("AL0000000003", lat_offset="-0.012", acreage=("2.00",), **land)
+    # A home is scored with the land weights too, but it is in the other comparison mode.
+    brazoria_property(
+        "AL0000000004",
+        lat_offset="0.004",
+        improvements=({"year_built": 2001, "building": {}, "details": ("MAIN AREA",)},),
+        acreage=("1.60",),
+    )
+    # Far too much land: below the minimum score.
+    brazoria_property("AL0000000005", lat_offset="0.100", acreage=("40",), **land)
+    return "AL0000000001"

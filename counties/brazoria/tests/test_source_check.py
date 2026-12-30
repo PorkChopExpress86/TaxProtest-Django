@@ -287,6 +287,17 @@ class EachSourceTests(TestCase):
                 self.bcad.failures = dict.fromkeys(failing, down)
                 self.assert_warnings(*warnings)
 
+    def test_a_partial_snapshot_is_offered_the_parcel_layer_that_it_lacks(self):
+        call_command("load_brazoria_cad", "--year", str(YEAR), stdout=StringIO())
+        self.assertEqual(BrazoriaPropertySnapshot.objects.get(is_active=True).outcome, "partial")
+
+        # The layer is the one that BCAD offered all along.
+        self.assert_warnings(
+            f"BCAD now offers a current parcel layer (PARCELS/PARCELS_W_OWNER.zip) for {YEAR}. "
+            f"Load the parcel layer with: python manage.py load_brazoria_gis --year {YEAR} --force "
+            "for an active Partial snapshot"
+        )
+
     def test_a_later_import_of_another_year_does_not_count(self):
         self.bcad.offer_rates(YEAR - 1, 0.3, "OLD")
         self.import_rates(YEAR - 1)

@@ -1,4 +1,4 @@
-"""Golden similarity results for both counties.
+"""Golden similarity results for the counties.
 
 These pin today's full ranked output of each county's public similarity search
 and of each adapter's comparables lookup, so later similarity and readiness
@@ -19,12 +19,17 @@ from decimal import Decimal
 
 from django.test import TestCase
 
+from counties.brazoria.adapter import adapter as brazoria_adapter
+from counties.brazoria.similarity import find_similar_properties as find_similar_brazoria
 from counties.brazos.adapter import adapter as brazos_adapter
 from counties.brazos.models import PropertyImprovement
 from counties.brazos.similarity import find_similar_properties as find_similar_brazos
 from counties.common.tests.similarity_scenarios import (
+    BRAZORIA_TAX_YEAR,
     BRAZOS_TAX_YEAR,
     assert_brazos_improvement_ids_distinct,
+    build_brazoria_land_scenario,
+    build_brazoria_residential_scenario,
     build_brazos_building_free_scenario,
     build_brazos_residential_scenario,
     build_harris_land_subject_scenario,
@@ -630,6 +635,250 @@ BF_COMPS = [
 ]
 
 
+AR_SEARCH = [
+    (
+        "AC0000000004",
+        0.21,
+        94.7,
+        [
+            ("living_area", "Living Area", 24.0, 1.0, 24.0, True),
+            ("bedrooms", "Bedrooms", 14.0, None, None, False),
+            ("bathrooms", "Bathrooms", 12.0, None, None, False),
+            ("quality", "Quality", 16.0, 1.0, 16.0, True),
+            ("age", "Age", 8.0, 1.0, 8.0, True),
+            ("stories", "Stories", 4.0, 1.0, 4.0, True),
+            ("building_character", "Building Character", 4.0, 1.0, 4.0, True),
+            ("land_size", "Land Size", 10.0, 1.0, 10.0, True),
+            ("features", "Features", 4.0, 1.0, 4.0, True),
+            ("distance", "Distance", 4.0, 0.985, 3.9, True),
+        ],
+    ),
+    (
+        "AC0000000001",
+        0.14,
+        87.9,
+        [
+            ("living_area", "Living Area", 24.0, 0.97, 23.3, True),
+            ("bedrooms", "Bedrooms", 14.0, None, None, False),
+            ("bathrooms", "Bathrooms", 12.0, None, None, False),
+            ("quality", "Quality", 16.0, 1.0, 16.0, True),
+            ("age", "Age", 8.0, 0.9, 7.2, True),
+            ("stories", "Stories", 4.0, 1.0, 4.0, True),
+            ("building_character", "Building Character", 4.0, 1.0, 4.0, True),
+            ("land_size", "Land Size", 10.0, 0.816, 8.2, True),
+            ("features", "Features", 4.0, 0.5, 2.0, True),
+            ("distance", "Distance", 4.0, 0.99, 4.0, True),
+        ],
+    ),
+    (
+        "AC0000000005",
+        0.41,
+        83.3,
+        [
+            ("land_size", "Land Size", 80.0, 0.92, 73.6, True),
+            ("features", "Features", 10.0, 0.0, 0.0, True),
+            ("distance", "Distance", 10.0, 0.971, 9.7, True),
+        ],
+    ),
+    (
+        "AC0000000006",
+        1.65,
+        71.5,
+        [
+            ("living_area", "Living Area", 24.0, 0.749, 18.0, True),
+            ("bedrooms", "Bedrooms", 14.0, None, None, False),
+            ("bathrooms", "Bathrooms", 12.0, None, None, False),
+            ("quality", "Quality", 16.0, 1.0, 16.0, True),
+            ("age", "Age", 8.0, 0.807, 6.5, True),
+            ("stories", "Stories", 4.0, None, None, False),
+            ("building_character", "Building Character", 4.0, None, None, False),
+            ("land_size", "Land Size", 10.0, None, None, False),
+            ("features", "Features", 4.0, 0.0, 0.0, True),
+            ("distance", "Distance", 4.0, 0.865, 3.5, True),
+        ],
+    ),
+    (
+        "AC0000000003",
+        0.35,
+        60.6,
+        [
+            ("living_area", "Living Area", 24.0, 0.696, 16.7, True),
+            ("bedrooms", "Bedrooms", 14.0, None, None, False),
+            ("bathrooms", "Bathrooms", 12.0, None, None, False),
+            ("quality", "Quality", 16.0, 0.72, 11.5, True),
+            ("age", "Age", 8.0, 0.556, 4.4, True),
+            ("stories", "Stories", 4.0, 0.35, 1.4, True),
+            ("building_character", "Building Character", 4.0, None, None, False),
+            ("land_size", "Land Size", 10.0, 0.716, 7.2, True),
+            ("features", "Features", 4.0, 0.0, 0.0, True),
+            ("distance", "Distance", 4.0, 0.976, 3.9, True),
+        ],
+    ),
+    (
+        "AC0000000002",
+        0.92,
+        42.8,
+        [
+            ("living_area", "Living Area", 24.0, 0.55, 13.2, True),
+            ("bedrooms", "Bedrooms", 14.0, None, None, False),
+            ("bathrooms", "Bathrooms", 12.0, None, None, False),
+            ("quality", "Quality", 16.0, 0.72, 11.5, True),
+            ("age", "Age", 8.0, 0.34, 2.7, True),
+            ("stories", "Stories", 4.0, 0.35, 1.4, True),
+            ("building_character", "Building Character", 4.0, 0.0, 0.0, True),
+            ("land_size", "Land Size", 10.0, 0.08, 0.8, True),
+            ("features", "Features", 4.0, 0.0, 0.0, True),
+            ("distance", "Distance", 4.0, 0.936, 3.7, True),
+        ],
+    ),
+]
+
+AR_COMPS = [
+    (
+        "AC0000000001",
+        0.14,
+        87.9,
+        "Best match",
+        None,
+        None,
+        [
+            ("living_area", "Living Area", 24.0, 0.97, 23.3),
+            ("bedrooms", "Bedrooms", 14.0, None, None),
+            ("bathrooms", "Bathrooms", 12.0, None, None),
+            ("quality", "Quality", 16.0, 1.0, 16.0),
+            ("age", "Age", 8.0, 0.9, 7.2),
+            ("stories", "Stories", 4.0, 1.0, 4.0),
+            ("building_character", "Building Character", 4.0, 1.0, 4.0),
+            ("land_size", "Land Size", 10.0, 0.816, 8.2),
+            ("features", "Features", 4.0, 0.5, 2.0),
+            ("distance", "Distance", 4.0, 0.99, 4.0),
+        ],
+    ),
+    (
+        "AC0000000006",
+        1.65,
+        71.5,
+        "Highly similar",
+        None,
+        None,
+        [
+            ("living_area", "Living Area", 24.0, 0.749, 18.0),
+            ("bedrooms", "Bedrooms", 14.0, None, None),
+            ("bathrooms", "Bathrooms", 12.0, None, None),
+            ("quality", "Quality", 16.0, 1.0, 16.0),
+            ("age", "Age", 8.0, 0.807, 6.5),
+            ("stories", "Stories", 4.0, None, None),
+            ("building_character", "Building Character", 4.0, None, None),
+            ("land_size", "Land Size", 10.0, None, None),
+            ("features", "Features", 4.0, 0.0, 0.0),
+            ("distance", "Distance", 4.0, 0.865, 3.5),
+        ],
+    ),
+    (
+        "AC0000000003",
+        0.35,
+        60.6,
+        "Good match",
+        3,
+        None,
+        [
+            ("living_area", "Living Area", 24.0, 0.696, 16.7),
+            ("bedrooms", "Bedrooms", 14.0, None, None),
+            ("bathrooms", "Bathrooms", 12.0, None, None),
+            ("quality", "Quality", 16.0, 0.72, 11.5),
+            ("age", "Age", 8.0, 0.556, 4.4),
+            ("stories", "Stories", 4.0, 0.35, 1.4),
+            ("building_character", "Building Character", 4.0, None, None),
+            ("land_size", "Land Size", 10.0, 0.716, 7.2),
+            ("features", "Features", 4.0, 0.0, 0.0),
+            ("distance", "Distance", 4.0, 0.976, 3.9),
+        ],
+    ),
+    (
+        "AC0000000002",
+        0.92,
+        42.8,
+        "OK match",
+        None,
+        None,
+        [
+            ("living_area", "Living Area", 24.0, 0.55, 13.2),
+            ("bedrooms", "Bedrooms", 14.0, None, None),
+            ("bathrooms", "Bathrooms", 12.0, None, None),
+            ("quality", "Quality", 16.0, 0.72, 11.5),
+            ("age", "Age", 8.0, 0.34, 2.7),
+            ("stories", "Stories", 4.0, 0.35, 1.4),
+            ("building_character", "Building Character", 4.0, 0.0, 0.0),
+            ("land_size", "Land Size", 10.0, 0.08, 0.8),
+            ("features", "Features", 4.0, 0.0, 0.0),
+            ("distance", "Distance", 4.0, 0.936, 3.7),
+        ],
+    ),
+]
+
+AL_SEARCH = [
+    (
+        "AL0000000003",
+        0.83,
+        89.4,
+        [
+            ("land_size", "Land Size", 80.0, 1.0, 80.0, True),
+            ("features", "Features", 10.0, 0.0, 0.0, True),
+            ("distance", "Distance", 10.0, 0.942, 9.4, True),
+        ],
+    ),
+    (
+        "AL0000000002",
+        4.15,
+        88.1,
+        [
+            ("land_size", "Land Size", 80.0, 0.9, 72.0, True),
+            ("features", "Features", 10.0, 1.0, 10.0, True),
+            ("distance", "Distance", 10.0, 0.609, 6.1, True),
+        ],
+    ),
+    (
+        "AL0000000004",
+        0.28,
+        53.0,
+        [
+            ("land_size", "Land Size", 80.0, 0.54, 43.2, True),
+            ("features", "Features", 10.0, 0.0, 0.0, True),
+            ("distance", "Distance", 10.0, 0.981, 9.8, True),
+        ],
+    ),
+]
+
+AL_COMPS = [
+    (
+        "AL0000000003",
+        0.83,
+        89.4,
+        "Best match",
+        None,
+        None,
+        [
+            ("land_size", "Land Size", 80.0, 1.0, 80.0),
+            ("features", "Features", 10.0, 0.0, 0.0),
+            ("distance", "Distance", 10.0, 0.942, 9.4),
+        ],
+    ),
+    (
+        "AL0000000002",
+        4.15,
+        88.1,
+        "Best match",
+        None,
+        None,
+        [
+            ("land_size", "Land Size", 80.0, 0.9, 72.0),
+            ("features", "Features", 10.0, 1.0, 10.0),
+            ("distance", "Distance", 10.0, 0.609, 6.1),
+        ],
+    ),
+]
+
+
 class HarrisSimilarityGoldenTests(TestCase):
     def test_residential_search_ranks_filters_and_breaks_ties_as_captured(self):
         subject = build_harris_residential_scenario()
@@ -695,6 +944,36 @@ class BrazosSimilarityGoldenTests(TestCase):
         comps = brazos_adapter.find_comps(subject, **LOOKUP)
 
         self.assertEqual(ranked_comps(comps), BF_COMPS)
+
+
+class BrazoriaSimilarityGoldenTests(TestCase):
+    def test_residential_search_ranks_and_filters_as_captured(self):
+        subject = build_brazoria_residential_scenario()
+
+        results = find_similar_brazoria(subject, tax_year=BRAZORIA_TAX_YEAR)
+
+        self.assertEqual(ranked_search(results, "prop_id"), AR_SEARCH)
+
+    def test_residential_comparables_lookup_drops_ineligible_candidates_as_captured(self):
+        subject = build_brazoria_residential_scenario()
+
+        comps = brazoria_adapter.find_comps(subject, **LOOKUP)
+
+        self.assertEqual(ranked_comps(comps), AR_COMPS)
+
+    def test_land_only_search_matches_captured(self):
+        subject = build_brazoria_land_scenario()
+
+        results = find_similar_brazoria(subject, tax_year=BRAZORIA_TAX_YEAR)
+
+        self.assertEqual(ranked_search(results, "prop_id"), AL_SEARCH)
+
+    def test_land_only_comparables_lookup_matches_captured(self):
+        subject = build_brazoria_land_scenario()
+
+        comps = brazoria_adapter.find_comps(subject, **LOOKUP)
+
+        self.assertEqual(ranked_comps(comps), AL_COMPS)
 
 
 class BrazosScenarioImprovementIdentifierTests(TestCase):
