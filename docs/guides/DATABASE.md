@@ -377,7 +377,7 @@ them stops at once with an error while one of them is already running.
 `import_hcad_jur_exempt` and `import_brazos_tax_rates` supply nothing: the next import starts as if
 they had not run. This section is about the other imports.
 
-This holds for both counties. An import keeps its downloads in its own copy,
+This holds for every county. An import keeps its downloads in its own copy,
 `.imports/<operation id>/`, and never changes the download folder itself. The next import starts
 from the newest successful import's copy, file by file:
 
@@ -456,9 +456,10 @@ so takes from disk. If you rejected the candidate because of the file, load anot
 
 - **Put the other version in the download folder**, then import again. For Harris use
   `etl_pipeline run` with `--skip-download`, because without it the import downloads the zip instead.
-  For a Brazoria parcel layer add `--skip-download` too, because without it the import takes BCAD's
-  layer. If no Brazoria import has succeeded yet, also put the certified roll there, as
-  `brazoria_certified_<year>.zip`, because `--skip-download` takes both from disk.
+  For a Brazoria parcel layer add `--skip-download` and `--year` too, because without
+  `--skip-download` the import takes BCAD's layer. `--skip-download` takes the certified roll from disk
+  as well, so also put the roll of that year there, as `brazoria_certified_<year>.zip`, unless the
+  newest successful import's copy has it.
   Putting the zip there that already lies there changes nothing. The Harris history import has a
   folder of its own: put its zip in `assessment_history/<year>/` inside the download folder, and run
   `import_assessment_history --skip-download` with `--start-year` and `--end-year` set to that year.

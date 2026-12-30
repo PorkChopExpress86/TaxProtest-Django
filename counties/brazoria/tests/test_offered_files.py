@@ -271,15 +271,20 @@ class OfferedFileTests(TestCase):
         self.assertEqual(self.latitude()[:5], "29.17")
         self.assertEqual(self.snapshot().parcel_source_identity, f"PARCELS/{LAYER}")
 
-    def test_a_layer_without_a_date_has_none_on_the_first_import_and_later(self):
+    def test_a_layer_without_a_date_gets_the_day_of_its_download(self):
         for modified in ("", "not a date"):
-            self.bcad.offer_layer(modified=modified)
-            for downloads in ([LAYER], []):
-                with self.subTest(modified, downloads=downloads):
-                    self.publish()
-                    self.assertEqual([n for n in self.bcad.downloads if n == LAYER], downloads)
-                    self.assertIsNone(self.snapshot().parcel_source_as_of)
-                    self.assertEqual(self.snapshot().parcel_source_identity, f"PARCELS/{LAYER}")
+            with self.subTest(modified):
+                self.bcad.offer_layer(modified=modified)
+                before = date.today()
+                self.publish()
+                first = self.snapshot().parcel_source_as_of
+                self.assertTrue(before <= first <= date.today(), first)
+
+                self.publish()
+
+                self.assertNotIn(LAYER, self.bcad.downloads)
+                self.assertEqual(self.snapshot().parcel_source_as_of, first)
+                self.assertEqual(self.snapshot().parcel_source_identity, f"PARCELS/{LAYER}")
 
     # ------------------------------------------------------------------ the certified roll
 
