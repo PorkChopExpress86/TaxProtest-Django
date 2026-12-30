@@ -259,20 +259,20 @@ finds only those that the first could not place, and is refused.
 
 - **BCAD's parcel data** (`living_are`), where it has the property. This is so for most homes.
 - **The certified export**, for a home that the parcel data leaves out and that `enrich_brazos_address_points`
-  placed. The living area is the sum of the `MAIN AREA` and `SECOND FLOOR` rows of the home's first
-  residential improvement in the improvement detail. That is the improvement that decides how the home is
-  compared. Other improvements do not count. A home without such rows gets no living area, so it can be
+  placed. The living area is the sum of the `MAIN AREA` and `SECOND FLOOR` rows of all residential buildings
+  and mobile homes of the property (improvement types `R` and `M`). Buildings of other types, such as a shop,
+  do not count. This rule is for the living area only: [Data sources](SIMILARITY.md#data-sources) says where
+  the age and the other building facts come from. A home without such rows gets no living area, so it can be
   compared only as land, and has no report.
 
 No property changes from the parcel data to the export. When `load_brazos_gis` later loads parcel data that has
 a home which was left out before, the parcel's living area replaces the export's, even when it is 0 or empty.
 
-The two sources do not always agree. Of the 58,581 homes that had both in December 2026, about 9% (1 in 11)
-differed. In half of these, the parcel data only rounds to a whole square foot. In the other half, which is
-about 1 home in 22, the parcel data nearly always has the larger area, and by a quarter or more in half of
-those cases. Mostly it then adds up all the buildings of the property, and otherwise it counts an enclosed
-garage. So a home with the export's living area can look smaller, and its value per square foot higher,
-than it would with parcel data. Keep that in mind when such a home is in a report.
+The two sources nearly always agree. Of the 58,877 homes that had both in December 2026, 717 (1 in 82) differ
+by a square foot or more. In nearly all of these the parcel data has the larger area, and in more than half of
+them by a quarter or more. Mostly it then counts an enclosed garage (600 homes), and sometimes a building of
+another type. So a home with the export's living area can look smaller, and its value per square foot
+higher, than it would with parcel data. Keep that in mind when such a home is in a report.
 
 ---
 

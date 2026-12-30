@@ -116,27 +116,58 @@ class LivingAreaTests(PlacedHomeTestCase):
         self.assertEqual(self.area("two floors"), Decimal("2200.5"))
         self.assertEqual(self.area("wings"), Decimal("1600.25"))
 
-    def test_area_is_that_of_the_first_residential_improvement(self):
+    def test_area_is_that_of_all_residential_buildings_and_mobile_homes(self):
         self.add_home("1", ("MAIN AREA", "1500"))
-        # "10" is the first in the order of the readiness rule, which compares text.
         self.add_improvement("1", "10", ("MAIN AREA", "900"))
-        self.add_improvement("1", "0", ("MAIN AREA", "7000"), improvement_type="C")
+        for imp_id, other in (("0", "C"), ("11", "I"), ("12", "NHS"), ("13", "")):
+            self.add_improvement("1", imp_id, ("MAIN AREA", "7000"), improvement_type=other)
         # An improvement's id can be used again by another property, and in another year.
         self.add_home("2", ("MAIN AREA", "1100"))
         self.add_rows("another property", "10", ("MAIN AREA", "3"))
+        self.add_improvement("2", "10", ("MAIN AREA", "8000"), improvement_type="C")
         self.add_improvement("1", "1", ("MAIN AREA", "5"), year=YEAR - 1)
+        self.add_improvement("1", "0", ("MAIN AREA", "4"), year=YEAR - 1)
         self.add_rows("1", "10", ("MAIN AREA", "6"), year=YEAR - 1)
+        self.add_home("3", ("MAIN AREA", "1000"), ("SECOND FLOOR", "200"))
+        self.add_improvement("3", "3", ("MAIN AREA", "800"), improvement_type="M")
 
         self.apply()
 
-        self.assertEqual(self.area("1"), 900)
+        self.assertEqual(self.area("1"), 2400)
         self.assertEqual(self.area("2"), 1100)
+        self.assertEqual(self.area("3"), 2000)
 
-    def test_first_improvement_without_an_area_is_not_replaced_by_the_next(self):
+    def test_a_building_without_an_area_does_not_hide_that_of_another(self):
         self.add_home("1", ("GARAGE", "400"))
         self.add_improvement("1", "3", ("MAIN AREA", "900"))
+        self.add_home("2")
+        self.add_improvement("2", "1", ("MAIN AREA", "1200"), improvement_type="M")
+
+        output = self.apply()
+
+        self.assertEqual(self.area("1"), 900)
+        self.assertEqual(self.area("2"), 1200)
+        self.assertIn("living_area_from_export=2;", output)
+
+    def test_a_property_with_only_a_mobile_home_is_not_placed(self):
+        self.add_home("house", ("MAIN AREA", "1500"))
+        PropertyAccount.objects.create(prop_id="M", tax_year=YEAR, situs_address="12 HERON ST")
+        self.add_improvement("M", "1", ("MAIN AREA", "1200"), improvement_type="M")
+
         self.apply()
-        self.assertIsNone(self.area("1"))
+
+        account = PropertyAccount.objects.get(prop_id="M")
+        self.assertEqual((account.latitude, account.living_area), (None, None))
+
+    def test_buildings_that_do_not_fit_together_end_the_run(self):
+        self.add_home("1", ("MAIN AREA", "60000000"))
+        self.add_improvement("1", "3", ("MAIN AREA", "60000000"), improvement_type="M")
+        before = list(PropertyAccount.objects.order_by("pk").values())
+
+        with self.assertRaisesRegex(CommandError, "property 1 a living area of 120000000"):
+            self.apply()
+
+        self.assertEqual(list(PropertyAccount.objects.order_by("pk").values()), before)
 
     def test_home_without_a_usable_area_is_placed_without_one(self):
         self.add_home("no rows")
