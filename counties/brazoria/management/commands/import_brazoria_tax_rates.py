@@ -25,6 +25,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 from counties.brazoria.portal import (
     fetch_bytes,
+    incomplete_rate_workbooks,
     offered_rate_workbooks,
     select_rate_workbook,
     tax_rate_workbook_name,
@@ -89,8 +90,12 @@ class Command(BaseCommand):
             if target_year is None:
                 raise CommandError("Pass --year YYYY with --url.")
         else:
-            workbooks = offered_rate_workbooks()
-            url, target_year = select_rate_workbook(workbooks, requested_year)
+            workbooks, gaps = offered_rate_workbooks()
+            url, target_year = select_rate_workbook(workbooks, requested_year, gaps)
+            if gaps:
+                warning = incomplete_rate_workbooks(gaps)
+                operation.warnings.append(warning)
+                self.stdout.write(self.style.WARNING(warning))
         content = self._fetch_workbook(url)
         operation.evidence.update(
             source_url=url,

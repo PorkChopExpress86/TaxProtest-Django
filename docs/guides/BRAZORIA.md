@@ -17,9 +17,9 @@ pCloud API (`https://api.pcloud.com/showpublink`, `getpublinkdownload`) and sele
   year of a roll is the year in its file name after the export date, and the year of the export date
   only when the name has no other;
 - the current owner-joined parcel layer (`PARCELS_W_OWNER.zip`, excluding the old-files folder);
-- the annual adopted tax-rate workbook from BCAD's current tax-rate page
-  (<https://brazoriacad.org/2026-tax-rates-3/>) and historical tax-rate page
-  (<https://brazoriacad.org/historical-tax-rates/>).
+- the annual adopted tax-rate workbook from BCAD's current tax-rate page and historical tax-rate
+  page (<https://brazoriacad.org/historical-tax-rates/>). The current page is the one that BCAD's menu
+  names `<year> Tax Rates`. Its address can change each year.
 
 The parcel layer is a **monthly current layer**, not a tax-year-certified GIS archive. Its
 parcel shapes, site-address and state-class fields are used for location and class evidence with
@@ -104,11 +104,13 @@ and apply it in Django admin.
 - **Tax rates** are published as dollars per $100 and stored as fractions. Blank, unadopted and
   “Will not Collect” entries are not stored as zero and remove stale rates for that year. A year's rates
   are stored only when the heading of the rate column names that year, as in “2026 TAX RATE”.
-  Otherwise the import fails and the stored rates stay. The import reads `.xlsx` workbooks only. On
-  2026-12-29 BCAD had only `.xls` workbooks for 2006 to 2015 and 2019, and only a PDF for 2021, so
-  the rates of those years cannot be imported. The evidence-backed non-levying list includes the
-  appraisal district, TIF zones and units marked “Will not Collect” (reviewed against the published
-  workbook).
+  Otherwise the import fails and the stored rates stay. Without `--year` the import takes the newest
+  workbook, and it stops when one of BCAD's pages could not be read or lists none, because a newer
+  workbook can be missing. With `--year` that is only a warning. The import reads `.xlsx` workbooks
+  only. On 2026-12-29 BCAD had only `.xls` workbooks for 2006 to 2015 and 2019, and only a PDF for
+  2021, so the rates of those years cannot be imported. The evidence-backed non-levying list includes
+  the appraisal district, TIF zones and units marked “Will not Collect” (reviewed against the
+  published workbook).
 - **Assessment history** is imported per certified year with a durable coverage row; unavailable
   older years do not block the active snapshot and a refused year removes earlier rows for that year.
 - **Features** of a home are the attribute rows of the types `Fireplace`, `Generator`, `Elevator`,
@@ -133,9 +135,10 @@ and apply it in Django admin.
   roll, changed parcel layer or changed tax-rate workbook, without loading data. It checks each source
   on its own: one that could not be read gives a warning that names it, and the others are still
   checked. The roll and the parcel layer are found through BCAD's downloads page: when that page cannot
-  be read, the warning names the page, and neither of the two is checked. The workbook is compared with
-  the one whose rates are stored for the published year. Shared source cleanup retains and removes files
-  only under Brazoria's registered runtime roots.
+  be read, the warning names the page, and neither of the two is checked. An incomplete list of rate
+  workbooks gives a warning too, and those that were found are still checked. The workbook is compared
+  with the one whose rates are stored for the published year. Shared source cleanup retains and removes
+  files only under Brazoria's registered runtime roots.
 
 ## Review and release
 

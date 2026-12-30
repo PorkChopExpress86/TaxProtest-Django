@@ -15,7 +15,6 @@ from django.test import TestCase
 from counties.brazoria.models import BrazoriaPropertySnapshot, SnapshotOutcome
 from counties.brazoria.portal import (
     HOME_URL,
-    RATES_CURRENT_URL,
     RATES_HISTORICAL_URL,
     PCloudFile,
 )
@@ -26,6 +25,8 @@ from counties.brazoria.tests.test_offered_files import SEPTEMBER, FakeBcad
 from counties.brazoria.tests.test_portal import offered_names
 from counties.common.models import ImportCandidate, ImportOperation
 
+CURRENT_URL = f"{HOME_URL}{YEAR}-tax-rates/"
+
 
 @contextmanager
 def offers(rolls, parcel, rates) -> Iterator[None]:
@@ -35,7 +36,7 @@ def offers(rolls, parcel, rates) -> Iterator[None]:
         patch(f"{module}.requests.get"),
         patch(f"{module}.offered_certified_rolls", return_value=rolls),
         patch(f"{module}.offered_parcel_layer", return_value=parcel),
-        patch(f"{module}.offered_rate_workbooks", return_value=rates),
+        patch(f"{module}.offered_rate_workbooks", return_value=(rates, [])),
     ):
         yield
 
@@ -198,12 +199,13 @@ class FakeBcadWithRates(FakeBcad):
 
     def get(self, url: str, **options: object) -> requests.Response:
         year = self._workbook_year(url)
-        if year is None and url not in {HOME_URL, RATES_CURRENT_URL, RATES_HISTORICAL_URL}:
+        if year is None and url not in {HOME_URL, CURRENT_URL, RATES_HISTORICAL_URL}:
             return super().get(url, **options)
         failure = self.failures.get("rates")
         if isinstance(failure, Exception):
             raise failure
-        links = "".join(f'<a href="/{y}-rates.xlsx">{y} rates</a>' for y in self.workbooks)
+        links = f'<a href="/{YEAR}-tax-rates/">{YEAR} Tax Rates</a>'
+        links += "".join(f'<a href="/{y}-rates.xlsx">{y} rates</a>' for y in self.workbooks)
         response = requests.Response()
         response.status_code, response.url = 200, url
         response.raw = BytesIO(links.encode() if year is None else self.workbooks[year])
