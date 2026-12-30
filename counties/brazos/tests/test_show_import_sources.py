@@ -187,12 +187,11 @@ class LostFilesWithOtherYearsOfferedTests(RecoveredFilesTestCase):
         shutil.rmtree(folder)
         self.assert_the_refresh_fails()
         self.assertEqual(self.longitude(2026), east)
-        # As downloaded by hand from BCAD's page.
-        (self.downloads / self.PUBLISHED.names[0]).write_bytes(self.PUBLISHED.certified)
+        self.place_certified_zip(self.PUBLISHED)
 
-        self.run_import(REFRESH, KEPT, "--year", "2026")
+        operation = self.run_import(REFRESH, KEPT, "--year", "2026")
 
-        self.assertEqual(self.longitude(2026), east)
+        self.assert_published(operation, self.PUBLISHED)
         self.assertNotIn("The next import stops", self.show())
 
     def test_the_gis_zip_after_load_brazos_cad(self):

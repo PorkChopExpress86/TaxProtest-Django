@@ -858,13 +858,15 @@ import refuses them. Whichever row applies, do step 4 afterwards too.
 
 ##### Both Brazos zips from disk
 
-Put the certified zip and the GIS zip of the published year in the download folder, if they are not there yet:
-from a kept folder, or from BCAD's pages. [When BCAD posts other Brazos files](#when-bcad-posts-other-brazos-files)
-has the commands.
+Put the certified zip and the GIS zip of the published year in the download folder, if they are not there yet.
+For a zip in a kept folder, use the copy commands in step 1 of [the steps above](#a-lost-file-of-a-brazos-import).
+For one that you downloaded from BCAD's pages, use only the first two commands under [When BCAD posts other
+Brazos files](#when-bcad-posts-other-brazos-files), not yet the refresh.
 
-The refresh below publishes what lies there, usually at once. So first check that both zips are the versions
-that you want. An older one, or one that a recovery import had replaced, is published too, and the only sign is
-a warning such as `Using ..., not ..., which import ... downloaded later`.
+Then check that both zips are the versions that you want, and replace one that is not in the same way. The
+refresh publishes what lies there, usually at once, also an older zip or one that a recovery import had
+replaced. Do not rely on a warning such as `Using ..., not ..., which import ... downloaded later`: it comes
+only for some of these zips.
 
 ```bash
 docker compose exec web python manage.py refresh_brazos_annual --skip-download --year <year>
@@ -894,7 +896,12 @@ When `load_brazos_cad` has published, no home has coordinates, so there are no c
 the parcel layer of the published year, use the first of these that fits:
 
 - With both zips of that year: [load both zips from disk](#both-brazos-zips-from-disk).
-- When BCAD's newest GIS archive is of that year: `refresh_brazos_annual --year <year> --force`.
+- When BCAD's newest GIS archive is of that year:
+
+  ```bash
+  docker compose exec web python manage.py refresh_brazos_annual --year <year> --force
+  ```
+
 - With only the GIS zip of that year in the download folder:
 
   ```bash
