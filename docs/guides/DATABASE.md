@@ -126,7 +126,7 @@ One row per `(prop_id, tax_year)`.
 - `PropertyBuildingCharacteristic`: bedrooms, bathrooms, half baths, room count, and material, heating and style codes. The export gives no building-wide quality or condition rating; `PropertyAccount.class_code` stands in for quality.
 
 #### `PropertyExtraFeature` (`brazos_cad_propertyextrafeature`)
-- Additional structural amenities (fireplaces, covered patios, carports, pools, and free-text entries such as storage buildings).
+- Additional features from the attribute file (fireplaces, covered patios, some carports, and free-text entries such as storage buildings). Pools, garages and most carports are rows of `PropertyImprovementDetail`.
 
 #### `BrazosHistoricalCoverage` & `PropertyEntity`
 - `BrazosHistoricalCoverage`: whether each history year's certified source loaded, and the failure category when it did not. The history itself is in the shared `AssessmentHistory`, and tax rates are in `TaxUnitRate`, both with `county="brazos"`.

@@ -46,9 +46,9 @@ shared one.
    or less is searched once.
 4. **Facts.** Harris bulk-loads candidates' active buildings and active extra features. Brazos
    loads the subject's and every candidate's scoring facts (primary improvement, characteristics,
-   features, acreage, stories) with a fixed number of queries, keyed by property and improvement
-   identifier together because BCAD repeats `imp_id` across properties. Neither county queries
-   per pair.
+   features, amenities, acreage, stories) with a fixed number of queries, keyed by property and
+   improvement identifier together because BCAD repeats `imp_id` across properties. Neither county
+   queries per pair.
 5. **Scoring.** With a window, Harris first drops each candidate that has no active building or no
    area, and each one without a total whose first active building is outside the window. These have used
    a place in the cap. Each remaining pair is scored in Python. Results below `min_score` are dropped.
@@ -71,7 +71,8 @@ another size can score above the page's minimum and still is no comparable. The 
 state the comparable shortfall.
 
 Each result is a dictionary with `property`, `building`, `features`, `distance` (rounded to two
-decimals), `similarity_score` and `score_breakdown`. Brazos results also carry `acreage`.
+decimals), `similarity_score` and `score_breakdown`. Brazos and Brazoria results also
+carry `acreage` and `amenities`.
 
 ---
 
@@ -108,10 +109,14 @@ so it folds Harris's quality and condition weights into one 16-point quality com
 | Age | first of `effective_year`, `year_remodeled`, `year_built` | primary improvement `year_built`, else `PropertyAccount.year_built` |
 | Stories | `BuildingDetail.stories`, from the `STY` rows of `fixtures.txt` | 2 when the primary improvement has a `SECOND FLOOR` detail row, else 1 |
 | Building character | first comparable of `building_style`, `building_type`, `building_class`; only the type has data, from `impr_tp` in `building_res.txt` | first comparable of `exterior_wall`, `construction_style`, `foundation` |
-| Features | active `ExtraFeature.feature_code` | `PropertyExtraFeature.feature_type` |
+| Features | active `ExtraFeature.feature_code` | `PropertyExtraFeature.feature_type`, and a pool, garage or carport among the `PropertyImprovementDetail` rows of any improvement (`AMENITIES`) |
 
 Feature overlap is the number of shared codes divided by the number of distinct codes on either
-side; it is unavailable when neither side has any.
+side; it is unavailable when neither side has any. In Brazos and Brazoria, a pool, a garage and a
+carport count once each, whatever their kind and number, and only when the pair is scored with the
+residential weights (section 2). With the land-only weights only the feature types count. Section 3
+says when Brazos uses those. Brazoria uses them unless both homes have a living area and at least two
+comparison facts (`score_pair`).
 
 The Harris primary building is the account's active building with the lowest id, for the subject and
 the candidates alike (ADR-0021, amended by #477). It gives every building fact except the area. The

@@ -10,7 +10,7 @@ export; see ``counties/brazos/parsers/pacs.py`` for the fixed-width field layout
   - APPRAISAL_IMPROVEMENT_DETAIL.TXT -> PropertyImprovementDetail
   - APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT -> PropertyBuildingCharacteristic
     (bedrooms/bathrooms/room count/material codes, aggregated wide) and
-    PropertyExtraFeature (fireplaces/patios/carports/pools/etc, one row per
+    PropertyExtraFeature (fireplaces/patios/some carports/etc, one row per
     feature) — see both models' docstrings for why the split
   - APPRAISAL_ENTITY.TXT             -> PropertyEntity (id/code lookup only,
     NOT currently ingested — this file has no entity_name/type/rate columns,
@@ -533,10 +533,12 @@ class PropertyBuildingCharacteristic(models.Model):
 class PropertyExtraFeature(models.Model):
     """One row per genuinely-multivalued attribute from
     APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT: fireplaces, covered patios/decks,
-    carports, outdoor kitchens, pools, built-ins, and free-text "Other
-    Feature" entries. feature_value is genuinely limited to 10 characters on
-    the real export -- "Other Feature" values are truncated there by BCAD
-    itself (e.g. "STORAGE BU", not "STORAGE BUILDING"), not by this model.
+    carports, outdoor kitchens, built-ins, and free-text "Other Feature"
+    entries. Pools, garages and most carports are rows of
+    PropertyImprovementDetail (``similarity.AMENITIES``). feature_value is
+    genuinely limited to 10 characters on the real export -- "Other Feature"
+    values are truncated there by BCAD itself (e.g. "STORAGE BU", not "STORAGE
+    BUILDING"), not by this model.
     Unlike PropertyBuildingCharacteristic, these are NOT aggregated to one row per
     improvement -- a single improvement can genuinely have several distinct
     values of the same type (two different "Other Feature" entries is
