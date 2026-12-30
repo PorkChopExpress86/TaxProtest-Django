@@ -108,10 +108,12 @@ so it folds Harris's quality and condition weights into one 16-point quality com
 | Age | first of `effective_year`, `year_remodeled`, `year_built` | primary improvement `year_built`, else `PropertyAccount.year_built` |
 | Stories | `BuildingDetail.stories`, from the `STY` rows of `fixtures.txt` | 2 when the primary improvement has a `SECOND FLOOR` detail row, else 1 |
 | Building character | first comparable of `building_style`, `building_type`, `building_class`; only the type has data, from `impr_tp` in `building_res.txt` | first comparable of `exterior_wall`, `construction_style`, `foundation` |
-| Features | active `ExtraFeature.feature_code` | `PropertyExtraFeature.feature_type` |
+| Features | active `ExtraFeature.feature_code` | `PropertyExtraFeature.feature_type`, and a pool, garage or carport among the `PropertyImprovementDetail` rows of any improvement (`AMENITIES`) |
 
 Feature overlap is the number of shared codes divided by the number of distinct codes on either
-side; it is unavailable when neither side has any.
+side; it is unavailable when neither side has any. In Brazos and Brazoria, a pool, a garage and a
+carport count once each, whatever their kind and number, and only when the homes are compared as
+homes: in a comparison without buildings (section 3) only the feature types count.
 
 The Harris primary building is the account's active building with the lowest id, for the subject and
 the candidates alike (ADR-0021, amended by #477). It gives every building fact except the area. The

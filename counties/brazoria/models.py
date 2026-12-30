@@ -385,7 +385,8 @@ class PropertyExtraFeature(models.Model):
     """One row per genuinely-multivalued attribute from
     APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT of the types in
     ``cad_refresh.FEATURE_ATTRIBUTE_TYPES``: fireplaces, generators, elevators,
-    balconies, docks and built-ins. feature_value is BCAD's code, such as
+    balconies, docks and built-ins. Pools, garages and carports are rows of
+    PropertyImprovementDetail (``similarity.AMENITIES``). feature_value is BCAD's code, such as
     "1P1"; the real export limits it to 10 characters.
     Unlike PropertyBuildingCharacteristic, these are NOT aggregated to one row per
     improvement -- a single improvement can have several rows of the same

@@ -27,7 +27,11 @@ from counties.brazoria.readiness import (
     BrazoriaActiveSnapshotReadiness,
     BrazoriaReadinessProjection,
 )
-from counties.brazoria.similarity import find_similar_properties, primary_improvement
+from counties.brazoria.similarity import (
+    find_similar_properties,
+    load_amenities,
+    primary_improvement,
+)
 from counties.brazoria.tax_units import non_levying_units
 from counties.common.contracts import (
     Column,
@@ -103,7 +107,11 @@ BRAZORIA_PROFILE = CountyProfile(
 )
 
 
-def _format_feature_list(features: Sequence[PropertyExtraFeature], max_features: int = 10) -> str:
+def _format_feature_list(
+    features: Sequence[PropertyExtraFeature],
+    amenities: frozenset[str] = frozenset(),
+    max_features: int = 10,
+) -> str:
     """Brazoria analog of Harris's ``format_feature_list``.
 
     BCAD stores feature_type/feature_value pairs with no separate description
@@ -115,6 +123,8 @@ def _format_feature_list(features: Sequence[PropertyExtraFeature], max_features:
         if feature.feature_value:
             label = f"{label} ({feature.feature_value})"
         counts[label] = counts.get(label, 0) + 1
+    for amenity in amenities:
+        counts[amenity] = 1
 
     items = [
         f"{label} x{count}" if count > 1 else label
@@ -266,6 +276,7 @@ class BrazoriaAdapter(CountyAdapter):
             improvement.year_built if improvement and improvement.year_built else account.year_built
         )
         features = list(PropertyExtraFeature.objects.filter(prop_id=key, tax_year=year))
+        amenities = load_amenities([key], year).get(key, frozenset())
 
         detail_rows = []
         if account.class_code:
@@ -287,7 +298,7 @@ class BrazoriaAdapter(CountyAdapter):
             bedrooms=building.bedrooms if building else None,
             bathrooms=building.bathrooms if building else None,
             year_built=year_built,
-            features=_format_feature_list(features),
+            features=_format_feature_list(features, amenities),
             tax_year=year,
             taxed_value=account.assessed_value,
             detail_rows=detail_rows,
@@ -333,7 +344,9 @@ class BrazoriaAdapter(CountyAdapter):
                     bathrooms=building.bathrooms if building else None,
                     # BCAD's class code plays the role Harris's quality grade does.
                     quality_code=account.class_code,
-                    features=_format_feature_list(result["features"], max_features=5),
+                    features=_format_feature_list(
+                        result["features"], result["amenities"], max_features=5
+                    ),
                     distance=result["distance"],
                     similarity_score=result["similarity_score"],
                     match_label=get_similarity_label(result["similarity_score"]),

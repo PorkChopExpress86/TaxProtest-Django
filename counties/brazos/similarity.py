@@ -95,6 +95,17 @@ COMPONENT_LABELS = {
     "distance": "Distance",
 }
 
+#: The pool, garage or carport that each whole ``detail_description`` names. Commercial ones stay
+#: out.
+AMENITIES = {
+    "SWIMMING POOL": "Pool",
+    "ATTACHED GARAGE": "Garage",
+    "DETACHED GARAGE": "Garage",
+    "DETACHED GARAGE/SHOP": "Garage",
+    "ENCLOSED GARAGE": "Garage",
+    "CARPORT": "Carport",
+}
+
 CLASS_CODE_DIGIT_RE = re.compile(r"(\d)")
 
 
@@ -132,11 +143,15 @@ def _building_character_similarity(
 def _feature_similarity(
     target_features: list[PropertyExtraFeature] | None,
     candidate_features: list[PropertyExtraFeature] | None,
+    target_amenities: frozenset[str] = frozenset(),
+    candidate_amenities: frozenset[str] = frozenset(),
 ) -> float | None:
     if target_features is None or candidate_features is None:
         return None
-    target_types = {f.feature_type for f in target_features if f.feature_type}
-    candidate_types = {f.feature_type for f in candidate_features if f.feature_type}
+    target_types = {f.feature_type for f in target_features if f.feature_type} | target_amenities
+    candidate_types = {
+        f.feature_type for f in candidate_features if f.feature_type
+    } | candidate_amenities
     if not target_types and not candidate_types:
         return None
     union = len(target_types | candidate_types)
@@ -206,6 +221,17 @@ class ScoringFacts:
     features: list[PropertyExtraFeature]
     acreage: float | None
     stories: float | None
+    amenities: frozenset[str] = frozenset()
+
+
+def load_amenities(prop_ids: list[str], tax_year: int) -> dict[str, frozenset[str]]:
+    """The amenities of each property that has one, on any of its improvements, in one query."""
+    found: dict[str, set[str]] = defaultdict(set)
+    for prop_id, description in PropertyImprovementDetail.objects.filter(
+        prop_id__in=prop_ids, tax_year=tax_year, detail_description__in=AMENITIES
+    ).values_list("prop_id", "detail_description"):
+        found[prop_id].add(AMENITIES[description])
+    return {prop_id: frozenset(amenities) for prop_id, amenities in found.items()}
 
 
 def load_scoring_facts(accounts: list[PropertyAccount], tax_year: int) -> dict[str, ScoringFacts]:
@@ -244,6 +270,8 @@ def load_scoring_facts(accounts: list[PropertyAccount], tax_year: int) -> dict[s
         ).values_list("prop_id", "imp_id")
     )
 
+    amenities_by_prop = load_amenities(prop_ids, tax_year)
+
     facts = {}
     for account in accounts:
         improvement, building = _select_primary_improvement(
@@ -257,6 +285,7 @@ def load_scoring_facts(accounts: list[PropertyAccount], tax_year: int) -> dict[s
             account=account,
             improvement=improvement,
             building=building,
+            amenities=amenities_by_prop.get(account.prop_id, frozenset()),
             features=features_by_prop.get(account.prop_id, []),
             acreage=acreage_by_prop.get(account.prop_id),
             stories=stories,
@@ -353,7 +382,13 @@ def score_pair(
             component(
                 "features",
                 weights["features"],
-                _feature_similarity(target.features, candidate.features),
+                _feature_similarity(
+                    target.features,
+                    candidate.features,
+                    # In a land-only comparison they would be nearly the only fact.
+                    frozenset() if is_land_only else target.amenities,
+                    frozenset() if is_land_only else candidate.amenities,
+                ),
                 labels=COMPONENT_LABELS,
             ),
             component(
@@ -414,6 +449,7 @@ def find_similar_properties(
                     "property": candidate,
                     "building": candidate_facts.building,
                     "features": candidate_facts.features,
+                    "amenities": candidate_facts.amenities,
                     "acreage": candidate_facts.acreage,
                     "distance": round(dist, 2),
                     "similarity_score": score,

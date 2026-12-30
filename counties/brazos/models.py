@@ -533,10 +533,12 @@ class PropertyBuildingCharacteristic(models.Model):
 class PropertyExtraFeature(models.Model):
     """One row per genuinely-multivalued attribute from
     APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT: fireplaces, covered patios/decks,
-    carports, outdoor kitchens, pools, built-ins, and free-text "Other
-    Feature" entries. feature_value is genuinely limited to 10 characters on
-    the real export -- "Other Feature" values are truncated there by BCAD
-    itself (e.g. "STORAGE BU", not "STORAGE BUILDING"), not by this model.
+    carports, outdoor kitchens, built-ins, and free-text "Other Feature"
+    entries. Pools, garages and most carports are rows of
+    PropertyImprovementDetail (``similarity.AMENITIES``). feature_value is
+    genuinely limited to 10 characters on the real export -- "Other Feature"
+    values are truncated there by BCAD itself (e.g. "STORAGE BU", not "STORAGE
+    BUILDING"), not by this model.
     Unlike PropertyBuildingCharacteristic, these are NOT aggregated to one row per
     improvement -- a single improvement can genuinely have several distinct
     values of the same type (two different "Other Feature" entries is
