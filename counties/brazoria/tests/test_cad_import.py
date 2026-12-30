@@ -290,7 +290,6 @@ class BrazoriaCadImportTests(TestCase):
         write_parcel_zip(parcel, [{"prop_id": 0, "longitude": -95.43, "latitude": 29.17}])
         yield "no usable parcel", ("--skip-download",), "no usable parcel coordinates"
         parcel.unlink()
-        # The kept roll is reused, so only the parcel layer asks BCAD for its page.
         with patch(
             "counties.brazoria.portal.requests.get", side_effect=requests.Timeout("timed out")
         ):

@@ -235,46 +235,32 @@ class ParcelLayerStage:
                 )
             target_year = latest
 
-        source_file = None
-        source_as_of: date | None = None
-        source_identity = ""
         archive = download_dir / parcel_archive_name()
-        existing = archive.exists() and archive.stat().st_size > 0
-        use_existing = bool(not options.skip_download and existing and not options.force)
-        if options.skip_download or use_existing:
-            if not existing and not options.skip_extract:
+        if options.skip_download:
+            if not (archive.exists() and archive.stat().st_size > 0) and not options.skip_extract:
                 raise CommandError(f"--skip-download set but archive not found: {archive}.")
-            if existing:
-                cached_identity, cached_modified, _ = read_archive_provenance(archive)
-                source_identity = cached_identity
-                source_as_of = _modified_date(cached_modified)
-                if source_as_of is None:
-                    source_as_of = date.fromtimestamp(archive.stat().st_mtime)
-                source_year = source_as_of.year
-            else:
-                source_year = options.source_year or target_year
+            chosen = ChosenArchive(
+                archive, "", warn_of_newer_version(archive) if archive.exists() else None
+            )
         else:
             page = fetch_page(DOWNLOAD_PAGE_URL)
-            source_file = offered_parcel_layer(page, DOWNLOAD_PAGE_URL)
-            source_as_of = _modified_date(source_file.modified)
-            source_identity = source_file.identity
-            source_year = source_as_of.year if source_as_of else target_year
-
-        extract_dir = extract_root / "gis" / str(source_year)
-        if source_file is not None:
             chosen = fetch_pcloud_file(
-                source_file,
+                offered_parcel_layer(page, DOWNLOAD_PAGE_URL),
                 archive,
                 force=options.force,
                 dry_run=options.dry_run,
                 log=self.stdout.write,
+                replace_other=True,
             )
-            source_identity = source_identity or source_file.identity
-        else:
-            chosen = ChosenArchive(
-                archive, "", warn_of_newer_version(archive) if archive.exists() else None
-            )
-            source_identity = source_identity or archive.name
+
+        source_identity = archive.name
+        source_as_of: date | None = None
+        source_year = options.source_year or target_year
+        if archive.exists():
+            source_identity, modified, _ = read_archive_provenance(archive)
+            source_as_of = _modified_date(modified) or date.fromtimestamp(archive.stat().st_mtime)
+            source_year = source_as_of.year
+        extract_dir = extract_root / "gis" / str(source_year)
         if chosen.warning is not None:
             self.stdout.write(self.style.WARNING(chosen.warning))
 

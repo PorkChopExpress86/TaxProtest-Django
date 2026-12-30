@@ -393,9 +393,12 @@ A Brazos import that finds a zip for the year this way uses it, also after BCAD 
 file, unless you give `--force` without `--skip-download`. Without `--skip-download` it asks BCAD for
 the size of the file it offers now, and stores a warning when that is another size or BCAD does not
 give one. To load BCAD's file, import again with `--force` and without `--skip-download` or
-`--skip-extract`. Two cases need more:
+`--skip-extract`. This holds for a Brazoria certified roll too, which is compared by BCAD's file number
+and date as well as its size. A Brazoria import without `--skip-download` always takes BCAD's current
+parcel layer, also without `--force`. Two cases need more:
 
-- **A dry run of `import_brazos_assessment_history`, or of `load_brazos_cad --skip-ingest`,**
+- **A dry run of `import_brazos_assessment_history`, `import_brazoria_assessment_history` or
+  `load_brazos_cad --skip-ingest`**
   downloads nothing and gives the same warning with `--force`, so leave out `--dry-run` too.
 - **After `load_brazos_gis` has published**, it refuses to run again. Use `refresh_brazos_annual --force`.
 
@@ -456,7 +459,9 @@ so takes from disk. If you rejected the candidate because of the file, load anot
   folder of its own: put its zip in `assessment_history/<year>/` inside the download folder, and run
   `import_assessment_history --skip-download` with `--start-year` and `--end-year` set to that year.
 - **Or download it, once the county has posted a corrected one**, with an import that downloads. For
-  Brazos add `--force`, because its imports do not download a zip that is already on disk.
+  Brazos add `--force`, because its imports do not download a zip that is already on disk. A Brazoria
+  certified roll needs `--force` too. A Brazoria parcel layer is downloaded again while BCAD offers it,
+  also the one of the rejected candidate, unless you give `--skip-download`.
 
 **To move a source folder**, which is a county's download folder or its folder of extracted files, wait
 until no import runs, and move all of it, including every `.imports/` in it. Then:
