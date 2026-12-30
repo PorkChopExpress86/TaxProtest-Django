@@ -57,10 +57,15 @@ docker compose version
 **For Windows:**
 - Install Docker Desktop from https://www.docker.com/products/docker-desktop
 - Enable WSL2 backend
+- Run the `scripts/` commands in Git Bash, and write `python` where this guide says `python3`
+- Check the memory that Docker's virtual machine has, which can be much less than the computer's:
+  `docker info --format '{{.MemTotal}}'` prints it in bytes. Where Docker Desktop offers a memory limit,
+  it is under Settings > Resources
 
 ### System Requirements
 
-- **RAM:** 4GB minimum, 8GB recommended
+- **RAM:** 4GB minimum, 8GB recommended, for Docker itself. A full Brazoria import needs more than
+  5 GB: see [BRAZORIA.md](BRAZORIA.md)
 - **Disk Space:** 10GB minimum, 20GB recommended
 - **CPU:** 2+ cores recommended
 - **OS:** Linux, macOS, or Windows 10/11 with WSL2

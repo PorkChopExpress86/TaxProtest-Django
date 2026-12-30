@@ -24,8 +24,15 @@ echo -e "${GREEN}===============================================${NC}"
 # Check for Docker
 command -v docker &> /dev/null || die "Docker is not installed."
 
+# On Windows, Python is "python", and "python3" can be a Microsoft Store link that only prints a message.
+PYTHON=python3
+if ! python3 -c "" &> /dev/null; then
+    PYTHON=python
+    python -c "" &> /dev/null || die "Python 3 is not installed."
+fi
+
 # Create .env, or fill any generated secret it is missing
-python3 scripts/env_setup.py || exit 1
+"$PYTHON" scripts/env_setup.py || exit 1
 
 echo -e "\n${YELLOW}Building and starting Docker containers...${NC}"
 docker compose up -d --build || die "the containers did not start; see the messages above."
