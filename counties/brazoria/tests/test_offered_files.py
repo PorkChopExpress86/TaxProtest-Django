@@ -30,7 +30,16 @@ SEPTEMBER, OCTOBER, NOVEMBER = (
     "Fri, 09 Oct 2026 21:21:10 +0000",
     "Mon, 09 Nov 2026 21:21:10 +0000",
 )
+MALFORMED = "http://[u.pcloud.link/publink/show?code=BAD"
 ANNUAL, CAD, GIS = "refresh_brazoria_annual", "load_brazoria_cad", "load_brazoria_gis"
+
+
+def malformed_link(label: str) -> str:
+    """What is said of a link of ``FakeBcad.malformed``."""
+    return (
+        f'The address of the link "{label}" at {DOWNLOAD_PAGE_URL} cannot be read: {MALFORMED} '
+        "(Invalid IPv6 URL)"
+    )
 
 
 @dataclass
@@ -44,6 +53,8 @@ class FakeBcad:
     failures: dict[str, int | Exception] = field(default_factory=dict)
     #: What a download of this name holds instead of the file.
     bodies: dict[str, bytes] = field(default_factory=dict)
+    #: Labels of links on the page whose address cannot be read (#667). They come first.
+    malformed: tuple[str, ...] = ()
 
     def offer(self, code: str, name: str, content: bytes, modified: str) -> None:
         number = 1 + max((number for _, number, _, _ in self.files.values()), default=0)
@@ -83,10 +94,14 @@ class FakeBcad:
 
     def _page(self) -> bytes:
         links = {"CERT": "Certified Roll Data", "PARCELS": "PARCELS"}
-        return "".join(
-            f'<a href="https://u.pcloud.link/publink/show?code={code}">{links[code]}</a>'
-            for code in self.files
-        ).encode()
+        malformed = "".join(f'<a href="{MALFORMED}">{label}</a>' for label in self.malformed)
+        return (
+            malformed.encode()
+            + "".join(
+                f'<a href="https://u.pcloud.link/publink/show?code={code}">{links[code]}</a>'
+                for code in self.files
+            ).encode()
+        )
 
     def _listing(self, code: str) -> bytes:
         name, number, modified, content = self.files[code]
@@ -194,6 +209,39 @@ class OfferedFileTests(TestCase):
             self.assertIn(asked, self.bcad.requested)
         self.assertEqual(self.zip_addresses(candidate), {"cad": True, "gis": True})
         self.assertEqual(self.file_warnings(candidate.operation), [])
+
+    # ------------------------------------------------------------------ malformed links (#667)
+
+    def assert_refused(self, message: str, command: str) -> None:
+        """The import fails with this message and leaves the published homes as they are."""
+        before = (self.snapshot().pk, self.value(), self.latitude())
+        with self.assertRaises(CommandError) as raised:
+            self.run_import("--year", str(YEAR), command=command)
+        self.assertEqual(str(raised.exception), message)
+        self.assertEqual((self.snapshot().pk, self.value(), self.latitude()), before)
+
+    def test_a_malformed_roll_link_stops_the_imports_that_read_the_roll(self):
+        self.publish()
+        # The good link of the page has the second label.
+        for label in (f"{YEAR} Certified Roll", "Certified Roll Data", "Historic  Years 1998-2021"):
+            self.bcad.malformed = (label,)
+            for command in (CAD, ANNUAL):
+                with self.subTest(label, command=command):
+                    self.assert_refused(malformed_link(label), command)
+
+    def test_a_malformed_parcel_link_stops_only_the_imports_that_read_the_layer(self):
+        self.bcad.malformed = ("PARCELS",)
+        self.publish(command=CAD)
+        self.assertEqual(self.snapshot().outcome, "partial")
+
+        for command in (GIS, ANNUAL):
+            with self.subTest(command):
+                self.assert_refused(malformed_link("PARCELS"), command)
+
+    def test_a_malformed_link_that_no_import_reads_does_no_harm(self):
+        self.bcad.malformed = ("Maps", "")
+        self.publish(command=CAD)
+        self.publish(command=GIS)
 
     # ------------------------------------------------------------------ the parcel layer
 

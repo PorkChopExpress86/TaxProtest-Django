@@ -209,7 +209,7 @@ class RollYearTests(SimpleTestCase):
 
 class PortalTests(SimpleTestCase):
     def test_download_links_reads_only_pcloud_links(self):
-        links = download_links(page_html(), PAGE_URL)
+        links = download_links(page_html(), PAGE_URL, "certified roll", "parcels")
         self.assertIn("parcels", links)
         self.assertIn("2026 certified roll data", links)
 
@@ -260,7 +260,7 @@ class PortalTests(SimpleTestCase):
         <a href="/uploads/2025-Tax-Rates-Spreadsheet.xlsx">2025_Tax Rates.xlsx</a>
         <a href="/uploads/2025-Tax-Rates.pdf">2025_Tax Rates.pdf</a>
         """
-        links = rate_workbook_links(page, "https://brazoriacad.org/historical-tax-rates/")
+        links, _ = rate_workbook_links(page, "https://brazoriacad.org/historical-tax-rates/")
         self.assertEqual(len(links[2025]), 1)
         self.assertTrue(links[2025][0].endswith(".xlsx"))
 
