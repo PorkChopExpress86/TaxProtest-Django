@@ -10,13 +10,14 @@ from __future__ import annotations
 import csv
 import io
 import re
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from inspect import unwrap
 from unittest.mock import patch
 
 import time_machine
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 from django.db import connection
 from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
@@ -762,6 +763,46 @@ class PpsfDistributionCardTests(TestCase):
             make_subject()
             with self.subTest(county=adapter.profile.slug):
                 self.assertEqual(self._card(adapter, key), "")
+
+
+class FeaturesCellTests(TestCase):
+    """The comparables table shows a long list of features in full, on a phone too (#671)."""
+
+    LONG = "Balcony (2), Dock (2), Elevator (2), Fireplace (2), Garage, Generator (2), Pool"
+
+    def features_cells(self, features: str) -> list[Tag]:
+        """The Features cell of each row: the subject's, then those of two comparables."""
+        cells = []
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+            subject = adapter.get_subject(key)
+            assert subject is not None
+            subject = replace(subject, features=features)
+            comps = [replace(comp, features=features) for comp in comparables_at(140, 150)]
+            with (
+                self.subTest(adapter.profile.slug),
+                patch.object(adapter, "get_subject", return_value=subject),
+                patch.object(adapter, "find_comps", return_value=comps),
+            ):
+                url = reverse(adapter.profile.url_name("similar_properties"), args=[key])
+                page = BeautifulSoup(self.client.get(url).content, "lxml")
+                [header] = page.find_all("th", string="Features")
+                rows = header.find_parent("table").tbody.find_all("tr")
+                self.assertEqual(len(rows), 3)
+                cells += [row.find_all("td")[-1] for row in rows]
+        self.assertEqual(len(cells), 9)
+        return cells
+
+    def test_the_text_wraps_and_the_column_keeps_a_readable_width(self):
+        for cell in self.features_cells(self.LONG):
+            self.assertEqual(cell.get_text(strip=True), self.LONG)
+            self.assertNotIn("truncate", cell["class"])
+            # Without a minimum, a phone shrinks the column to one word per line.
+            self.assertIn("min-w-[16rem]", cell["class"])
+
+    def test_a_home_without_features_says_none(self):
+        for cell in self.features_cells("None"):
+            self.assertEqual(cell.get_text(strip=True), "None")
 
 
 class ComparableShortfallTests(TestCase):

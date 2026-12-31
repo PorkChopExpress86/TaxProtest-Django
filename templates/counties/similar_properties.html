@@ -274,7 +274,7 @@
                   {% include "counties/partials/_cell.html" with row=subject column=column %}
                 </td>
                 {% endfor %}
-                <td class="px-2 lg:px-4 py-3 text-xs text-gray-600 max-w-xs truncate">{{ subject.features|default:"-" }}</td>
+                <td class="px-2 lg:px-4 py-3 text-xs text-gray-600 min-w-[16rem] max-w-xs">{{ subject.features|default:"-" }}</td>
               </tr>
               {% for comp in comps %}
               <tr class="hover:bg-blue-50/50">
@@ -293,7 +293,7 @@
                   {% include "counties/partials/_cell.html" with row=comp column=column %}
                 </td>
                 {% endfor %}
-                <td class="px-2 lg:px-4 py-3 text-xs text-gray-600 max-w-xs truncate">{{ comp.features|default:"-" }}</td>
+                <td class="px-2 lg:px-4 py-3 text-xs text-gray-600 min-w-[16rem] max-w-xs">{{ comp.features|default:"-" }}</td>
               </tr>
               {% endfor %}
             </tbody>
