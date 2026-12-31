@@ -239,6 +239,56 @@ function therefore changes the marks with it: a copy of the map files gets a mar
 
 To measure an older commit, copy `scripts/dc` and `scripts/measure_imports` into a worktree of it.
 
+## Comparing two versions of an import
+
+`scripts/compare_imports.py` shows whether a change to an import leaves every stored row as it was. Each version
+runs the same import on the same files, in a database of its own, and the script compares the two databases:
+the rows, their order, and the operations with their counts, warnings, errors and evidence. Its docstring says
+what it matches rows by and what it leaves out.
+
+The old version runs in a second worktree at the commit before the change. A commit without
+`scripts/measure_imports` gets it, and the `scripts/dc` that belongs to it, from the new one:
+
+```bash
+git worktree add --detach .claude/worktrees/<name>-old <commit before the change>
+cp -r .claude/worktrees/<name>/scripts/{dc,measure_imports} .claude/worktrees/<name>-old/scripts/
+```
+
+Fill the two databases. The commands and the files they need are those of "Measuring an import" above. Here
+the times do not matter, so the faster server will do:
+
+```bash
+export TAXPROTEST_IMPORT_SOURCES=/path/to/zips
+.claude/worktrees/<name>-old/scripts/dc python scripts/measure_imports/brazoria.py \
+  property --year 2026 --allow-fsync-off --keep-database compare_old
+.claude/worktrees/<name>/scripts/dc python scripts/measure_imports/brazoria.py \
+  property --year 2026 --allow-fsync-off --keep-database compare_new
+```
+
+Compare them with the script of the new worktree, then remove what you created:
+
+```bash
+.claude/worktrees/<name>/scripts/dc python scripts/compare_imports.py brazoria property compare_old compare_new
+.claude/worktrees/<name>/scripts/dc python scripts/measure_imports/harness.py drop compare_old
+.claude/worktrees/<name>/scripts/dc python scripts/measure_imports/harness.py drop compare_new
+git worktree remove --force .claude/worktrees/<name>-old
+```
+
+- **Result:** it exits 0 only when nothing differs. Otherwise it exits 1, gives the number of differences for each
+  table and a few examples (`--examples <n>` for more), and says how many it left out. It exits 2 when it could
+  not compare. Examples from real files can show owners' names: do not paste them into an issue.
+- **Other imports:** `history` after the county, or `exemptions` for Harris, in place of `property`.
+- **An empty table** that this import should have filled counts as a difference, because nothing was compared. When
+  the files hold no such row, as small test files can, name the table with `--empty <table>`.
+- **Two refusals:** when both versions must refuse the files, add `--refused`. It then compares the message, and
+  whatever else is stored.
+- **A held candidate:** its staged rows are compared too, so there is no need to approve it.
+- **Databases filled in another way** work as well: give their names, or URLs. Run `migrate` with the code of the
+  version that fills the database, and set `DATABASE_URL` for it, because `scripts/dc` gives only pytest runs a
+  database of their own.
+- **A new table or column** is reported until it is in both databases. List a new table in `TABLES`, or in
+  `NOT_COMPARED` with the reason. A test fails when a model is in neither.
+
 ## Which tests to run
 
 On Windows the full suite takes 13–20 minutes in Docker, because the checkout is a slow
