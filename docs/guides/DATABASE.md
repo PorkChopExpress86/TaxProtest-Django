@@ -177,7 +177,7 @@ review, and the published data stays as it is.
 In each county, a property import that publishes or holds a candidate prints how many of its homes are ready:
 "Homes ready in this import: 9 for search, 9 for comparables, 9 for reports." Far fewer homes for comparables
 than for search can mean thin map data. "Not supported" means that the import lacks what the outcome needs, for
-example the map data.
+example the map data. An Incomplete import, defined in [CONTEXT.md](../../CONTEXT.md), prints no such line.
 
 The first import into an empty database has no homes to lose, so it needs no review. `web` starts it by
 itself, so do not run command 1 for it. Wait until it has ended before you run `validate_data`, which checks
