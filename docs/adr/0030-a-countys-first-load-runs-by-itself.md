@@ -31,7 +31,8 @@ here ever runs for that county again.
 from empty and has not finished, or that has no published homes when its first load begins. In the
 second case it removes what earlier imports left: rates, history, downloaded files, and the staged
 data of waiting or approved candidates, which become rejected without a person. A county that has
-any published home, ready for an outcome or not, keeps everything and gets only its missing parts.
+any published home when its first load begins, ready for an outcome or not, keeps everything and gets
+only its missing parts.
 Other counties, user accounts and the audit of operations always stay. When the records do not show
 which case applies, nothing is removed.
 
