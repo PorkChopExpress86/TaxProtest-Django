@@ -1,7 +1,7 @@
 """What the report's tax step is given, and what a reader sees of it (spec #562).
 
-Driven through the shared report page, CSV and PDF with real records of both counties. Only the
-comparables are given.
+Driven through the shared report page, CSV and PDF with real records of every county. Only the
+comparables are given. The tax-ready case uses Harris and Brazos.
 """
 
 from __future__ import annotations

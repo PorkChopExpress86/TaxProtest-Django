@@ -1,4 +1,4 @@
-"""Each dossier state maps to one response on each shared route, for both real counties.
+"""Each dossier state maps to one response on each shared route, for every real county.
 
 Ready serves the page or download. Unavailable (found, but not ready) serves the page
 with the real reason and refuses the CSV and PDF with a 400. Not found (no such key or,
