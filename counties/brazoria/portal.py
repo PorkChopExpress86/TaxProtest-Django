@@ -119,16 +119,34 @@ def fetch_pcloud_metadata(code: str) -> dict[str, Any]:
     return data.get("metadata") or {}
 
 
-def download_links(page: str, page_url: str) -> dict[str, str]:
-    """The pCloud folder links on BCAD's downloads page, keyed by their cleaned label."""
+def _absolute_address(page_url: str, href: str, text: str) -> str:
+    """The absolute address of a link that a rule takes, or ``CommandError`` when it has none.
+
+    Such a link is never left out without a word: it can be the newest year's (#667).
+    """
+    try:
+        return urljoin(page_url, href)
+    except ValueError as exc:
+        raise CommandError(
+            f'The address of the link "{text}" at {page_url} cannot be read: {href} ({exc})'
+        ) from exc
+
+
+def download_links(page: str, page_url: str, *words: str) -> dict[str, str]:
+    """The pCloud folder links on BCAD's downloads page whose label has one of the ``words``.
+
+    They are keyed by their cleaned label. A malformed one raises ``CommandError``, also when a
+    good link has the same label.
+    """
     links: dict[str, str] = {}
     for anchor in BeautifulSoup(page, "lxml").find_all("a", href=True):
         href = str(anchor["href"])
         if "u.pcloud.link/publink/show" not in href:
             continue
-        label = _clean_label(anchor.get_text(" ", strip=True))
-        if label:
-            links[label] = urljoin(page_url, href)
+        text = anchor.get_text(" ", strip=True)
+        label = _clean_label(text)
+        if any(word in label for word in words):
+            links[label] = _absolute_address(page_url, href, text)
     return links
 
 
@@ -199,13 +217,11 @@ def offered_certified_rolls(
     fetch_metadata: Callable[[str], dict[str, Any]] = fetch_pcloud_metadata,
 ) -> dict[int, list[PCloudFile]]:
     """The full certified-roll archives BCAD lists, by tax year."""
-    links = download_links(page, page_url)
     codes: list[str] = []
-    for label, url in links.items():
-        if "certified roll" in label or "historic years" in label:
-            code = _link_code(url)
-            if code not in codes:
-                codes.append(code)
+    for url in download_links(page, page_url, "certified roll", "historic years").values():
+        code = _link_code(url)
+        if code not in codes:
+            codes.append(code)
     rolls: dict[int, list[PCloudFile]] = {}
     seen: set[int] = set()
     for code in codes:
@@ -252,8 +268,7 @@ def offered_parcel_layer(
     fetch_metadata: Callable[[str], dict[str, Any]] = fetch_pcloud_metadata,
 ) -> PCloudFile:
     """The current owner-joined parcel layer zip BCAD lists."""
-    links = download_links(page, page_url)
-    parcel_links = [url for label, url in links.items() if "parcels" in label]
+    parcel_links = list(download_links(page, page_url, "parcels").values())
     if not parcel_links:
         raise CommandError(f"No parcel layer link found at {page_url}.")
     owner_candidates: list[PCloudFile] = []
@@ -296,9 +311,10 @@ def fetch_pcloud_download_url(file: PCloudFile) -> str:
     return f"https://{host}{data['path']}?dwltag={data['dwltag']}"
 
 
-def rate_workbook_links(page: str, page_url: str) -> dict[int, list[str]]:
-    """The annual tax-rate spreadsheet links on one BCAD page, by year."""
+def rate_workbook_links(page: str, page_url: str) -> tuple[dict[int, list[str]], list[str]]:
+    """The annual tax-rate spreadsheet links on one BCAD page by year, and what is malformed."""
     links: dict[int, list[str]] = {}
+    malformed: list[str] = []
     for anchor in BeautifulSoup(page, "lxml").find_all("a", href=True):
         href = str(anchor["href"])
         lower = href.lower()
@@ -310,29 +326,44 @@ def rate_workbook_links(page: str, page_url: str) -> dict[int, list[str]]:
         if not match:
             continue
         year = int(match.group(0))
-        address = urljoin(page_url, href)
+        try:
+            address = _absolute_address(page_url, href, text)
+        except CommandError as exc:
+            malformed.append(str(exc))
+            continue
         links.setdefault(year, [])
         if address not in links[year]:
             links[year].append(address)
-    return links
+    return links, list(dict.fromkeys(malformed))
 
 
-def _current_rates_urls(page: str, page_url: str) -> list[str]:
-    """The pages with the current tax rates that this page's menu links to."""
+def _current_rates_urls(page: str, page_url: str) -> tuple[list[str], list[str]]:
+    """The pages with the current rates that this page's menu links to, and what is malformed."""
     urls: list[str] = []
+    malformed: list[str] = []
     for anchor in BeautifulSoup(page, "lxml").find_all("a", href=True):
         href = str(anchor["href"])
-        text = anchor.get_text(" ", strip=True).lower()
-        # Only a matching address is parsed: another one on the page can be malformed.
+        text = anchor.get_text(" ", strip=True)
+        # Only a matching address is parsed: another one on the page can be malformed. A matching
+        # one that is malformed is named, because it can be the page with the newest rates.
         if not href.startswith(("http", "/")) or not (
-            "tax rate" in text or "tax-rates" in href.lower()
+            "tax rate" in text.lower() or "tax-rates" in href.lower()
         ):
             continue
-        address = urljoin(page_url, href)
-        is_file = urlparse(address).path.lower().endswith((".pdf", ".xls", ".xlsx"))
-        if not is_file and "historical" not in address and address not in urls:
+        problem = ""
+        try:
+            address = _absolute_address(page_url, href, text)
+            path = urlparse(address).path
+        except CommandError as exc:
+            # A malformed address has no parts, so it is judged as it is written.
+            address, path, problem = href, re.split(r"[?#]", href)[0], str(exc)
+        if path.lower().endswith((".pdf", ".xls", ".xlsx")) or "historical" in address:
+            continue
+        if problem:
+            malformed.append(problem)
+        elif address not in urls:
             urls.append(address)
-    return urls
+    return urls, list(dict.fromkeys(malformed))
 
 
 def offered_rate_workbooks(
@@ -353,8 +384,9 @@ def offered_rate_workbooks(
         except CommandError as exc:
             gaps.append(str(exc))
             return ""
-        links = rate_workbook_links(page, url)
-        if not links:
+        links, malformed = rate_workbook_links(page, url)
+        gaps.extend(malformed)
+        if not links and not malformed:
             gaps.append(f"BCAD page {url} lists no tax-rate spreadsheet with a year")
         for year, addresses in links.items():
             bucket = workbooks.setdefault(year, [])
@@ -362,14 +394,21 @@ def offered_rate_workbooks(
         return page
 
     historical = read(RATES_HISTORICAL_URL)
+    current: list[str] = []
+    malformed: list[str] = []
     home_failure = []
     try:
-        current = _current_rates_urls(fetch_page_text(HOME_URL), HOME_URL)
+        current, malformed = _current_rates_urls(fetch_page_text(HOME_URL), HOME_URL)
     except CommandError as exc:
-        current, home_failure = [], [str(exc)]
-    current = current or _current_rates_urls(historical, RATES_HISTORICAL_URL)
+        home_failure = [str(exc)]
     if not current:
-        gaps += [*home_failure, "no page that was read links to the current tax rates"]
+        current, others = _current_rates_urls(historical, RATES_HISTORICAL_URL)
+        malformed += others
+    if not current:
+        gaps += home_failure
+        if not malformed:
+            gaps.append("no page that was read links to the current tax rates")
+    gaps += malformed
     for url in current:
         read(url)
     if not workbooks:

@@ -114,13 +114,13 @@ and apply it in Django admin.
   are stored only when the heading of the rate column names that year, as in “2026 TAX RATE”.
   Otherwise the import fails and the stored rates stay. Without `--year` the import takes the newest
   workbook. It stops when the historical or a current rates page could not be read or lists no
-  workbook, or when no menu links to a current page, because a newer workbook can be missing. With
-  `--year` that is only a warning if the workbook of that year was found. If it was not found, the
-  import fails: pass `--url` with `--year` to name the workbook. The import reads `.xlsx` workbooks
-  only. On 2026-12-29 BCAD had only `.xls` workbooks for 2006 to 2015 and 2019, and only a PDF for
-  2021, so the rates of those years cannot be imported. The evidence-backed non-levying list includes
-  the appraisal district, TIF zones and units marked “Will not Collect” (reviewed against the
-  published workbook).
+  workbook, when no menu links to a current page, or when the address of a link to a workbook or a
+  current page cannot be read, because a newer workbook can be missing. With `--year` that is only a
+  warning if the workbook of that year was found. If it was not found, the import fails: pass `--url`
+  with `--year` to name the workbook. The import reads `.xlsx` workbooks only. On 2026-12-29 BCAD had
+  only `.xls` workbooks for 2006 to 2015 and 2019, and only a PDF for 2021, so the rates of those years
+  cannot be imported. The evidence-backed non-levying list includes the appraisal district, TIF zones
+  and units marked “Will not Collect” (reviewed against the published workbook).
 - **Assessment history** is imported per certified year with a durable coverage row; unavailable
   older years do not block the active snapshot and a refused year removes earlier rows for that year.
 - **Features** of a home are the attribute rows of the types `Fireplace`, `Generator`, `Elevator`,

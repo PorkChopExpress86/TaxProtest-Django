@@ -21,7 +21,7 @@ from counties.brazoria.portal import (
 from counties.brazoria.source_check import run_source_check
 from counties.brazoria.tests import test_cad_import as cad
 from counties.brazoria.tests.helpers import YEAR, write_xlsx_bytes
-from counties.brazoria.tests.test_offered_files import SEPTEMBER, FakeBcad
+from counties.brazoria.tests.test_offered_files import SEPTEMBER, FakeBcad, malformed_link
 from counties.brazoria.tests.test_portal import offered_names
 from counties.common.models import ImportCandidate, ImportOperation
 
@@ -285,6 +285,25 @@ class EachSourceTests(TestCase):
         ):
             with self.subTest(failing):
                 self.bcad.failures = dict.fromkeys(failing, down)
+                self.assert_warnings(*warnings)
+
+    def test_a_malformed_link_leaves_the_other_sources_checked(self):
+        self.offer_newer_files()
+        self.bcad.offer_rates(YEAR, 0.26, "NEW")
+        for label, warnings in (
+            (
+                f"{YEAR} Certified Roll",
+                (
+                    self.LAYER,
+                    self.WORKBOOK,
+                    self.NO_ROLL + malformed_link(f"{YEAR} Certified Roll"),
+                ),
+            ),
+            ("PARCELS", (self.ROLL, self.WORKBOOK, self.NO_LAYER + malformed_link("PARCELS"))),
+            ("Maps", (self.ROLL, self.LAYER, self.WORKBOOK)),
+        ):
+            with self.subTest(label):
+                self.bcad.malformed = (label,)
                 self.assert_warnings(*warnings)
 
     def test_a_partial_snapshot_is_offered_the_parcel_layer_that_it_lacks(self):

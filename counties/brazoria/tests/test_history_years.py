@@ -7,7 +7,7 @@ from io import StringIO
 from unittest.mock import patch
 
 import requests
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.test import TestCase
 
 from counties.brazoria.models import BrazoriaHistoricalCoverage
@@ -20,7 +20,7 @@ from counties.brazoria.tests.helpers import (
     entity_info_line,
     write_cad_archive,
 )
-from counties.brazoria.tests.test_offered_files import ROLL, FakeBcad
+from counties.brazoria.tests.test_offered_files import ROLL, FakeBcad, malformed_link
 from counties.common.models import ImportOperation
 from counties.common.tax_models import AssessmentHistory
 
@@ -38,10 +38,11 @@ class HistoryYearTests(TestCase):
         edit_member(roll, ENTITIES, lambda lines: [*lines, *rows])
 
     def run_import(self, first: int, last: int, *flags: str) -> ImportOperation:
+        self.printed = StringIO()
         call_command(
             "import_brazoria_assessment_history",
             *("--start-year", str(first), "--end-year", str(last), "--all-accounts", *flags),
-            stdout=StringIO(),
+            stdout=self.printed,
         )
         return ImportOperation.objects.latest("started_at")
 
@@ -87,6 +88,30 @@ class HistoryYearTests(TestCase):
         self.assertEqual(self.coverage(YEAR), ("available", ""))
         self.assertEqual(
             operation.warnings, [f"History {YEAR}: source_download_failed (kept the earlier load)"]
+        )
+
+    def test_a_malformed_roll_link_keeps_the_years_that_were_loaded(self):
+        bcad = FakeBcad(self.root)
+        bcad.offer_roll()
+        with patch("counties.brazoria.portal.requests.get", side_effect=bcad.get):
+            self.run_import(YEAR, YEAR)
+            bcad.malformed = ("Certified Roll Data",)
+
+            operation = self.run_import(YEAR - 1, YEAR)
+            with self.assertRaises(CommandError) as raised:
+                call_command("import_brazoria_assessment_history", stdout=StringIO())
+
+        self.assertIn(
+            f"BCAD source listing failed; recorded the failure for {YEAR - 1}-{YEAR}: "
+            + malformed_link("Certified Roll Data"),
+            self.printed.getvalue(),
+        )
+        self.assertEqual(operation.status, "completed_with_warnings")
+        self.assertEqual(self.coverage(YEAR - 1), ("unavailable", "source_listing_failed"))
+        self.assertEqual(self.coverage(YEAR), ("available", ""))
+        self.assertEqual(self.values(YEAR), [300000])
+        self.assertTrue(
+            str(raised.exception).startswith("Could not list BCAD history sources to determine")
         )
 
     def test_a_cap_is_an_appraised_value_above_the_assessed_one(self):
