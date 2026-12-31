@@ -304,7 +304,7 @@ class Command(BaseCommand):
     def _exact_year_failure(
         config: ETLConfig, manager: DownloadManager, result: DownloadResult, data_year: int
     ) -> str:
-        """Say why the year's file was not downloaded; when HCAD has none, remove older files."""
+        """Say why the year's file was not downloaded; when HCAD has none, remove local files."""
         wanted = f"{result.source.name} for {data_year}"
         if not result.not_found:
             return (
