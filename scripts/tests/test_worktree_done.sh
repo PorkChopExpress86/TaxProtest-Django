@@ -41,8 +41,8 @@ case "$*" in
 esac
 FAKE
 # The first fetch fails while FAKE_COLLISION is set, as when two fetches lock one ref. While FAKE_HELD is
-# set, a program holds the folder "all" or "nothing" of a worktree that Git removes: Git deletes what it can
-# and the registration, and fails.
+# set, Git deletes the files and the registration of a worktree that it removes, and fails: "all" leaves the
+# folder there, "nothing" does not.
 export REAL_GIT COLLIDED="$TEST_ROOT/collided"
 REAL_GIT="$(command -v git)"
 cat >"$TEST_ROOT/bin/git" <<'FAKE'
@@ -226,7 +226,8 @@ expect_removed locked
 
 # The command that a run gave to finish a removal.
 finish_command() { sed -n 's/^  cd /cd /p' "$TEST_ROOT/output"; }
-# A program outside Git Bash works in the folder: Git deletes the files and the registration, and fails.
+# Git deletes the registration and fails, with the folder left or gone. The likely cause of a folder that is
+# left differs: a program that works in it on Windows, files of another user on Linux.
 for held in all nothing; do
     make_worktree "held-$held"
     merge "held-$held"
