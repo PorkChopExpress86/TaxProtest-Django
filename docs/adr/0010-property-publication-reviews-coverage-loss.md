@@ -23,8 +23,14 @@ publication, also when the replacement no longer supports that outcome. Two
 losses of an unsupported outcome are only recorded: tax, because its rates come
 from other imports (ADR-0012), and what an explicit Partial leaves out
 (ADR-0015). A claimed supported outcome with zero eligible records always blocks
-publication. First imports require review because no baseline exists. The 1%
-limit is an initial policy, not a measured source tolerance.
+publication. The 1% limit is an initial policy, not a measured source tolerance.
+
+A first import needs no review, because it has no published home to lose. It is
+published at once with every outcome it supports (2026-12-30; until then a first
+import required review because no baseline existed). An import is a first import
+when no published home is ready for any outcome. Once homes are ready for one
+outcome, an import that supports another one, for which none is ready yet, still
+requires review.
 
 Coverage exceptions never bypass malformed sources, wrong source years,
 conflicting identities, or source-integrity failures. Missing prerequisites keep

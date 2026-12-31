@@ -58,8 +58,7 @@ class ParcelLayerTestCase(TestCase):
     def publish(self, *, command: str = "refresh_brazoria_annual") -> ImportCandidate:
         """Import, then review and apply when the import is held."""
         candidate = ImportCandidate.objects.get(operation=self.run_import(command=command))
-        if candidate.state == "awaiting_review":
-            self._review_and_apply(candidate.pk)
+        self._review_and_apply(candidate.pk)
         candidate.refresh_from_db()
         self.assertEqual(candidate.state, "published")
         return candidate

@@ -1,12 +1,13 @@
 {% extends "admin/base_site.html" %}
 {% block content %}
 <p>Candidate {{ candidate.id }} — {{ candidate.get_county_display }} — {{ candidate.state }}</p>
-<p>Approval does not publish. Review can authorize coverage loss or a first import, also when the candidate no longer supports an outcome, but it does not make that outcome available. It cannot override source integrity or zero eligible supported outcomes.</p>
+<p>Approval does not publish. Review can authorize coverage loss or an outcome with no published homes to compare with, also when the candidate no longer supports an outcome, but it does not make that outcome available. It cannot override source integrity or zero eligible supported outcomes.</p>
+<p><a href="#review-decision">Go to the decision form</a></p>
 <h2>Exact sources and years</h2><pre>{{ candidate.sources }}</pre>
 <h2>Comparison baseline</h2><pre>{{ candidate.baseline }}</pre>
 <h2>Qualification and coverage evidence</h2>{% include "admin/imports/evidence.html" %}
 {% if review_error %}<p class="errornote">Approval unavailable: {{ review_error }}.{% if can_be_rejected %} You may reject this candidate with a justification.{% endif %}</p>{% endif %}
 {% if is_approved %}<p>This candidate is approved. You can still reject it, which withdraws the approval: it can then no longer be applied. Approving it again is refused.</p>{% endif %}
 <p>Sources, the published baseline and staged contents are rechecked when an approval runs.</p>
-<form method="post">{% csrf_token %}{{ form.as_p }}<input type="submit" value="Record review decision"></form>
+<form method="post" id="review-decision">{% csrf_token %}{{ form.as_p }}<input type="submit" value="Record review decision"></form>
 {% endblock %}

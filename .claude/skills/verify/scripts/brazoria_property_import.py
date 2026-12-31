@@ -69,7 +69,7 @@ def apply(start: str = "") -> None:
             review_candidate(
                 candidate,
                 user=operator,
-                reason="Verification: made-up homes, loss and first import expected",
+                reason="Verification: made-up homes, loss expected",
                 decision="approved",
                 expected_binding=captured_binding(candidate),
             )

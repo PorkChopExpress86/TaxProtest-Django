@@ -179,10 +179,7 @@ class BrazosPublicationTests(TransactionTestCase):
                 harris.refresh_from_db()
                 self.assertEqual(harris.taxable_value, 100)
 
-    def test_first_annual_requires_review_and_explicit_apply(self):
-        self.client.force_login(
-            get_user_model().objects.create_superuser("operator", password="test")
-        )
+    def test_first_annual_is_published_without_a_review(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             ids = [f"{10013 + i:012d}" for i in range(4)]
@@ -197,29 +194,9 @@ class BrazosPublicationTests(TransactionTestCase):
                         options=replace(self.request().options, tax_year=None),
                     )
                 )
-                self.assertEqual(result.workflow_state, "awaiting_review")
+                self.assertEqual(result.workflow_state, "published")
                 candidate = ImportCandidate.objects.get(pk=result.candidate_id)
-                review_url = reverse("admin:data_importcandidate_review", args=[candidate.pk])
-                binding = self.client.get(review_url).context["form"]["binding"].value()
-                self.assertEqual(
-                    self.client.post(
-                        review_url,
-                        {
-                            "decision": "approved",
-                            "reason": "Annual source years verified",
-                            "binding": binding,
-                        },
-                    ).status_code,
-                    302,
-                )
-                self.assertFalse(BrazosPropertySnapshot.objects.exists())
-                self.assertEqual(
-                    self.client.post(
-                        reverse("admin:data_importcandidate_apply", args=[candidate.pk]),
-                        {"reason": "Publish reviewed annual data"},
-                    ).status_code,
-                    302,
-                )
+                self.assertEqual(candidate.state, "published")
                 active = BrazosPropertySnapshot.objects.get(is_active=True)
                 self.assertEqual(active.outcome, SnapshotOutcome.COMPLETED)
                 self.assertEqual(active.gis_source_year, 2026)

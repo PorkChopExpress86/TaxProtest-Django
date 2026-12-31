@@ -87,6 +87,8 @@ class FixedInputBindingTests(SimpleTestCase):
 class PersistedEvidencePins:
     """Real county preparation, review, publication and recovery, pinned byte for byte."""
 
+    first_import = True
+
     def atoms(self, candidate) -> dict[str, str]:
         atoms = {
             "{candidate}": str(candidate.pk),

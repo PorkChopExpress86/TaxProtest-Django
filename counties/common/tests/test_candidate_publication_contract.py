@@ -44,7 +44,7 @@ class PublicationContract:
             register(replace(registration_for(self.county), history_check=check))
             yield
 
-    def test_first_import_requires_review_authorization(self):
+    def test_a_candidate_that_loses_a_home_requires_review_authorization(self):
         with self.assertRaisesMessage(ImportReviewRejected, "Coverage review approval"):
             self.publish()
         self.assertEqual(self.published_keys(), ["PUBLISHED"])

@@ -360,10 +360,8 @@ class AnnualRefreshCommandTests(TestCase):
                     "2025",
                 )
                 candidate = ImportCandidate.objects.get(county="brazos")
-                self.assertEqual(candidate.state, "awaiting_review")
-                self.assertFalse(PropertyAccount.objects.exists())
+                self.assertEqual(candidate.state, "published")
                 operation = candidate.operation
-                self._review_and_apply(candidate)
 
             account = PropertyAccount.objects.get(prop_id="000000010013", tax_year=2025)
             self.assertEqual(account.owner_name, "CAD owner")
@@ -443,8 +441,7 @@ class AnnualRefreshCommandTests(TestCase):
                     stderr=stderr,
                 )
                 candidate = ImportCandidate.objects.get(county="brazos")
-                self.assertEqual(candidate.state, "awaiting_review")
-                self._review_and_apply(candidate)
+                self.assertEqual(candidate.state, "published")
 
             self.assertIn("--keep-extracted has no effect", stderr.getvalue())
             self.assertTrue(PropertyAccount.objects.filter(tax_year=2025).exists())

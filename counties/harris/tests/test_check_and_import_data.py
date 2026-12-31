@@ -79,11 +79,11 @@ class CheckAndImportDataTests(TestCase):
 
     def test_pending_harris_candidate_holds_the_import_and_names_the_next_step(self):
         next_steps = {
-            "awaiting_review": "Review it",
-            "approved": "Apply it",
-            "prepared": "Apply it",
+            "awaiting_review": ("Review it", "review"),
+            "approved": ("Apply it", "apply"),
+            "prepared": ("Apply it", "apply"),
         }
-        for state, next_step in next_steps.items():
+        for state, (next_step, page) in next_steps.items():
             with self.subTest(state=state):
                 candidate = ImportCandidate.objects.create(
                     county="harris",
@@ -100,7 +100,7 @@ class CheckAndImportDataTests(TestCase):
                 self.assertIn(f"Harris Candidate {candidate.pk} is {state}", output)
                 self.assertIn(next_step, output)
                 self.assertIn(
-                    reverse("admin:data_importcandidate_change", args=[candidate.pk]), output
+                    reverse(f"admin:data_importcandidate_{page}", args=[candidate.pk]), output
                 )
                 candidate.delete()
 
@@ -150,11 +150,11 @@ class CheckAndImportDataTests(TestCase):
 
     def test_the_newest_candidate_is_named_when_it_can_still_be_published(self):
         next_steps = {
-            "awaiting_review": "Review it, then apply it",
-            "approved": "Apply it",
-            "prepared": "Apply it",
+            "awaiting_review": ("Review it, then apply it", "review"),
+            "approved": ("Apply it", "apply"),
+            "prepared": ("Apply it", "apply"),
         }
-        for state, next_step in next_steps.items():
+        for state, (next_step, page) in next_steps.items():
             with self.subTest(state=state):
                 out_of_date = self.candidate(state)
                 published = self.candidate("published")
@@ -164,7 +164,7 @@ class CheckAndImportDataTests(TestCase):
                 mocked_import, output = self.run_check()
 
                 mocked_import.assert_not_called()
-                link = reverse("admin:data_importcandidate_change", args=[newest.pk])
+                link = reverse(f"admin:data_importcandidate_{page}", args=[newest.pk])
                 self.assertIn(
                     f"Harris Candidate {newest.pk} is {state}; published data unchanged. "
                     f"Not starting another import. {next_step} in Django admin {link}.",
@@ -289,7 +289,8 @@ class CheckAndImportDataTests(TestCase):
                     recovery = reverse(
                         "admin:data_importoperation_recover_writer", args=[holder.pk]
                     )
-                    link = reverse("admin:data_importcandidate_change", args=[candidate.pk])
+                    page = "review" if state == "awaiting_review" else "apply"
+                    link = reverse(f"admin:data_importcandidate_{page}", args=[candidate.pk])
                     following = out_of_date if published_since else step.format(candidate=link)
                     self.assertIn(f"Harris Candidate {candidate.pk} is {state}", output)
                     self.assertIn(
@@ -307,7 +308,7 @@ class CheckAndImportDataTests(TestCase):
         mocked_import, output = self.run_check()
 
         mocked_import.assert_not_called()
-        link = reverse("admin:data_importcandidate_change", args=[candidate.pk])
+        link = reverse("admin:data_importcandidate_review", args=[candidate.pk])
         self.assertIn(
             f"Not starting another import. Review it, then apply it in Django admin {link}.",
             output,

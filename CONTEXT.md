@@ -255,9 +255,8 @@ _Avoid_: dead candidate, closed candidate, archived candidate
 
 **Held candidate**:
 A prepared, awaiting-review, or blocked candidate that an Import operation left
-unpublished for an operator; published data is unchanged. A county's first
-import is always held for review, so holding is an expected result, not a
-failure.
+unpublished for an operator; published data is unchanged. An import that loses
+homes is held for review, so holding is an expected result, not a failure.
 _Avoid_: failed import, stuck import, pending import
 
 **Incomplete import**:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from io import StringIO
 
+from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
@@ -57,7 +58,7 @@ class PartialPublicationTests(TestCase):
             ],
         )
         self.run_import("refresh_brazoria_annual")
-        self.apply_newest()
+        get_user_model().objects.create_superuser("brazoria-reviewer")
         self.assertEqual(self.published(), ("completed", True, "A1", True))
 
         line = self.run_import("load_brazoria_cad")

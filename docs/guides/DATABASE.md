@@ -174,10 +174,9 @@ docker compose exec web python manage.py reconcile_property_data
 `import_all_data` publishes at once when its candidate qualifies. Any other candidate is held for
 review, and the published data stays as it is.
 
-The first import into an empty database is always held, and `web` starts it by itself, so do not run
-command 1 for it. Approve and apply it ([Data imports](../../README.md#data-imports)) before you run
-`validate_data`, which checks published rows only and until then fails with "PropertyRecord table is
-empty". If that first import failed, see [Import Issues](SETUP.md#import-issues).
+The first import into an empty database has no homes to lose, so it needs no review. `web` starts it by
+itself, so do not run command 1 for it. Wait until it has ended before you run `validate_data`, which checks
+published rows only and until then fails with "PropertyRecord table is empty". If that first import failed, see [Import Issues](SETUP.md#import-issues).
 
 The command refuses `--skip-gis` when it would load both property values and buildings, because
 loading property values replaces the rows that hold the coordinates. With `--skip-property` too, it
@@ -234,8 +233,7 @@ docker compose exec -e ETL_DATA_YEAR=2026 web python manage.py import_all_data
 ```
 
 On a new install in January, the import that `web` starts by itself fails for the same reason, and the
-site starts without Harris homes. The last command above, with the year before, loads them. That import
-is then held for review ([Review before publishing](#review-before-publishing-harris)).
+site starts without Harris homes. The last command above, with the year before, loads them.
 
 Do not leave `ETL_DATA_YEAR` in `.env`: next year's imports would still ask for the old year. It does
 not change a building or GIS import once a year is published. To load another year's buildings or
@@ -508,9 +506,10 @@ docker compose exec web python manage.py import_brazos_tax_rates
 docker compose exec web python manage.py import_brazos_assessment_history
 ```
 
-The first import of the county is always held for review. Approve and apply it
-([Data imports](../../README.md#data-imports)) before command 3, which until then fails with
-"No PropertyAccount rows exist to scope the import to".
+Command 3 needs published homes. If command 1 ends with a candidate that is held for review, approve and
+apply it ([Data imports](../../README.md#data-imports)) first. Until then the first import of the county's
+history fails with "No PropertyAccount rows exist to scope the import to". Import the rates after that too:
+a held candidate can no longer be approved once new rates have changed what it supports.
 
 Command 3 saves each year as soon as it has checked it. After a failed import, the good years before the
 error are loaded, and later years are as they were. Until the import is run again without an error, the

@@ -49,7 +49,7 @@ with Brazos County's existing `BCAD_*` variables. The warning logger is `brazori
 Run commands inside the project environment (in Docker, use `docker compose exec web ...`):
 
 ```bash
-# Annual certified roll + current parcel refresh (first run is held for review)
+# Annual certified roll + current parcel refresh
 python manage.py refresh_brazoria_annual --year 2026
 
 # CAD-only stage (publishes an explicit Partial snapshot while parcel evidence is absent)
@@ -83,11 +83,11 @@ uses a year's roll from disk in the same way, with the same warning, and `--forc
 
 The property-import commands accept `--skip-download`, `--skip-extract` and `--force`, and report
 the shared Import disposition from `counties/common/import_disposition.py` (ADR-0023). The tax-rate
-and assessment-history commands record their own Import operations and print their own summaries. A first property import into an empty database is held for
-review: open Django admin, review the candidate, approve it, and apply it. A later one publishes at
-once, unless its comparison with the published data holds or blocks it. It is held for the same review when
-more than 1% of the homes that were ready for an outcome are lost, or when it supports an outcome that no
-published home was ready for. It is blocked, and no approval releases it, when no home is ready for an
+and assessment-history commands record their own Import operations and print their own summaries. A property import publishes at
+once, also the first one into an empty database, unless its comparison with the published data holds or
+blocks it. It is held for review when more than 1% of the homes that were ready for an outcome are lost, or
+when it supports an outcome that no published home was ready for while homes were ready for another one: then
+open Django admin, review the candidate, approve it, and apply it. It is blocked, and no approval releases it, when no home is ready for an
 outcome that it supports. `compare_coverage` in `counties/common/import_coverage.py` is the rule, and
 [ADR-0010](../adr/0010-property-publication-reviews-coverage-loss.md) has the policy behind it and the losses
 that are only recorded.

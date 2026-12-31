@@ -380,7 +380,18 @@ class HarrisPublicationTests(TransactionTestCase):
                     )
             self.assertEqual(PropertyRecord.objects.get().address, "Old address")
 
-    def test_first_import_requires_review_then_explicit_admin_apply(self):
+    def test_first_import_is_published_without_a_review(self):
+        with tempfile.TemporaryDirectory() as root, self.settings(**_runtime_settings(root)):
+            result = run_harris_import(harris_request(root))
+
+            self.assertEqual(result.status, HarrisImportStatus.COMPLETED)
+            candidate = ImportCandidate.objects.get(pk=result.candidate_id)
+            self.assertEqual(candidate.state, "published")
+            self.assertEqual(PropertyRecord.objects.get().account_number, "P100")
+            self.assertFalse(ImportAuditEntry.objects.filter(kind="coverage_review").exists())
+
+    def test_a_home_that_is_lost_requires_review_then_explicit_admin_apply(self):
+        publish_baseline(("LOST",))
         user = get_user_model().objects.create_superuser("operator", password="test")
         self.client.force_login(user)
         with tempfile.TemporaryDirectory() as root, self.settings(**_runtime_settings(root)):
@@ -396,7 +407,7 @@ class HarrisPublicationTests(TransactionTestCase):
                 ).status_code,
                 302,
             )
-            self.assertFalse(PropertyRecord.objects.exists())
+            self.assertEqual(PropertyRecord.objects.get().account_number, "LOST")
             apply_url = reverse("admin:data_importcandidate_apply", args=[candidate.pk])
             self.assertEqual(
                 self.client.post(apply_url, {"reason": "Apply reviewed candidate"}).status_code, 302
@@ -419,7 +430,7 @@ class HarrisPublicationTests(TransactionTestCase):
                 crs="EPSG:2278",
             ).to_file(extracted(root, HcadSourceId.GIS_PARCELS) / "parcels.shp")
             result = run_harris_import(request)
-            self.assertEqual(result.status, HarrisImportStatus.AWAITING_REVIEW)
+            self.assertEqual(result.status, HarrisImportStatus.COMPLETED)
             page = self.client.get(
                 reverse("admin:data_importcandidate_review", args=[result.candidate_id])
             )
@@ -451,6 +462,7 @@ class HarrisPublicationTests(TransactionTestCase):
     def test_apply_rechecks_sources_and_live_reviewer_permission(self):
         reviewer = get_user_model().objects.create_superuser("reviewer", password="test")
         operator = get_user_model().objects.create_superuser("operator", password="test")
+        publish_baseline(("LOST",))
         for changed in ("source", "property_year", "permission"):
             with (
                 self.subTest(changed=changed),
@@ -491,7 +503,7 @@ class HarrisPublicationTests(TransactionTestCase):
                     follow=True,
                 )
                 self.assertContains(response, expected)
-                self.assertFalse(PropertyRecord.objects.exists())
+                self.assertEqual(PropertyRecord.objects.get().account_number, "LOST")
 
     def test_a_property_only_task_reports_staging_and_preserves_published_data(self):
         from counties.harris.tasks_new import run_etl_pipeline

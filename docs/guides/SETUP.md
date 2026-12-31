@@ -21,9 +21,8 @@ To set up the project for development, run the setup script:
 It creates `.env`, builds and starts the containers, waits until they have run the migrations, and
 offers to create a superuser. It ends with an error when the start or the migrations fail. On an empty
 database the first start also downloads and imports the Harris data, and the site answers only once
-that import has ended. Follow it with `docker compose logs -f web`. That first import is held for
-review, so search finds no homes until a superuser approves and applies it: see
-[Data imports](../../README.md#data-imports).
+that import has ended. Follow it with `docker compose logs -f web`. That first import is published
+without a review, so search then finds its homes.
 
 If the first import fails, the site starts without Harris homes, and `docker compose logs web` shows the
 reason. The next start of `web` tries again, unless the county writer must be recovered first, and nothing
@@ -355,7 +354,7 @@ services:
 ## Initial Data Import
 
 On a new install, `web` starts the first Harris import by itself, as [Quick Start](#quick-start) says. So
-wait for it, publish it, and then validate it.
+wait for it, and then validate it.
 
 ### Step 1: Wait for the Automatic Import
 
@@ -366,15 +365,19 @@ docker compose logs -f web
 The import has ended when the log says `Starting web server...`. The lines before that say how it ended.
 If it failed, see [Import Issues](#import-issues).
 
-### Step 2: Approve and Apply the Import
+### Step 2: Approve and Apply an Import That Is Held
+
+The first import has no published homes to lose, so it is published at once: go on with step 3. A later
+import that loses homes ends `awaiting_review` and publishes nothing until you approve and apply it.
 
 The `worker` container must be running, because it carries out both actions. Log in to Django admin at
 http://localhost:8020/admin/ as a superuser
-([step 4](#4-wait-for-the-migrations-and-create-a-superuser) creates one), and open the import's candidate
-under "Import candidates":
+([step 4](#4-wait-for-the-migrations-and-create-a-superuser) creates one), and open "Import candidates".
+The column "Next step" links to the page that does it:
 
-1. **Approve it** under "Review coverage". This publishes nothing yet.
-2. **Then apply it** under "Apply qualified candidate". This publishes it, and search finds the homes.
+1. **Approve it** with "Review and approve": choose "Approve coverage exception" in the form at the end of
+   the page. This publishes nothing yet.
+2. **Then apply it** with "Apply (publish)". This publishes it.
 
 Each action runs as an import operation of its own. How it ended shows there, under "Imports" in Django
 admin: wait until the approval has ended before you apply. An import that ended `blocked` cannot be
@@ -386,7 +389,7 @@ applied: treat it as one that failed.
 docker compose exec web python manage.py validate_data
 ```
 
-This checks published rows only, so before the import is applied it fails with "PropertyRecord table is
+This checks published rows only, so after a first import that failed it fails with "PropertyRecord table is
 empty". Validation enforces the residential-only, data-ready contract:
 - residential properties only
 - active residential building records present
@@ -399,13 +402,12 @@ empty". Validation enforces the residential-only, data-ready contract:
 docker compose exec web python manage.py import_all_data
 ```
 
-This is not a step of a new install. Before the first import is applied, and while its candidate can still
-be published, this only makes a second candidate, and only one of the two can be published. If the first
-import failed, or you rejected its candidate, this command tries again without a restart: see
-[Import Issues](#import-issues).
+This is not a step of a new install. If the first import failed, this command tries again without a
+restart: see [Import Issues](#import-issues). While the candidate of an earlier import can still be
+published, this makes a second candidate, and only one of the two can be published.
 
 The command is refused while another Harris import runs. A later import is published at once only when its
-candidate qualifies. One that ends `awaiting_review` must be approved and applied, as the first one was:
+candidate qualifies. One that ends `awaiting_review` must be approved and applied, as step 2 says:
 see [Review before publishing](DATABASE.md#review-before-publishing-harris). Which year it loads is under
 [Which year an import loads](DATABASE.md#which-year-an-import-loads-harris).
 
@@ -604,7 +606,7 @@ ls -lhR counties/harris/var/downloads/.imports/
 ```
 
 After a first import that failed, the site runs without Harris homes. Once the cause is gone, try again in
-one of two ways, then approve and apply the import as [Initial Data Import](#initial-data-import) says:
+one of two ways:
 
 ```bash
 # Start web again, which imports again. The site answers once that import has ended.
@@ -679,4 +681,4 @@ ports:
 
 ---
 
-**Setup complete! 🎉** Once the first import has ended, visit http://localhost:8020. Search finds homes after you [approve and apply](#initial-data-import) that import.
+**Setup complete! 🎉** Once the first import has ended, visit http://localhost:8020 and search for a home.

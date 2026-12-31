@@ -84,10 +84,11 @@ def interrupted_publication(*, committed: bool) -> Iterator[None]:
 
 
 class CandidateContract:
-    """A first-import candidate awaiting review, prepared through one county's real import."""
+    """A candidate that lost the published home, so it awaits review, from a real county import."""
 
     county: str
     candidate_column: tuple[str, str]  # a staged table and one of its text columns
+    first_import = False  # True: the search lists no published home, so there is none to lose
 
     def prepare(self, root: Path) -> ImportCandidate:
         raise NotImplementedError
@@ -101,6 +102,7 @@ class CandidateContract:
         raise NotImplementedError
 
     def add_published_record(self, key: str):
+        """Publish a home, which the search lists unless this is a ``first_import``."""
         raise NotImplementedError
 
     def published_keys(self) -> list[str]:
@@ -129,7 +131,8 @@ class CandidateContract:
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.add_published_record("PUBLISHED")
         self.candidate = self.prepare(self.root)
-        self.assertEqual(self.candidate.state, "awaiting_review")
+        state = "prepared" if self.first_import else "awaiting_review"
+        self.assertEqual(self.candidate.state, state)
         self.reviewer = get_user_model().objects.create_superuser("reviewer", password="test")
 
     def tearDown(self):
@@ -164,6 +167,7 @@ class HarrisCandidateContract(CandidateContract):
         return harris_candidate_load(self.request(self.root), operation)
 
     def write_candidate_rows(self, *, ready):
+        PropertyRecord.objects.update(is_data_ready=ready)
         for number in range(4):
             prop, _ = PropertyRecord.objects.update_or_create(
                 account_number=f"C{number}",
@@ -182,7 +186,9 @@ class HarrisCandidateContract(CandidateContract):
             )
 
     def add_published_record(self, key):
-        PropertyRecord.objects.create(account_number=key)
+        PropertyRecord.objects.create(
+            account_number=key, is_residential=True, is_data_ready=not self.first_import
+        )
 
     def published_keys(self):
         return sorted(PropertyRecord.objects.values_list("account_number", flat=True))
@@ -221,6 +227,7 @@ class BrazosCandidateContract(CandidateContract):
         )
 
     def write_candidate_rows(self, *, ready):
+        BrazosPropertySnapshot.objects.exclude(tax_year=2026).update(is_active=False)
         BrazosPropertySnapshot.objects.update_or_create(
             tax_year=2026,
             defaults={
@@ -237,6 +244,11 @@ class BrazosCandidateContract(CandidateContract):
             )
 
     def add_published_record(self, key):
+        if not self.first_import:
+            BrazosPropertySnapshot.objects.get_or_create(
+                tax_year=2025,
+                defaults={"cad_source_year": 2025, "outcome": SnapshotOutcome.PARTIAL},
+            )
         PropertyAccount.objects.create(tax_year=2025, prop_id=key, owner_name="Live owner")
 
     def published_keys(self):
@@ -280,6 +292,7 @@ class BrazoriaCandidateContract(CandidateContract):
         )
 
     def write_candidate_rows(self, *, ready):
+        BrazoriaPropertySnapshot.objects.exclude(tax_year=2026).update(is_active=False)
         BrazoriaPropertySnapshot.objects.update_or_create(
             tax_year=2026,
             defaults={
@@ -296,6 +309,11 @@ class BrazoriaCandidateContract(CandidateContract):
             )
 
     def add_published_record(self, key):
+        if not self.first_import:
+            BrazoriaPropertySnapshot.objects.get_or_create(
+                tax_year=2025,
+                defaults={"cad_source_year": 2025, "outcome": BrazoriaSnapshotOutcome.PARTIAL},
+            )
         BrazoriaPropertyAccount.objects.create(tax_year=2025, prop_id=key, owner_name="Live owner")
 
     def published_keys(self):

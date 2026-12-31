@@ -34,7 +34,7 @@ states that database publication remains untested.
 Coverage is measured separately for each outcome. An unexplained loss exceeding
 1% of previously eligible property identities blocks automatic publication. A
 claimed supported outcome with zero eligible records always blocks publication;
-first imports require review. An authorized operator may approve a coverage
+a first import has nothing to lose and requires no review. An authorized operator may approve a coverage
 exception for an otherwise qualified replacement through admin after reviewing
 the evidence and recording a justification. Source-integrity failures cannot be
 overridden, and approval cannot invent missing capabilities.
@@ -63,7 +63,7 @@ for 90 days. Audit records have no automatic expiry.
 14. As an operator, I want coverage totals and retained readiness by property identity for each outcome, so that newly added properties cannot conceal unexpected losses.
 15. As an operator, I want verified removals, explicit Partial limitations, and unexplained exclusions distinguished, so that legitimate source changes do not hide import defects.
 16. As an operator, I want unexplained losses above 1% to block automatic publication, so that a materially reduced replacement receives review.
-17. As an operator, I want first imports to require review, so that an absent comparison baseline is not treated as evidence of zero loss.
+17. As an operator, I want a first import to publish what it supports without a review, so that a new install shows its homes at once.
 18. As an operator, I want a blocked replacement retained with its evidence, so that I can review it without recreating its source inputs.
 19. As an authorized reviewer, I want to inspect exact replacement evidence and enter a justification, so that a coverage exception is deliberate and attributable.
 20. As an authorized reviewer, I want approval tied to the reviewed source and active dataset identities, so that it cannot authorize different inputs or an obsolete comparison.
@@ -146,9 +146,10 @@ for 90 days. Audit records have no automatic expiry.
   cannot hide unexplained losses in outcomes the candidate supports. An absent
   eligible baseline yields unavailable comparison evidence, not a fabricated zero
   loss.
-- First imports require explicit review. An authorized coverage reviewer uses
-  the same exact-candidate evidence and justification workflow for this
-  no-baseline decision. Review does not bypass source or readiness qualification.
+- A first import, where no published home is ready for any outcome, requires no
+  review (ADR-0010). When homes are ready for another outcome only, an authorized
+  coverage reviewer uses the same exact-candidate evidence and justification
+  workflow. Neither bypasses source or readiness qualification.
 - History and tax imports remain specialized, independently classified operations.
   Their failure does not prevent otherwise qualified property publication.
   Preserve county scoping for every shared tax-table read and write, matching-year

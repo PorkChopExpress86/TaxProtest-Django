@@ -423,7 +423,7 @@ class RatesImportFilesTests(EnrichmentTestCase):
         newer = archive.read_bytes()
         self.stage_cad(JULY, assessed=OLDER_VALUE)
         first = self.publish("load_brazos_cad")
-        self.activate_target()  # so the next export waits for review
+        self.publish_home_that_imports_lose()  # so the next export waits for review
         with self.portal(CAD_LINK, newer):
             self.run_command("load_brazos_cad", "--year", str(YEAR), "--force", download=True)
         rejected = ImportCandidate.objects.latest("created_at")

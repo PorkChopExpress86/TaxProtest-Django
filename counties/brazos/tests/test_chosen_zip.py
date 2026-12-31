@@ -72,6 +72,7 @@ class RejectedZipTests(OfferedArchiveTestCase):
         self.offer(PARCELS, "2026-Parcels.zip", self.held[PARCELS])
         for name, content in self.held.items():
             (self.downloads / name).write_bytes(content)
+        self.publish_home_that_imports_lose()
         self.candidate = self.refresh().candidate
         self._review(self.candidate, "rejected")
 

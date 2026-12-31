@@ -616,7 +616,7 @@ class NothingPublishedAdviceTests(DefaultImportYearTestCase):
 
         with patch.dict(os.environ, {"ETL_DATA_YEAR": "2026"}):
             self.call("import_all_data", "--skip-download")
-        self.assertEqual(self.last_operation().status, "awaiting_review")
+        self.assertEqual(self.last_operation().status, "published")
 
     def test_files_of_two_earlier_years_get_no_advice(self):
         self.post_year(2026)

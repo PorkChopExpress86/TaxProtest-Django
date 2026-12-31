@@ -4,7 +4,7 @@ An older zip lies in the download folder, and HCAD posts a newer one. The import
 session downloads the newer one. An operator then recovers the writer and imports again with
 ``--skip-download``.
 
-``LostFirstImportTests`` instead follows the start-up check's advice after a first import whose
+``LostHeldImportTests`` instead follows the start-up check's advice after an import whose
 candidate waits for review (#464).
 """
 
@@ -56,10 +56,14 @@ class LostHarrisSessionTestCase(DefaultImportYearTestCase, LostSessionAssertions
         return self.last_operation()
 
 
-class LostFirstImportTests(LostHarrisSessionTestCase):
-    """Nothing is published yet, and the import that ends without its session needs a review."""
+class LostHeldImportTests(LostHarrisSessionTestCase):
+    """The published data lacks buildings, and the import that ends without its session needs a
+    review, because it loses a home."""
 
     def test_following_the_start_up_check_publishes_the_import(self):
+        PropertyRecord.objects.create(
+            address="1 Lost St", account_number="LOST", is_residential=True, is_data_ready=True
+        )
         self.place("Real_acct_owner.zip", owners_zip(2026))
         self.place("Real_building_land.zip", buildings_zip(2026))
         self.place("Parcels.zip", parcels_zip())
@@ -72,7 +76,7 @@ class LostFirstImportTests(LostHarrisSessionTestCase):
 
         self.assertEqual(self.last_operation(), operation)  # it started no import
         recovery = reverse("admin:data_importoperation_recover_writer", args=[operation.pk])
-        page = reverse("admin:data_importcandidate_change", args=[candidate.pk])
+        page = reverse("admin:data_importcandidate_review", args=[candidate.pk])
         self.assertIn(f"Recover the county writer in Django admin {recovery} first.", advice)
         self.assertIn(f"After that: Review it, then apply it in Django admin {page}.", advice)
 
@@ -90,7 +94,7 @@ class LostFirstImportTests(LostHarrisSessionTestCase):
             (review, {"decision": "approved", "binding": binding}),
             (reverse("admin:data_importcandidate_apply", args=[candidate.pk]), {}),
         ):
-            self.client.post(url, {"reason": "First import", **form})
+            self.client.post(url, {"reason": "Lost home is expected", **form})
         candidate.refresh_from_db()
         return candidate.state == "published"
 

@@ -140,7 +140,8 @@ class CadNumberTestCase(BcadArchiveTestCase):
         operation = ImportOperation.objects.latest("started_at")
         self.assertEqual(operation.status, "failed")
         self.assertNotIn("cad_inspection", operation.evidence)
-        self.assertFalse(ImportCandidate.objects.filter(state="awaiting_review").exists())
+        prepared = ImportCandidate.objects.filter(operation=operation).exclude(state="blocked")
+        self.assertFalse(prepared.exists())
 
     def assert_dry_run_passes(self, changes: dict[Field, str], **how) -> None:
         operation = self._import(changes, DRY_RUN, **how)
@@ -149,7 +150,7 @@ class CadNumberTestCase(BcadArchiveTestCase):
 
     def assert_import_prepares_a_candidate(self, changes: dict[Field, str], **how) -> None:
         operation = self._import(changes, **how)
-        self.assertEqual(operation.candidate.state, "awaiting_review")
+        self.assertEqual(operation.candidate.state, "published")
 
 
 class WholeNumberTests(CadNumberTestCase):
