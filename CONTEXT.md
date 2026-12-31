@@ -196,7 +196,8 @@ _Avoid_: import success, all-or-nothing readiness
 **Qualified replacement**:
 A replacement property dataset that has passed the source and outcome-readiness
 checks required for publication. Until it qualifies, the previous qualified
-dataset remains available to shared reads.
+dataset remains available to shared reads, except when a First load starts over
+(ADR-0030).
 _Avoid_: partially committed replacement, latest loaded rows
 
 **Validated import preview**:
@@ -228,20 +229,22 @@ failure after its publication commits is a warning, never a failed import.
 _Avoid_: job, task, run
 
 **First load**:
-The loading of everything a county needs, from no data until its homes, map data,
-exemptions, tax rates and assessment history are all published. Each county has
-its own, and it happens once. It can take several Import operations and several
+The loading of everything that a county still lacks, until its homes, map data,
+exemptions, tax rates and assessment history are published (ADR-0030 says what it
+can end without). Each county has its own, and it is completed once. It can take several Import operations and several
 starts of the containers.
 _Avoid_: first import, initial import, setup, seeding
 
 **First import**:
-The one property import that runs while no published home of its county is ready
-for any outcome. It is a step of a First load, not another word for it.
+A property import that runs while no published home of its county is ready for any
+outcome. There can be several, for example when one fails. It can be a step of a
+First load, but is not another word for it.
 _Avoid_: first load, initial load
 
 **Cut-off step**:
 A step of a First load that was stopped from outside while it ran, by a restart, a
-kill or a power loss. The county starts over. A step that ended by itself with an
+kill or a power loss. A county whose First load began from empty can then start
+over; one that already had published homes only repeats the step (ADR-0030). A step that ended by itself with an
 error is a failed step, after which the county keeps what it has.
 _Avoid_: failed import, crashed import, incomplete import
 
@@ -351,7 +354,8 @@ _Avoid_: Annual refresh status, CAD stage metric, cleanup failure
 The one detailed Brazos property snapshot durably published by a completed or
 partial preflight-qualified import; every shared read uses it and never falls
 back to older detailed facts. Only that import's publication transaction may
-supersede it; its outcome and source-year provenance remain immutable for audit.
+supersede it, except that a First load that starts over deletes it (ADR-0030).
+Otherwise its outcome and source-year provenance remain immutable for audit.
 _Avoid_: raw archive history, latest row, all-year read model, manual toggle
 
 **Brazos readiness**:

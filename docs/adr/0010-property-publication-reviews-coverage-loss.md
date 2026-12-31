@@ -35,7 +35,8 @@ requires review.
 While a county's first load is unfinished, no import waits for a review
 (ADR-0030, decided 2026-12-31): an outcome that the county did not have is
 published, and a loss of more than 1% blocks the import instead of asking for an
-exception. The rules above apply once the first load has ended, or while the
+exception. The two losses that are only recorded stay so. The review rules above
+apply once the first load has ended, or while the
 automatic load is turned off. In both cases,
 tax never holds an import for being new or coming back, because its rates come
 from other imports (ADR-0012).
