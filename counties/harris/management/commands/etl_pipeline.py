@@ -412,6 +412,8 @@ class Command(BaseCommand):
         strict = options.get("strict", True)
         if disposition.kind is ImportDispositionKind.FAILED or (strict and disposition.incomplete):
             raise CommandError("Pipeline execution failed")
+        if disposition.ready_homes:
+            self.stdout.write(disposition.ready_homes)
         if disposition.kind is ImportDispositionKind.HELD:
             self.stdout.write(self.style.WARNING(disposition.notice))
             return

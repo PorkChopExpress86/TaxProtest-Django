@@ -52,6 +52,12 @@ PARTIAL_2026 = (
 )
 
 
+CAD_ONLY_HOMES = (
+    "Homes ready in this import: 4 for search, comparables not supported, reports not supported."
+)
+COMPLETE_HOMES = "Homes ready in this import: 4 for search, 4 for comparables, 4 for reports."
+
+
 def success(text):
     return f"\x1b[32;1m{text}\x1b[0m"
 
@@ -97,6 +103,12 @@ class BrazosImportResultTestCase(TransactionTestCase):
         self.assertEqual(raised.exception.returncode, 1)
         return str(raised.exception), output.getvalue()
 
+    def assert_ready_homes_printed_once(self, lines, expected):
+        self.assertEqual([line for line in lines if "Homes ready" in line], [expected])
+
+    def assert_no_ready_homes(self, lines):
+        self.assertEqual([line for line in lines if "Homes ready" in line], [])
+
     def finished(self, status, state):
         """The one recorded operation and its candidate, with their persisted states."""
         operation = ImportOperation.objects.get()
@@ -122,6 +134,7 @@ class LoadBrazosCadResultTests(BrazosImportResultTestCase):
         lines = self.call("load_brazos_cad", *OFFLINE_2026)
 
         self.finished("published", "published")
+        self.assert_ready_homes_printed_once(lines, CAD_ONLY_HOMES)
         self.assertEqual(lines[-1], warning(PARTIAL_2026))
 
     def test_an_import_that_loses_homes_is_held_for_review_and_exits_zero(self):
@@ -131,6 +144,7 @@ class LoadBrazosCadResultTests(BrazosImportResultTestCase):
         lines = self.call("load_brazos_cad", *OFFLINE_2026)
 
         operation, candidate = self.finished("awaiting_review", "awaiting_review")
+        self.assert_ready_homes_printed_once(lines, CAD_ONLY_HOMES)
         self.assertEqual(lines[-1], self.held("CAD", "awaiting_review", operation, candidate))
 
     def test_blocked_candidate_is_held_and_exits_zero(self):
@@ -139,12 +153,14 @@ class LoadBrazosCadResultTests(BrazosImportResultTestCase):
         lines = self.call("load_brazos_cad", *OFFLINE_2026)
 
         operation, candidate = self.finished("blocked", "blocked")
+        self.assert_ready_homes_printed_once(lines, CAD_ONLY_HOMES.replace("4", "0"))
         self.assertEqual(lines[-1], self.held("CAD", "blocked", operation, candidate))
 
     def test_dry_run_is_previewed_as_success(self):
         write_pacs(self.root, ACCOUNTS, equity=True)
 
         lines = self.call("load_brazos_cad", *OFFLINE_2026, "--dry-run")
+        self.assert_no_ready_homes(lines)
 
         self.assertEqual(
             lines[-1], success("[dry-run] Brazos CAD recovery validated for tax_year=2026.")
@@ -277,6 +293,7 @@ class RefreshBrazosAnnualResultTests(BrazosImportResultTestCase):
         lines = self.call("refresh_brazos_annual", *OFFLINE_2026)
 
         operation, candidate = self.finished("awaiting_review", "awaiting_review")
+        self.assert_ready_homes_printed_once(lines, COMPLETE_HOMES)
         self.assertEqual(lines[-1], self.held("annual", "awaiting_review", operation, candidate))
 
     def test_dry_run_is_previewed_as_success(self):
@@ -284,6 +301,7 @@ class RefreshBrazosAnnualResultTests(BrazosImportResultTestCase):
         write_gis(self.root, ACCOUNTS)
 
         lines = self.call("refresh_brazos_annual", *OFFLINE_2026, "--dry-run")
+        self.assert_no_ready_homes(lines)
 
         self.assertEqual(
             lines[-1], success("[dry-run] Brazos annual refresh validated for tax_year=2026.")
@@ -312,6 +330,7 @@ class RefreshBrazosAnnualResultTests(BrazosImportResultTestCase):
         lines = self.call("refresh_brazos_annual", *OFFLINE_2026)
 
         self.finished("published", "published")
+        self.assert_ready_homes_printed_once(lines, COMPLETE_HOMES)
         self.assertEqual(
             lines[-1],
             success(
@@ -333,6 +352,10 @@ class LoadBrazosGisResultTests(BrazosImportResultTestCase):
         lines = self.call("load_brazos_gis", *OFFLINE_2026)
 
         operation, candidate = self.finished("awaiting_review", "awaiting_review")
+        # These accounts have none of the values that a report needs.
+        self.assert_ready_homes_printed_once(
+            lines, COMPLETE_HOMES.replace("4 for reports", "reports not supported")
+        )
         self.assertEqual(lines[-1], self.held("GIS", "awaiting_review", operation, candidate))
 
     def test_dry_run_is_previewed_as_success(self):
@@ -342,6 +365,7 @@ class LoadBrazosGisResultTests(BrazosImportResultTestCase):
         write_gis(self.root, ACCOUNTS)
 
         lines = self.call("load_brazos_gis", *OFFLINE_2026, "--dry-run")
+        self.assert_no_ready_homes(lines)
 
         self.assertEqual(
             lines[-1], success("[dry-run] Brazos GIS recovery validated for tax_year=2026.")

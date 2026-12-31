@@ -421,9 +421,12 @@ class CommandOutputTests(HcadSite, HistoryCheckTestCase):
                 self.assertEqual(operation.status, "published")
                 self.assertIn("The history was loaded first", self.one_more_warning(operation))
                 printed = [f"  - {warning}" for warning in operation.warnings]
+                ready = (
+                    "Homes ready in this import: 4 for search, 4 for comparables, 4 for reports."
+                )
                 self.assertEqual(
                     lines[lines.index("Warnings:") - 1 :],
-                    ["", "Warnings:", *printed, "", last_line],
+                    ["", "Warnings:", *printed, ready, "", last_line],
                 )
 
     def test_warnings_come_before_errors_and_leave_out_one_that_is_also_an_error(self):

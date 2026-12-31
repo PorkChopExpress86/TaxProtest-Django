@@ -78,11 +78,13 @@ class PlacedFileTests(UnrecordedYearTestCase):
         self.assert_published(operation, year=2026, area=AREAS[2025])
         self.assert_year_warnings(operation, buildings_warning(2026))
         self.assertEqual(
-            self.lines[-4:],
+            self.lines[-5:],
             [
                 "",
                 "Warnings:",
                 f"  - {buildings_warning(2026)}",
+                "Homes ready in this import: 1 for search, 1 for comparables, "
+                "reports not supported.",
                 "Authoritative building import completed (completed).",
             ],
         )

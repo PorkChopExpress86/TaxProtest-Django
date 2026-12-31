@@ -77,6 +77,8 @@ class Command(BaseCommand):
                 )
             )
             return
+        if disposition.ready_homes:
+            self.stdout.write(disposition.ready_homes)
         if disposition.kind is ImportDispositionKind.HELD:
             self.stdout.write(self.style.WARNING(disposition.notice))
             return

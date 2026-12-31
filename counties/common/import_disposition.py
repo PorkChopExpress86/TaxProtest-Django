@@ -35,6 +35,8 @@ class ImportDisposition:
     candidate_id: UUID | None
     incomplete: bool = False
     notice: str | None = None  # the operator sentence, for kinds that have one
+    # How many homes of the published or held candidate are ready for each outcome (#691).
+    ready_homes: str | None = None
 
 
 # The candidate state each held operation status was paired from.
@@ -57,6 +59,31 @@ def _candidate_and_operation(candidate_id: UUID | None, operation_id: UUID) -> s
     return f"Candidate {candidate_id}; operation {operation_id}"
 
 
+# The outcomes an operator reads after an import, as the ready-homes line names them. Tax is not
+# among them: its rates come from other imports (ADR-0012).
+_READY_FOR = {"search": "search", "comparable": "comparables", "report": "reports"}
+
+
+def _ready_homes(candidate_id: UUID | None) -> str | None:
+    """Say how many homes are ready, or nothing for a candidate without stored coverage."""
+    # Only the counts are read: a whole county's evidence runs to tens of megabytes (#321).
+    fields = [
+        f"evidence__coverage__outcomes__{outcome}__{field}"
+        for outcome in _READY_FOR
+        for field in ("supported", "total_ready")
+    ]
+    stored = ImportCandidate.objects.filter(pk=candidate_id).values_list(*fields).first()
+    if stored is None or None in stored:
+        return None
+    parts = [
+        f"{ready:,} for {name}" if supported else f"{name} not supported"
+        for name, supported, ready in zip(
+            _READY_FOR.values(), stored[::2], stored[1::2], strict=True
+        )
+    ]
+    return f"Homes ready in this import: {', '.join(parts)}."
+
+
 def _review_link() -> str:
     meta = ImportCandidate._meta
     return reverse(f"admin:{meta.app_label}_{meta.model_name}_changelist")
@@ -76,10 +103,12 @@ def import_disposition(operation: ImportOperation, *, subject: str) -> ImportDis
     status = operation.status
     if status == OperationStatus.PUBLISHED:
         # Published data is live, so nothing about the evidence may make this raise.
+        candidate_id = _named_candidate(operation.evidence.get("candidate_id"))
         return ImportDisposition(
             ImportDispositionKind.PUBLISHED,
             operation.pk,
-            _named_candidate(operation.evidence.get("candidate_id")),
+            candidate_id,
+            ready_homes=_ready_homes(candidate_id),
         )
     if status == OperationStatus.ALREADY_APPLIED:
         # An idempotent apply names its candidate under its own persisted evidence key.
@@ -121,6 +150,7 @@ def import_disposition(operation: ImportOperation, *, subject: str) -> ImportDis
                 f"{_candidate_and_operation(candidate_id, operation.pk)}. "
                 f"Review in Django admin {_review_link()}."
             ),
+            ready_homes=_ready_homes(candidate_id),
         )
     if status == OperationStatus.FAILED:
         return ImportDisposition(
