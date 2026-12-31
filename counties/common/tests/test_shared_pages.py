@@ -455,7 +455,7 @@ class HarrisPagesStillUseTheirOwnLabelsTests(TestCase):
 
 
 class NavigationAndFooterTests(TestCase):
-    """The navigation and the footer, on the About page and on both counties' pages."""
+    """The navigation and the footer, on the About page and on every county's pages."""
 
     @classmethod
     def setUpTestData(cls):
@@ -537,7 +537,7 @@ class PageCursorTests(TestCase):
 
 
 class UnchangedAssessmentHistoryTests(TestCase):
-    """A history that never changed shows its one real value on the chart, in both counties."""
+    """A history that never changed shows its one real value on the chart, in every county."""
 
     def test_chart_shows_only_the_real_value(self):
         for adapter, key, make_subject in REPORT_READY_SUBJECTS:

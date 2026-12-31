@@ -15,7 +15,7 @@ CSV with no comparables: a single notice-only row that states the count and shor
 only. The PDF lists the closest ten and says "Showing the 10 closest of N comparables"
 when there are more.
 
-Driven through the shared routes against both real county adapters, with the comparable
+Driven through the shared routes against every real county adapter, with the comparable
 lookup, tax impact and assessment history stubbed at the adapter as the characterization
 pins do. Expected values are written out here, not read back from the code under test.
 """

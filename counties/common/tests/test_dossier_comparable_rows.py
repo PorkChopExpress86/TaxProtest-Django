@@ -4,8 +4,8 @@ The Protest evidence dossier computes each comparable's price per square foot, d
 against the subject and score-breakdown summary once. The page, CSV and PDF only read
 those rows. The builder tests use the fake adapter; the renderer tests hand the
 renderers a dossier whose rows differ from what the comparables would recompute to,
-so a surface that recomputed would show the wrong number; the route tests drive both
-real counties.
+so a surface that recomputed would show the wrong number; the route tests drive every
+real county.
 
 Expected values are literals worked out by hand, not recomputed with the code under test.
 """

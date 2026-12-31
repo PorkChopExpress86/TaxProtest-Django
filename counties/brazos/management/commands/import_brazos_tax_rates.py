@@ -6,14 +6,14 @@ file exists for this (see docs/research/brazos-entity-tax-rates.md, wayfinder
 ticket #8). This command scrapes that page directly. Harris's rates come from
 import_hcad_jur_exempt.
 
-TaxUnitRate is shared with Harris (wayfinder ticket #9): counties.common.tax_impact
-.calculate_tax_impact() is reused verbatim across counties once its three
-backing tables carry a matching county's rows. A unit that BCAD publishes with
-rate 0, and with no other rate, has not adopted its rate yet: it gets no row,
-and loses the one of the same year (ADR-0019). Writes and deletes here are
-always keyed with county="brazos" so they never collide with Harris's rows in
-the same table, even if a tax_unit_code happens to match (e.g. a short code
-like "C1" existing in both counties' data independently).
+TaxUnitRate is shared with the other counties (wayfinder ticket #9):
+counties.common.tax_impact.calculate_tax_impact() is reused verbatim across
+counties once its three backing tables carry a matching county's rows. A unit
+that BCAD publishes with rate 0, and with no other rate, has not adopted its
+rate yet: it gets no row, and loses the one of the same year (ADR-0019). Writes
+and deletes here are always keyed with county="brazos" so they never collide
+with another county's rows in the same table, even if a tax_unit_code happens
+to match (e.g. a short code like "C1" existing in Harris's data independently).
 
 Usage:
   python manage.py import_brazos_tax_rates [--year YYYY] [--dry-run]
