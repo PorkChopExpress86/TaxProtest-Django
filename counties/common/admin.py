@@ -1,4 +1,5 @@
 from contextvars import ContextVar
+from functools import cache
 from urllib.parse import urlencode
 
 from django import forms
@@ -14,7 +15,7 @@ from django.urls import path, reverse
 from django.utils.html import format_html, format_html_join
 
 from counties.common import tasks
-from counties.common.candidate_ports import out_of_date
+from counties.common.candidate_ports import out_of_date, published_facts
 from counties.common.evidence_summary import evidence_summary
 from counties.common.import_recovery import has_observed_publication, replay_binding
 from counties.common.import_retention import cleanup_sources, source_availability
@@ -355,12 +356,13 @@ _NEXT_STEP = {
 }
 
 
-def next_step_link(candidate) -> str:
-    """A link to the page where ``candidate`` is reviewed or applied, or nothing."""
+def next_step_link(candidate, facts=published_facts) -> str:
+    """A link to the page where a waiting ``candidate`` is reviewed or applied, or a note that it
+    is out of date. Nothing for a candidate in any other state."""
     step = _NEXT_STEP.get(candidate.state)
     if step is None:
         return ""
-    if out_of_date(candidate):
+    if out_of_date(candidate, facts):
         return "Out of date: cannot be published"
     page, label = step
     url = reverse(f"admin:data_importcandidate_{page}", args=[candidate.pk])
@@ -386,13 +388,15 @@ class ImportCandidateAdmin(admin.ModelAdmin):
         return super().get_queryset(request).defer("evidence")
 
     def get_list_display(self, request):
-        if request.user.has_perm("data.approve_import_coverage"):
-            return (*self.list_display, "next_step")
-        return self.list_display
+        if not request.user.has_perm("data.approve_import_coverage"):
+            return self.list_display
+        facts = cache(published_facts)  # For this request: one read per county, not per row.
 
-    @admin.display(description="Next step")
-    def next_step(self, obj):
-        return next_step_link(obj)
+        @admin.display(description="Next step")
+        def next_step(candidate):
+            return next_step_link(candidate, facts)
+
+        return (*self.list_display, next_step)
 
     @admin.display(description="Qualification and coverage evidence")
     def recorded_evidence(self, obj):

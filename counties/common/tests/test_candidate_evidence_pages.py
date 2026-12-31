@@ -164,6 +164,23 @@ class CandidateEvidencePageTests(TestCase):
                     self.assertNotContains(response, "Review and approve")
                     self.assertNotContains(response, "Apply (publish)")
 
+    def test_more_waiting_candidates_add_no_queries_to_the_list(self):
+        def list_queries():
+            with CaptureQueriesContext(connection) as queries:
+                self.client.get(reverse("admin:data_importcandidate_changelist"))
+            return len(queries)
+
+        list_queries()  # The first request also fills the caches of the process.
+        one = list_queries()
+        for number in range(9):
+            ImportCandidate.objects.create(
+                county="harris",
+                operation=ImportOperation.objects.create(county="harris", intent="import"),
+                storage_schema=f"harris_candidate_waiting_{number}",
+                state="awaiting_review",
+            )
+        self.assertEqual(list_queries(), one)
+
     def test_only_a_reviewer_is_shown_the_next_step(self):
         clerk = get_user_model().objects.create_user("clerk", password="test", is_staff=True)
         clerk.user_permissions.add(Permission.objects.get(codename="view_importcandidate"))

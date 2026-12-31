@@ -236,8 +236,8 @@ class ParcelLayerStage:
             )
             if latest is None:
                 raise CommandError(
-                    "No PropertyAccount rows exist yet -- run load_brazoria_cad and apply "
-                    "its candidate in Django admin, or pass --year explicitly."
+                    "No PropertyAccount rows exist yet -- run load_brazoria_cad first, or pass "
+                    "--year explicitly."
                 )
             target_year = latest
 

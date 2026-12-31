@@ -7,7 +7,7 @@ port never parses sources or decides readiness criteria for another county (ADR-
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
@@ -77,11 +77,17 @@ def published_identity(county: str, content: Mapping | None = None) -> dict:
     return {**content, **registration_for(county).port.published()}
 
 
-def out_of_date(candidate: ImportCandidate) -> bool:
+def published_facts(county: str) -> dict:
+    """The county's cheap facts about its published data."""
+    return registration_for(county).port.published()
+
+
+def out_of_date(candidate: ImportCandidate, facts: Callable[[str], dict] = published_facts) -> bool:
     """Whether other data was published since ``candidate`` was compared with the live dataset.
 
     It compares only the county's cheap facts. Publication also compares the live rows, so it can
     still refuse a candidate that is not out of date here, after a command changed them in place.
+    A caller that asks about many candidates passes a cached ``published_facts`` as ``facts``.
     """
-    live = registration_for(candidate.county).port.published()
+    live = facts(candidate.county)
     return any(candidate.baseline.get(fact) != value for fact, value in live.items())
