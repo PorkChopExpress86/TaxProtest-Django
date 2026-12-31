@@ -788,11 +788,11 @@ def compare_records(prefix: str, old: Record, new: Record, findings: Findings) -
         parts = old.parts(column), new.parts(column)
         if parts[0] and parts[1]:
             for key in dict.fromkeys((*parts[0], *parts[1])):
-                texts = [
+                old_text, new_text = (
                     record.text(column, names[key]) if key in names else None
                     for record, names in zip((old, new), parts, strict=True)
-                ]
-                compare_json(f"{prefix}{column}.{key}", *texts, findings)
+                )
+                compare_json(f"{prefix}{column}.{key}", old_text, new_text, findings)
         else:
             compare_json(f"{prefix}{column}", old.text(column), new.text(column), findings)
 
