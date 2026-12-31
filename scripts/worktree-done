@@ -12,6 +12,8 @@
 # It cannot tell whose worktree it is: remove only your own. It does not see a process whose working
 # directory it may not read, such as another user's or a container's, or one that enters after the check.
 # Where /proc does not show working directories, as on macOS, it does not look for processes at all.
+# On Windows it does not see programs started outside Git Bash, such as an editor or PowerShell. One that
+# works in the worktree keeps the directory from being deleted, and the script then says what is left.
 set -euo pipefail
 
 usage() {
@@ -42,6 +44,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 # The first entry is the main checkout, which is never removed.
 mapfile -t worktrees < <(git worktree list --porcelain | sed -n 's/^worktree //p')
 main="${worktrees[0]}"
+# In Git Bash on Windows, Git lists C:/..., and a full path can also be given as /c/..., /tmp/... or C:\...
+if [[ "$name" = *[/\\]* ]] && command -v cygpath >/dev/null; then
+  name="$(cygpath -m "$(cygpath -u "$name")")"
+fi
 matches=()
 for path in "${worktrees[@]:1}"; do
   if [ "$path" = "$name" ] || [ "$(basename "$path")" = "$name" ]; then matches+=("$path"); fi
@@ -99,22 +105,32 @@ stack="$(docker ps -aq --filter "label=com.docker.compose.project=$stack_project
 
 # The last check, because the fetch and the questions to Docker take time.
 busy=""
+listed=", its start and the start of its command line"
+whole="ps -ww -o args= -p <id>"
 while IFS=$'\t' read -r entry directory; do
   [[ "$directory" = "$path" || "$directory" = "$path"/* ]] || continue
   pid="${entry//[!0-9]/}"
   details="$(ps -ww -o lstart= -o args= -p "$pid" 2>/dev/null)" || true
   # It can have ended meanwhile.
   [ -e "$entry" ] || continue
-  # `ps` puts one space between the start, which is 24 characters long, and the command line.
-  busy+="$pid  ${details:0:24}  ${details:25:100}"$'\n'
+  if [ -n "$details" ]; then
+    # `ps` puts one space between the start, which is 24 characters long, and the command line.
+    busy+="$pid  ${details:0:24}  ${details:25:100}"$'\n'
+  else
+    # The `ps` of Git Bash knows neither option.
+    details="$(tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline")" || true
+    busy+="$pid  ${details:0:100}"$'\n'
+    listed=" and the start of its command line"
+    whole="tr '\\0' ' ' </proc/<id>/cmdline"
+  fi
 done < <(find /proc/[0-9]*/cwd -maxdepth 0 -printf '%p\t%l\n' 2>/dev/null)
 if [ -n "$busy" ]; then
   again="$(printf '%q' "$name")${discard_ignored:+ --discard-ignored}"
   cat >&2 <<ADVICE
-Processes that work in the worktree, each with its id, its start and the start of its command line:
+Processes that work in the worktree, each with its id$listed:
 ${busy}
 To see all of a command line:
-  ps -ww -o args= -p <id>
+  $whole
 - Your own shell: leave the worktree in the same command:
   cd $(printf '%q' "$main") && scripts/worktree-done $again
   In Claude Code, call ExitWorktree with action: "keep" first if you entered with EnterWorktree.
@@ -127,7 +143,38 @@ ADVICE
   refuse "the processes above work in $worktree"
 fi
 
-git worktree remove "$worktree"
+if ! git worktree remove "$worktree"; then
+  # Git deletes the files first and the registration next, whether or not it could delete all files.
+  registered="$(git worktree list --porcelain)"
+  if grep -qxF "worktree $worktree" <<<"$registered"; then
+    echo "scripts/worktree-done: Git did not remove $worktree; its error is above. The branches were not touched." >&2
+    exit 1
+  fi
+  finish="cd $(printf '%q' "$main")" cause=""
+  {
+    echo "scripts/worktree-done: Git could not finish removing $worktree; its error is above. What is left:"
+    if [ -e "$worktree" ]; then
+      echo "  the folder $worktree"
+      finish+=" && rm -rf $(printf '%q' "$worktree")"
+      if command -v cygpath >/dev/null; then
+        cause="Most likely a program still works in the folder, such as a terminal or an editor. End it if it is
+yours, and otherwise tell the user. "
+      else
+        cause="Most likely it holds files of another user, such as the root of a container. Have the folder deleted
+with that user's rights. "
+      fi
+    fi
+    echo "  the branch $branch"
+    finish+=" && git branch -D $(printf '%q' "$branch")"
+    if [ -n "$pushed" ]; then
+      echo "  the branch $branch on origin"
+      finish+=" && git push --force-with-lease=$(printf '%q' "$branch:$pushed") origin $(printf '%q' ":refs/heads/$branch")"
+    fi
+    echo "${cause}Then finish with:"
+    echo "  $finish"
+  } >&2
+  exit 1
+fi
 git branch --quiet -D "$branch"
 echo "removed worktree $worktree"
 echo "removed branch   $branch (was ${commit:0:12})"

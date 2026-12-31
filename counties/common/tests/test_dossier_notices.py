@@ -1,6 +1,6 @@
 """Ticket #112: each notice and policy sentence is stated once, and every surface prints it.
 
-Driven through the four shared routes against both real county adapters, as the
+Driven through the four shared routes against every real county adapter, as the
 characterization pins are, with the builders checked against the fake adapter in
 ``test_analysis.py``. The sentences are written out here as literals, not read back from
 the code under test.

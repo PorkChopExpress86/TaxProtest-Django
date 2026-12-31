@@ -94,14 +94,14 @@ that skips extracting uses the files extracted before, which lack that file when
 - `is_active`, `import_date`, `import_batch_id`.
 
 #### `AssessmentHistory` (`data_assessmenthistory`)
-Shared by both counties and defined in [`counties/common/tax_models.py`](../../counties/common/tax_models.py), like the two tables below. One row per `(account_number, tax_year, county)`.
-- `account_number`, `tax_year`, `county` (`harris` or `brazos`).
+Holds the rows of every county. Defined in [`counties/common/tax_models.py`](../../counties/common/tax_models.py), like the two tables below. One row per `(account_number, tax_year, county)`.
+- `account_number`, `tax_year`, `county` (`harris`, `brazos` or `brazoria`).
 - `market_value`, `appraised_value`, `assessed_value`.
-- `prior_market_value`, `prior_appraised_value`, `new_construction_value`: from `real_acct.txt`; empty for Brazos.
-- `cap_account`: whether a cap lowered the year's value, never which one. Harris stores HCAD's own `Y`, `N` or `Pending`; the Brazos import sets `Y` when `appraised_value` exceeds `assessed_value`, and otherwise leaves it blank.
+- `prior_market_value`, `prior_appraised_value`, `new_construction_value`: from `real_acct.txt`; empty for Brazos and Brazoria.
+- `cap_account`: whether a cap lowered the year's value, never which one. Harris stores HCAD's own `Y`, `N` or `Pending`; the Brazos and Brazoria imports set `Y` when `appraised_value` exceeds `assessed_value`, and otherwise leave it blank.
 
 #### `TaxUnitRate` & `PropertyJurisdictionExemption`
-- Taxing entity tax rates and property-specific jurisdiction exemptions for tax impact calculations.
+- Taxing entity tax rates and property-specific jurisdiction exemptions for tax impact calculations. Both tables hold the rows of every county, told apart by `county`.
 
 ---
 
@@ -173,6 +173,11 @@ docker compose exec web python manage.py reconcile_property_data
 
 `import_all_data` publishes at once when its candidate qualifies. Any other candidate is held for
 review, and the published data stays as it is.
+
+In each county, a property import that publishes or holds a candidate prints how many of its homes are ready:
+"Homes ready in this import: 9 for search, 9 for comparables, 9 for reports." Far fewer homes for comparables
+than for search can mean thin map data. "Not supported" means that the import lacks what the outcome needs, for
+example the map data. An Incomplete import, defined in [CONTEXT.md](../../CONTEXT.md), prints no such line.
 
 The first import into an empty database has no homes to lose, so it needs no review. `web` starts it by
 itself, so do not run command 1 for it. Wait until it has ended before you run `validate_data`, which checks
@@ -706,7 +711,7 @@ approve.
 ### Old import files
 
 To see each folder of kept import files, which one the next import starts from, and what to do when
-files in it are lost or changed, run this for `harris` or `brazos`:
+files in it are lost or changed, run this with the county's name:
 
 ```bash
 docker compose exec web python manage.py show_import_sources --county harris
@@ -783,7 +788,8 @@ docker compose exec web python manage.py cleanup_import_sources --county harris 
 
 **When an import stops** with `Retained source files changed or are unavailable: <operation id>`, run
 `show_import_sources` for its county and do the step that it names. A missing extracted file is in its
-zip, usually the one in the same import's copy of the download folder.
+zip, usually the one in the same import's copy of the download folder. The steps for a lost file in this
+section are for Harris and Brazos. There are none for Brazoria yet.
 
 The command does not check a folder outside the county's own, given with `--download-root` or
 `--extract-root`, and says so. For such a folder, put the files back that the error names. If nobody

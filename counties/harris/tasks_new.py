@@ -253,7 +253,9 @@ def _run_authoritative_import(
 
 def _run_authoritative_pipeline(**options: Any) -> dict[str, Any]:
     """The serialized result of ``_run_authoritative_import``, as a Celery task returns it."""
-    result, _ = _run_authoritative_import(**options)
+    result, disposition = _run_authoritative_import(**options)
+    if disposition.ready_homes:
+        logger.info(disposition.ready_homes)
     return result
 
 

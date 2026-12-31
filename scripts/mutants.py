@@ -22,26 +22,37 @@ A mutant is caught when the command exits 1 and names a failed test, as pytest d
 failure is "unclear", and the end of its output says which it is: a mutant that stops the tests from
 starting shows nothing about them, so rewrite it; a shell test that ``set -e`` ended did catch it.
 Exits 0 only when every mutant is caught.
+
+On Windows, call it from Git Bash with ``python``: ``python scripts/mutants.py - scripts/dc ...``.
+Ctrl+C stops the commands and removes the copies there too. A Python that ``kill``, a time limit or
+Windows ends cannot do that: remove its ``mutants-`` directory from the temporary directory, and see
+"No container left behind" in docs/guides/WORKTREES.md for its containers.
 """
 
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import tomllib
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from pathlib import Path
 from typing import NoReturn
 
 ROOT = Path(__file__).resolve().parents[1]
+WINDOWS = os.name == "nt"
 # pytest's summary lines and the ones scripts/tests print. A captured log line has more spaces.
 FAILURE = re.compile(r"FAILED |ERROR \S|SUBFAILED|FAIL: ")
 
-running: set[subprocess.Popen[str]] = set()
+#: The running commands, each with the copy it runs in.
+running: dict[subprocess.Popen[str], Path] = {}
 stopping = threading.Event()
 
 
@@ -58,11 +69,21 @@ def is_python(text: str) -> bool:
     return True
 
 
+def mutated(original: str, mutant: dict[str, str]) -> tuple[str, int]:
+    """The file's text with the mutant in it, and how often ``old`` occurs.
+
+    A mutant's line breaks stand for the file's, which are CRLF in some files.
+    """
+    old = "\r?\n".join(re.escape(line) for line in mutant["old"].split("\n"))
+    new = mutant["new"].replace("\n", "\r\n" if "\r\n" in original else "\n")
+    return re.subn(old, lambda _: new, original)
+
+
 def read_mutants(source: str, files: list[str]) -> dict[str, dict[str, str]]:
     try:
-        text = sys.stdin.read() if source == "-" else Path(source).read_text()
-        mutants = tomllib.loads(text)
-    except (OSError, tomllib.TOMLDecodeError) as error:
+        content = sys.stdin.buffer.read() if source == "-" else Path(source).read_bytes()
+        mutants = tomllib.loads(content.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         stop(f"cannot read the mutants: {error}")
     if not mutants:
         stop("no mutants given")
@@ -73,14 +94,13 @@ def read_mutants(source: str, files: list[str]) -> dict[str, dict[str, str]]:
         path = ROOT / mutant["file"]
         if mutant["file"] not in files or path.is_symlink():
             stop(f"{name}: {mutant['file']} is not the path of a checkout file from its root")
-        original = path.read_text()
-        found = original.count(mutant["old"])
+        original = path.read_bytes().decode("utf-8")
+        changed, found = mutated(original, mutant)
         if found != 1:
             stop(f"{name}: old occurs {found} times in {mutant['file']}, not once")
         if mutant["old"] == mutant["new"]:
             stop(f"{name}: old and new are the same")
         # Every test that imports it would fail, which looks like a mutant well caught.
-        changed = original.replace(mutant["old"], mutant["new"])
         if path.suffix == ".py" and is_python(original) and not is_python(changed):
             stop(f"{name}: leaves {mutant['file']} with a syntax error")
     return mutants
@@ -91,13 +111,31 @@ def checkout_files() -> list[str]:
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
         cwd=ROOT,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
     )
     if listed.returncode:
         stop(f"cannot list the files of {ROOT}: {listed.stderr.strip()}")
     # A tracked file can be deleted here and not yet committed.
     names = [name for name in listed.stdout.split("\0") if name]
     return [name for name in names if (ROOT / name).is_symlink() or (ROOT / name).is_file()]
+
+
+@contextmanager
+def directory_for_copies() -> Iterator[Path]:
+    directory = tempfile.TemporaryDirectory(prefix="mutants-")
+    try:
+        yield Path(directory.name)
+    finally:
+        # Windows keeps a directory that a program works in, and one that a stopped command had
+        # started can outlive it for a moment.
+        for _ in range(100 if WINDOWS else 0):
+            try:
+                directory.cleanup()
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            directory.cleanup()
 
 
 def copy_checkout(files: list[str], directory: Path, mutant: dict[str, str] | None) -> Path:
@@ -107,25 +145,78 @@ def copy_checkout(files: list[str], directory: Path, mutant: dict[str, str] | No
         shutil.copy2(ROOT / name, target, follow_symlinks=False)
     if mutant:
         path = directory / mutant["file"]
-        path.write_text(path.read_text().replace(mutant["old"], mutant["new"]))
+        changed, _ = mutated(path.read_bytes().decode("utf-8"), mutant)
+        path.write_bytes(changed.encode("utf-8"))
     return directory
+
+
+def find_bash() -> str:
+    # Not a bare "bash": Windows looks for that in System32 first, where WSL can have its own.
+    return shutil.which("bash") or stop("needs Bash: run it from Git Bash")
+
+
+def through_bash(command: list[str], directory: Path) -> list[str]:
+    """Start the command from a Bash script, because Windows itself cannot start one.
+
+    A file, because Git's Bash expands wildcards and braces in the arguments that Python gives it.
+    It records the process id that Git Bash knows, which ``tell_to_stop`` needs. ``exec`` keeps it.
+    """
+    script, process_id = directory.with_suffix(".sh"), directory.with_suffix(".pid")
+    script.write_text(
+        f"echo $$ >{shlex.quote(process_id.as_posix())}\nexec {shlex.join(command)}\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return [find_bash(), script.as_posix()]
+
+
+def tell_to_stop(process: subprocess.Popen[str], directory: Path) -> bool:
+    """Send SIGTERM, not SIGKILL: scripts/dc needs the chance to remove its container.
+
+    Returns whether the command got it, or has already ended.
+    """
+    if not WINDOWS:
+        process.terminate()
+        return True
+    # `terminate` ends a process at once on Windows. A Bash there can send another one a signal.
+    process_id = directory.with_suffix(".pid")
+    sent = subprocess.run(
+        [find_bash(), "-c", 'kill -TERM "$(cat "$0")"', process_id.as_posix()],
+        stderr=subprocess.DEVNULL,
+    )
+    # A Ctrl+C at the terminal reaches the commands too, and can have ended this one.
+    return sent.returncode == 0 or process.poll() is not None
+
+
+def stop_commands() -> None:
+    told: set[subprocess.Popen[str]] = set()
+    # Again for a command that has only just started and has not recorded its process id yet.
+    while waiting := [item for item in running.copy().items() if item[0] not in told]:
+        told.update(process for process, directory in waiting if tell_to_stop(process, directory))
+
+
+def finished(future: "Future[tuple[int, str]]") -> tuple[int, str]:
+    # In short waits, because Windows handles a Ctrl+C only between them.
+    while not future.done():
+        wait([future], timeout=0.5)
+    return future.result()
 
 
 def run(command: list[str], directory: Path) -> tuple[int, str]:
     if stopping.is_set():
         return 143, ""
     process = subprocess.Popen(
-        command,
+        through_bash(command, directory) if WINDOWS else command,
         cwd=directory,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
+        encoding="utf-8",
         errors="replace",
     )
-    running.add(process)
+    running[process] = directory
     output, _ = process.communicate()
-    running.discard(process)
+    del running[process]
     return process.returncode, output
 
 
@@ -149,12 +240,26 @@ def last_lines(output: str) -> str:
     return "".join(f"\n    {line[:160]}" for line in output.strip().splitlines()[-8:])
 
 
+def names_checkout() -> re.Pattern[str]:
+    """Finds this checkout's path in a command, on Windows as C:\\..., C:/... and /c/... ."""
+    # Not a sibling whose name only starts the same, such as a directory of worktrees.
+    end = r"(?![\w.-])"
+    if not WINDOWS:
+        return re.compile(re.escape(str(ROOT)) + end)
+    drive = re.escape(ROOT.drive.rstrip(":"))
+    names = r"[\\/]+".join(re.escape(name) for name in ROOT.parts[1:])
+    return re.compile(rf"(?:{drive}:|/{drive})[\\/]+{names}{end}", re.IGNORECASE)
+
+
 def main() -> int:
+    if WINDOWS:
+        # As on Linux, whatever the console or the file at the other end would use.
+        for stream in (sys.stdout, sys.stderr):
+            stream.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[union-attr]
     if len(sys.argv) < 3 or sys.argv[1].startswith("--"):
         stop("usage: scripts/mutants.py <mutants.toml | -> <command...>")
     command, files = sys.argv[2:], checkout_files()
-    # Not a sibling whose name only starts the same, such as a directory of worktrees.
-    names_root = re.compile(re.escape(str(ROOT)) + r"(?![\w.-])")
+    names_root = names_checkout()
     if any(names_root.search(word) for word in command):
         stop(f"the command names {ROOT}, but it runs in a copy: use paths from the root")
     mutants = read_mutants(sys.argv[1], files)
@@ -162,10 +267,9 @@ def main() -> int:
     jobs = int(os.environ.get("MUTANTS_JOBS", "4"))
 
     with (
-        tempfile.TemporaryDirectory(prefix="mutants-") as directory,
+        directory_for_copies() as copies,
         ThreadPoolExecutor(jobs) as pool,
     ):
-        copies = Path(directory)
         try:
             # All made before the first run starts, so an edit during the run is in none of them.
             unchanged_copy = copy_checkout(files, copies / "unchanged", None)
@@ -175,16 +279,14 @@ def main() -> int:
             }
             unchanged = pool.submit(run, command, unchanged_copy)
             runs = {name: pool.submit(run, command, copy) for name, copy in mutant_copies.items()}
-            code, output = unchanged.result()
+            code, output = finished(unchanged)
             if code:
                 stop(f"the command exits {code} without any mutant:{last_lines(output)}")
-            caught = sum(report(name, *finished.result()) for name, finished in runs.items())
+            caught = sum(report(name, *finished(future)) for name, future in runs.items())
         except BaseException:
-            # SIGTERM, not SIGKILL: scripts/dc needs the chance to remove its container.
             stopping.set()
             pool.shutdown(wait=False, cancel_futures=True)
-            for process in running.copy():
-                process.terminate()
+            stop_commands()
             raise
     print(f"{caught} of {len(mutants)} mutants caught")
     return 0 if caught == len(mutants) else 1

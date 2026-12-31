@@ -78,6 +78,29 @@ docker ps -a --filter name=taxprotest-dc-
 docker compose -p taxprotest-dc-<hash> down -v
 ```
 
+## On Windows
+
+Run the scripts in Git Bash. They work as this guide says, with these differences:
+
+- **`scripts/mutants.py`:** call it with `python`, as in `python scripts/mutants.py - scripts/dc pytest ...`.
+- **`scripts/worktree-done`:** it does not see a program that was started outside Git Bash and works in the
+  worktree, such as an editor or PowerShell. Git then deletes the files but not the folder, and the script
+  says what is left and how to finish.
+- **Shell tests:** `test_ticket.sh`, `test_ci_wait.sh` and `test_find_passed_run.sh` need `jq`. Install it with
+  `winget install -e --id jqlang.jq`, and open a new terminal. A line that starts with `SKIP:` names a case that
+  Windows cannot run.
+- **Time:** the shell tests take far longer than on Linux. Four that ran at the same time took 14 seconds
+  (`test_shuffled_tests.sh`), 44 seconds (`test_mutants.sh`), and a little over 4 minutes each
+  (`test_worktree_done.sh` and `test_ticket.sh`). On Linux none took more than 15 seconds.
+
+These do not work in Git Bash yet:
+
+- `scripts/throwaway-stack` and its test `test_throwaway_stack.sh`
+  ([#736](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/736)).
+- `scripts/benchmark_etl_profiles.sh`, `make`, a container path such as `/app/x` given to `scripts/dc`, and the
+  tests `test_ci_wait.sh` and `test_find_passed_run.sh`
+  ([#737](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/737)).
+
 ## Trying the real stack
 
 `scripts/dc` runs single commands. To see what `web`, `worker` and `beat` do as they start, or to follow a
@@ -149,9 +172,10 @@ Remove only your own worktree: another session can be using one that looks finis
    detached one, so after step 1 save any file you need and run `git worktree remove <path>`. Remove a
    review's worktree when the review ends, not after the merge.
 4. **The branch's worktree:** `scripts/worktree-done <name>`.
-5. **Check:** `git worktree list`, `docker ps -a` and `docker volume ls` show nothing more of yours. On
-   Windows the removal can leave an empty directory under `.claude/worktrees/`: delete it with `rmdir`,
-   which refuses one that holds files.
+5. **Check:** `git worktree list`, `docker ps -a` and `docker volume ls` show nothing more of yours. If
+   `worktree-done` said what is left, finish with the command that it printed, which also deletes the
+   branches. On Windows a plain `git worktree remove` can leave an empty directory under
+   `.claude/worktrees/`: delete it with `rmdir`, which refuses one that holds files.
 
 An abandoned branch gets the same cleanup, but `worktree-done` refuses unmerged commits. Ask the user before
 you delete them.

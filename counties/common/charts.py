@@ -1,7 +1,7 @@
 """Pure-data SVG layout for the two charts every county's report shows.
 
 These return plain dicts of coordinates; the templates draw the SVG. Nothing
-here touches a model, which is why both counties can share one copy.
+here touches a model, which is why every county can share one copy.
 """
 
 from __future__ import annotations

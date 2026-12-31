@@ -415,7 +415,7 @@ class ClosestComparablesTests(TestCase):
 
         self.assertEqual(counts[0], counts[1])
 
-    # -- below the minimum score, in both counties ---------------------------
+    # -- below the minimum score, in Harris and Brazos -----------------------
 
     def test_a_brazos_home_whose_matches_are_all_weak_gets_the_three_closest(self):
         brazos_subject()

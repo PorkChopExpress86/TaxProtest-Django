@@ -9,12 +9,22 @@ set -euo pipefail
 
 seed="${1:?usage: scripts/shuffled-tests <seed>}"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# On Windows, Python is "python", and "python3" can be a Microsoft Store link that only prints a message.
+python=python3
+if ! python3 -c "" &>/dev/null; then
+  python=python
+  python -c 'import sys; sys.exit(sys.version_info < (3,))' &>/dev/null || {
+    echo "scripts/shuffled-tests: neither python3 nor python runs Python 3" >&2
+    exit 1
+  }
+fi
 # The names pytest.ini collects (python_files).
 git ls-files --cached --others --exclude-standard |
   grep -E '(^|/)(tests|test_[^/]*|[^/]*_tests)\.py$' |
-  python3 -c '
+  "$python" -c '
 import random, sys
 files = sorted(sys.stdin.read().split())
 random.Random(sys.argv[1]).shuffle(files)
-print("\n".join(files))
+# As bytes: as text, each line would end with a carriage return on Windows.
+sys.stdout.buffer.write(("\n".join(files) + "\n").encode())
 ' "$seed"

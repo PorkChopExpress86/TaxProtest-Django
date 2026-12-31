@@ -6,14 +6,14 @@ file exists for this (see docs/research/brazos-entity-tax-rates.md, wayfinder
 ticket #8). This command scrapes that page directly. Harris's rates come from
 import_hcad_jur_exempt.
 
-TaxUnitRate is shared with Harris (wayfinder ticket #9): counties.common.tax_impact
-.calculate_tax_impact() is reused verbatim across counties once its three
-backing tables carry a matching county's rows. A unit that BCAD publishes with
-rate 0 has not adopted its rate yet: it gets no row, and loses the one of the
-same year (ADR-0019). Writes and deletes here are always keyed with
-county="brazos" so they never collide with Harris's rows in the same
-table, even if a tax_unit_code happens to match (e.g. a short code like "C1"
-existing in both counties' data independently).
+TaxUnitRate is shared with the other counties (wayfinder ticket #9):
+counties.common.tax_impact.calculate_tax_impact() is reused verbatim across
+counties once its three backing tables carry a matching county's rows. A unit
+that BCAD publishes with rate 0, and with no other rate, has not adopted its
+rate yet: it gets no row, and loses the one of the same year (ADR-0019). Writes
+and deletes here are always keyed with county="brazos" so they never collide
+with another county's rows in the same table, even if a tax_unit_code happens
+to match (e.g. a short code like "C1" existing in Harris's data independently).
 
 Usage:
   python manage.py import_brazos_tax_rates [--year YYYY] [--dry-run]
@@ -126,9 +126,13 @@ class Command(BaseCommand):
             rows_parsed=len(adopted.rates) + len(adopted.at_zero),
             rows_skipped=len(adopted.unread),
         )
-        if adopted.at_zero:
-            # Published until the unit adopts its rate, and stored as no rate (ADR-0019).
-            units = ", ".join(f"{code} ({name})" for code, name in adopted.at_zero.items())
+        # A 0 is published until the unit adopts its rate, and stored as no rate (ADR-0019).
+        with_rate = {code for code, _, _ in adopted.rates}
+        not_adopted = {
+            code: name for code, name in adopted.at_zero.items() if code not in with_rate
+        }
+        if not_adopted:
+            units = ", ".join(f"{code} ({name})" for code, name in not_adopted.items())
             warning = f"No adopted {target_year} rate yet (published as 0) for: {units}"
             operation.warnings.append(warning)
             self.stdout.write(self.style.WARNING(warning))
@@ -141,7 +145,7 @@ class Command(BaseCommand):
         upserted = 0
         with fenced_write():
             TaxUnitRate.objects.filter(
-                county="brazos", tax_year=target_year, tax_unit_code__in=adopted.at_zero
+                county="brazos", tax_year=target_year, tax_unit_code__in=not_adopted
             ).delete()
             for code, name, rate in adopted.rates:
                 TaxUnitRate.objects.update_or_create(

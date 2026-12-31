@@ -7,6 +7,7 @@ from inspect import getdoc
 
 from django.test import SimpleTestCase
 
+from counties.brazoria.adapter import adapter as brazoria_adapter
 from counties.brazos.adapter import adapter as brazos_adapter
 from counties.common.contracts import CountyAdapter, CountyProfile, ScoreComponent
 from counties.harris.adapter import HARRIS_PROFILE
@@ -81,8 +82,8 @@ class CountyAdapterCapabilityQuestionTests(SimpleTestCase):
         self.assertIn("capabilities", CountyAdapter.__abstractmethods__)
         self.assertFalse(hasattr(CountyAdapter, "unavailable_reason"))
 
-    def test_both_counties_answer_through_capabilities_alone(self):
-        for adapter in (harris_adapter, brazos_adapter):
+    def test_every_county_answers_through_capabilities_alone(self):
+        for adapter in (harris_adapter, brazos_adapter, brazoria_adapter):
             with self.subTest(county=adapter.profile.slug):
                 self.assertFalse(hasattr(adapter, "unavailable_reason"))
 

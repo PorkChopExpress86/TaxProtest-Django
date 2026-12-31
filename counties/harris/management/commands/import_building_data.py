@@ -95,6 +95,8 @@ class Command(BaseCommand):
         )
         # A failed run has raised by now, so there are no errors to print.
         write_stored_warnings(self, result["operation_id"], printed_errors=())
+        if disposition.ready_homes:
+            self.stdout.write(disposition.ready_homes)
         if disposition.kind is ImportDispositionKind.HELD:
             self.stdout.write(self.style.WARNING(disposition.notice))
             return

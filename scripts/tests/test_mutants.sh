@@ -3,6 +3,8 @@
 set -euo pipefail
 
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/mutants.py"
+# shellcheck source=scripts/tests/windows.sh
+source "$(dirname "${BASH_SOURCE[0]}")/windows.sh"
 TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 
@@ -37,7 +39,7 @@ MODE=$'[mode]\nfile = "code.py"\nold = \'"on"\'\nnew = \'"off"\'\n'
 # Run mutants.py on the TOML in $1 with the command that follows; sets output and status.
 mutants() {
     status=0
-    output="$(printf '%s' "$1" | python3 "$repo/scripts/mutants.py" - "${@:2}" 2>&1)" || status=$?
+    output="$(printf '%s' "$1" | "$PYTHON" "$repo/scripts/mutants.py" - "${@:2}" 2>&1)" || status=$?
     [ -z "$(ls -A "$TMPDIR")" ] || fail "copies were left behind: $(ls "$TMPDIR")"
 }
 
@@ -93,8 +95,9 @@ refused "a missing text" "${LIMIT/limit = 5/limit = 9}" "limit: old occurs 0 tim
 refused "a repeated text" $'[a]\nfile = "code.py"\nold = " = "\nnew = ""\n' "a: old occurs 3 times"
 refused "an unchanged text" "${LIMIT/limit = 6/limit = 5}" "limit: old and new are the same"
 refused "a syntax error" "${LIMIT/limit = 6/limit = }" "limit: leaves code.py with a syntax error"
-ln -s "$repo/code.py" "$repo/link.py"
-for path in none.py ignored.txt deleted.txt link.py ../repo/code.py "$repo/code.py"; do
+paths=(none.py ignored.txt deleted.txt ../repo/code.py "$repo/code.py")
+if symlink "$repo/code.py" "$repo/link.py" "a mutant of a link"; then paths+=(link.py); fi
+for path in "${paths[@]}"; do
     refused "the path $path" "${LIMIT/code.py/$path}" "limit: $path is not the path of a checkout file"
 done
 [ "$(cat "$repo/code.py")" = "$before" ] || fail "a refused mutant changed the checkout"
@@ -105,9 +108,40 @@ refused "an empty list" "" "no mutants given"
 mutants "$LIMIT" bash "$repo/tests.sh"
 [ "$status" = 2 ] || fail "a command that names the checkout exited $status: $output"
 [[ "$output" == *"it runs in a copy: use paths from the root"* ]] || fail "unclear: $output"
-rm "$repo/link.py"
+rm -f "$repo/link.py"
 mutants "$LIMIT" bash -c 'bash tests.sh' - "$repo-other/tests.sh"
 [ "$status" = 0 ] || fail "a command that names another directory exited $status: $output"
+if [ -n "$ON_WINDOWS" ]; then
+    # The other ways to write its path, inside a text because Git Bash rewrites an argument that is a path.
+    full="$(cygpath -m "$repo")"
+    unix="/${full:0:1}${full:2}"
+    for path in "$full" "${full//\//\\}" "$unix" "${full,,}" "${unix,,}"; do
+        mutants "$LIMIT" bash -c "bash tests.sh; : '$path/tests.sh'"
+        [ "$status" = 2 ] || fail "a command that names $path exited $status: $output"
+        [[ "$output" == *"it runs in a copy: use paths from the root"* ]] || fail "unclear: $output"
+    done
+fi
+
+# A script is a command too, and its arguments reach it as they are.
+printf '#!/usr/bin/env bash\necho "arguments: $*"\nexec bash tests.sh\n' >"$repo/run-tests"
+chmod +x "$repo/run-tests"
+# shellcheck disable=SC2016
+mutants "$MODE" ./run-tests '*.py' '{a,b}' "it's" '$HOME' 'a  "b"'
+[[ "$output" == *$'\n    arguments: *.py {a,b} it\'s $HOME a  "b"\n'* ]] || fail "changed arguments: $output"
+rm "$repo/run-tests"
+
+# A mutated file keeps its line ends, and a mutant's line breaks stand for them.
+printf 'a = 1\r\nb = 2\r\n' >"$repo/crlf.py"
+printf 'a = 1\nb = 2\n' >"$repo/lf.py"
+for file in crlf lf; do
+    # shellcheck disable=SC2016
+    mutants "[lines]"$'\n'"file = \"$file.py\""$'\nold = "1\\nb"\nnew = "3\\nc"\n' bash -c \
+        'if grep -q "a = 3" "$1"; then od -An -c "$1"; echo "FAIL: x"; exit 4; fi' - "$file.py"
+    end='\n'
+    [ "$file" = lf ] || end='\r\n'
+    [[ "$(tr -d ' ' <<<"$output")" == *"a=3${end}c=2${end}"* ]] || fail "$file.py lost its line ends: $output"
+done
+rm "$repo/crlf.py" "$repo/lf.py"
 
 # An unpacked archive of the repository is no checkout: nothing says which files belong to it.
 mkdir -p "$TEST_ROOT/archive/scripts"
@@ -115,14 +149,20 @@ cp "$SCRIPT" "$TEST_ROOT/archive/scripts/"
 cp "$repo/code.py" "$TEST_ROOT/archive/"
 status=0
 output="$(printf '%s' "$LIMIT" | GIT_CEILING_DIRECTORIES="$TEST_ROOT" \
-    python3 "$TEST_ROOT/archive/scripts/mutants.py" - true 2>&1)" || status=$?
+    "$PYTHON" "$TEST_ROOT/archive/scripts/mutants.py" - true 2>&1)" || status=$?
 [ "$status" = 2 ] || fail "an unpacked archive exited $status: $output"
 [[ "$output" == *"cannot list the files of"* ]] || fail "unclear: $output"
+
+if [ -n "$ON_WINDOWS" ]; then
+    echo "SKIP: a stopped run: kill ends Python on Windows before it can stop its commands and remove its copies"
+    echo "All mutants checks passed."
+    exit
+fi
 
 # A stopped run stops its commands, with a signal they can act on, and removes its copies.
 printf '%s' "$LIMIT$UNIT" >"$TEST_ROOT/mutants.toml"
 # shellcheck disable=SC2016
-MUTANTS_JOBS=2 python3 "$repo/scripts/mutants.py" "$TEST_ROOT/mutants.toml" bash -c \
+MUTANTS_JOBS=2 "$PYTHON" "$repo/scripts/mutants.py" "$TEST_ROOT/mutants.toml" bash -c \
     'trap "echo stopped >>'"$TEST_ROOT"'/log; kill \$!; exit 143" TERM
     echo started >>'"$TEST_ROOT"'/log; sleep 20 & wait' >/dev/null 2>&1 &
 stopped=$!

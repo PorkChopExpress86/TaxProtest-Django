@@ -153,6 +153,8 @@ class Command(BaseCommand):
         # A strict run never ends incomplete, so it keeps failing if one ever does.
         if disposition.kind is ImportDispositionKind.FAILED or disposition.incomplete:
             raise CommandError("Authoritative modern ETL import failed")
+        if disposition.ready_homes:
+            self.stdout.write(disposition.ready_homes)
         if disposition.kind is ImportDispositionKind.HELD:
             self.stdout.write(self.style.WARNING(disposition.notice))
             return

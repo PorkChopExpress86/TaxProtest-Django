@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Behavior checks for scripts/worktree-done. Runs with Bash, real git repositories in a temporary
-# directory, wrappers around git and ps that can fail a fetch and end a process, and fake docker and
-# sleep; it never contacts GitHub or a Docker daemon.
+# directory, wrappers around git and ps that can fail a fetch or a worktree's removal and end a process, and
+# fake docker and sleep; it never contacts GitHub or a Docker daemon.
 set -euo pipefail
 
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/worktree-done"
-TEST_ROOT="$(cd "$(mktemp -d)" && pwd -P)"
+# shellcheck source=scripts/tests/windows.sh
+source "$(dirname "${BASH_SOURCE[0]}")/windows.sh"
+UNIX_ROOT="$(cd "$(mktemp -d)" && pwd -P)"
+TEST_ROOT="$(as_git_prints "$UNIX_ROOT")"
 copy=""     # a directory that a test makes in the real /tmp
 waiting=()  # processes that a test started
 clean_up() {
@@ -37,7 +40,9 @@ case "$*" in
     *) exit 1 ;;
 esac
 FAKE
-# The first fetch fails while FAKE_COLLISION is set, as when two fetches lock one ref.
+# The first fetch fails while FAKE_COLLISION is set, as when two fetches lock one ref. While FAKE_HELD is
+# set, Git deletes the files and the registration of a worktree that it removes, and fails: "all" leaves the
+# folder there, "nothing" does not.
 export REAL_GIT COLLIDED="$TEST_ROOT/collided"
 REAL_GIT="$(command -v git)"
 cat >"$TEST_ROOT/bin/git" <<'FAKE'
@@ -45,6 +50,12 @@ cat >"$TEST_ROOT/bin/git" <<'FAKE'
 if [ "$1" = fetch ] && [ -n "${FAKE_COLLISION:-}" ] && [ ! -e "$COLLIDED" ]; then
     touch "$COLLIDED"
     exit 1
+fi
+if [ "$1 $2" = "worktree remove" ] && [ -n "${FAKE_HELD:-}" ]; then
+    "$REAL_GIT" "$@"
+    [ "$FAKE_HELD" = nothing ] || mkdir "$3"
+    echo "error: failed to delete '$3': Permission denied" >&2
+    exit 255
 fi
 exec "$REAL_GIT" "$@"
 FAKE
@@ -59,7 +70,7 @@ FAKE
 REAL_SLEEP="$(command -v sleep)"
 printf '#!/usr/bin/env bash\n' >"$TEST_ROOT/bin/sleep"
 chmod +x "$TEST_ROOT"/bin/*
-export PATH="$TEST_ROOT/bin:$PATH"
+export PATH="$UNIX_ROOT/bin:$PATH"
 
 MAIN="$TEST_ROOT/main"
 git init --quiet --bare "$TEST_ROOT/origin.git"
@@ -160,7 +171,7 @@ make_worktree Serving
 merge Serving
 FAKE_INSTANCE=tpverify-serving expect_refused Serving "verify instance"
 stack_project() { # of worktree $1
-    printf 'tpstack-%s-%08x' "${1,,}" "$(printf '%s' "$TEST_ROOT/wt/$1" | cksum | cut -d ' ' -f 1)"
+    printf 'tpstack-%s-%08x' "${1,,}" "$(printf '%s' "$UNIX_ROOT/wt/$1" | cksum | cut -d ' ' -f 1)"
 }
 FAKE_INSTANCE="$(stack_project Serving)" expect_refused Serving "throwaway stack"
 FAKE_VOLUME="$(stack_project Serving)" expect_refused Serving "throwaway stack"
@@ -199,16 +210,74 @@ expect_removed unreachable
 # From inside the worktree, with its own copy of the script and its path.
 make_worktree own-copy
 merge own-copy
-(cd "$TEST_ROOT/wt/own-copy" && scripts/worktree-done "$TEST_ROOT/wt/own-copy/") >/dev/null ||
+(cd "$TEST_ROOT/wt/own-copy" && scripts/worktree-done "$UNIX_ROOT/wt/own-copy/") >/dev/null ||
     fail "the worktree's own copy did not remove it"
 if has_worktree own-copy || has_local own-copy || has_pushed own-copy; then fail "own-copy remains"; fi
+
+# Git stops before it changes anything.
+make_worktree locked
+merge locked
+git -C "$MAIN" worktree lock "$TEST_ROOT/wt/locked"
+expect_refused locked "Git did not remove $TEST_ROOT/wt/locked; its error is above. The branches were not touched."
+grep -q "locked working tree" "$TEST_ROOT/output" || fail "locked: Git's error is not shown"
+has_pushed locked || fail "locked: the refused run removed the pushed branch"
+git -C "$MAIN" worktree unlock "$TEST_ROOT/wt/locked"
+expect_removed locked
+
+# The command that a run gave to finish a removal.
+finish_command() { sed -n 's/^  cd /cd /p' "$TEST_ROOT/output"; }
+# Git deletes the registration and fails, with the folder left or gone. The likely cause of a folder that is
+# left differs: a program that works in it on Windows, files of another user on Linux.
+for held in all nothing; do
+    make_worktree "held-$held"
+    merge "held-$held"
+    folder="$TEST_ROOT/wt/held-$held"
+    if FAKE_HELD="$held" run "held-$held"; then fail "held-$held: a removal that failed counts as done"; fi
+    grep -q "Permission denied" "$TEST_ROOT/output" || fail "held-$held: Git's error is not shown"
+    has_local "held-$held" && has_pushed "held-$held" || fail "held-$held: a branch is gone"
+    grep -qxF "  the branch held-$held" "$TEST_ROOT/output" || fail "held-$held: the branch is not named"
+    grep -qxF "  the branch held-$held on origin" "$TEST_ROOT/output" || fail "held-$held: origin's is not named"
+    named=0
+    grep -qxF "  the folder $folder" "$TEST_ROOT/output" || named=$?
+    [ "$named" = "$([ "$held" = all ] && echo 0 || echo 1)" ] || fail "held-$held: $(cat "$TEST_ROOT/output")"
+    if [ -z "$ON_WINDOWS" ]; then cause="files of another user"; else cause="a program still works in"; fi
+    named=0
+    grep -qF "Most likely" "$TEST_ROOT/output" && grep -qF "$cause" "$TEST_ROOT/output" || named=$?
+    [ "$named" = "$([ "$held" = all ] && echo 0 || echo 1)" ] || fail "held-$held: cause: $(cat "$TEST_ROOT/output")"
+    # A second run cannot finish it, and the command that the first one gives can.
+    finish="$(finish_command)"
+    if run "held-$held"; then fail "held-$held: a second run went on"; fi
+    bash -c "$finish" >/dev/null 2>&1 || fail "held-$held: this does not finish it: $finish"
+    if has_worktree "held-$held" || has_local "held-$held" || has_pushed "held-$held"; then
+        fail "held-$held remains after: $finish"
+    fi
+done
+# Someone pushes to the branch before the reader finishes: their commit stays on origin.
+make_worktree held-raced
+merge held-raced
+if FAKE_HELD=all run held-raced; then fail "held-raced: a removal that failed counts as done"; fi
+git -C "$TEST_ROOT/github" checkout --quiet held-raced
+git -C "$TEST_ROOT/github" commit --quiet --allow-empty -m "pushed meanwhile"
+git -C "$TEST_ROOT/github" push --quiet origin held-raced
+if bash -c "$(finish_command)" >/dev/null 2>&1; then fail "held-raced: the deletion on origin was not refused"; fi
+if has_local held-raced; then fail "held-raced: the command stopped before the push"; fi
+has_pushed held-raced || fail "held-raced: a commit pushed meanwhile was deleted"
+# GitHub has already deleted the branch. The folder can be gone too before the reader finishes.
+make_worktree held-deleted
+merge held-deleted
+git -C "$TEST_ROOT/origin.git" update-ref -d refs/heads/held-deleted
+if FAKE_HELD=all run held-deleted; then fail "held-deleted: a removal that failed counts as done"; fi
+if grep -q "on origin" "$TEST_ROOT/output"; then fail "held-deleted: it names a branch that is not on origin"; fi
+rm -r "$TEST_ROOT/wt/held-deleted"
+bash -c "$(finish_command)" >/dev/null 2>&1 || fail "held-deleted: this does not finish it: $(finish_command)"
+if has_local held-deleted; then fail "held-deleted: the local branch is still there"; fi
 
 # Two worktrees with one directory name: which is meant?
 make_worktree twin
 merge twin
 git -C "$MAIN" worktree add --quiet --no-track "$TEST_ROOT/wt2/twin" -b other-twin origin/main 2>/dev/null
 expect_refused twin "several worktrees"
-run "$TEST_ROOT/wt2/twin" || fail "twin by path: $(cat "$TEST_ROOT/output")"
+run "$UNIX_ROOT/wt2/twin" || fail "twin by path: $(cat "$TEST_ROOT/output")"
 [ ! -d "$TEST_ROOT/wt2/twin" ] || fail "the twin named by its path is still there"
 has_worktree twin || fail "the other twin was removed"
 
@@ -256,9 +325,15 @@ make_worktree busy
 merge busy
 work_in "$TEST_ROOT/wt/busy"
 expect_refused busy "processes above work in"
-grep -qF "$pid  $("$REAL_PS" -o lstart= -p "$pid")  $REAL_SLEEP 60" "$TEST_ROOT/output" ||
-    fail "busy: no line with the id, start and command line: $(cat "$TEST_ROOT/output")"
-grep -qF "ps -ww -o args= -p <id>" "$TEST_ROOT/output" || fail "busy: no command that shows a whole command line"
+if [ -z "$ON_WINDOWS" ]; then
+    grep -qF "$pid  $("$REAL_PS" -o lstart= -p "$pid")  $REAL_SLEEP 60" "$TEST_ROOT/output" ||
+        fail "busy: no line with the id, start and command line: $(cat "$TEST_ROOT/output")"
+    grep -qF "ps -ww -o args= -p <id>" "$TEST_ROOT/output" || fail "busy: no command that shows a whole command line"
+    grep -qF "each with its id, its start and the start of its command line:" "$TEST_ROOT/output" ||
+        fail "busy: the list is not explained"
+else
+    echo "SKIP: busy, the start of a process: the ps of Git Bash cannot give it"
+fi
 if grep -q "find:" "$TEST_ROOT/output"; then fail "busy: the errors of find are shown"; fi
 has_pushed busy || fail "busy: the refused run removed the pushed branch"
 grep -qxF "  cd $MAIN && scripts/worktree-done busy" "$TEST_ROOT/output" ||
@@ -267,6 +342,13 @@ expect_refused busy "processes above work in" --discard-ignored
 grep -qxF "  cd $MAIN && scripts/worktree-done busy --discard-ignored" "$TEST_ROOT/output" ||
     fail "busy: the command that leaves the worktree lost the option"
 expect_listed "$pid"
+# The ps of Git Bash refuses these options.
+FAKE_PS="echo 'ps: unknown option -- o' >&2; exit 1" expect_refused busy "processes above work in"
+grep -qxF "$pid  $REAL_SLEEP 60 " "$TEST_ROOT/output" ||
+    fail "busy: no line with the id and command line: $(cat "$TEST_ROOT/output")"
+grep -qF "each with its id and the start of its command line:" "$TEST_ROOT/output" || fail "busy: wrong columns"
+whole="$(sed -n 's/^  tr /tr /p' "$TEST_ROOT/output")"
+[ "$(bash -c "${whole/<id>/$pid}")" = "$REAL_SLEEP 60 " ] || fail "busy: this shows no command line: $whole"
 end "$pid"
 expect_removed busy
 if grep -q "find:" "$TEST_ROOT/output"; then fail "busy: the errors of find are shown"; fi
@@ -284,12 +366,13 @@ expect_removed busy-below
 
 make_worktree linked
 merge linked
-ln -s "$TEST_ROOT/wt/linked" "$TEST_ROOT/link"
-work_in "$TEST_ROOT/link"
-expect_refused linked "processes above work in"
-expect_listed "$pid"
-has_pushed linked || fail "linked: the refused run removed the pushed branch"
-end "$pid"
+if symlink "$TEST_ROOT/wt/linked" "$TEST_ROOT/link" "linked"; then
+    work_in "$TEST_ROOT/link"
+    expect_refused linked "processes above work in"
+    expect_listed "$pid"
+    has_pushed linked || fail "linked: the refused run removed the pushed branch"
+    end "$pid"
+fi
 expect_removed linked
 
 # The shell that calls the script is in the worktree, and goes on after the refusal.
@@ -303,7 +386,7 @@ bash -c '
     cd "$1/main" && scripts/worktree-done calling >"$1/output-after" 2>&1
 ' caller "$TEST_ROOT" || fail "calling: exit $?: $(cat "$TEST_ROOT/output" "$TEST_ROOT/output-after")"
 expect_listed "$(cat "$TEST_ROOT/caller")"
-[ "$(cat "$TEST_ROOT/directory")" = "$TEST_ROOT/wt/calling" ] || fail "calling: the shell lost its directory"
+[ "$(cat "$TEST_ROOT/directory")" = "$UNIX_ROOT/wt/calling" ] || fail "calling: the shell lost its directory"
 if has_worktree calling || has_local calling || has_pushed calling; then fail "calling remains"; fi
 
 # The shell stays in the worktree while its command works in the main checkout.

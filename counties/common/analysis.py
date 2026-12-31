@@ -467,6 +467,11 @@ def clamped_float(value: Any, default: float, lower: float, upper: float) -> flo
     return max(lower, min(upper, parsed))
 
 
+def can_lower_protest_score(min_score: float) -> bool:
+    """Whether the report's slider, which shows ``min_score`` rounded half up, can go lower."""
+    return min_score >= PROTEST_MIN_MIN_SCORE + 0.5
+
+
 @dataclass(frozen=True)
 class ProtestCompRow:
     """Formatted comparable property row for evidence tables and exports."""
@@ -515,7 +520,7 @@ class ComparableShortfall:
 
     @property
     def guidance(self) -> str:
-        if self.min_score <= PROTEST_MIN_MIN_SCORE:
+        if not can_lower_protest_score(self.min_score):
             return "The minimum score is already at its lowest setting; this is thin evidence."
         return (
             f"Lower the minimum score to find at least {MIN_COMPS_FOR_RECOMMENDATION} comparables."
@@ -558,6 +563,11 @@ class ProtestEvidenceDossier:
     def comparable_count(self) -> int:
         """How many comparables the report found: the one count every surface states."""
         return len(self.comp_rows)
+
+    @property
+    def can_lower_score(self) -> bool:
+        """Whether the page may advise to lower the minimum score."""
+        return can_lower_protest_score(self.min_score)
 
     @property
     def tax_totals_notice(self) -> str:

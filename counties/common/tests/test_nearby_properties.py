@@ -1,4 +1,4 @@
-"""The shared nearest-properties search, over both counties' homes.
+"""The shared nearest-properties search, over every county's homes.
 
 The search tries ``NEARBY_FIRST_SEARCH_MILES`` before the full radius. That is a shortcut
 only: ``StagedSearchTests`` compares it with one search of the full radius, through each
@@ -19,15 +19,21 @@ from django.db.models import QuerySet
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
+from counties.brazoria.models import PropertyAccount as BrazoriaPropertyAccount
+from counties.brazoria.similarity import find_similar_properties as find_similar_brazoria
 from counties.brazos.models import PropertyAccount
 from counties.brazos.similarity import find_similar_properties as find_similar_brazos
 from counties.common.similarity_math import nearby_properties
 from counties.common.tests.similarity_scenarios import (
+    BRAZORIA_LAT,
+    BRAZORIA_LON,
+    BRAZORIA_TAX_YEAR,
     BRAZOS_LAT,
     BRAZOS_LON,
     BRAZOS_TAX_YEAR,
     HARRIS_LAT,
     HARRIS_LON,
+    brazoria_property,
     brazos_property,
     harris_property,
 )
@@ -79,11 +85,24 @@ def _brazos_home(key: str, north: float, east: float = 0.0, *, bedrooms: int = 4
     )
 
 
-HOMES: dict[str, Callable[..., None]] = {"harris": _harris_home, "brazos": _brazos_home}
+def _brazoria_home(key: str, north: float, east: float = 0.0, *, bedrooms: int = 4) -> None:
+    brazoria_property(
+        key,
+        **_offsets(BRAZORIA_LAT, north, east),
+        improvements=({"year_built": 2005, "building": {"bedrooms": bedrooms}},),
+    )
+
+
+HOMES: dict[str, Callable[..., None]] = {
+    "harris": _harris_home,
+    "brazos": _brazos_home,
+    "brazoria": _brazoria_home,
+}
 #: Each county's public search, and the field that holds a home's key.
 SEARCHES: dict[str, tuple[Callable[..., list[dict]], str]] = {
     "harris": (find_similar_harris, "account_number"),
     "brazos": (partial(find_similar_brazos, tax_year=BRAZOS_TAX_YEAR), "prop_id"),
+    "brazoria": (partial(find_similar_brazoria, tax_year=BRAZORIA_TAX_YEAR), "prop_id"),
 }
 
 
@@ -95,6 +114,7 @@ class StagedSearchTests(TestCase):
         """Leave only this place's homes in the county, and return the subject's key."""
         PropertyRecord.objects.all().delete()
         PropertyAccount.objects.all().delete()
+        BrazoriaPropertyAccount.objects.all().delete()
         prefix = f"N{list(PLACES).index(place)}"
         HOMES[county](f"{prefix}0000000000", 0)
         for index, (north, east) in enumerate(PLACES[place], start=1):
@@ -168,6 +188,7 @@ class StagedSearchTests(TestCase):
 CANDIDATES: dict[str, tuple[QuerySet, Decimal, Decimal]] = {
     "harris": (PropertyRecord.objects.all(), HARRIS_LAT, HARRIS_LON),
     "brazos": (PropertyAccount.objects.all(), BRAZOS_LAT, BRAZOS_LON),
+    "brazoria": (BrazoriaPropertyAccount.objects.all(), BRAZORIA_LAT, BRAZORIA_LON),
 }
 
 
