@@ -49,6 +49,9 @@ First it says "Coordinates with source provenance are unavailable", then it list
   `BC0000000006` is `exact` and 10 m from its point, `BC0000000007` is `no_street_type` and 2,000 m from it, and
   the other two have no point. It changes no home, and `accuracy` has the printed numbers. With `--apply` it is
   refused, and after `stage-no-layer` too.
+- **Without the geocoder:** `$P run --skip-geocoder` after `stage` measures `match_rate=0.3333`, and with
+  `--apply` it places `BC0000000001` alone. `VERIFY_DOWN=geocoder` beside it still exits 0, because the geocoder
+  is not asked.
 - **A service that fails:** `VERIFY_DOWN=points $P run` or `VERIFY_DOWN=geocoder $P run` exits 1 without a
   measurement.
 - **Another year:** `VERIFY_YEAR=2024 $P run` is refused, because the seeded homes are of 2025.

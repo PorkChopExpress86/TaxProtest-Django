@@ -13,11 +13,12 @@ from decimal import Decimal
 from io import StringIO
 from unittest.mock import MagicMock, patch
 
+import requests
 from django.core.management import CommandError, call_command
 from django.test import TestCase
 
 from counties.brazos.models import PropertyAccount
-from counties.brazos.portal import certified_archive_name
+from counties.brazos.portal import RatesNotShown, certified_archive_name
 from counties.brazos.readiness import BrazosActiveSnapshotReadiness
 from counties.brazos.tests.test_bcad_archives import (
     CAD_LINK,
@@ -130,7 +131,7 @@ class ImportBrazosTaxRatesTests(TestCase):
             with (
                 self.subTest(dry_run=dry_run),
                 patch("requests.get", return_value=_mock_response(FIXTURE_HTML)),
-                self.assertRaises(CommandError) as raised,
+                self.assertRaises(RatesNotShown) as raised,
             ):
                 call_command("import_brazos_tax_rates", year=2026, dry_run=dry_run)
             self.assertEqual(
@@ -150,6 +151,17 @@ class ImportBrazosTaxRatesTests(TestCase):
             self.assertEqual("sources" in operation.evidence, not dry_run)
             self.assertNotIn("committed", operation.evidence)
             self.assertNotIn("rows_parsed", operation.evidence)
+
+    def test_a_failed_download_is_told_from_a_year_that_is_not_shown(self):
+        answers = (requests.ConnectionError("down"), _mock_response("<p>Closed</p>"))
+        for answer in answers:
+            with (
+                self.subTest(answer=answer),
+                patch("requests.get", side_effect=[answer]),
+                self.assertRaises(CommandError) as raised,
+            ):
+                call_command("import_brazos_tax_rates", year=2026)
+            self.assertNotIsInstance(raised.exception, RatesNotShown)
 
     def test_the_year_of_the_heading_may_be_given(self):
         with patch("requests.get", return_value=_mock_response(FIXTURE_HTML)):

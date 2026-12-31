@@ -421,10 +421,21 @@ def incomplete_rate_workbooks(gaps: Sequence[str]) -> str:
     return f"BCAD's list of tax-rate workbooks is not complete: {'; '.join(gaps)}"
 
 
+class RatesNotShown(CommandError):
+    """BCAD's rate pages were read without a gap, and they list no workbook for the year asked for.
+
+    A page or workbook that could not be fetched or read raises a plain ``CommandError``.
+    """
+
+
 def select_rate_workbook(
     workbooks: dict[int, list[str]], year: int | None, gaps: Sequence[str] = ()
 ) -> tuple[str, int]:
-    """The workbook of ``year``, or of the newest one, which is known only without ``gaps``."""
+    """The workbook of ``year``, or of the newest one, which is known only without ``gaps``.
+
+    Raises ``RatesNotShown`` for a year without a workbook, but a plain ``CommandError`` when there
+    are ``gaps``, because the workbook can then be missing from the list alone.
+    """
     offered_years = sorted(workbooks)
     found = f"(found: {', '.join(map(str, offered_years))}). {incomplete_rate_workbooks(gaps)}."
     if year is None and gaps:
@@ -442,7 +453,7 @@ def select_rate_workbook(
             raise CommandError("BCAD lists no tax-rate workbook.")
         year = max(offered_years)
     if year not in workbooks:
-        raise CommandError(
+        raise RatesNotShown(
             f"BCAD has no tax-rate workbook for {year} "
             f"(offered: {', '.join(map(str, offered_years)) or 'none'})."
         )

@@ -25,8 +25,7 @@ class OfflineAdviceTests(BcadArchiveTestCase):
         self.publish("load_brazos_cad")
         self.zip_way = f"ut a zip that holds one shapefile at {self.gis_archive}"
         self.download_way = (
-            "or drop --skip-download to fetch BCAD's newest GIS archive, which is refused unless "
-            "it is of 2026."
+            "or drop --skip-download to fetch the GIS archive of 2026, if BCAD lists one."
         )
 
     def assert_advice(self, start: str, advice: str, *flags: str) -> None:

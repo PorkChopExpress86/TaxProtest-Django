@@ -55,8 +55,10 @@ includes a year for which BCAD's page lists more than one certified export, as
 the import never chooses between them (#325).
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
+from enum import StrEnum
 from pathlib import Path
 from typing import NamedTuple
 
@@ -111,6 +113,21 @@ HISTORY_VALUE_FIELDS = ("assessed_value", "appraised_value", "market_value")
 #: row kept per property is counted (the values the import writes), so
 #: ``malformed_values_by_year`` is malformed values written, not in the file.
 HISTORY_NUMERIC_FIELDS = frozenset({"tax_year", *HISTORY_VALUE_FIELDS})
+
+
+class YearOutcome(StrEnum):
+    """What one import made of a year, for a caller in Python.
+
+    The import stores it under ``year_outcomes`` of its operation's evidence, for each year that it
+    was asked for. The stored failure category does not tell the last three apart (ADR-0024).
+    """
+
+    LOADED = "loaded"
+    #: BCAD's page was read, and it lists no export for the year.
+    NOT_OFFERED = "not_offered"
+    OFFERED_SEVERAL_TIMES = "offered_several_times"
+    #: Every other ending, also for a year that kept its earlier rows or that was never reached.
+    FAILED = "failed"
 
 
 @dataclass(frozen=True)
@@ -168,6 +185,7 @@ class RefusedYear:
     message: str
     #: To print before the year is settled.
     lines: tuple[Line, ...] = ()
+    outcome: YearOutcome = YearOutcome.FAILED
 
 
 @dataclass(frozen=True)
@@ -399,12 +417,22 @@ def _check_values(tax_year: int, rollups: list[YearRollup]) -> tuple[Line | None
 # ----------------------------------------------------------------------- settle
 
 
+def expect_years(operation: ImportOperation, years: Iterable[int]) -> None:
+    """Store each of ``years`` as failed, until ``settle`` stores what became of it."""
+    operation.evidence["year_outcomes"] = {str(year): YearOutcome.FAILED.value for year in years}
+
+
+def _record_outcome(operation: ImportOperation, tax_year: int, outcome: YearOutcome) -> None:
+    operation.evidence.setdefault("year_outcomes", {})[str(tax_year)] = outcome.value
+
+
 def settle(operation: ImportOperation, answer: GoodYear | RefusedYear, *, dry_run: bool) -> None:
     """Store what was found for a year: its rows and its coverage, by one rule.
 
     A good year's rows replace the earlier ones. A refused year loses its rows and becomes
     unavailable, except that a year that is available stays as it is when its source could not
-    be obtained (``ACQUISITION_FAILURE_CATEGORIES``). A dry run only warns of a refusal.
+    be obtained (``ACQUISITION_FAILURE_CATEGORIES``). Its ``YearOutcome`` is stored on the operation
+    too. A dry run only warns of a refusal.
 
     Never call it inside a ``try`` that turns errors into refusals: a good year that could not
     be written would lose its earlier rows.
@@ -444,6 +472,7 @@ def _store(operation: ImportOperation, year: GoodYear) -> None:
         )
     # Only now are they committed.
     operation.evidence.update(committed=True)
+    _record_outcome(operation, year.tax_year, YearOutcome.LOADED)
     operation.evidence.setdefault("rows_by_year", {})[str(year.tax_year)] = len(year.rollups)
 
 
@@ -467,6 +496,7 @@ def _refuse(operation: ImportOperation, refused: RefusedYear) -> None:
                     "failure_category": failure_category,
                 },
             )
+    _record_outcome(operation, tax_year, refused.outcome)
     if kept:
         # No newer source was read, so the year's earlier qualified load stands.
         operation.warnings.append(f"History {tax_year}: {failure_category} (kept the earlier load)")

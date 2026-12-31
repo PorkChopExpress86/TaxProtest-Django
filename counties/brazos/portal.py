@@ -13,7 +13,7 @@ open a zip through it (#326).
 ``offered_files`` requests BCAD's certified-data page (``CERTIFIED_PAGE``) or its GIS
 page (``GIS_PAGE``) for every import of their files, and returns each year's addresses.
 An import decides itself what several addresses for one year of a certified export mean.
-``newest_gis_link`` refuses them for the newest GIS archive.
+``gis_archive_link`` refuses them for the GIS archive of the year that is taken.
 
 ``choose_archive`` decides for the certified and the GIS import which zip of a year is used, the
 one on disk or a download. ``select_offline_source_year`` finds the year when no page is read.
@@ -161,7 +161,7 @@ def gis_archive_links(page: str, page_url: str) -> dict[int, list[str]]:
     """The certified parcel layers BCAD's GIS page lists: the addresses for each tax year.
 
     A link without a year (``_link_year``) is not one. Addresses are absolute and in page order,
-    each listed once. ``newest_gis_link`` refuses several for the newest year.
+    each listed once. ``gis_archive_link`` refuses a year with several.
 
     Raises ``CommandError`` when the page lists none, or one whose address cannot be parsed.
     """
@@ -186,26 +186,23 @@ def gis_archive_links(page: str, page_url: str) -> dict[int, list[str]]:
     return archives
 
 
-def newest_gis_link(archives: dict[int, list[str]]) -> tuple[str, int]:
-    """The address and year of the GIS archive for the newest year of ``gis_archive_links``.
+def gis_archive_link(archives: dict[int, list[str]], year: int) -> str:
+    """The address of the one GIS archive that ``gis_archive_links`` found for ``year``.
 
-    Raises ``CommandError`` when that year has several: no import chooses between them (#536).
+    Raises ``CommandError`` when the year has none, or several: no import chooses between them
+    (#536).
     """
-    year = max(archives)
-    addresses = archives[year]
+    addresses = archives.get(year, [])
+    if not addresses:
+        raise CommandError(
+            f"BCAD lists no GIS archive for {year} "
+            f"(offered: {', '.join(map(str, sorted(archives)))})."
+        )
     if len(addresses) > 1:
         raise CommandError(
             f"BCAD lists more than one GIS archive for {year}: {' and '.join(addresses)}"
         )
-    return addresses[0], year
-
-
-def newest_gis_archive(page: str, page_url: str) -> tuple[str, int]:
-    """Return (absolute_url, year) for the newest certified shapefile archive BCAD's page lists.
-
-    Raises ``CommandError`` as ``gis_archive_links`` and ``newest_gis_link`` do.
-    """
-    return newest_gis_link(gis_archive_links(page, page_url))
+    return addresses[0]
 
 
 _Year = TypeVar("_Year")
@@ -231,6 +228,13 @@ CERTIFIED_PAGE = PortalPage(
     BCAD_PORTAL_URL, "BCAD portal", certified_export_links, "bcad_certified_"
 )
 GIS_PAGE = PortalPage(GIS_PORTAL_URL, "BCAD GIS portal", gis_archive_links, "bcad_gis_")
+
+
+class RatesNotShown(CommandError):
+    """BCAD's tax-rate page was read, and it shows the rates of another year than the one asked for.
+
+    A page that could not be fetched or read raises a plain ``CommandError``.
+    """
 
 
 @dataclass(frozen=True)

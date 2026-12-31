@@ -718,6 +718,55 @@ class GeocoderTests(GeocoderTestCase):
         self.assertEqual(self.positions()["4"][0], Decimal("30.68"))
 
 
+class WithoutGeocoderTests(GeocoderTestCase):
+    """``--skip-geocoder`` sends no address to the US Census geocoder (#693)."""
+
+    NOT_ASKED = {"asked": False, "not_asked_accounts": 3}
+
+    def test_measures_the_address_points_alone_and_says_so(self):
+        output = self.run_command("--skip-geocoder")
+
+        self.assertEqual(self.geocoder.batches, [])
+        self.assertIn(
+            "Geocoder coverage: the US Census geocoder was not asked; not_asked_accounts=3\n",
+            output,
+        )
+        self.assertNotIn("asked_accounts=0", output)
+        self.assertIn(
+            "Total coverage: placed_accounts=1; unplaced_accounts=4; match_rate=0.2000; ", output
+        )
+        evidence = ImportOperation.objects.get().evidence
+        self.assertEqual(evidence["geocoder"], {"asked": False})
+        self.assertEqual(evidence["measured"]["geocoder"], self.NOT_ASKED)
+
+    def test_places_what_the_points_place_and_the_audit_row_says_so(self):
+        self.run_command("--skip-geocoder", "--apply", "--minimum-match-rate", "0.2")
+
+        self.assertEqual(self.geocoder.batches, [])
+        nowhere = [None, None, "", None]
+        self.assertEqual(
+            self.positions(),
+            {
+                "1": [Decimal("30.65"), Decimal("-96.35"), "brazos-911-address-point", YEAR],
+                **dict.fromkeys(("2", "3", "4", "5"), nowhere),
+            },
+        )
+        audit = AddressPointEnrichmentAudit.objects.get()
+        self.assertEqual(audit.updated_count, 1)
+        self.assertEqual(audit.evidence["geocoder"], self.NOT_ASKED)
+        self.assertEqual(audit.evidence["placed_accounts"], 1)
+
+    def test_a_refusal_does_not_say_that_the_geocoder_places_nothing(self):
+        self.service.features = [feature("99", "EGRET", "ST")]
+        with self.assertRaisesMessage(
+            CommandError,
+            "The county's address points place no property, and the US Census geocoder was not "
+            "asked. No property was changed.",
+        ):
+            self.run_command("--skip-geocoder", "--apply", "--minimum-match-rate", "0")
+        self.assertEqual(self.geocoder.batches, [])
+
+
 class GeocoderFailureTests(GeocoderTestCase):
     """A geocoder that does not answer for every address fails the run, and nothing is placed."""
 

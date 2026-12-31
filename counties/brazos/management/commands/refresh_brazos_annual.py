@@ -23,7 +23,9 @@ class Command(BaseCommand):
         parser.add_argument(
             "--year",
             type=int,
-            help="Tax year to refresh. Defaults to the year discovered from the CAD archive.",
+            help="Tax year to refresh, from the CAD and GIS archives that BCAD lists for it. "
+            "Defaults to the year of BCAD's newest CAD archive, and BCAD's newest GIS archive "
+            "must then be of that year too.",
         )
         parser.add_argument(
             "--force",
