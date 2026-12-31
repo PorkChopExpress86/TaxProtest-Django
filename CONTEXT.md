@@ -227,6 +227,24 @@ a single classified status. Every county data mutation happens inside one; a
 failure after its publication commits is a warning, never a failed import.
 _Avoid_: job, task, run
 
+**First load**:
+The loading of everything a county needs, from no data until its homes, map data,
+exemptions, tax rates and assessment history are all published. Each county has
+its own, and it happens once. It can take several Import operations and several
+starts of the containers.
+_Avoid_: first import, initial import, setup, seeding
+
+**First import**:
+The one property import that runs while no published home of its county is ready
+for any outcome. It is a step of a First load, not another word for it.
+_Avoid_: first load, initial load
+
+**Cut-off step**:
+A step of a First load that was stopped from outside while it ran, by a restart, a
+kill or a power loss. The county starts over. A step that ended by itself with an
+error is a failed step, after which the county keeps what it has.
+_Avoid_: failed import, crashed import, incomplete import
+
 **Import disposition**:
 What a finished Import operation did to its county's published data, read from
 the operation's own classified status: published, already applied, held for an

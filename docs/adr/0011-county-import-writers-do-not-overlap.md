@@ -14,6 +14,11 @@ ended. Uncertain ownership blocks new writers; elapsed time alone does not
 authorize competition. An audited operator recovery action must first verify
 that the previous writer cannot continue.
 
+A first load is the one exception to the operator (ADR-0030, decided 2026-12-31):
+while a county's first load is unfinished or about to begin, its runner may
+recover that county's writer, whichever import left it. It needs the same proof
+that the session ended, and leaves the same audit entry.
+
 The shared Django admin import area displays each county's persisted writer
 status, active operation identity, and a visible recovery-required state. It
 provides access to the operator recovery action and its audit evidence.
