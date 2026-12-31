@@ -13,6 +13,7 @@ from django.urls import reverse
 from counties.common.evidence_summary import ENTRY_LIMIT, SAMPLE_SIZE
 from counties.common.import_coverage import OutcomePopulation, compare_coverage
 from counties.common.import_review import captured_binding
+from counties.common.import_states import CandidateState
 from counties.common.models import ImportCandidate, ImportOperation
 
 PAGES = ("change", "review", "apply")
@@ -122,6 +123,78 @@ class CandidateEvidencePageTests(TestCase):
         self.assertEqual(self.client.get(self.url("evidence")).status_code, 403)
         clerk.user_permissions.add(Permission.objects.get(codename="view_importcandidate"))
         self.assertEqual(self.client.get(self.url("evidence")).status_code, 200)
+
+    def test_the_list_and_the_candidate_link_to_the_page_that_does_the_next_step(self):
+        for state in CandidateState:
+            with self.subTest(state):
+                ImportCandidate.objects.update(state=state)
+                page, label = {
+                    "awaiting_review": ("review", "Review and approve"),
+                    "approved": ("apply", "Apply (publish)"),
+                    "prepared": ("apply", "Apply (publish)"),
+                }.get(state, (None, None))
+                link = page and f'<a href="{self.url(page)}">{label}</a>'
+                listed = self.client.get(reverse("admin:data_importcandidate_changelist"))
+                shown = self.client.get(self.url("change"))
+                self.assertContains(listed, "Next step")
+                if link:
+                    self.assertContains(listed, link, html=True)
+                    self.assertContains(shown, f"Next step: {link}")
+                else:
+                    self.assertNotContains(listed, "Review and approve")
+                    self.assertNotContains(listed, "Apply (publish)")
+                    self.assertNotContains(shown, "Next step")
+
+    def test_a_candidate_left_behind_by_a_publication_has_no_next_step_to_follow(self):
+        ImportCandidate.objects.create(
+            county="harris",
+            operation=ImportOperation.objects.create(county="harris", intent="import"),
+            storage_schema="harris_candidate_newer",
+            state="published",
+        )
+        for state in ("awaiting_review", "approved", "prepared"):
+            ImportCandidate.objects.filter(pk=self.candidate.pk).update(state=state)
+            for page in (
+                reverse("admin:data_importcandidate_changelist"),
+                self.url("change"),
+            ):
+                with self.subTest(state=state, page=page):
+                    response = self.client.get(page)
+                    self.assertContains(response, "Out of date: cannot be published")
+                    self.assertNotContains(response, "Review and approve")
+                    self.assertNotContains(response, "Apply (publish)")
+
+    def test_more_waiting_candidates_add_no_queries_to_the_list(self):
+        def list_queries():
+            with CaptureQueriesContext(connection) as queries:
+                self.client.get(reverse("admin:data_importcandidate_changelist"))
+            return len(queries)
+
+        list_queries()  # The first request also fills the caches of the process.
+        one = list_queries()
+        for number in range(9):
+            ImportCandidate.objects.create(
+                county="harris",
+                operation=ImportOperation.objects.create(county="harris", intent="import"),
+                storage_schema=f"harris_candidate_waiting_{number}",
+                state="awaiting_review",
+            )
+        self.assertEqual(list_queries(), one)
+
+    def test_only_a_reviewer_is_shown_the_next_step(self):
+        clerk = get_user_model().objects.create_user("clerk", password="test", is_staff=True)
+        clerk.user_permissions.add(Permission.objects.get(codename="view_importcandidate"))
+        self.client.force_login(clerk)
+        for page in (
+            reverse("admin:data_importcandidate_changelist"),
+            self.url("change"),
+        ):
+            self.assertNotContains(self.client.get(page), "Next step")
+
+    def test_the_review_page_links_to_its_decision_form(self):
+        page = self.client.get(self.url("review"))
+        self.assertContains(page, '<a href="#review-decision">')
+        self.assertContains(page, 'id="review-decision"')
 
     def test_viewing_changes_neither_the_evidence_nor_its_binding(self):
         binding = captured_binding(self.candidate)

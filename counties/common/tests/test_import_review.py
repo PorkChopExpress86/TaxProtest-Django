@@ -12,7 +12,7 @@ from django.test import TransactionTestCase
 from django.urls import reverse
 
 from counties.brazos.cad_refresh import CadRefreshStage
-from counties.brazos.models import BrazosPropertySnapshot, PropertyAccount
+from counties.brazos.models import BrazosPropertySnapshot, PropertyAccount, SnapshotOutcome
 from counties.brazos.property_import import (
     BrazosPropertyImport,
     PropertyImportMode,
@@ -22,6 +22,7 @@ from counties.brazos.property_import import (
 from counties.brazos.tests.test_property_coverage import write_pacs
 from counties.common.import_review import authorize_publication
 from counties.common.models import ImportAuditEntry, ImportCandidate, ImportOperation
+from counties.harris.models import PropertyRecord
 
 
 class ImportReviewTests(TransactionTestCase):
@@ -104,7 +105,7 @@ class ImportReviewTests(TransactionTestCase):
             )
             self.assertContains(repeated, "already has a review decision")
 
-    def test_harris_first_import_can_be_reviewed_without_publishing(self):
+    def test_harris_import_that_loses_a_home_can_be_reviewed_without_publishing(self):
         import geopandas as gpd
         from shapely.geometry import Point
 
@@ -120,10 +121,12 @@ class ImportReviewTests(TransactionTestCase):
             _runtime_settings,
             extracted,
         )
-        from counties.harris.models import PropertyRecord
         from counties.harris.source_catalog import HcadSourceId
 
         self.client.force_login(self.reviewer())
+        PropertyRecord.objects.create(
+            account_number="LOST", is_residential=True, is_data_ready=True
+        )
         with tempfile.TemporaryDirectory() as temp, self.settings(**_runtime_settings(temp)):
             accounts = extracted(temp, HcadSourceId.REAL_ACCOUNT_OWNER)
             buildings = extracted(temp, HcadSourceId.REAL_BUILDING_LAND)
@@ -155,16 +158,20 @@ class ImportReviewTests(TransactionTestCase):
                 self.url(candidate),
                 {
                     "decision": "approved",
-                    "reason": "Reviewed Harris first import",
+                    "reason": "Reviewed Harris loss",
                     "binding": binding,
                 },
             )
             self.assertEqual(response.status_code, 302)
             candidate.refresh_from_db()
             self.assertEqual(candidate.state, "approved")
-            self.assertFalse(PropertyRecord.objects.exists())
+            self.assertEqual(PropertyRecord.objects.get().account_number, "LOST")
 
     def test_brazos_validation_key_rename_keeps_recorded_review_binding(self):
+        BrazosPropertySnapshot.objects.create(
+            tax_year=2025, cad_source_year=2025, outcome=SnapshotOutcome.PARTIAL
+        )
+        PropertyAccount.objects.create(tax_year=2025, prop_id="LOST", owner_name="Lost owner")
         with tempfile.TemporaryDirectory() as temp:
             candidate = self.prepare(Path(temp))
             evidence = candidate.operation.evidence

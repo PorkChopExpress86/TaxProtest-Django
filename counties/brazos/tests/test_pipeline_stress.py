@@ -52,10 +52,10 @@ class BrazosPipelineStressTests(TransactionTestCase):
             duration = time.monotonic() - start_time
 
             self.assertTrue(result.prepared)
-            self.assertEqual(result.workflow_state, "awaiting_review")
+            self.assertEqual(result.workflow_state, "prepared")
             self.assertIsNotNone(result.candidate_id)
             candidate = ImportCandidate.objects.get(pk=result.candidate_id)
-            self.assertEqual(candidate.state, "awaiting_review")
+            self.assertEqual(candidate.state, "prepared")
 
             with connection.cursor() as cursor:
                 cursor.execute(

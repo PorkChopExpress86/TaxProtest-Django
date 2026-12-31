@@ -17,7 +17,8 @@ class BrazosImportDispositionTests(BrazosImportResultTestCase):
     def classify(self, operation):
         return import_disposition(operation, subject="Brazos annual import")
 
-    def test_a_first_import_is_held_for_review_with_the_shared_sentence(self):
+    def test_an_import_that_loses_homes_is_held_with_the_shared_sentence(self):
+        self.publish_home_that_imports_lose()
         write_pacs(self.root, ACCOUNTS, equity=True)
         write_gis(self.root, ACCOUNTS)
         self.call("refresh_brazos_annual", *OFFLINE_2026)
@@ -114,6 +115,7 @@ class BrazosImportDispositionTests(BrazosImportResultTestCase):
         )
 
     def test_classification_leaves_the_persisted_row_untouched(self):
+        self.publish_home_that_imports_lose()
         write_pacs(self.root, ACCOUNTS, equity=True)
         write_gis(self.root, ACCOUNTS)
         self.call("refresh_brazos_annual", *OFFLINE_2026)

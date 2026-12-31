@@ -165,7 +165,7 @@ class CertifiedFileChosenTests(CertifiedPageTestCase):
 
                 self.assertEqual(requested, [BCAD_PORTAL_URL, CERTIFIED[2026]])
                 operation = self.latest_operation()
-                self.assertEqual((operation.status, operation.errors), ("awaiting_review", []))
+                self.assertEqual((operation.status, operation.errors), ("published", []))
 
     def test_a_forced_history_import_replaces_the_loaded_year_when_the_links_are_swapped(self):
         only_2026 = ("--start-year", "2026", "--end-year", "2026")
@@ -247,7 +247,7 @@ class SeveralExportsForAYearTests(CertifiedPageTestCase):
                 self.run_command("load_brazos_cad", "--force", *flags, download=True)
 
                 self.assertEqual(requested, [BCAD_PORTAL_URL, CERTIFIED[2026]])
-                self.assertEqual(self.latest_operation().status, "awaiting_review")
+                self.assertEqual(self.latest_operation().status, "published")
 
     def test_a_history_import_skips_the_year_and_loads_the_others(self):
         two_years = ("--start-year", "2025", "--end-year", "2026")

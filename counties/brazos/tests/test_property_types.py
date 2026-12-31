@@ -52,9 +52,11 @@ class PropertyTypeTests(LayerTestCase):
         return ImportCandidate.objects.filter(county="brazos").latest("created_at")
 
     def approve(self, candidate: ImportCandidate) -> ImportCandidate:
-        self.assertEqual(candidate.state, "awaiting_review")
-        self._approve_and_apply(candidate)
-        candidate.refresh_from_db()
+        """Publish a held candidate. A first import has published its own already."""
+        if candidate.state != "published":
+            self.assertEqual(candidate.state, "awaiting_review")
+            self._approve_and_apply(candidate)
+            candidate.refresh_from_db()
         self.assertEqual(candidate.state, "published")
         return candidate
 
@@ -95,6 +97,7 @@ class PropertyTypeTests(LayerTestCase):
         self.assertEqual(self.listed(), (list(TYPES), list(TYPES)))
 
         first = self.import_roll()
+        self.assertEqual(first.state, "awaiting_review")
         self.assertIn(
             "search: unexplained loss exceeds 1%", first.evidence["coverage"]["review_reasons"]
         )

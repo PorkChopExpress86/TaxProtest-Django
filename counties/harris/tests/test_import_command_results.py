@@ -133,7 +133,18 @@ class HarrisImportResultTestCase(TransactionTestCase):
 
 
 class ImportAllDataResultTests(HarrisImportResultTestCase):
-    def test_first_import_is_held_for_review_and_exits_zero(self):
+    def test_first_import_is_published_without_a_review(self):
+        self.write_full_sources()
+
+        lines = self.call("import_all_data", *REUSE, "--skip-contract-validation")
+
+        self.finished("published", "published")
+        self.assertEqual(
+            lines[-1], success("Authoritative modern ETL import completed successfully.")
+        )
+
+    def test_an_import_that_loses_homes_is_held_for_review_and_exits_zero(self):
+        self.publish_baseline("LOST")
         self.write_full_sources()
 
         lines = self.call("import_all_data", *REUSE, "--skip-contract-validation")
@@ -484,7 +495,8 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
         for stage in result["stages"].values():
             self.assertEqual(set(stage), STAGE_KEYS)
 
-    def test_first_import_is_held_for_review_and_the_task_succeeds(self):
+    def test_an_import_that_loses_homes_is_held_and_the_task_succeeds(self):
+        self.publish_baseline("LOST")
         self.write_full_sources()
 
         result = self.run_task(validate_contract=False)
@@ -604,6 +616,7 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
             logging.getLogger("etl_orchestrator").warning("Only logged")
             return CompletenessReport(lines=(), failures=())
 
+        self.publish_baseline("LOST")
         self.write_full_sources()
 
         with patch("counties.harris.etl_pipeline.orchestrator.check_harris_completeness", check):

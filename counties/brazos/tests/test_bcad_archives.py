@@ -19,7 +19,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from django.contrib.auth import get_user_model
+from django.contrib.auth.models import User
 from django.core.management import CommandError, call_command
 from django.db import connection
 from django.test import TestCase
@@ -146,8 +146,30 @@ class BcadArchiveTestCase(TestCase):
         account = PropertyAccount.objects.get(prop_id=PROP_ID, tax_year=tax_year)
         return None if account.longitude is None else round(float(account.longitude), 5)
 
+    def reviewer(self) -> User:
+        """The operator, logged in to the admin pages."""
+        user, _ = User.objects.get_or_create(
+            username="reviewer", defaults={"is_staff": True, "is_superuser": True}
+        )
+        self.client.force_login(user)
+        return user
+
+    def publish_home_that_imports_lose(self) -> None:
+        """Publish a home that no archive holds, so each import waits for review."""
+        BrazosPropertySnapshot.objects.get_or_create(
+            is_active=True,
+            defaults={
+                "tax_year": YEAR - 1,
+                "outcome": SnapshotOutcome.PARTIAL,
+                "cad_source_year": YEAR - 1,
+            },
+        )
+        year = BrazosPropertySnapshot.objects.get(is_active=True).tax_year
+        PropertyAccount.objects.create(prop_id="000000088888", tax_year=year, owner_name="Lost")
+
     def publish(self, name: str, *flags: str, download: bool = False) -> ImportCandidate:
         """Run a property import and apply its candidate, approving it when it waits for that."""
+        self.reviewer()
         self.run_command(name, "--year", str(YEAR), *flags, download=download)
         candidate = ImportCandidate.objects.filter(county="brazos").latest("created_at")
         if candidate.state == "awaiting_review":
@@ -157,10 +179,7 @@ class BcadArchiveTestCase(TestCase):
         return candidate
 
     def _review(self, candidate: ImportCandidate, decision: str) -> None:
-        user, _ = get_user_model().objects.get_or_create(
-            username="reviewer", defaults={"is_staff": True, "is_superuser": True}
-        )
-        self.client.force_login(user)
+        self.reviewer()
         url = reverse("admin:data_importcandidate_review", args=[candidate.pk])
         binding = self.client.get(url).context["form"]["binding"].value()
         form = {"decision": decision, "reason": "Verified fixture", "binding": binding}
@@ -254,6 +273,7 @@ class ApprovedCandidateReplacedTests(BcadArchiveTestCase):
     """A newer download is not lost with the approved candidate that it was made for (#647)."""
 
     def test_an_import_before_the_rejection_keeps_the_newer_download(self):
+        self.publish_home_that_imports_lose()
         self.stage_cad(NESTED_SEPTEMBER, assessed=NEWER_VALUE)
         newer = (self.downloads / certified_archive_name(YEAR)).read_bytes()
         self.stage_cad(JULY, assessed=OLDER_VALUE)
@@ -1008,12 +1028,13 @@ class FailedPublicationTests(BcadArchiveTestCase):
 class RejectedCandidateArchiveTests(BcadArchiveTestCase):
     """A zip that a rejected candidate held is used again, with a warning that says so (#361).
 
-    A first ``load_brazos_cad`` downloads the zip and waits for review, as a county's first import
-    does. The history import then keeps a copy of the zip, and the candidate is rejected.
+    A ``load_brazos_cad`` downloads the zip and waits for review, because it loses a published
+    home. The history import then keeps a copy of the zip, and the candidate is rejected.
     """
 
     def setUp(self):
         super().setUp()
+        self.publish_home_that_imports_lose()
         self.archive = self.downloads / certified_archive_name(YEAR)
         self.stage_cad(NESTED_SEPTEMBER, assessed=NEWER_VALUE)
         self.rejected_zip = self.archive.read_bytes()

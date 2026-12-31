@@ -14,6 +14,7 @@ from counties.common.import_audit import audited_operation
 from counties.common.import_writers import recover_writer
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.common.tests.candidate_contract import (
+    BrazoriaCandidateContract,
     BrazosCandidateContract,
     HarrisCandidateContract,
     interrupted_publication,
@@ -77,7 +78,7 @@ class PreparationContract:
                 self.assertEqual(seen, staged)
                 self.assertEqual(self.published_keys(), ["PUBLISHED"])
 
-    def test_first_import_awaits_review(self):
+    def test_a_candidate_that_loses_a_home_awaits_review(self):
         before = published_identity(self.county)
         operation, candidate = self.prepare_fixture()
         self.assertEqual(candidate.state, "awaiting_review")
@@ -91,6 +92,12 @@ class PreparationContract:
         )
         self.assertEqual(published_identity(self.county), before)
         self.assertEqual(self.published_keys(), ["PUBLISHED"])
+
+    def test_a_candidate_that_loses_a_home_is_not_published_automatically(self):
+        before = published_identity(self.county)
+        _, candidate = self.prepare_fixture(automatic_publication=True)
+        self.assertEqual(candidate.state, "awaiting_review")
+        self.assertEqual(published_identity(self.county), before)
 
     def test_hard_coverage_failure_is_blocked(self):
         operation, candidate = self.prepare_fixture(ready=False)
@@ -262,6 +269,42 @@ class PreparationContract:
         candidate = ImportCandidate.objects.get(operation=operation)
         self.assertEqual(candidate.state, "blocked")
         self.assertFalse(schema_exists(candidate))
+
+
+class FirstImportContract:
+    """Where no published home is ready, an import has nothing to lose and needs no review."""
+
+    first_import = True
+
+    def test_it_is_published_at_once(self):
+        with audited_operation(self.county, "fixture", actor="operator") as operation:
+            candidate = prepare(
+                operation, self.fixture_load(operation), automatic_publication=True
+            ).candidate
+        candidate.refresh_from_db()
+        self.assertEqual(candidate.state, "published")
+        self.assertFalse(candidate.evidence["coverage"]["requires_review"])
+        self.assertIn("C0", self.published_keys())
+
+    def test_with_no_ready_home_it_is_blocked(self):
+        with audited_operation(self.county, "fixture", actor="operator") as operation:
+            candidate = prepare(
+                operation, self.fixture_load(operation, ready=False), automatic_publication=True
+            ).candidate
+        self.assertEqual(candidate.state, "blocked")
+        self.assertEqual(self.published_keys(), ["PUBLISHED"])
+
+
+class HarrisFirstImportTests(FirstImportContract, HarrisCandidateContract, TransactionTestCase):
+    pass
+
+
+class BrazosFirstImportTests(FirstImportContract, BrazosCandidateContract, TransactionTestCase):
+    pass
+
+
+class BrazoriaFirstImportTests(FirstImportContract, BrazoriaCandidateContract, TransactionTestCase):
+    pass
 
 
 class HarrisPreparationContractTests(

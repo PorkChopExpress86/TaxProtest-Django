@@ -51,13 +51,16 @@ class BrazoriaCadImportTests(TestCase):
         self.addCleanup(override.disable)
 
     def _review_and_apply(self, candidate_id):
+        """Publish a held candidate. A first import has published its own already."""
         candidate = ImportCandidate.objects.get(pk=candidate_id)
-        self.assertEqual(candidate.state, "awaiting_review")
         # A test can review twice, so the reviewer can exist already.
         user, _ = get_user_model().objects.get_or_create(
             username="brazoria-reviewer", defaults={"is_staff": True, "is_superuser": True}
         )
         self.client.force_login(user)
+        if candidate.state == "published":
+            return candidate
+        self.assertEqual(candidate.state, "awaiting_review")
         url = reverse("admin:data_importcandidate_review", args=[candidate.pk])
         binding = self.client.get(url).context["form"]["binding"].value()
         self.assertEqual(
@@ -78,7 +81,7 @@ class BrazoriaCadImportTests(TestCase):
         self.assertEqual(candidate.state, "published")
         return candidate
 
-    def test_annual_refresh_is_held_for_review_then_publishes_completed_snapshot(self):
+    def test_first_annual_refresh_publishes_a_completed_snapshot_without_a_review(self):
         write_cad_archive(self.downloads / f"brazoria_certified_{YEAR}.zip", identities=(PROP,))
         write_parcel_zip(
             self.downloads / "brazoria_parcels_w_owner.zip",
@@ -102,9 +105,7 @@ class BrazoriaCadImportTests(TestCase):
             stderr=out,
         )
         candidate = ImportCandidate.objects.get(county="brazoria")
-        self.assertEqual(candidate.state, "awaiting_review")
-        self.assertFalse(BrazoriaPropertySnapshot.objects.exists())
-        self._review_and_apply(candidate.pk)
+        self.assertEqual(candidate.state, "published")
         snapshot = BrazoriaPropertySnapshot.objects.get(is_active=True)
         self.assertEqual(snapshot.tax_year, YEAR)
         self.assertEqual(snapshot.outcome, "completed")
@@ -152,8 +153,7 @@ class BrazoriaCadImportTests(TestCase):
             stderr=out,
         )
         candidate = ImportCandidate.objects.get(county="brazoria")
-        self.assertEqual(candidate.state, "awaiting_review")
-        self._review_and_apply(candidate.pk)
+        self.assertEqual(candidate.state, "published")
         snapshot = BrazoriaPropertySnapshot.objects.get(is_active=True)
         self.assertEqual(snapshot.outcome, "partial")
         account = PropertyAccount.objects.get(prop_id=PROP, tax_year=YEAR)

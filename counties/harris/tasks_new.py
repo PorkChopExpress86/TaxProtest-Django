@@ -229,7 +229,7 @@ def _run_authoritative_import(
     disposition = disposition_for(result.operation_id, subject="Harris import")
     # A strict run never ends incomplete, so it keeps failing if one ever does.
     if disposition.kind is ImportDispositionKind.HELD and not (strict and disposition.incomplete):
-        # A held import succeeds: a county's first import is always held (ADR-0023).
+        # A held import succeeds: it waits for an operator (ADR-0023).
         if task_instance is not None:
             task_instance.update_state(
                 state="SUCCESS", meta={"step": disposition.notice, **result_dict}

@@ -25,7 +25,7 @@ No `choices` or check constraint is added to the persisted columns until
 production rows have been inspected.
 
 Preserved behaviour, not new policy: a held import exits 0 and its Celery task
-succeeds, because a county's first import is always held for review (ADR-0010);
+succeeds, because it waits for an operator's review (ADR-0010) and did not fail;
 previews keep the status `completed`. One shared operator wording reports held
 imports, and a best-effort Harris run that loaded only some sources is reported
 as a held, incomplete import. Persisted evidence text is never reworded

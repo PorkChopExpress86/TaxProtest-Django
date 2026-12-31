@@ -15,6 +15,7 @@ from counties.harris.etl_pipeline import (
     HarrisApply,
     HarrisFailurePolicy,
     HarrisImportStatus,
+    HarrisPrepare,
     run_harris_import,
 )
 from counties.harris.etl_pipeline.import_plan import HarrisImportPlan
@@ -164,6 +165,12 @@ class HarrisImportCompletenessTests(TransactionTestCase):
         add_building_facts(self.root)
         return replace(request, load=HarrisApply(validate_completeness=True))
 
+    def request_only_prepared(self):
+        """As above, without the publication, which adds warnings of its own."""
+        return replace(
+            self.request_judged_for_completeness(), load=HarrisPrepare(validate_completeness=True)
+        )
+
     def run_logged(self, request):
         with self.assertLogs(IMPORT_LOG, level=logging.INFO) as logs:
             result = run_harris_import(request)
@@ -196,12 +203,12 @@ class HarrisImportCompletenessTests(TransactionTestCase):
         self.assertLoggedAtInfoOnly(records, QUALITY_PAST_FLOOR)
 
     def test_within_band_gaps_reach_the_import_log_at_info_and_add_no_stored_warnings(self):
-        request = self.request_judged_for_completeness()
+        request = self.request_only_prepared()
         write_sources_with_a_quality_gap_within_band(self.root)
 
         result, records = self.run_logged(request)
 
-        self.assertEqual(result.status, HarrisImportStatus.AWAITING_REVIEW)
+        self.assertEqual(result.status, HarrisImportStatus.PREPARED)
         self.assertEqual(result.errors, ())
         self.assertEqual(ImportOperation.objects.get().warnings, UNRECORDED_2026)
         self.assertLoggedAtInfoOnly(records, QUALITY_WITHIN_BAND)
@@ -273,14 +280,14 @@ class HarrisImportCompletenessTests(TransactionTestCase):
             self.assertIsNone(cursor.fetchone())
 
     def import_accounts(self, count, *, without_building=()):
-        request = self.request_judged_for_completeness()
+        request = self.request_only_prepared()
         write_sources_for_accounts(self.root, count, without_building=without_building)
         return run_harris_import(request)
 
-    def test_a_complete_import_stores_no_completeness_warning_and_awaits_review(self):
+    def test_a_complete_import_stores_no_completeness_warning_and_is_prepared(self):
         result = self.import_accounts(200)
 
-        self.assertEqual(result.status, HarrisImportStatus.AWAITING_REVIEW)
+        self.assertEqual(result.status, HarrisImportStatus.PREPARED)
         self.assertEqual(ImportOperation.objects.get().warnings, UNRECORDED_2026)
 
     def test_a_within_tolerance_gap_is_recorded_as_evidence_and_changes_nothing_else(self):
@@ -297,7 +304,7 @@ class HarrisImportCompletenessTests(TransactionTestCase):
         result = self.import_accounts(200, without_building={"P0199"})
 
         # The same status and warnings as the complete import above.
-        self.assertEqual(result.status, HarrisImportStatus.AWAITING_REVIEW)
+        self.assertEqual(result.status, HarrisImportStatus.PREPARED)
         operation = ImportOperation.objects.get()
         self.assertEqual(operation.warnings, UNRECORDED_2026)
         stored = [

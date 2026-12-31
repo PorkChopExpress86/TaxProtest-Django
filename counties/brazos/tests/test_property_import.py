@@ -65,8 +65,6 @@ class PropertyImportPublicationTests(TestCase):
                         ),
                     )
                 )
-                self.assertFalse(BrazosPropertySnapshot.objects.exists())
-                self._review_and_apply(result.candidate_id)
 
         self.assertEqual(result.outcome, PropertyImportOutcome.PARTIAL)
         self.assertEqual(result.tax_year, 2026)

@@ -122,8 +122,8 @@ the import has ended, run the CI workflow on `main` by hand, as the
 [Troubleshooting](#7-troubleshooting) row on a running import says, so that the deploy is recorded as
 complete.
 
-The first import is held for review, and search finds no homes until it is approved and applied. Create
-a superuser, then approve and apply the import: see [Data imports](../../README.md#data-imports).
+The first import is published without a review, so search finds its homes once it has ended. Create a
+superuser for Django admin, which later imports can need: see [Data imports](../../README.md#data-imports).
 
 ```bash
 docker compose exec web python manage.py createsuperuser

@@ -1,5 +1,5 @@
 {
-  "automatic_publication_allowed": false,
+  "automatic_publication_allowed": true,
   "hard_failures": [],
   "outcomes": {
     "comparable": {
@@ -95,10 +95,6 @@
       "verified_removals": []
     }
   },
-  "requires_review": true,
-  "review_reasons": [
-    "search: eligible comparison baseline unavailable",
-    "comparable: eligible comparison baseline unavailable",
-    "report: eligible comparison baseline unavailable"
-  ]
+  "requires_review": false,
+  "review_reasons": []
 }

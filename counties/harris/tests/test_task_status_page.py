@@ -95,6 +95,7 @@ class TaskStatusPageTests(HarrisImportResultTestCase):
         self.assert_succeeded(answer, "Pipeline completed", returned)
 
     def test_a_held_import_shows_its_notice_and_everything_the_task_returns(self):
+        self.publish_baseline("LOST")
         self.write_full_sources()
 
         returned, answer = self.import_files(validate_contract=False)

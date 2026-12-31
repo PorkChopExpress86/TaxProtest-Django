@@ -1,4 +1,5 @@
 from contextvars import ContextVar
+from functools import cache
 from urllib.parse import urlencode
 
 from django import forms
@@ -11,9 +12,10 @@ from django.shortcuts import get_object_or_404, redirect
 from django.template.loader import render_to_string
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
-from django.utils.html import format_html_join
+from django.utils.html import format_html, format_html_join
 
 from counties.common import tasks
+from counties.common.candidate_ports import out_of_date, published_facts
 from counties.common.evidence_summary import evidence_summary
 from counties.common.import_recovery import has_observed_publication, replay_binding
 from counties.common.import_retention import cleanup_sources, source_availability
@@ -346,6 +348,27 @@ class ImportOperationAdmin(admin.ModelAdmin):
         return False
 
 
+# What an operator does next about a held candidate: the page that does it, and the link's text.
+_NEXT_STEP = {
+    CandidateState.AWAITING_REVIEW: ("review", "Review and approve"),
+    CandidateState.APPROVED: ("apply", "Apply (publish)"),
+    CandidateState.PREPARED: ("apply", "Apply (publish)"),
+}
+
+
+def next_step_link(candidate, facts=published_facts) -> str:
+    """A link to the page where a waiting ``candidate`` is reviewed or applied, or a note that it
+    is out of date. Nothing for a candidate in any other state."""
+    step = _NEXT_STEP.get(candidate.state)
+    if step is None:
+        return ""
+    if out_of_date(candidate, facts):
+        return "Out of date: cannot be published"
+    page, label = step
+    url = reverse(f"admin:data_importcandidate_{page}", args=[candidate.pk])
+    return format_html('<a href="{}">{}</a>', url, label)
+
+
 @admin.register(ImportCandidate)
 class ImportCandidateAdmin(admin.ModelAdmin):
     change_form_template = "admin/imports/candidate.html"
@@ -363,6 +386,17 @@ class ImportCandidateAdmin(admin.ModelAdmin):
     def get_queryset(self, request):
         # The list shows no evidence, and reading every candidate's takes hundreds of megabytes.
         return super().get_queryset(request).defer("evidence")
+
+    def get_list_display(self, request):
+        if not request.user.has_perm("data.approve_import_coverage"):
+            return self.list_display
+        facts = cache(published_facts)  # For this request: one read per county, not per row.
+
+        @admin.display(description="Next step")
+        def next_step(candidate):
+            return next_step_link(candidate, facts)
+
+        return (*self.list_display, next_step)
 
     @admin.display(description="Qualification and coverage evidence")
     def recorded_evidence(self, obj):
@@ -417,6 +451,8 @@ class ImportCandidateAdmin(admin.ModelAdmin):
         if request.user.has_perm("data.approve_import_coverage"):
             context["review_url"] = reverse("admin:data_importcandidate_review", args=[object_id])
             context["apply_url"] = reverse("admin:data_importcandidate_apply", args=[object_id])
+            candidate = self.get_object(request, object_id)
+            context["next_step"] = next_step_link(candidate) if candidate else ""
         return super().change_view(request, object_id, form_url, context)
 
     @admin.display(description="Coverage review history — Approval does not publish")

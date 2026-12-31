@@ -334,8 +334,7 @@ class Command(BaseCommand):
             if not accounts:
                 raise CommandError(
                     "No PropertyAccount rows exist to scope the import to. Run "
-                    "load_brazoria_cad and apply its candidate in Django admin, or "
-                    "pass --all-accounts."
+                    "load_brazoria_cad first, or pass --all-accounts."
                 )
 
         total_written = 0

@@ -77,6 +77,10 @@ class BrazosImportResultTestCase(TransactionTestCase):
                 cursor.execute(f'DROP SCHEMA IF EXISTS "{candidate.storage_schema}" CASCADE')
         super().tearDown()
 
+    def publish_home_that_imports_lose(self):
+        """A published home that the 2026 roll lacks, so an import of it waits for review."""
+        publish_annual_snapshot(["000000099999"], 2025)
+
     def publish_completed_2025_snapshot(self):
         """A published baseline that a same-population 2026 import qualifies against."""
         publish_annual_snapshot(ACCOUNTS, 2025)
@@ -112,7 +116,16 @@ class BrazosImportResultTestCase(TransactionTestCase):
 
 
 class LoadBrazosCadResultTests(BrazosImportResultTestCase):
-    def test_first_import_is_held_for_review_and_exits_zero(self):
+    def test_first_import_is_published_without_a_review(self):
+        write_pacs(self.root, ACCOUNTS, equity=True)
+
+        lines = self.call("load_brazos_cad", *OFFLINE_2026)
+
+        self.finished("published", "published")
+        self.assertEqual(lines[-1], warning(PARTIAL_2026))
+
+    def test_an_import_that_loses_homes_is_held_for_review_and_exits_zero(self):
+        self.publish_home_that_imports_lose()
         write_pacs(self.root, ACCOUNTS, equity=True)
 
         lines = self.call("load_brazos_cad", *OFFLINE_2026)
@@ -247,7 +260,17 @@ class LoadBrazosCadResultTests(BrazosImportResultTestCase):
 
 
 class RefreshBrazosAnnualResultTests(BrazosImportResultTestCase):
-    def test_first_import_is_held_for_review_and_exits_zero(self):
+    def test_first_import_is_published_without_a_review(self):
+        write_pacs(self.root, ACCOUNTS, equity=True)
+        write_gis(self.root, ACCOUNTS)
+
+        self.call("refresh_brazos_annual", *OFFLINE_2026)
+
+        self.finished("published", "published")
+        self.assertEqual(PropertyAccount.objects.count(), len(ACCOUNTS))
+
+    def test_an_import_that_loses_homes_is_held_for_review_and_exits_zero(self):
+        self.publish_home_that_imports_lose()
         write_pacs(self.root, ACCOUNTS, equity=True)
         write_gis(self.root, ACCOUNTS)
 

@@ -68,9 +68,10 @@ docker compose exec web python manage.py import_all_data
 docker compose exec web python manage.py validate_data
 ```
 
-`import_all_data` publishes at once when its candidate qualifies. The first import into an empty
-database is always held: create a superuser (see [Development](#development)), then approve and apply
-the candidate in Django admin. To review a later one before it is published, see
+`import_all_data` publishes at once when its candidate qualifies, as the first import into an empty
+database does. One whose comparison with the published homes needs a review
+([ADR-0010](docs/adr/0010-property-publication-reviews-coverage-loss.md)) is held: create a superuser (see [Development](#development)), then
+approve and apply the candidate in Django admin. To review one before it is published, see
 [Review before publishing](docs/guides/DATABASE.md#review-before-publishing-harris).
 
 Manual stages are available when you need to rerun one part of the import. Property values are loaded

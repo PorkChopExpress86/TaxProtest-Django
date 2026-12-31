@@ -24,12 +24,12 @@ _LOCAL_SOURCES = (
 )
 
 # Candidate states that may still publish, with what the operator does next unless other data was
-# published since.
+# published since, and the admin page that does it.
 _NEXT_STEP_FOR_PENDING = {
-    CandidateState.PREPARING: "Wait for it to finish, then review it",
-    CandidateState.AWAITING_REVIEW: "Review it, then apply it",
-    CandidateState.APPROVED: "Apply it",
-    CandidateState.PREPARED: "Apply it",
+    CandidateState.PREPARING: ("Wait for it to finish, then see how it ended", "change"),
+    CandidateState.AWAITING_REVIEW: ("Review it, then apply it", "review"),
+    CandidateState.APPROVED: ("Apply it", "apply"),
+    CandidateState.PREPARED: ("Apply it", "apply"),
 }
 
 
@@ -70,14 +70,15 @@ class Command(BaseCommand):
                 reconcile_dead_operations("harris", actor="check_and_import_data")
             except WriterConflict as conflict:
                 logger.info("Leaving reconciliation to the county writer holder: %s", conflict)
-            # A first import publishes nothing until an operator resolves its candidate,
-            # so a restart in the meantime must not start another import.
+            # A held candidate publishes nothing until an operator resolves it, so a restart in
+            # the meantime must not start another import.
             pending = ImportCandidate.objects.filter(
                 county="harris", state__in=_NEXT_STEP_FOR_PENDING
             ).first()
             if pending is not None:
-                link = reverse("admin:data_importcandidate_change", args=[pending.pk])
-                next_step = f"{_NEXT_STEP_FOR_PENDING[pending.state]} in Django admin {link}"
+                step, page = _NEXT_STEP_FOR_PENDING[pending.state]
+                link = reverse(f"admin:data_importcandidate_{page}", args=[pending.pk])
+                next_step = f"{step} in Django admin {link}"
                 # Reconciling finds a stopped writer only when it has something to reconcile. The
                 # import that saved this candidate can have ended without releasing the writer.
                 stopped = _operation_to_recover()

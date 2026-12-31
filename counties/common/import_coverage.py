@@ -16,6 +16,8 @@ def compare_coverage(
     previous: dict[str, OutcomePopulation], candidate: dict[str, OutcomePopulation]
 ) -> dict:
     outcomes, hard_failures, review_reasons = {}, [], []
+    # A first import has nothing to lose, so it needs no review (ADR-0010).
+    first_import = not any(population.eligible for population in previous.values())
     for name, current in candidate.items():
         prior = previous[name].eligible
         retained, additions = prior & current.eligible, current.eligible - prior
@@ -25,7 +27,7 @@ def compare_coverage(
         material_loss = bool(prior and len(lost) * 100 > len(prior))
         if current.supported and not current.eligible:
             hard_failures.append(f"{name}: zero eligible records for a supported outcome")
-        if current.supported and not prior:
+        if current.supported and not prior and not first_import:
             review_reasons.append(f"{name}: eligible comparison baseline unavailable")
         # A loss counts also when the candidate no longer supports the outcome. Two such losses are
         # only recorded: tax, whose rates come from other imports (ADR-0012), and what an explicit

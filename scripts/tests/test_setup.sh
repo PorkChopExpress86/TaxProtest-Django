@@ -60,7 +60,7 @@ expect_success() {
     local text
     for text in "SETUP COMPLETE!" "http://localhost:8020" \
         "only once the first Harris import has ended" "docker compose logs -f web" \
-        'search finds no homes until a superuser approves and applies it: see "Data imports" in README.md' \
+        'That import needs no review: if it succeeds, search finds its homes' \
         'If that import failed, see "Import Issues" in docs/guides/SETUP.md'; do
         grep -Fq "$text" "$TEST_ROOT/out" || fail "$1: expected '$text'"
     done

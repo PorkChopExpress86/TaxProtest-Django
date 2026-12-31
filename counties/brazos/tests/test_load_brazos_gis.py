@@ -15,10 +15,8 @@ from io import StringIO
 from pathlib import Path
 from zipfile import ZipFile
 
-from django.contrib.auth import get_user_model
 from django.core.management import CommandError, call_command
 from django.test import TestCase
-from django.urls import reverse
 
 from counties.brazos.gis_refresh import GisRefreshStage
 from counties.brazos.models import BrazosPropertySnapshot, PropertyAccount, SnapshotOutcome
@@ -353,29 +351,9 @@ class OfflineRerunTests(TestCase):
         if (self.download_dir / f"bcad_gis_{year}.zip").exists():
             self._stage_archive(year)
 
-    def _apply_offline_import(self):
+    def _assert_offline_import_published(self):
         candidate = ImportCandidate.objects.get(county="brazos")
-        self.assertEqual(candidate.state, "awaiting_review")
-        self.assertEqual(
-            BrazosPropertySnapshot.objects.get(is_active=True).outcome, SnapshotOutcome.PARTIAL
-        )
-        user = get_user_model().objects.create_superuser("offline-reviewer", password="test")
-        self.client.force_login(user)
-        url = reverse("admin:data_importcandidate_review", args=[candidate.pk])
-        binding = self.client.get(url).context["form"]["binding"].value()
-        self.assertEqual(
-            self.client.post(
-                url, {"decision": "approved", "reason": "Verified offline GIS", "binding": binding}
-            ).status_code,
-            302,
-        )
-        self.assertEqual(
-            self.client.post(
-                reverse("admin:data_importcandidate_apply", args=[candidate.pk]),
-                {"reason": "Publish offline GIS"},
-            ).status_code,
-            302,
-        )
+        self.assertEqual(candidate.state, "published")
         self.assertEqual(
             BrazosPropertySnapshot.objects.get(is_active=True).outcome, SnapshotOutcome.COMPLETED
         )
@@ -388,7 +366,7 @@ class OfflineRerunTests(TestCase):
 
         with self._settings():
             call_command("load_brazos_gis", "--skip-download", "--skip-extract")
-            self._apply_offline_import()
+            self._assert_offline_import_published()
 
         row = PropertyAccount.objects.get(prop_id="000000010013", tax_year=2025)
         self.assertEqual(row.situs_address, "5000 SILVER HILL RD")
@@ -409,7 +387,7 @@ class OfflineRerunTests(TestCase):
                 "--keep-extracted",
                 stderr=stderr,
             )
-            self._apply_offline_import()
+            self._assert_offline_import_published()
 
         self.assertIn("--keep-extracted has no effect", stderr.getvalue())
         self.assertTrue((self.extract_root / "gis" / "2025" / "parcels.shp").exists())
@@ -435,7 +413,7 @@ class OfflineRerunTests(TestCase):
 
         with self._settings():
             call_command("load_brazos_gis", "--skip-download", "--skip-extract")
-            self._apply_offline_import()
+            self._assert_offline_import_published()
 
         self.assertEqual(
             PropertyAccount.objects.get(prop_id="000000010013").situs_address,
@@ -477,7 +455,7 @@ class OfflineRerunTests(TestCase):
 
         with self._settings():
             call_command("load_brazos_gis", "--skip-download", "--skip-extract")
-            self._apply_offline_import()
+            self._assert_offline_import_published()
 
         self.assertIsNotNone(PropertyAccount.objects.get(prop_id="000000010013").latitude)
 
