@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Behavior checks for scripts/setup.sh. Runs with only Bash and fake docker, python3 and sleep; it
+# Behavior checks for scripts/setup.sh. Runs with only Bash and fake docker, python3, python and sleep; it
 # starts no container, writes no .env and never waits.
 
 set -euo pipefail
@@ -34,7 +34,19 @@ case "$*" in
         ;;
 esac
 FAKE
-printf '#!/usr/bin/env bash\nexit "${FAKE_ENV_STATUS:-0}"\n' >"$TEST_ROOT/bin/python3"
+# FAKE_NO_PYTHON3 is the Microsoft Store link of Windows, and FAKE_NO_PYTHON a computer without Python.
+# With FAKE_PYTHON2, python is Python 2: only the version check fails.
+cat >"$TEST_ROOT/bin/python3" <<'FAKE'
+#!/usr/bin/env bash
+name="$(basename "$0")"
+[ "$name" = python ] || [ -z "${FAKE_NO_PYTHON3:-}" ] || exit 49
+[ -z "${FAKE_NO_PYTHON:-}" ] || exit 49
+[ -z "${FAKE_PYTHON2:-}" ] || [[ "$*" != *version_info* ]] || exit 1
+[ "$1" != -c ] || exit 0
+echo "$name $*" >>"$PYTHONS"
+exit "${FAKE_ENV_STATUS:-0}"
+FAKE
+cp "$TEST_ROOT/bin/python3" "$TEST_ROOT/bin/python"
 printf '#!/usr/bin/env bash\necho "$1" >>"$SLEEPS"\n' >"$TEST_ROOT/bin/sleep"
 chmod +x "$TEST_ROOT"/bin/*
 
@@ -42,9 +54,10 @@ chmod +x "$TEST_ROOT"/bin/*
 run_setup() {
     local input="$1"
     shift
-    export CALLS="$TEST_ROOT/calls" SLEEPS="$TEST_ROOT/sleeps"
+    export CALLS="$TEST_ROOT/calls" SLEEPS="$TEST_ROOT/sleeps" PYTHONS="$TEST_ROOT/pythons"
     : >"$CALLS"
     : >"$SLEEPS"
+    : >"$PYTHONS"
     CODE=0
     printf '%s' "$input" | env "$@" bash "$SETUP" >"$TEST_ROOT/out" 2>"$TEST_ROOT/err" || CODE=$?
 }
@@ -73,6 +86,20 @@ expect_success "everything works"
 [ "$(cat "$CALLS")" = "compose up -d --build
 compose exec -T web python manage.py migrate --check" ] || fail "unexpected calls: $(cat "$CALLS")"
 [ ! -s "$SLEEPS" ] || fail "waits although the migrations have run"
+[ "$(cat "$PYTHONS")" = "python3 scripts/env_setup.py" ] || fail "unexpected Python: $(cat "$PYTHONS")"
+
+run_setup "" FAKE_NO_PYTHON3=1
+expect_success "Windows, where only python is Python"
+[ "$(cat "$PYTHONS")" = "python scripts/env_setup.py" ] || fail "unexpected Python: $(cat "$PYTHONS")"
+
+run_setup "" FAKE_NO_PYTHON3=1 FAKE_NO_PYTHON=1
+expect_failure "no Python" "Neither python3 nor python runs Python 3"
+[ ! -s "$CALLS" ] || fail "starts the containers without Python"
+
+run_setup "" FAKE_NO_PYTHON3=1 FAKE_PYTHON2=1
+expect_failure "only Python 2" "Neither python3 nor python runs Python 3"
+[ ! -s "$PYTHONS" ] || fail "runs a script with Python 2"
+[ ! -s "$CALLS" ] || fail "starts the containers with Python 2"
 
 run_setup "" FAKE_ENV_STATUS=1
 [ "$CODE" -eq 1 ] || fail "goes on without a .env"

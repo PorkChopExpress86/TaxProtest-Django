@@ -8,6 +8,9 @@
 # Without an option it keeps every locked version the .in files still allow. CI runs it that way
 # and fails if a lock changes. It needs uv, which the development image has.
 #
+# --universal also locks what only another platform needs, such as tzdata on Windows. Without it pip
+# cannot install dev.txt into a virtual environment there. The Linux images skip those packages.
+#
 # Keep the commands as they are: uv writes them into the locks' headers, where Dependabot reads
 # the Python version. docs/guides/DEPLOYMENT.md, "Updating Python packages", has the full process.
 set -euo pipefail
@@ -24,5 +27,5 @@ esac
 cd "$(dirname "${BASH_SOURCE[0]}")/../requirements"
 # runtime first: dev.in includes runtime.txt, so both locks hold one version of each package.
 for lock in runtime dev; do
-  uv pip compile --quiet --generate-hashes --python-version 3.14 "$lock.in" -o "$lock.txt" "$@"
+  uv pip compile --quiet --universal --generate-hashes --python-version 3.14 "$lock.in" -o "$lock.txt" "$@"
 done

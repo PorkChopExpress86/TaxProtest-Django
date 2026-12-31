@@ -31,6 +31,8 @@ adapter, not a new set of views and templates.
 python3 scripts/env_setup.py
 ```
 
+On Windows run `python scripts/env_setup.py`: `python3` there can be a link to the Microsoft Store.
+
 This copies `.env.example` to `.env` and generates `DJANGO_SECRET_KEY` and
 `POSTGRES_PASSWORD`. Run it again at any time: it keeps real values and only fills missing
 ones. `python3 scripts/env_setup.py --rotate` replaces the generated secrets (see
