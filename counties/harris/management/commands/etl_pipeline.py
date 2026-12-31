@@ -22,7 +22,6 @@ from counties.harris.etl_pipeline import (
     DownloadManager,
     ETLConfig,
     ExtractManager,
-    HarrisAcquisitionMode,
     HarrisApply,
     HarrisExtractionMode,
     HarrisFailurePolicy,
@@ -35,7 +34,12 @@ from counties.harris.etl_pipeline import (
     resolve_data_year,
     run_harris_import,
 )
+from counties.harris.etl_pipeline.download import DownloadResult
 from counties.harris.hcad_files import DownloadInProgress, ensure_download_dir, sole_download
+from counties.harris.management.commands._force_download import (
+    acquisition_mode,
+    add_force_download_argument,
+)
 from counties.harris.management.commands._stored_warnings import write_stored_warnings
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG
 
@@ -66,6 +70,16 @@ class Command(BaseCommand):
             type=int,
             help="Data year (default: current year)",
         )
+        download_parser.add_argument(
+            "--exact-year",
+            action="store_true",
+            help=(
+                "Take only the file of the year asked for, never the year before's. When HCAD does "
+                "not have it, fail, and remove the source's zip and extracted folder that are on "
+                "the disk, which an import could take for that year's. Needs --source."
+            ),
+        )
+        add_force_download_argument(download_parser)
 
         # Extract command
         extract_parser = subparsers.add_parser("extract", help="Extract downloaded archives")
@@ -97,6 +111,7 @@ class Command(BaseCommand):
             action="store_true",
             help="Skip download stage (use existing files)",
         )
+        add_force_download_argument(run_parser)
         run_parser.add_argument(
             "--skip-extract",
             action="store_true",
@@ -226,10 +241,15 @@ class Command(BaseCommand):
 
     def handle_download(self, config: ETLConfig, options: dict):
         """Handle download command."""
+        exact_year = options["exact_year"]
+        if exact_year and not options.get("source"):
+            raise CommandError("--exact-year needs --source, because it can remove files.")
+        if options["force_download"]:
+            config.download.skip_if_unchanged = False
         data_year = self._data_year(options)
         self.stdout.write(self.style.WARNING(f"Starting download (year={data_year})..."))
 
-        manager = DownloadManager(config, data_year=data_year)
+        manager = DownloadManager(config, data_year=data_year, exact_year=exact_year)
 
         # Determine which sources to download
         if options.get("source"):
@@ -274,8 +294,28 @@ class Command(BaseCommand):
             )
         )
 
+        if exact_year and failed:
+            (result,) = results
+            raise CommandError(self._exact_year_failure(config, manager, result, data_year))
         if failed > 0:
             raise CommandError(f"{failed} download(s) failed")
+
+    @staticmethod
+    def _exact_year_failure(
+        config: ETLConfig, manager: DownloadManager, result: DownloadResult, data_year: int
+    ) -> str:
+        """Say why the year's file was not downloaded; when HCAD has none, remove older files."""
+        wanted = f"{result.source.name} for {data_year}"
+        if not result.not_found:
+            return (
+                f"{wanted} could not be downloaded. Any files of it on the disk were there before."
+            )
+        manager.cleanup([result.source])
+        ExtractManager(config).cleanup([result.source])
+        return (
+            f"HCAD does not have {wanted}. {result.source.filename} and the folder extracted from "
+            "it are removed if they were on the disk, because they are not that year's."
+        )
 
     def handle_extract(self, config: ETLConfig, options: dict):
         """Handle extract command."""
@@ -368,11 +408,7 @@ class Command(BaseCommand):
         request = HarrisImportRequest(
             plan=plan,
             data_year=data_year,
-            acquisition=(
-                HarrisAcquisitionMode.REUSE_DOWNLOADED
-                if options.get("skip_download")
-                else HarrisAcquisitionMode.FETCH
-            ),
+            acquisition=acquisition_mode(options),
             extraction=(
                 HarrisExtractionMode.REUSE_EXTRACTED
                 if options.get("skip_extract")

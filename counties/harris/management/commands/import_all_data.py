@@ -13,13 +13,16 @@ from django.core.management.base import BaseCommand, CommandError
 
 from counties.common.import_disposition import ImportDispositionKind, disposition_for
 from counties.harris.etl_pipeline import (
-    HarrisAcquisitionMode,
     HarrisApply,
     HarrisExtractionMode,
     HarrisFailurePolicy,
     HarrisImportPlan,
     HarrisImportRequest,
     run_harris_import,
+)
+from counties.harris.management.commands._force_download import (
+    acquisition_mode,
+    add_force_download_argument,
 )
 from counties.harris.management.commands._stored_warnings import write_stored_warnings
 
@@ -38,6 +41,7 @@ class Command(BaseCommand):
             action="store_true",
             help="Skip downloading (use already-downloaded archives)",
         )
+        add_force_download_argument(parser)
         parser.add_argument(
             "--skip-extract",
             action="store_true",
@@ -113,11 +117,7 @@ class Command(BaseCommand):
 
         request = HarrisImportRequest(
             plan=plan,
-            acquisition=(
-                HarrisAcquisitionMode.REUSE_DOWNLOADED
-                if options["skip_download"]
-                else HarrisAcquisitionMode.FETCH
-            ),
+            acquisition=acquisition_mode(options),
             extraction=(
                 HarrisExtractionMode.REUSE_EXTRACTED
                 if options["skip_extract"]
