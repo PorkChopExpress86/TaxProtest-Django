@@ -162,8 +162,8 @@ _Avoid_: stale history, outdated history, assessment history gap, year mismatch
 **Comparable shortfall**:
 A Protest evidence dossier for a report-ready property that finds fewer than
 three comparables at the chosen minimum score. The dossier states the shortfall
-and points to lowering the minimum score instead of presenting a thin estimate
-as complete.
+and points to lowering the minimum score, or says that the score is already at
+its lowest, instead of presenting a thin estimate as complete.
 _Avoid_: not report-ready, empty report, one-comparable estimate
 
 **Value basis**:
