@@ -56,10 +56,21 @@ docker compose version
 **For Windows:**
 - Install Docker Desktop from https://www.docker.com/products/docker-desktop
 - Enable WSL2 backend
+- Run the `scripts/` commands in Git Bash, and write `python` where this guide says `python3`
+- Check the memory that Docker's virtual machine has, which can be much less than the computer's:
+  `docker info --format '{{.MemTotal}}'` prints it in bytes. To raise it with the WSL2 backend, set
+  `memory=12GB`, for example, under `[wsl2]` in `%UserProfile%\.wslconfig`, quit Docker Desktop, run
+  `wsl --shutdown` and start Docker Desktop again. With another backend the limit is in Docker Desktop
+  under Settings > Resources. Both ways stop all running containers
+- A virtual environment is optional and serves only the editor: run `pip install -r requirements/dev.txt`
+  in one made with standard Python, not the free-threaded build (`3.15t`). Run the tests and code
+  checks in Docker with `scripts/dc`. It has a database of its own: the Django commands in this guide run
+  in the started containers with `docker compose exec web`
 
 ### System Requirements
 
-- **RAM:** 4GB minimum, 8GB recommended
+- **RAM:** 4GB minimum, 8GB recommended, for Docker itself. A full Brazoria import needs more than
+  5 GB: see [BRAZORIA.md](BRAZORIA.md)
 - **Disk Space:** 10GB minimum, 20GB recommended
 - **CPU:** 2+ cores recommended
 - **OS:** Linux, macOS, or Windows 10/11 with WSL2
