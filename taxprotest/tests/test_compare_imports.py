@@ -500,6 +500,7 @@ class ComparisonTests(TwoDatabases, TransactionTestCase):
                     "sources": [{"path": path, "sha256": "1"}],
                     "base_sources": {path: "2"},
                     "rows": 5,
+                    "share": 0.5,
                 },
                 warnings=["first", "second"],
                 publication_after={"sha256": uuid4().hex, "tax_year": 2026},
@@ -519,13 +520,14 @@ class ComparisonTests(TwoDatabases, TransactionTestCase):
             self.new,
             'UPDATE data_importoperation SET warnings = \'["second", "first"]\', '
             "evidence = jsonb_set(jsonb_set(evidence, '{rows}', '5.0'), '{sources,0,sha256}', "
-            "'\"9\"'), publication_after = '{\"tax_year\": 2026}'",
+            "'\"9\"') || '{\"share\": 0.50}', publication_after = '{\"tax_year\": 2026}'",
         )
         self.sql(self.new, "UPDATE data_importauditentry SET kind = 'recovery'")
         self.assert_differs(
-            "operation 1 (annual): 6 differences",
+            "operation 1 (annual): 7 differences",
             "warnings.0: old 'first', new 'second'",
             "evidence.rows: old 5, new 5.0",
+            "evidence.share: old 0.5, new 0.50",
             "evidence.sources.0.sha256: old '1', new '9'",
             "publication_after.sha256: old '(a value)', new (absent)",
             "audit entry 1: kind: old 'publication', new 'recovery'",
