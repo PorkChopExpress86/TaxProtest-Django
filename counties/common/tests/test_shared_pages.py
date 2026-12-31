@@ -806,7 +806,7 @@ class FeaturesCellTests(TestCase):
 
 
 class ComparableShortfallTests(TestCase):
-    """A report-ready dossier with fewer than three comparables says so, in both counties.
+    """A report-ready dossier with fewer than three comparables says so, in every county.
 
     Readiness stays real; only the comparables search is replaced so the number of
     comparables found at the chosen minimum score is exact.

@@ -176,7 +176,7 @@
     <div class="rounded-xl p-4 mb-6 bg-blue-50 border border-blue-200">
       <p class="text-sm text-blue-800">
         No qualifying comparables found at the current similarity threshold.
-        Try lowering the minimum score using the slider below.
+        {% if can_lower_score %}Try lowering the minimum score using the slider below.{% endif %}
       </p>
     </div>
     {% endif %}
@@ -446,7 +446,9 @@
       {% else %}
       <div class="p-10 text-center text-gray-500">
         <p class="text-base font-medium">No comparable properties found at similarity score &ge; {{ min_score|stringformat:"g" }}.</p>
+        {% if can_lower_score %}
         <p class="mt-1 text-sm">Try lowering the minimum score using the slider above.</p>
+        {% endif %}
       </div>
       {% endif %}
     </div>
