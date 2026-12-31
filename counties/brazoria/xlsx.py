@@ -9,15 +9,20 @@ import zlib
 from lzma import LZMAError
 from xml.etree import ElementTree as ET
 
+from compression.zstd import ZstdError
+
 #: What ``zipfile`` raises for a damaged or encrypted member. An encrypted one gives a
 #: ``RuntimeError``, an unknown compression method its subclass ``NotImplementedError``, and a
-#: wrong place in the zip's directory a ``ValueError`` or an ``EOFError``.
+#: wrong place in the zip's directory a ``ValueError``, an ``EOFError`` or, from 2**63 on, an
+#: ``OverflowError``. Corrupt data gives the error of its compression method.
 DAMAGED_MEMBER = (
     zipfile.BadZipFile,
     zlib.error,
     LZMAError,
+    ZstdError,
     EOFError,
     OSError,
+    OverflowError,
     RuntimeError,
     ValueError,
 )
