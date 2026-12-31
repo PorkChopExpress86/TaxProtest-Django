@@ -829,6 +829,7 @@ class BrazosImportTests(RealImportMixin, TransactionTestCase):
 class HarrisImportTests(RealImportMixin, MixedYearTestCase):
     def test_an_import_that_published_and_one_that_was_reviewed(self):
         self.post_year(2026)
+        os.environ["ETL_DATA_YEAR"] = "2026"  # setUp puts the environment back after the test
 
         def load() -> None:
             self.__dict__.pop("operator", None)  # the flush between two loads removes the user
