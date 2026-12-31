@@ -141,6 +141,9 @@ jobs:
       - name: Validate mutant runner
         run: bash scripts/tests/test_mutants.sh
 
+      - name: Validate test shuffler
+        run: bash scripts/tests/test_shuffled_tests.sh
+
       - name: Validate worktree cleanup
         run: bash scripts/tests/test_worktree_done.sh
 

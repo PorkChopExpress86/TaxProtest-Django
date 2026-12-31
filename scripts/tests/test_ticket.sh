@@ -5,7 +5,11 @@
 set -euo pipefail
 
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/ticket"
-TEST_ROOT="$(cd "$(mktemp -d)" && pwd -P)"
+# shellcheck source=scripts/tests/windows.sh
+source "$(dirname "${BASH_SOURCE[0]}")/windows.sh"
+need_jq
+UNIX_ROOT="$(cd "$(mktemp -d)" && pwd -P)"
+TEST_ROOT="$(as_git_prints "$UNIX_ROOT")"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 
 fail() {
@@ -22,6 +26,9 @@ export LOG="$TEST_ROOT/log"
 mkdir -p "$TEST_ROOT/bin"
 cat >"$TEST_ROOT/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
+set -o pipefail
+# The filter of the real one ends its lines as Linux does, and a jq for Windows does not.
+jq() { command jq "$@" | tr -d '\r'; }
 echo "gh $*" >>"$LOG"
 # Like the real one, it knows the repository only from the directory it runs in.
 "$REAL_GIT" rev-parse --git-dir >/dev/null 2>&1 || { echo "gh: not a git repository" >&2; exit 1; }
@@ -82,7 +89,7 @@ cat >"$TEST_ROOT/bin/curl" <<'FAKE'
 case "${!#}" in *"${FAKE_BROKEN_PAGE:-none}") printf 500 ;; *) printf 200 ;; esac
 FAKE
 chmod +x "$TEST_ROOT"/bin/*
-export PATH="$TEST_ROOT/bin:$PATH"
+export PATH="$UNIX_ROOT/bin:$PATH"
 
 MAIN="$TEST_ROOT/main"
 git init --quiet --bare "$TEST_ROOT/origin.git"
@@ -198,6 +205,12 @@ run push "$W" || fail "push refused the path that claim prints: $(cat "$TEST_ROO
 grep -q "ci-wait $tip" "$LOG" || fail "push by path waited on something else: $(cat "$LOG")"
 expect_stop "not on a branch of its own" push "$MAIN"
 expect_stop "no worktree $TEST_ROOT/nowhere" push "$TEST_ROOT/nowhere"
+# The form in which claim prints it on Windows.
+for path in C:/nowhere 'c:\nowhere'; do
+    expect_stop "no worktree $path" push "$path"
+    expect_stop "no worktree $path" land 9 "$path"
+    expect_not_merged "no worktree"
+done
 
 # merge: each condition alone stops it.
 FAKE_CI=1 expect_stop "CI has not passed" merge 9 "$tip"

@@ -56,7 +56,8 @@ docker compose version
 **For Windows:**
 - Install Docker Desktop from https://www.docker.com/products/docker-desktop
 - Enable WSL2 backend
-- Run the `scripts/` commands in Git Bash, and write `python` where this guide says `python3`
+- Run the `scripts/` commands in Git Bash, and write `python` where this guide says `python3`.
+  [What differs on Windows](WORKTREES.md#on-windows) lists the scripts that do not work there yet
 - Check the memory that Docker's virtual machine has, which can be much less than the computer's:
   `docker info --format '{{.MemTotal}}'` prints it in bytes. To raise it with the WSL2 backend, set
   `memory=12GB`, for example, under `[wsl2]` in `%UserProfile%\.wslconfig`, quit Docker Desktop, run
