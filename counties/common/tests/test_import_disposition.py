@@ -7,14 +7,16 @@ of each county are classified in that county's own tests.
 
 from uuid import UUID
 
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 
 from counties.common.import_disposition import (
     ImportDispositionKind,
     disposition_for,
     import_disposition,
 )
-from counties.common.models import ImportOperation
+from counties.common.models import ImportCandidate, ImportOperation
 
 CANDIDATE = UUID("11111111-2222-3333-4444-555555555555")
 
@@ -152,3 +154,99 @@ class PreviewDispositionTests(TestCase):
 
         self.assertIs(disposition.kind, ImportDispositionKind.FAILED)
         self.assertIsNone(disposition.candidate_id)
+
+
+class ReadyHomesTests(TestCase):
+    """The line that says how many homes of the candidate are ready for each outcome (#691)."""
+
+    COUNTS = {"search": 12345, "comparable": 0, "report": 7, "tax": 3}
+
+    def coverage(self, *unsupported):
+        return {
+            "outcomes": {
+                name: {"supported": name not in unsupported, "total_ready": count}
+                for name, count in self.COUNTS.items()
+            }
+        }
+
+    def operation(self, status, evidence, *, intent="full"):
+        operation = ImportOperation.objects.create(county="harris", intent=intent, status=status)
+        candidate = ImportCandidate.objects.create(
+            operation=operation,
+            county="harris",
+            storage_schema=str(operation.pk),
+            evidence=evidence,
+        )
+        key = "already_applied" if status == "already_applied" else "candidate_id"
+        operation.evidence = {key: str(candidate.pk)}
+        operation.save()
+        return operation
+
+    def ready_homes(self, *args, **kwargs):
+        operation = self.operation(*args, **kwargs)
+        return import_disposition(operation, subject="Harris import").ready_homes
+
+    def test_a_published_or_held_candidate_has_its_ready_homes_counted(self):
+        for status in ("published", "prepared", "awaiting_review", "blocked", "partial"):
+            with self.subTest(status=status):
+                self.assertEqual(
+                    self.ready_homes(status, {"coverage": self.coverage()}),
+                    "Homes ready in this import: 12,345 for search, 0 for comparables, "
+                    "7 for reports.",
+                )
+
+    def test_an_unsupported_outcome_is_named_and_not_counted(self):
+        self.assertEqual(
+            self.ready_homes("published", {"coverage": self.coverage("comparable", "report")}),
+            "Homes ready in this import: 12,345 for search, comparables not supported, "
+            "reports not supported.",
+        )
+
+    def test_an_import_that_neither_published_nor_held_has_no_line(self):
+        for status, intent in (
+            ("failed", "full"),
+            ("already_applied", "full"),
+            ("completed", "preview"),
+            ("partial", "preview"),
+        ):
+            with self.subTest(status=status, intent=intent):
+                self.assertIsNone(
+                    self.ready_homes(status, {"coverage": self.coverage()}, intent=intent)
+                )
+
+    def test_a_candidate_without_stored_coverage_has_no_line(self):
+        one_missing = self.coverage()
+        del one_missing["outcomes"]["report"]
+        for evidence in (
+            {},
+            {"coverage": None},
+            {"coverage": {}},
+            {"coverage": {"outcomes": {}}},
+            {"coverage": one_missing},
+        ):
+            for status in ("published", "awaiting_review"):
+                with self.subTest(status=status, evidence=evidence):
+                    self.assertIsNone(self.ready_homes(status, evidence))
+
+    def test_an_operation_that_names_no_stored_candidate_has_no_line(self):
+        for status in ("published", "awaiting_review"):
+            for evidence in ({}, {"candidate_id": str(CANDIDATE)}):
+                with self.subTest(status=status, evidence=evidence):
+                    operation = ImportOperation.objects.create(
+                        county="harris", intent="full", status=status, evidence=evidence
+                    )
+
+                    disposition = import_disposition(operation, subject="Harris import")
+
+                    self.assertIsNone(disposition.ready_homes)
+
+    def test_the_counts_are_read_without_the_rest_of_the_evidence(self):
+        # A whole county's evidence runs to tens of megabytes (#321).
+        operation = self.operation("published", {"coverage": self.coverage()})
+
+        with CaptureQueriesContext(connection) as queries:
+            import_disposition(operation, subject="Harris import")
+
+        self.assertEqual(len(queries), 1)
+        selected = queries[0]["sql"].partition(" FROM ")[0]
+        self.assertNotRegex(selected, r'"evidence"(,|$| AS )')

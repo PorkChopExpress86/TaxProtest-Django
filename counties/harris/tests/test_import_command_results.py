@@ -50,6 +50,11 @@ RESULT_KEYS = {
 STAGE_KEYS = {"success", "duration", "error", "metrics"}
 
 
+def ready_homes(search, comparables="comparables not supported", reports="reports not supported"):
+    """The line with the homes that are ready in the import (#691)."""
+    return f"Homes ready in this import: {search} for search, {comparables}, {reports}."
+
+
 def success(text):
     return f"\x1b[32;1m{text}\x1b[0m"
 
@@ -128,6 +133,12 @@ class HarrisImportResultTestCase(TransactionTestCase):
             "Review in Django admin /admin/data/importcandidate/."
         )
 
+    def assert_ready_homes_printed_once(self, lines, expected):
+        self.assertEqual([line for line in lines if "Homes ready" in line], [expected])
+
+    def assert_no_ready_homes(self, lines):
+        self.assertEqual([line for line in lines if "Homes ready" in line], [])
+
     def assert_no_held_notice(self, lines):
         self.assertFalse([line for line in lines if "published data unchanged" in line.lower()])
 
@@ -139,6 +150,7 @@ class ImportAllDataResultTests(HarrisImportResultTestCase):
         lines = self.call("import_all_data", *REUSE, "--skip-contract-validation")
 
         self.finished("published", "published")
+        self.assert_ready_homes_printed_once(lines, ready_homes(1, "1 for comparables"))
         self.assertEqual(
             lines[-1], success("Authoritative modern ETL import completed successfully.")
         )
@@ -150,6 +162,7 @@ class ImportAllDataResultTests(HarrisImportResultTestCase):
         lines = self.call("import_all_data", *REUSE, "--skip-contract-validation")
 
         operation, candidate = self.finished("awaiting_review", "awaiting_review")
+        self.assert_ready_homes_printed_once(lines, ready_homes(1, "1 for comparables"))
         self.assertIn("  Status: awaiting_review", lines)
         self.assertEqual(lines[-1], warning(self.held("awaiting_review", operation, candidate)))
 
@@ -159,6 +172,7 @@ class ImportAllDataResultTests(HarrisImportResultTestCase):
         lines = self.call("import_all_data", *REUSE, "--skip-building", "--skip-gis")
 
         operation, candidate = self.finished("blocked", "blocked")
+        self.assert_ready_homes_printed_once(lines, ready_homes(0))
         self.assertIn("  Status: blocked", lines)
         self.assertEqual(lines[-1], warning(self.held("blocked", operation, candidate)))
 
@@ -174,6 +188,7 @@ class ImportAllDataResultTests(HarrisImportResultTestCase):
         self.assertIn("  Status: failed", lines)
         self.assertEqual(lines[-2:], [error("Errors:"), error(f"  - {VALIDATION_GAP}")])
         self.assert_no_held_notice(lines)
+        self.assert_no_ready_homes(lines)
 
     def test_qualified_import_publishes_and_reports_success(self):
         self.publish_baseline("P100")
@@ -195,6 +210,7 @@ class ETLPipelineRunResultTests(HarrisImportResultTestCase):
         lines = self.call("etl_pipeline", "run", *REUSE, "--scope", "property-only")
 
         operation, candidate = self.finished("blocked", "blocked")
+        self.assert_ready_homes_printed_once(lines, ready_homes(0))
         self.assertIn("  Status: blocked", lines)
         self.assertEqual(lines[-1], warning(self.held("blocked", operation, candidate)))
 
@@ -210,6 +226,7 @@ class ETLPipelineRunResultTests(HarrisImportResultTestCase):
         self.assertIn("  Status: failed", lines)
         self.assertEqual(lines[-1], error(f"  - {VALIDATION_GAP}"))
         self.assert_no_held_notice(lines)
+        self.assert_no_ready_homes(lines)
 
     def test_best_effort_partial_run_is_held_and_incomplete_and_exits_zero(self):
         self.write_full_sources()
@@ -217,6 +234,8 @@ class ETLPipelineRunResultTests(HarrisImportResultTestCase):
         lines = self.call("etl_pipeline", "run", *REUSE, "--allow-partial")
 
         operation, candidate = self.finished("partial", "blocked")
+        self.assertNotIn("coverage", candidate.evidence)
+        self.assert_no_ready_homes(lines)
         self.assertIn("  Status: partial", lines)
         self.assertIn(error(f"  - {VALIDATION_GAP}"), lines)
         self.assertEqual(
@@ -242,6 +261,7 @@ class ETLPipelineRunResultTests(HarrisImportResultTestCase):
         self.assertEqual((operation.intent, operation.status), ("preview", "partial"))
         self.assertEqual(lines[-1], warning("Pipeline completed with partial results."))
         self.assert_no_held_notice(lines)
+        self.assert_no_ready_homes(lines)
 
     def test_preview_reports_success(self):
         self.write_property_source()
@@ -251,6 +271,7 @@ class ETLPipelineRunResultTests(HarrisImportResultTestCase):
         operation = ImportOperation.objects.get()
         self.assertEqual((operation.intent, operation.status), ("preview", "completed"))
         self.assertEqual(lines[-1], success("Pipeline completed successfully!"))
+        self.assert_no_ready_homes(lines)
 
 
 class ETLPipelinePrepareOnlyTests(HarrisImportResultTestCase):
@@ -316,6 +337,7 @@ class ETLPipelinePrepareOnlyTests(HarrisImportResultTestCase):
         lines = self.call("etl_pipeline", "run", *REUSE)
 
         self.finished("published", "published")
+        self.assert_ready_homes_printed_once(lines, ready_homes(1, "1 for comparables"))
         self.assertEqual(lines[-1], success("Pipeline completed successfully!"))
 
     def test_a_dry_run_option_is_refused_before_an_operation_is_recorded(self):
@@ -392,6 +414,7 @@ class ImportBuildingDataResultTests(HarrisImportResultTestCase):
             [
                 self.START,
                 *self.printed_warning(operation),
+                ready_homes(0),
                 warning(self.held("blocked", operation, candidate)),
             ],
         )
@@ -427,6 +450,7 @@ class ImportBuildingDataResultTests(HarrisImportResultTestCase):
             [
                 self.START,
                 *self.printed_warning(operation),
+                ready_homes(1, "1 for comparables"),
                 success("Authoritative building import completed (completed)."),
             ],
         )
@@ -477,12 +501,16 @@ class PublishingHelpTests(SimpleTestCase):
 
 class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
     def run_task(self, **kwargs):
-        with patch.object(run_etl_pipeline, "update_state") as update_state:
+        with (
+            patch.object(run_etl_pipeline, "update_state") as update_state,
+            self.assertLogs("counties.harris.tasks_new", "INFO") as logs,
+        ):
             try:
                 return run_etl_pipeline.run(skip_download=True, skip_extract=True, **kwargs)
             finally:
                 self.states = [call.kwargs for call in update_state.call_args_list]
                 self.last_state = self.states[-1]
+                self.logged = [record.getMessage() for record in logs.records]
 
     def assert_serialized(self, result, operation, candidate, *, status, wrote_data):
         self.assertEqual(set(result), RESULT_KEYS)
@@ -502,6 +530,7 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
         result = self.run_task(validate_contract=False)
 
         operation, candidate = self.finished("awaiting_review", "awaiting_review")
+        self.assert_ready_homes_printed_once(self.logged, ready_homes(1, "1 for comparables"))
         self.assert_serialized(
             result, operation, candidate, status="awaiting_review", wrote_data=False
         )
@@ -531,6 +560,7 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
             str(raised.exception), f"Authoritative ETL pipeline failed: {VALIDATION_GAP}"
         )
         self.finished("failed", "blocked")
+        self.assert_no_ready_homes(self.logged)
         self.assertNotIn("FAILURE", [state["state"] for state in self.states])
 
     def test_best_effort_partial_import_is_held_incomplete_and_the_task_succeeds(self):
@@ -539,6 +569,8 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
         result = self.run_task(strict=False)
 
         operation, candidate = self.finished("partial", "blocked")
+        self.assertNotIn("coverage", candidate.evidence)
+        self.assert_no_ready_homes(self.logged)
         self.assert_serialized(result, operation, candidate, status="partial", wrote_data=False)
         self.assertEqual(result["errors"], [VALIDATION_GAP])
         self.assertEqual(
@@ -566,6 +598,7 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
         self.assertEqual(result["status"], "completed")
         self.assertIsNone(result["candidate_id"])
         self.assertIs(result["wrote_data"], False)
+        self.assert_no_ready_homes(self.logged)
         self.assertEqual(
             self.last_state,
             {"state": "SUCCESS", "meta": {"step": "Pipeline completed", **result}},
@@ -578,6 +611,7 @@ class RunEtlPipelineTaskResultTests(HarrisImportResultTestCase):
         result = self.run_task(validate_contract=False)
 
         operation, candidate = self.finished("published", "published")
+        self.assert_ready_homes_printed_once(self.logged, ready_homes(1, "1 for comparables"))
         self.assert_serialized(result, operation, candidate, status="completed", wrote_data=True)
         self.assertEqual(
             self.last_state,
