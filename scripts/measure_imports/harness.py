@@ -522,7 +522,7 @@ def _run_import(arguments: Sequence[str], environment: Mapping[str, str]) -> tup
 
 def _report(result: Mapping[str, Any], peak: int) -> None:
     stages: dict[tuple[str, str], list[float]] = {}
-    for stage, label, _, start, end in result["calls"]:
+    for stage, label, _, start, end in sorted(result["calls"], key=lambda call: call[3]):
         stages.setdefault((stage, label), []).append(end - start)
     print("\nStages, in seconds. One can be a part of another.")
     for (stage, label), times in stages.items():
