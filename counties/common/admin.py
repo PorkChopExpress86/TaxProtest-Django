@@ -14,6 +14,7 @@ from django.urls import path, reverse
 from django.utils.html import format_html, format_html_join
 
 from counties.common import tasks
+from counties.common.candidate_ports import out_of_date
 from counties.common.evidence_summary import evidence_summary
 from counties.common.import_recovery import has_observed_publication, replay_binding
 from counties.common.import_retention import cleanup_sources, source_availability
@@ -359,6 +360,8 @@ def next_step_link(candidate) -> str:
     step = _NEXT_STEP.get(candidate.state)
     if step is None:
         return ""
+    if out_of_date(candidate):
+        return "Out of date: cannot be published"
     page, label = step
     url = reverse(f"admin:data_importcandidate_{page}", args=[candidate.pk])
     return format_html('<a href="{}">{}</a>', url, label)

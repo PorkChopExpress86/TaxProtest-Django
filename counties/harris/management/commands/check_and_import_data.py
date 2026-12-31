@@ -26,7 +26,7 @@ _LOCAL_SOURCES = (
 # Candidate states that may still publish, with what the operator does next unless other data was
 # published since, and the admin page that does it.
 _NEXT_STEP_FOR_PENDING = {
-    CandidateState.PREPARING: ("Wait for it to finish, then review it", "change"),
+    CandidateState.PREPARING: ("Wait for it to finish, then see how it ended", "change"),
     CandidateState.AWAITING_REVIEW: ("Review it, then apply it", "review"),
     CandidateState.APPROVED: ("Apply it", "apply"),
     CandidateState.PREPARED: ("Apply it", "apply"),

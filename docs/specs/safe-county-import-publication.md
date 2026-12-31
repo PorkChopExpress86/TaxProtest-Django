@@ -243,7 +243,8 @@ for 90 days. Audit records have no automatic expiry.
   and prove stale evidence cannot authorize publication.
 - Test coverage at exactly 1% and just above 1%, total-count growth that conceals
   lost prior identities, verified removals, deliberately absent Partial stages,
-  zero eligible supported outcomes, no eligible baseline, and first-import review.
+  zero eligible supported outcomes, a first import that is published without a
+  review, and an outcome with no eligible baseline while homes are ready for another.
   Source-integrity failures remain blocking even for an authorized reviewer.
 - Exercise authorized and unauthorized admin requests, required justification,
   exact-candidate approval, approval invalidated by source or active-dataset change,

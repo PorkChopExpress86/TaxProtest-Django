@@ -25,8 +25,8 @@ that import has ended. Follow it with `docker compose logs -f web`. That first i
 without a review, so search then finds its homes.
 
 If the first import fails, the site starts without Harris homes, and `docker compose logs web` shows the
-reason. The next start of `web` tries again, unless the county writer must be recovered first, and nothing
-does before that: see [Import Issues](#import-issues).
+reason. The next start of `web` tries again, unless a candidate waits or the county writer must be recovered
+first: see [Import Issues](#import-issues).
 
 To set up a server, see [First-time deployment](DEPLOYMENT.md#5-first-time-deployment) instead.
 
@@ -154,13 +154,13 @@ docker compose exec web python manage.py createsuperuser
 ### 5. Verify Installation
 
 Once the first import has ended, visit http://localhost:8020 - you should see the property search page.
-Until then the site does not answer, which is expected on a first start. Search finds no homes until the
-import is approved and applied: see [Initial Data Import](#initial-data-import).
+Until then the site does not answer, which is expected on a first start. If the import succeeded,
+search finds its homes. If it failed, see [Import Issues](#import-issues).
 
 > [!TIP]
 > **Alternative: Automated Setup**
 > For development, you can run `./scripts/setup.sh` from the project root instead of steps 2 to 4.
-> Both ways start the same import, and both leave its [review](#initial-data-import) to you.
+> Both ways start the same import.
 > To set up a server, see [First-time deployment](DEPLOYMENT.md#5-first-time-deployment).
 
 
@@ -368,7 +368,9 @@ If it failed, see [Import Issues](#import-issues).
 ### Step 2: Approve and Apply an Import That Is Held
 
 The first import has no published homes to lose, so it is published at once: go on with step 3. A later
-import that loses homes ends `awaiting_review` and publishes nothing until you approve and apply it.
+import whose comparison with the published homes needs a review
+([ADR-0010](../adr/0010-property-publication-reviews-coverage-loss.md)) ends `awaiting_review` and publishes
+nothing until you approve and apply it.
 
 The `worker` container must be running, because it carries out both actions. Log in to Django admin at
 http://localhost:8020/admin/ as a superuser
@@ -548,8 +550,8 @@ docker compose build --no-cache
 docker compose up
 ```
 
-After `down -v`, the next start imports the Harris data again, and that import must be approved and
-applied again: see [Quick Start](#quick-start).
+After `down -v`, the next start imports the Harris data again, and the site answers only once that import
+has ended: see [Quick Start](#quick-start).
 
 **Permission denied:**
 ```bash
@@ -622,8 +624,11 @@ releasing the county writer. It was killed, for example, or `web` was stopped, o
 The message has the id of that operation, in the `web` log as part of the recovery link. As a superuser,
 open the operation with that id under "Imports" in Django admin and choose "Recover county writer". Go by
 the id, because what was refused is listed there too, but only that operation has the link. Then try again.
-If the stopped import left a candidate that is `awaiting_review`, approve and apply that one instead of
-importing again.
+
+A first import that failed or was stopped while it was being published leaves a candidate that is `prepared`.
+`web` does not import again while that candidate waits: apply it, as
+[step 2](#step-2-approve-and-apply-an-import-that-is-held) says, instead of importing again. If the
+candidate is `awaiting_review`, approve it first.
 
 If HCAD has not posted the year's files yet, see
 [Which year an import loads](DATABASE.md#which-year-an-import-loads-harris).

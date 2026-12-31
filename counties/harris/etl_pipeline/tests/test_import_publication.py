@@ -403,7 +403,7 @@ class HarrisPublicationTests(TransactionTestCase):
             self.assertEqual(
                 self.client.post(
                     review,
-                    {"decision": "approved", "reason": "First import verified", "binding": binding},
+                    {"decision": "approved", "reason": "Lost home verified", "binding": binding},
                 ).status_code,
                 302,
             )
@@ -479,7 +479,7 @@ class HarrisPublicationTests(TransactionTestCase):
                         review_url,
                         {
                             "decision": "approved",
-                            "reason": "First import verified",
+                            "reason": "Lost home verified",
                             "binding": binding,
                         },
                     ).status_code,

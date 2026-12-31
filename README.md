@@ -69,7 +69,8 @@ docker compose exec web python manage.py validate_data
 ```
 
 `import_all_data` publishes at once when its candidate qualifies, as the first import into an empty
-database does. One that loses homes is held: create a superuser (see [Development](#development)), then
+database does. One whose comparison with the published homes needs a review
+([ADR-0010](docs/adr/0010-property-publication-reviews-coverage-loss.md)) is held: create a superuser (see [Development](#development)), then
 approve and apply the candidate in Django admin. To review one before it is published, see
 [Review before publishing](docs/guides/DATABASE.md#review-before-publishing-harris).
 

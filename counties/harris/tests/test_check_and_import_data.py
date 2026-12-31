@@ -220,7 +220,10 @@ class CheckAndImportDataTests(TestCase):
         candidate.refresh_from_db()
         self.assertEqual(candidate.state, "preparing")
         self.assertIn(f"Harris Candidate {candidate.pk} is preparing", output)
-        self.assertIn("Wait for it to finish", output)
+        link = reverse("admin:data_importcandidate_change", args=[candidate.pk])
+        self.assertIn(
+            f"Wait for it to finish, then see how it ended in Django admin {link}.", output
+        )
 
     def test_a_dead_preparation_is_blocked_and_the_import_starts(self):
         operation, candidate = self.preparation()

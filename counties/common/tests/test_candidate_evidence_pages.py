@@ -145,6 +145,25 @@ class CandidateEvidencePageTests(TestCase):
                     self.assertNotContains(listed, "Apply (publish)")
                     self.assertNotContains(shown, "Next step")
 
+    def test_a_candidate_left_behind_by_a_publication_has_no_next_step_to_follow(self):
+        ImportCandidate.objects.create(
+            county="harris",
+            operation=ImportOperation.objects.create(county="harris", intent="import"),
+            storage_schema="harris_candidate_newer",
+            state="published",
+        )
+        for state in ("awaiting_review", "approved", "prepared"):
+            ImportCandidate.objects.filter(pk=self.candidate.pk).update(state=state)
+            for page in (
+                reverse("admin:data_importcandidate_changelist"),
+                self.url("change"),
+            ):
+                with self.subTest(state=state, page=page):
+                    response = self.client.get(page)
+                    self.assertContains(response, "Out of date: cannot be published")
+                    self.assertNotContains(response, "Review and approve")
+                    self.assertNotContains(response, "Apply (publish)")
+
     def test_only_a_reviewer_is_shown_the_next_step(self):
         clerk = get_user_model().objects.create_user("clerk", password="test", is_staff=True)
         clerk.user_permissions.add(Permission.objects.get(codename="view_importcandidate"))

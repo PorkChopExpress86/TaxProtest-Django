@@ -506,9 +506,11 @@ docker compose exec web python manage.py import_brazos_tax_rates
 docker compose exec web python manage.py import_brazos_assessment_history
 ```
 
-Command 3 needs published homes. If command 1 ends with a candidate that is held for review, approve and
-apply it ([Data imports](../../README.md#data-imports)) first. Until then the first import of the county's
-history fails with "No PropertyAccount rows exist to scope the import to". Import the rates after that too:
+Command 3 loads history only for the homes that are published when it runs, and fails with "No
+PropertyAccount rows exist to scope the import to" when there are none, as after a first import that failed
+or was blocked. If command 1 ends with a candidate that is held for review, approve and apply it
+([Data imports](../../README.md#data-imports)) first, so that the history covers its homes. Import the rates
+after that too:
 a held candidate can no longer be approved once new rates have changed what it supports.
 
 Command 3 saves each year as soon as it has checked it. After a failed import, the good years before the
