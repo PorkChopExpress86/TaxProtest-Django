@@ -137,6 +137,30 @@ been pushed.
 
 Remove only your own worktree: another session can be using one that looks finished.
 
+`worktree-done` stops at Docker leftovers but does not remove them. The whole cleanup, in order:
+
+1. **Containers and volumes**, from the worktree, for whichever you started:
+   `.claude/skills/verify/scripts/verify.sh down` and `scripts/throwaway-stack remove`. Both delete their
+   volumes too. Do this as soon as you have finished with them, not only after the merge.
+2. **What you started by hand:** use `docker run --rm`, which also deletes the container's unnamed volumes.
+   Otherwise remove the container with `docker rm -f -v <name>`, and a named volume with
+   `docker volume rm <name>`.
+3. **Extra worktrees**, such as one for a review, a triage or a `-base` comparison: `worktree-done` refuses a
+   detached one, so after step 1 save any file you need and run `git worktree remove <path>`. Remove a
+   review's worktree when the review ends, not after the merge.
+4. **The branch's worktree:** `scripts/worktree-done <name>`.
+5. **Check:** `git worktree list`, `docker ps -a` and `docker volume ls` show nothing more of yours. On
+   Windows the removal can leave an empty directory under `.claude/worktrees/`: delete it with `rmdir`,
+   which refuses one that holds files.
+
+An abandoned branch gets the same cleanup, but `worktree-done` refuses unmerged commits. Ask the user before
+you delete them.
+
+Leave what is shared: the `taxprotest-dc-<hash>` Postgres with its volume, which every checkout uses, the dev
+images, and the main stack (`taxprotest-web`, `-worker`, `-beat`, `-postgres`, `-redis` and the volume
+`taxprotest-django_pgdata`). `docker system prune`, `docker volume prune` and `docker container prune` do not
+know whose things they delete, so do not run them.
+
 ## Harris ETL benchmark
 
 `scripts/benchmark_harris_etl.py` copies its table definitions from the development database, so
