@@ -95,6 +95,10 @@ you do need the live stack, preview with `docker compose --dry-run`.
 
 ## Delivery
 
+- Work is not finished until what it created is gone: containers, volumes, worktrees and branches. When its
+  branch is merged and deployed, or you abandon it, follow "After the merge" in `docs/guides/WORKTREES.md`,
+  for review and test worktrees too. Remove only what you created, never with a `docker ... prune`
+  command, and name in your last message whatever is left and why.
 - Merging to `main` deploys to production (`.github/workflows/deploy.yml`), so time it as a release.
   A change to stored import evidence, such as a readiness rule, follows the ADR-0024 release rule:
   merge it with the option `--no-candidates <county>` of `scripts/ticket`, which stops when a candidate of
