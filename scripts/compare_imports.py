@@ -627,7 +627,7 @@ class TableComparison:
 def compare_tables(
     county: str, kind: str, old: Side, new: Side, empty: set[str], refused: bool, examples: int
 ) -> tuple[int, int, int]:
-    """Compare every table; return the numbers of differences, tables and rows."""
+    """Compare every table; return the numbers of differences, tables with rows, and rows."""
     differences = tables = rows = 0
     required = set() if refused else set(REQUIRED[county, kind]) - empty
     held: dict[str, set[str]] = {name: set() for name in TABLES}
@@ -663,7 +663,7 @@ def compare_tables(
                 differences += findings.report("")
                 continue
             read = TableComparison(name, schema, county, old, new).compare(findings)
-            tables += 1
+            tables += max(read) > 0
             rows += max(read)
             for side, number in zip((old, new), read, strict=True):
                 if number:

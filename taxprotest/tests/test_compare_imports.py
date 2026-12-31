@@ -218,7 +218,7 @@ class ComparisonTests(TwoDatabases, TransactionTestCase):
 
         self.assert_same()
 
-        self.assertIn("No differences", self.output)
+        self.assertIn("No differences in 7 rows of 7 tables", self.output)
         self.assertRegex(self.output, rf"public\.{ACCOUNTS}: 1 row\b.*the same")
 
     # One difference in the rows.
