@@ -338,6 +338,7 @@ test_developer_tooling_change_skips_rebuild() {
     local changed_path
     for changed_path in "scripts/dc" "scripts/ci-wait" "scripts/shuffled-tests" "scripts/lock-requirements" \
         "scripts/mutants.py" "scripts/ticket" "scripts/worktree-done" "scripts/throwaway-stack" \
+        "scripts/production-status" "scripts/update-local" \
         "scripts/tests/test_dc.sh" "docker-compose.dc.yml" "Makefile" ".pre-commit-config.yaml" \
         ".claude/skills/verify/scripts/verify.sh" "crates/hcad_fast/README.md"; do
         prepare_case "tooling-${changed_path//\//-}" "$changed_path"

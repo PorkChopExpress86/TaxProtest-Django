@@ -25,7 +25,8 @@ it. `scripts/ticket` does the mechanical steps; its header lists them.
    and confirms, and starts over when `main` moved meanwhile. When the branch changes stored import evidence
    (ADR-0024), add `--no-candidates <county>[,<county>...]` with every county whose evidence changes. `land`
    then stops before the merge when a candidate of such a county waits, and the operator has to decide about
-   that candidate. It does not stop at a `prepared` one: prepare it again after the release.
+   that candidate. On another computer than the deployment host, the script asks production through
+   `scripts/production-status`, which takes about a minute. It does not stop at a `prepared` one: prepare it again after the release.
 6. **Tidy:** [After your pull request merges](issue-tracker.md#after-your-pull-request-merges), then
    `scripts/worktree-done`.
 
@@ -40,6 +41,8 @@ it. `scripts/ticket` does the mechanical steps; its header lists them.
 - Use the `verify` skill when a page or an import command changes, and run `verify.sh down` at the end.
   Put what it showed in the `notes` of `review-branch` and under "Evidence" in the pull request. When you
   leave the run out, say so there, with the reason.
+- When the change alters what an import command needs, reuses, replaces or publishes, correct
+  [its facts](../guides/import-facts/README.md) on the same branch.
 - Finish with the focused tests, `scripts/dc guards`, `scripts/dc fmt` and `scripts/dc check`. Read
   their results, then commit.
 - Stop and report when the issue needs a decision that its text does not make, when its text is wrong

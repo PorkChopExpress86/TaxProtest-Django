@@ -81,6 +81,9 @@ is `yes`, triage them as [External pull requests](triage-labels.md#external-pull
 Create a GitHub issue. If an agent will implement it, first read
 [Writing a ticket](writing-a-ticket.md): it lists what the ticket must carry.
 
+For a set of tickets under one parent, write each as a file and run `scripts/ticket publish <parent> <folder>`;
+the script's header has the format. It makes the sub-issues, sets what blocks them, and labels them last.
+
 ## When you triage
 
 Before you write an agent brief, read [Writing a ticket](writing-a-ticket.md). A brief is a ticket: the
@@ -95,7 +98,7 @@ agent that builds it has nothing else.
   real worker disproved it. The `verify` skill runs the pages with a real Celery worker, and
   `scripts/throwaway-stack` shows what the containers do as they start and what they log.
 - **What is live:** take each county's published year, and how many tax rates it has for each year, from
-  `show_published_data` (`AGENTS.md`, "Delivery"), not from an older issue or comment.
+  `scripts/production-status`, not from an older issue or comment.
 - **An order:** when an issue must wait for another one, add GitHub's dependency before you label it
   `ready-for-agent`, as [Wayfinding](wayfinding.md) shows under "Blocking". `scripts/ticket claim` reads the
   dependency, not the brief's text.

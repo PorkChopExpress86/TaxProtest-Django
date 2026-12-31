@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Print the state of the live site: open candidates, a running import, what each county has published,
+# and whether the pages answer. It only reads.
+#
+# scripts/production-status runs it: directly on the deployment host, and elsewhere through the workflow
+# production-status.yml, which sends it to the server. The log of that workflow is public. So every line that
+# may be shown starts with "production: ", and error text, which can name anything, is left out.
+#
+# The last line is "production: imports exit <code>", with the exit code of check_running_imports: 0 when no
+# import runs, 3 when one does. A report without that line is not complete.
+set -uo pipefail
+
+show() { sed -n 's/^\(..*\)$/production: \1/p'; }
+manage() { docker exec taxprotest-web timeout 60 python manage.py "$1" </dev/null; }
+
+errors="$(mktemp)"
+trap 'rm -f "$errors"' EXIT
+
+listed="$(manage check_running_imports 2>"$errors")"
+code=$?
+sed 's/^\(Candidates could not be listed\).*/\1/' <<<"$listed" | show
+if [ "$code" -eq 3 ]; then
+  grep -oE 'An import is running: .*' "$errors" | show
+elif [ "$code" -ne 0 ]; then
+  # The same exit code 1 comes from a container that is stopped, as a backup of the host leaves it.
+  state="$(docker inspect -f '{{.State.Status}}' taxprotest-web 2>/dev/null)" || state=missing
+  echo "check_running_imports failed; taxprotest-web is $state" | show
+fi
+
+if published="$(manage show_published_data 2>/dev/null)"; then
+  show <<<"$published"
+else
+  echo "show_published_data failed" | show
+fi
+
+for page in /healthz/ / /brazos/ /brazoria/; do
+  status="$(curl -s -o /dev/null -m 30 -w '%{http_code}' "http://127.0.0.1:8020$page" </dev/null)" || true
+  echo "$page ${status:-000}" | show
+done
+echo "imports exit $code" | show
