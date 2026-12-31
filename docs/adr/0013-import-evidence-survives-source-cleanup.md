@@ -22,6 +22,12 @@ record remains (decided on 2026-12-24 for #386). A monthly task for each county
 removes those sources. Extracted working files need not be retained if the exact
 retained sources support replay.
 
+A first load is an exception to these periods (ADR-0030, decided 2026-12-31). When
+it clears a county, all of that county's source files go too, also those of the
+candidates that it rejects or supersedes. The files of a failed step go before
+its next try, except those of published data. The candidates and audit records
+remain.
+
 Audit records have no automatic expiry. Operators review both counties' import,
 publication, exception, and writer-recovery evidence in the shared Django admin
 import area, linked to the corresponding operation.
