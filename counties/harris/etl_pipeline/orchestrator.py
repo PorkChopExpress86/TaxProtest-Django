@@ -180,6 +180,8 @@ class HarrisImportResult:
 
 class HarrisAcquisitionMode(StrEnum):
     FETCH = "fetch"
+    #: Fetch every file, also one that is unchanged at HCAD.
+    FETCH_FRESH = "fetch_fresh"
     REUSE_DOWNLOADED = "reuse_downloaded"
 
 
@@ -320,6 +322,8 @@ class _HarrisImportExecution:
         self.sources = sources
         self.data_year = data_year
         self.config = config or ETLConfig.from_env()
+        if request.acquisition is HarrisAcquisitionMode.FETCH_FRESH:
+            self.config.download.skip_if_unchanged = False
         self.config.download_dir = working_source_root(self.config.download_dir)
         self.config.extract_dir = working_source_root(self.config.extract_dir, extracted=True)
         if replay is not None:
@@ -365,7 +369,7 @@ class _HarrisImportExecution:
             f"strict={strict}, preview={preview})"
         )
 
-        if self.request.acquisition is HarrisAcquisitionMode.FETCH:
+        if self.request.acquisition is not HarrisAcquisitionMode.REUSE_DOWNLOADED:
             with fenced_write():
                 download_result = self._execute_download(sources)
             if not self._record_stage(download_result, strict=strict):
