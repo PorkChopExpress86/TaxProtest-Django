@@ -140,9 +140,9 @@ class Command(BaseCommand):
         not_adopted: dict[str, str] = {}
         invalid_rows: list[str] = []
         skipped = 0
-        for row in rows[1:]:
-            if len(row) <= max(code_col, name_col, rate_col):
-                continue
+        for cells in rows[1:]:
+            # A row holds no cells after its last filled one: the missing ones are blank.
+            row = cells + [None] * (len(header) - len(cells))
             raw_code = row[code_col]
             code = str(raw_code).strip() if raw_code is not None else ""
             if not code:
@@ -168,6 +168,9 @@ class Command(BaseCommand):
                 parsed[code] = (name, fraction)
             else:
                 not_adopted[code] = name
+
+        # A unit that has a rate in one row and none in another has a rate.
+        not_adopted = {code: name for code, name in not_adopted.items() if code not in parsed}
 
         if skipped:
             detail = ", ".join(invalid_rows[:10])

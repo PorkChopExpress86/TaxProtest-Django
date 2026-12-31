@@ -1,4 +1,7 @@
-"""Which of BCAD's tax-rate workbooks the import reads, and which it refuses (#612, #629, #639)."""
+"""Which of BCAD's tax-rate workbooks the import reads, and which it refuses (#612, #629, #639).
+
+Also how it reads rows that end early (#661).
+"""
 
 from __future__ import annotations
 
@@ -18,6 +21,7 @@ from counties.common.models import ImportOperation
 from counties.common.tax_models import TaxUnitRate
 
 URL = "https://example.test/rates.xlsx"
+HEADER: list[object] = ["CODE", "TAX ENTITY", "2026 TAX RATE", "HS"]
 
 
 def workbook(*headings: str) -> bytes:
@@ -109,7 +113,8 @@ class TaxRateWorkbookTests(TestCase):
         return response
 
     def run_import(self, *flags: str) -> ImportOperation:
-        call_command("import_brazoria_tax_rates", *flags, stdout=StringIO())
+        self.printed = StringIO()
+        call_command("import_brazoria_tax_rates", *flags, stdout=self.printed)
         return ImportOperation.objects.latest("started_at")
 
     def rates(self) -> dict[str, str]:
@@ -282,3 +287,82 @@ class TaxRateWorkbookTests(TestCase):
                 self.content = workbook_with(changed)
                 self.run_import("--year", "2026", "--url", URL)
                 self.assertEqual(self.rates(), {"GBC": "0.001"})
+
+    def import_rows(
+        self, *rows: list[object], header: list[object], dry_run: bool = False
+    ) -> ImportOperation:
+        """Import a workbook with these rows. A row has only the cells that are given."""
+        self.content = write_xlsx_bytes([header, *rows])
+        flags = ("--dry-run",) if dry_run else ()
+        return self.run_import("--year", "2026", "--url", URL, *flags)
+
+    def assert_no_rate(self, operation: ImportOperation, *codes: str) -> None:
+        """The import names these units, and only these, as units without a rate."""
+        warning = "No adopted rate published for: " + ", ".join(codes)
+        self.assertEqual(operation.warnings, [warning])
+        self.assertEqual(self.printed.getvalue().count(warning + "\n"), 1)
+        self.assertEqual(operation.evidence["no_rate_units"], list(codes))
+        self.assertEqual(operation.status, "completed_with_warnings")
+
+    def test_a_row_that_ends_before_its_rate_has_no_rate(self):
+        operation = self.import_rows(
+            ["OLD", "Old District"], ["GBC", "Brazoria County", 0.1], ["CAL"], header=HEADER
+        )
+        self.assert_no_rate(operation, "CAL", "OLD")
+        self.assertEqual(operation.evidence["rows_parsed"], 3)
+        self.assertEqual(self.rates(), {"GBC": "0.001"})
+
+    def test_a_row_that_ends_before_its_name_keeps_its_rate(self):
+        operation = self.import_rows(["GBC", 0.1], header=["CODE", "2026 TAX RATE", "TAX ENTITY"])
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
+        self.assertEqual(self.rates(), {"GBC": "0.001"})
+        self.assertEqual(TaxUnitRate.objects.get(tax_unit_code="GBC").tax_unit_name, "")
+
+    def test_a_row_without_a_code_is_passed_over(self):
+        header = ["TAX ENTITY", "2026 TAX RATE", "CODE"]
+        operation = self.import_rows(
+            [], ["A heading"], ["Brazoria County", 0.1, "GBC"], header=header
+        )
+        self.assertEqual((operation.status, operation.warnings), ("completed", []))
+        self.assertEqual(operation.evidence["rows_parsed"], 1)
+        self.assertEqual(self.rates(), {"GBC": "0.001"})
+
+    def test_a_workbook_with_only_blank_rows_is_refused(self):
+        self.content = write_xlsx_bytes([HEADER, [], []])
+        self.assert_refused(
+            "No jurisdiction rows parsed; the workbook layout may have changed.",
+            "--year",
+            "2026",
+            "--url",
+            URL,
+        )
+
+    def test_short_rows_without_any_rate_remove_the_rates_of_the_year(self):
+        operation = self.import_rows(["OLD", "Old District"], ["CAL"], header=HEADER)
+        self.assert_no_rate(operation, "CAL", "OLD")
+        self.assertEqual(self.rates(), {})
+
+    def test_a_unit_with_a_rate_in_one_of_its_rows_has_a_rate(self):
+        rated = ["GBC", "Brazoria County", 0.1]
+        for other in (
+            ["GBC", "Brazoria County", None, "a cell after the rate"],
+            ["GBC", "Brazoria County", 0],
+            ["GBC", "Brazoria County", "Will not Collect"],
+            ["GBC", "Brazoria County"],
+            ["GBC"],
+        ):
+            for rows in ((rated, other), (other, rated)):
+                with self.subTest(rows):
+                    operation = self.import_rows(*rows, header=HEADER)
+                    self.assertEqual((operation.status, operation.warnings), ("completed", []))
+                    self.assertEqual(operation.evidence["no_rate_units"], [])
+                    self.assertEqual(operation.evidence["rows_parsed"], 1)
+                    self.assertEqual(self.rates(), {"GBC": "0.001"})
+
+    def test_a_dry_run_names_a_short_row_and_changes_no_rate(self):
+        operation = self.import_rows(
+            ["CAL", "Caldwell"], ["GBC", "Brazoria County", 0.1], header=HEADER, dry_run=True
+        )
+        self.assert_no_rate(operation, "CAL")
+        self.assertEqual(operation.evidence["rows_parsed"], 2)
+        self.assertEqual(self.rates(), {"OLD": "0.01"})
