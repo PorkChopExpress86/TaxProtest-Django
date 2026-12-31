@@ -329,13 +329,12 @@ def rate_workbook_links(page: str, page_url: str) -> tuple[dict[int, list[str]],
         try:
             address = _absolute_address(page_url, href, text)
         except CommandError as exc:
-            if str(exc) not in malformed:
-                malformed.append(str(exc))
+            malformed.append(str(exc))
             continue
         links.setdefault(year, [])
         if address not in links[year]:
             links[year].append(address)
-    return links, malformed
+    return links, list(dict.fromkeys(malformed))
 
 
 def _current_rates_urls(page: str, page_url: str) -> tuple[list[str], list[str]]:
@@ -351,18 +350,20 @@ def _current_rates_urls(page: str, page_url: str) -> tuple[list[str], list[str]]
             "tax rate" in text.lower() or "tax-rates" in href.lower()
         ):
             continue
-        path = re.split(r"[?#]", href)[0]
-        if path.lower().endswith((".pdf", ".xls", ".xlsx")) or "historical" in href:
-            continue
+        problem = ""
         try:
             address = _absolute_address(page_url, href, text)
+            path = urlparse(address).path
         except CommandError as exc:
-            if str(exc) not in malformed:
-                malformed.append(str(exc))
+            # A malformed address has no parts, so it is judged as it is written.
+            address, path, problem = href, re.split(r"[?#]", href)[0], str(exc)
+        if path.lower().endswith((".pdf", ".xls", ".xlsx")) or "historical" in address:
             continue
-        if address not in urls:
+        if problem:
+            malformed.append(problem)
+        elif address not in urls:
             urls.append(address)
-    return urls, malformed
+    return urls, list(dict.fromkeys(malformed))
 
 
 def offered_rate_workbooks(

@@ -288,6 +288,16 @@ class RatePageTests(TestCase):
             self.rate_warnings(), [f"BCAD's tax-rate workbooks could not be checked: {message}"]
         )
 
+    def test_a_good_link_to_a_file_is_judged_by_the_address_it_leads_to(self):
+        """A browser drops a line break or tab, and what follows ``;`` is not in the path."""
+        for end in ("\n", "\t", ";v=1", "?v=1"):
+            for name in ("2021-tax-rates.pdf", "2021-tax-rates.xlsx"):
+                file = link(f"/files/{name}{end}", "2021 Tax Rates")
+                with self.subTest(file), patch.dict(self.pages, {HOME_URL: menu(2026) + file}):
+                    TaxUnitRate.objects.all().delete()
+                    self.assertEqual((self.run_import().warnings, self.stored()), ([], [2026]))
+                    self.assertEqual(self.rate_warnings(), [])
+
     def test_a_malformed_link_that_is_no_current_page_does_no_harm(self):
         self.pages[HOME_URL] = menu(2026) + "".join(
             link(f"http://[site_url]/{path}", "Tax Rates")
