@@ -345,6 +345,36 @@ class ComparisonTests(TwoDatabases, TransactionTestCase):
             self.assertIn("detail_seq='0'", line)
             self.assertTrue(line.endswith(copies), line)
 
+    def test_rows_without_a_partner_do_not_shift_the_rows_after_them(self):
+        """Both sides are read in one order, which a language's own alphabet would change."""
+        self.fill()
+        for database, alone in ((self.old, "C"), (self.new, "b")):
+            for account in ("10", "2", "B", "a", "D", "d", "é", "z", alone):
+                self.account(database, account)
+
+        self.assert_differs(
+            f"public.{ACCOUNTS}: 2 differences",
+            "missing in new: prop_id='C'",
+            "extra in new: prop_id='b'",
+        )
+
+    def test_null_and_an_empty_text_are_told_apart_in_a_table_without_a_key(self):
+        self.fill()
+        old = ((1, None), (1, ""), (1, "1"), (2, None), (2, "1"))
+        for database, values in ((self.old, old), (self.new, ((1, ""), (2, None)))):
+            self.sql(database, f"ALTER TABLE {FEATURES} ALTER feature_value DROP NOT NULL")
+            for sequence, value in values:
+                self.feature(database)
+                self.sql(
+                    database,
+                    f"UPDATE {FEATURES} SET detail_seq = %s, feature_value = %s "
+                    f"WHERE id = (SELECT max(id) FROM {FEATURES})",
+                    [sequence, value],
+                )
+
+        self.assert_differs(f"public.{FEATURES}: 3 differences", "feature_value=NULL")
+        self.assertNotIn("extra in new", self.output)
+
     def test_rows_of_another_county_are_left_out_and_a_missing_county_is_found(self):
         self.fill()
         unit = {"tax_year": 2026, "tax_unit_code": "GBC", "adopted_rate": Decimal("0.01")}
