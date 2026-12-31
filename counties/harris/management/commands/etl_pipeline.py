@@ -314,7 +314,8 @@ class Command(BaseCommand):
         ExtractManager(config).cleanup([result.source])
         return (
             f"HCAD does not have {wanted}. {result.source.filename} and the folder extracted from "
-            "it are removed if they were on the disk, because they are not that year's."
+            "it are removed if they were on the disk, because nothing shows that they are that "
+            "year's."
         )
 
     def handle_extract(self, config: ETLConfig, options: dict):

@@ -122,6 +122,11 @@ class Command(BaseCommand):
 
         refuse_force_without_download(options)
         skip_not_offered = options["skip_years_not_offered"]
+        if skip_not_offered and options["skip_download"]:
+            raise CommandError(
+                "--skip-years-not-offered cannot be combined with --skip-download, which does not "
+                "ask HCAD for any year."
+            )
 
         with fenced_write():
             download_root = working_source_root(Path(options["download_root"]))

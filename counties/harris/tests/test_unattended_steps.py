@@ -14,6 +14,7 @@ from decimal import Decimal
 import requests
 from django.core.management import CommandError
 
+from counties.common.import_source_digests import tree_digests
 from counties.common.models import ImportOperation
 from counties.common.tax_models import AssessmentHistory
 from counties.harris.source_catalog import HcadSourceId
@@ -119,10 +120,18 @@ class ExactYearTests(RatesDownloadTestCase):
 
     def test_a_year_that_hcad_does_not_have_fails_and_leaves_no_file_to_import(self):
         self.place_older_files()
+        of_another_source = (
+            self.archive.with_name("Real_acct_owner.zip"),
+            self.folder.with_name("Real_acct_owner") / "real_acct.txt",
+        )
+        for path in of_another_source:
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("kept", encoding="utf-8")
 
         with self.assertRaisesMessage(CommandError, "HCAD does not have Real Jur Exempt for 2026"):
             self.download("--exact-year")
 
+        self.assertEqual([path.read_text() for path in of_another_source], ["kept", "kept"])
         self.assertEqual(set(self.requested), {self.url(2026, RATES)})
         self.assertFalse(self.archive.exists())
         self.assertFalse(self.folder.exists())
@@ -137,6 +146,8 @@ class ExactYearTests(RatesDownloadTestCase):
         def unreachable(_url: str) -> None:
             raise requests.ConnectionError("connection refused")
 
+        self.place_older_files()
+        before = tree_digests(self.root / "downloads"), tree_digests(self.folder)
         for failure in ("503", "connection"):
             with self.subTest(failure):
                 self.site[self.url(2026, RATES)] = 503
@@ -150,6 +161,8 @@ class ExactYearTests(RatesDownloadTestCase):
                     "Real Jur Exempt for 2026 could not be downloaded. Any files of it on the "
                     "disk were there before.",
                 )
+                after = tree_digests(self.root / "downloads"), tree_digests(self.folder)
+                self.assertEqual(after, before)
 
     def test_the_file_of_the_year_is_downloaded(self):
         self.place_older_files()
@@ -222,6 +235,12 @@ class YearsNotOfferedTests(HcadSiteTestCase):
                 "skipped 2026 and left its stored rows as they were",
             ],
         )
+
+    def test_the_option_is_refused_with_skip_download(self):
+        with self.assertRaisesMessage(CommandError, "which does not ask HCAD for any year."):
+            self.download_and_import(self.SKIP, "--skip-download")
+
+        self.assertNotIn("years_not_offered", self.operation.evidence)
 
     def test_no_year_is_stored_as_missing_when_all_are_offered(self):
         self.post_real_accounts(2025, 2026)

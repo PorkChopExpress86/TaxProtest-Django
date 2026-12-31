@@ -306,11 +306,11 @@ only from that year's own files:
   with a warning and keeps them. A year that has none loads its certified values with a warning. A
   file in a subfolder of the zip or under another spelling, such as capitals, is not read.
 - **No real-account file posted for the newest year:** the year is skipped with a warning and its
-  stored rows stay. When only one year was requested, or when an older year's file is missing, the
-  import fails.
-- **With `--skip-years-not-offered`:** an older year whose real-account file HCAD does not have is
-  skipped in the same way. The operation's evidence names every such year as `years_not_offered`. The
-  import still fails when HCAD has none of the years.
+  stored rows stay. Without `--skip-years-not-offered`, when only one year was requested, or when an
+  older year's file is missing, the import fails.
+- **With `--skip-years-not-offered`:** any requested year whose real-account file HCAD does not have,
+  older or newest, is skipped in the same way. The operation's evidence lists all of these years as
+  `years_not_offered`. The import still fails when HCAD has none of the years.
 - **Rows of another year in a file:** they are skipped, with a warning that counts them. A
   real-account file with no rows for its year fails the import; a hearing file with none leaves the
   year's certified values, with a warning.
@@ -349,8 +349,8 @@ docker compose exec web python manage.py etl_pipeline download --source "Real Ju
 
 It prints the url for an unchanged file too. Check its year here as well: when HCAD does not have the
 file of the year you asked for, this command also falls back to the year before. Add `--exact-year` to
-refuse that: when HCAD does not have the year's file, the command then fails, and removes an older
-`Real_jur_exempt.zip` and `Real_jur_exempt` folder, so that no import takes them for that year's.
+refuse that: when HCAD does not have the year's file, the command then fails, and removes any
+`Real_jur_exempt.zip` and `Real_jur_exempt` folder on the disk, so that no import takes them for that year's.
 
 Then load the tax rows:
 
