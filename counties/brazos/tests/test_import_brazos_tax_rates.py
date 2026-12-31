@@ -324,6 +324,75 @@ class RateNotAdoptedYetTests(TestCase):
         self.assertEqual(operation.warnings, [self.WARNING])
         self.assertEqual(list(TaxUnitRate.objects.values()), before)
 
+    @staticmethod
+    def page(*rows: tuple[str, str]) -> str:
+        """The page with a row for each unit and its published rate, in this order."""
+        start, end = FIXTURE_HTML.split("<tr><td>G1")[0], "</table></body></html>"
+        cells = "<td>$0.000000</td><td>$0.000000</td>"
+        return start + "".join(f"<tr><td>{u}</td>{cells}<td>{r}</td></tr>" for u, r in rows) + end
+
+    G1_RATE = ("G1 – Brazos County", "$0.419700")
+    G1_ZERO = ("G1 – Brazos County", "$0.000000")
+    G1_ZERO_RENAMED = ("G1 – Brazos County Road", "$0.000000")
+    S1_RATE = ("S1 – Bryan ISD", "$0.946900")
+    S1_ZERO = ("S1 – Bryan ISD", "$0.000000")
+
+    def test_a_unit_with_a_rate_and_with_0_has_adopted_its_rate(self):
+        """#677: the order of its rows, and the name in the row with 0, do not matter."""
+        for rows in (
+            (self.G1_RATE, self.G1_ZERO),
+            (self.G1_ZERO, self.G1_RATE),
+            (self.G1_ZERO, self.G1_RATE, self.G1_ZERO),
+            (self.G1_RATE, self.G1_ZERO_RENAMED),
+        ):
+            with self.subTest(rows=rows):
+                TaxUnitRate.objects.all().delete()
+                operation, output = self.import_rates(self.page(*rows))
+
+                self.assertNotIn("No adopted", output)
+                self.assertEqual((operation.warnings, operation.status), ([], "completed"))
+                stored = TaxUnitRate.objects.get()
+                self.assertEqual(
+                    (stored.tax_unit_code, stored.tax_unit_name, stored.adopted_rate),
+                    ("G1", "Brazos County", Decimal("0.004197")),
+                )
+
+    def test_only_the_unit_without_any_rate_is_named_and_loses_its_row(self):
+        self.import_rates(FIXTURE_HTML)
+        g1 = TaxUnitRate.objects.get(tax_unit_code="G1")
+        raised = ("G1 – Brazos County", "$0.500000")
+
+        operation, output = self.import_rates(self.page(raised, self.G1_ZERO, self.S1_ZERO))
+
+        warning = "No adopted 2025 rate yet (published as 0) for: S1 (Bryan ISD)"
+        self.assertIn(warning, output)
+        self.assertEqual(operation.warnings, [warning])
+        stored = TaxUnitRate.objects.get()
+        self.assertEqual((stored.pk, stored.adopted_rate), (g1.pk, Decimal("0.005")))
+
+    def test_a_dry_run_prints_the_rate_of_such_a_unit_without_a_warning(self):
+        self.import_rates(FIXTURE_HTML)
+        before = list(TaxUnitRate.objects.values())
+
+        operation, output = self.import_rates(self.page(self.G1_RATE, self.G1_ZERO), "--dry-run")
+
+        self.assertIn("[dry-run] 2025 G1 (Brazos County): 0.004197", output)
+        self.assertNotIn("No adopted", output)
+        self.assertEqual(operation.warnings, [])
+        self.assertEqual(list(TaxUnitRate.objects.values()), before)
+
+    def test_two_rows_with_0_name_the_unit_once(self):
+        operation, _ = self.import_rates(self.page(self.G1_ZERO, self.G1_ZERO))
+
+        self.assertEqual(operation.warnings, [self.WARNING])
+        self.assertEqual(self.rates(), set())
+
+    def test_the_rows_read_still_count_a_rate_and_a_0_of_one_unit(self):
+        operation, _ = self.import_rates(self.page(self.G1_RATE, self.G1_ZERO, self.S1_RATE))
+
+        self.assertEqual(operation.evidence["rows_parsed"], 3)
+        self.assertEqual(operation.evidence["rows_upserted"], 2)
+
     def test_a_year_in_which_no_unit_has_adopted_a_rate_is_valid(self):
         page = self.NOT_ADOPTED.replace("$0.946900", "$0.000000")
 
