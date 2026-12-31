@@ -32,6 +32,15 @@ without violating repository architecture boundaries or bloating execution envir
    The synthetic tests do not guard memory either. Import memory grows with row count in both
    counties and is deliberately left unguarded (#267).
 
+   **Amended 2026-12-31 (#716):** a third way measures a whole import. `scripts/measure_imports/`
+   has one command file for each county, which that county owns, and a harness that names no
+   county. It runs the real import command on real files, in a database of its own, and reports
+   seconds by group and the peak resident memory of the import's process. The kernel takes that
+   peak from outside the process, so it counts what Rust allocates and slows nothing.
+
+   The work of #707 compares this memory by hand, before and after each change: the peak of a
+   whole import may not rise. CI still does not guard memory.
+
 3. **Deployment readiness verification**: Deployments must verify migration currency,
    database schema accessibility across all county tables, and Celery beat schedule bindings
    both as a management check command and as a post-deploy verification step.
