@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Behavior checks for scripts/worktree-done. Runs with Bash, real git repositories in a temporary
-# directory, wrappers around git and ps that can fail a fetch and end a process, and fake docker and
-# sleep; it never contacts GitHub or a Docker daemon.
+# directory, wrappers around git and ps that can fail a fetch or a worktree's removal and end a process, and
+# fake docker and sleep; it never contacts GitHub or a Docker daemon.
 set -euo pipefail
 
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/worktree-done"
@@ -210,7 +210,7 @@ expect_removed unreachable
 # From inside the worktree, with its own copy of the script and its path.
 make_worktree own-copy
 merge own-copy
-(cd "$TEST_ROOT/wt/own-copy" && scripts/worktree-done "$TEST_ROOT/wt/own-copy/") >/dev/null ||
+(cd "$TEST_ROOT/wt/own-copy" && scripts/worktree-done "$UNIX_ROOT/wt/own-copy/") >/dev/null ||
     fail "the worktree's own copy did not remove it"
 if has_worktree own-copy || has_local own-copy || has_pushed own-copy; then fail "own-copy remains"; fi
 
@@ -224,6 +224,8 @@ has_pushed locked || fail "locked: the refused run removed the pushed branch"
 git -C "$MAIN" worktree unlock "$TEST_ROOT/wt/locked"
 expect_removed locked
 
+# The command that a run gave to finish a removal.
+finish_command() { sed -n 's/^  cd /cd /p' "$TEST_ROOT/output"; }
 # A program outside Git Bash works in the folder: Git deletes the files and the registration, and fails.
 for held in all nothing; do
     make_worktree "held-$held"
@@ -237,21 +239,44 @@ for held in all nothing; do
     named=0
     grep -qxF "  the folder $folder" "$TEST_ROOT/output" || named=$?
     [ "$named" = "$([ "$held" = all ] && echo 0 || echo 1)" ] || fail "held-$held: $(cat "$TEST_ROOT/output")"
+    if [ -z "$ON_WINDOWS" ]; then cause="files of another user"; else cause="a program still works in"; fi
+    named=0
+    grep -qF "Most likely" "$TEST_ROOT/output" && grep -qF "$cause" "$TEST_ROOT/output" || named=$?
+    [ "$named" = "$([ "$held" = all ] && echo 0 || echo 1)" ] || fail "held-$held: cause: $(cat "$TEST_ROOT/output")"
     # A second run cannot finish it, and the command that the first one gives can.
-    finish="$(sed -n 's/^  cd /cd /p' "$TEST_ROOT/output")"
+    finish="$(finish_command)"
     if run "held-$held"; then fail "held-$held: a second run went on"; fi
     bash -c "$finish" >/dev/null 2>&1 || fail "held-$held: this does not finish it: $finish"
     if has_worktree "held-$held" || has_local "held-$held" || has_pushed "held-$held"; then
         fail "held-$held remains after: $finish"
     fi
 done
+# Someone pushes to the branch before the reader finishes: their commit stays on origin.
+make_worktree held-raced
+merge held-raced
+if FAKE_HELD=all run held-raced; then fail "held-raced: a removal that failed counts as done"; fi
+git -C "$TEST_ROOT/github" checkout --quiet held-raced
+git -C "$TEST_ROOT/github" commit --quiet --allow-empty -m "pushed meanwhile"
+git -C "$TEST_ROOT/github" push --quiet origin held-raced
+if bash -c "$(finish_command)" >/dev/null 2>&1; then fail "held-raced: the deletion on origin was not refused"; fi
+if has_local held-raced; then fail "held-raced: the command stopped before the push"; fi
+has_pushed held-raced || fail "held-raced: a commit pushed meanwhile was deleted"
+# GitHub has already deleted the branch. The folder can be gone too before the reader finishes.
+make_worktree held-deleted
+merge held-deleted
+git -C "$TEST_ROOT/origin.git" update-ref -d refs/heads/held-deleted
+if FAKE_HELD=all run held-deleted; then fail "held-deleted: a removal that failed counts as done"; fi
+if grep -q "on origin" "$TEST_ROOT/output"; then fail "held-deleted: it names a branch that is not on origin"; fi
+rm -r "$TEST_ROOT/wt/held-deleted"
+bash -c "$(finish_command)" >/dev/null 2>&1 || fail "held-deleted: this does not finish it: $(finish_command)"
+if has_local held-deleted; then fail "held-deleted: the local branch is still there"; fi
 
 # Two worktrees with one directory name: which is meant?
 make_worktree twin
 merge twin
 git -C "$MAIN" worktree add --quiet --no-track "$TEST_ROOT/wt2/twin" -b other-twin origin/main 2>/dev/null
 expect_refused twin "several worktrees"
-run "$TEST_ROOT/wt2/twin" || fail "twin by path: $(cat "$TEST_ROOT/output")"
+run "$UNIX_ROOT/wt2/twin" || fail "twin by path: $(cat "$TEST_ROOT/output")"
 [ ! -d "$TEST_ROOT/wt2/twin" ] || fail "the twin named by its path is still there"
 has_worktree twin || fail "the other twin was removed"
 

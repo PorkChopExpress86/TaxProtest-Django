@@ -172,9 +172,10 @@ Remove only your own worktree: another session can be using one that looks finis
    detached one, so after step 1 save any file you need and run `git worktree remove <path>`. Remove a
    review's worktree when the review ends, not after the merge.
 4. **The branch's worktree:** `scripts/worktree-done <name>`.
-5. **Check:** `git worktree list`, `docker ps -a` and `docker volume ls` show nothing more of yours. On
-   Windows the removal can leave an empty directory under `.claude/worktrees/`: delete it with `rmdir`,
-   which refuses one that holds files.
+5. **Check:** `git worktree list`, `docker ps -a` and `docker volume ls` show nothing more of yours. If
+   `worktree-done` said what is left, finish with the command that it printed, which also deletes the
+   branches. On Windows a plain `git worktree remove` can leave an empty directory under
+   `.claude/worktrees/`: delete it with `rmdir`, which refuses one that holds files.
 
 An abandoned branch gets the same cleanup, but `worktree-done` refuses unmerged commits. Ask the user before
 you delete them.

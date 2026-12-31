@@ -155,9 +155,14 @@ if ! git worktree remove "$worktree"; then
     echo "scripts/worktree-done: Git could not finish removing $worktree; its error is above. What is left:"
     if [ -e "$worktree" ]; then
       echo "  the folder $worktree"
-      finish+=" && rm -r $(printf '%q' "$worktree")"
-      cause="Most likely a program still works in the folder, such as a terminal or an editor. End it if it is
+      finish+=" && rm -rf $(printf '%q' "$worktree")"
+      if command -v cygpath >/dev/null; then
+        cause="Most likely a program still works in the folder, such as a terminal or an editor. End it if it is
 yours, and otherwise tell the user. "
+      else
+        cause="Most likely it holds files of another user, such as the root of a container. Have the folder deleted
+with that user's rights. "
+      fi
     fi
     echo "  the branch $branch"
     finish+=" && git branch -D $(printf '%q' "$branch")"
