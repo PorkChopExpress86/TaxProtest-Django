@@ -1,10 +1,11 @@
-"""Which of BCAD's tax-rate workbooks the import reads, and which it refuses (#612, #629, #639).
+"""Which of BCAD's tax-rate workbooks the import reads, and which it refuses.
 
-Also how it reads rows that end early (#661).
+The refusals are from #612, #629, #639 and #665. Also how it reads rows that end early (#661).
 """
 
 from __future__ import annotations
 
+import struct
 import zipfile
 from collections.abc import Callable
 from io import BytesIO, StringIO
@@ -79,6 +80,20 @@ def with_unknown_method(member: str) -> bytes:
     """The method stands in the zip's directory and before the member's data."""
     content = bytearray(damaged(member, 10, b"\x63"))
     content[content.index(member.encode()) - 22] = 0x63
+    return bytes(content)
+
+
+def with_huge_offset(member: str) -> bytes:
+    """The zip64 field of the member's directory entry says that its data starts at 2**63."""
+    content = bytearray(damaged(member, 42, b"\xff" * 4))  # The offset is in the zip64 field.
+    name = content.rindex(member.encode())
+    field = struct.pack("<HHQ", 1, 8, 2**63)
+    struct.pack_into("<H", content, name - 46 + 30, len(field))
+    end = content.rindex(b"PK\x05\x06")
+    [size] = struct.unpack_from("<L", content, end + 12)
+    struct.pack_into("<L", content, end + 12, size + len(field))
+    after_name = name + len(member)
+    content[after_name:after_name] = field
     return bytes(content)
 
 
@@ -220,6 +235,11 @@ class TaxRateWorkbookTests(TestCase):
                 lambda member: with_damaged_data(member, zipfile.ZIP_LZMA, 9),
                 "Corrupt input data",
             ),
+            (
+                lambda member: with_damaged_data(member, zipfile.ZIP_ZSTANDARD, 0),
+                "Unable to decompress Zstandard data: Unknown frame descriptor",
+            ),
+            (with_huge_offset, "Python int too large to convert to C ssize_t"),
             (lambda member: damaged(member, 16, b"\0" * 4), "Bad CRC-32 for file '{member}'"),
             (
                 lambda member: damaged(member, 8, b"\1"),
