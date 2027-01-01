@@ -29,7 +29,7 @@ from counties.brazos.models import (
     PropertyLand,
     SnapshotOutcome,
 )
-from counties.brazos.parsers.pacs import iter_pacs_records
+from counties.brazos.parsers.pacs import iter_pacs_records, open_pacs_reader
 from counties.brazos.stage_contract import RefreshOptions, StagePreparation, StageResult
 from counties.brazos.tests.real_info_values import (
     CIRCUIT_BREAKER_CAPPED_2025,
@@ -695,10 +695,15 @@ class CadStageTests(TestCase):
     def test_inspect_reads_each_pacs_file_once(self):
         stage = CadRefreshStage()
         reads: list[str] = []
+        rust_reads: list[str] = []
 
         def recording_iter_pacs_records(path: Path):
             reads.append(path.name)
             return iter_pacs_records(path)
+
+        def recording_open_pacs_reader(path: Path, *args, **rules):
+            rust_reads.append(path.name)
+            return open_pacs_reader(path, *args, **rules)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -715,6 +720,10 @@ class CadStageTests(TestCase):
                     "counties.brazos.cad_refresh.iter_pacs_records",
                     side_effect=recording_iter_pacs_records,
                 ),
+                patch(
+                    "counties.brazos.cad_refresh.open_pacs_reader",
+                    side_effect=recording_open_pacs_reader,
+                ),
             ):
                 preparation = stage.prepare(self._options())
                 inspection = stage.inspect(preparation, operation)
@@ -727,7 +736,8 @@ class CadStageTests(TestCase):
             "APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT": 4,
             "APPRAISAL_ENTITY_INFO.TXT": 1,
         }
-        self.assertEqual(Counter(reads), dict.fromkeys(expected_counts, 1))
+        self.assertEqual(rust_reads, ["APPRAISAL_LAND_DETAIL.TXT"])
+        self.assertEqual(Counter(reads + rust_reads), dict.fromkeys(expected_counts, 1))
         self.assertEqual(dict(inspection.metrics), expected_counts)
         self.assertEqual(
             operation.evidence["cad_inspection"],

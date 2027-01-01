@@ -35,7 +35,12 @@ from dataclasses import dataclass
 from decimal import Context, Decimal, InvalidOperation
 from itertools import islice
 from pathlib import Path
-from typing import Any, NamedTuple, TextIO, TypedDict, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, TextIO, TypedDict, Unpack, cast
+
+import hcad_fast
+
+if TYPE_CHECKING:
+    from hcad_fast import PacsKind, PacsRules
 
 #: Every reader of a PACS ``APPRAISAL_*.TXT`` file decodes with this. Offsets
 #: in the layouts below are byte positions: each file in the real 2026 export
@@ -209,6 +214,29 @@ def _int_or_zero(raw: str) -> int:
         return int(raw)
     except ValueError:
         return 0
+
+
+#: What ``hcad_fast.PacsReader`` calls each cast. It gives the same values.
+_READER_KINDS: dict[Callable[[str], Any], PacsKind] = {
+    _text: "text",
+    _int_or_none: "whole",
+    _int_or_zero: "whole_or_zero",
+    _decimal_literal: "decimal",
+    _money_flat: "decimal",
+    _qty4: "decimal",
+}
+
+
+def open_pacs_reader(
+    path: Path, layout: Sequence[FieldSpec], **rules: Unpack[PacsRules]
+) -> hcad_fast.PacsReader:
+    """The Rust reader on the fields of ``layout``, with ``rules`` of its own interface."""
+    return hcad_fast.PacsReader(
+        path,
+        [(spec.name, spec.start, spec.end, _READER_KINDS[spec.cast]) for spec in layout],
+        implied_places={spec.name: 4 for spec in layout if spec.cast is _qty4},
+        **rules,
+    )
 
 
 def parse_fixed_width(line: str, layout: Sequence[FieldSpec]) -> dict[str, Any]:

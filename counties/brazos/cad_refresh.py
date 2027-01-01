@@ -43,10 +43,10 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, ClassVar, TypeVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast
 
 from django.conf import settings
 from django.core.management.base import CommandError
@@ -74,6 +74,7 @@ from counties.brazos.parsers.pacs import (
     EntityInfoRow,
     PacsFileDescription,
     iter_pacs_records,
+    open_pacs_reader,
     predates_circuit_breaker,
     row_fingerprint,
 )
@@ -96,10 +97,19 @@ from counties.brazos.stage_contract import (
 )
 from counties.brazos.stage_reporting import SilentStageReporter, StageReporter
 from counties.brazos.tax_units import whole_property_rank
-from counties.common.copy_text import copy_rows, replace_year, temporary_table
+from counties.common.copy_text import (
+    NUL_REFUSAL,
+    copy_rows,
+    replace_year,
+    replace_year_with_text,
+    temporary_table,
+)
 from counties.common.import_source_selection import working_source_root
 from counties.common.models import ImportOperation
 from counties.common.tax_models import PropertyJurisdictionExemption
+
+if TYPE_CHECKING:
+    from hcad_fast import PacsProblem
 
 logger = logging.getLogger("brazos_cad")
 
@@ -307,10 +317,49 @@ class CadRefreshStage:
     def _load_file(self, description: PacsFileDescription, text_file: Path, tax_year: int) -> int:
         # Scoped to this tax_year (not a blind TRUNCATE) so re-running for one
         # year doesn't destroy other years' already-loaded data.
+        if description is LAND_DETAIL_DESCRIPTION:
+            return self._load_as_read(description, text_file, tax_year)
         return replace_year(
             self._PLAIN_LOAD_MODELS[description],
             _parsed_names(description),
             self._iter_year_matched_records(description, text_file, tax_year),
+            tax_year=tax_year,
+            source_file=text_file.name,
+            log=logger,
+        )
+
+    def _load_as_read(
+        self, description: PacsFileDescription, text_file: Path, tax_year: int
+    ) -> int:
+        """Load a file whose rows are stored as they are read, straight from the Rust reader."""
+        filename = description.filename
+        names = [spec.name for spec in description.layout if spec.name != "tax_year"]
+
+        def blocks(common: Sequence[str | None]) -> Iterator[bytes]:
+            reader = open_pacs_reader(
+                text_file,
+                description.layout,
+                expected={"tax_year": tax_year},
+                copy=names,
+                constants=common,
+            )
+            for batch in reader:
+                # Inspection refused the other problems. What is left is stored as it is read.
+                for problem in batch.problems:
+                    if problem.kind == "unexpected":
+                        _require_matching_tax_year(filename, problem.value, tax_year)
+                    elif problem.kind == "nul":
+                        raise ValueError(NUL_REFUSAL)
+                yield batch.copy_text
+            if reader.duplicates:
+                logger.warning(
+                    "%s: dropped %d exact duplicate source rows", text_file.name, reader.duplicates
+                )
+
+        return replace_year_with_text(
+            self._PLAIN_LOAD_MODELS[description],
+            names,
+            blocks,
             tax_year=tax_year,
             source_file=text_file.name,
             log=logger,
@@ -768,6 +817,54 @@ def _attribute_check() -> _TooLargeCheck:
     return check
 
 
+def _inspect_as_read(
+    description: PacsFileDescription, text_file: Path, tax_year: int
+) -> tuple[int, int]:
+    """Check a file whose rows are stored as they are read, with the Rust reader.
+
+    Returns the number of its records and of the copies among them.
+    """
+    limits = limits_by_column(CadRefreshStage._PLAIN_LOAD_MODELS[description])
+    del limits["tax_year"]  # Already the year of the import, by the check of the year.
+    names = [spec.name for spec in description.layout]
+    reader = open_pacs_reader(
+        text_file,
+        description.layout,
+        key=description.identity_key,
+        required=description.required_fields,
+        expected={"tax_year": tax_year},
+        digits={"prop_id": 12},
+        limits={name: limits[name] for name in names if name in limits},
+    )
+    for batch in reader:
+        if batch.problems:
+            raise CommandError(
+                _refusal(description.filename, batch.problems[0], reader.record_length)
+            )
+    if not reader.records:
+        raise CommandError(
+            f"CAD preflight failed PACS key/year integrity for {description.filename}."
+        )
+    return reader.records, reader.duplicates
+
+
+def _refusal(filename: str, problem: PacsProblem, record_length: int) -> str:
+    """Why the first problem of a file refuses it."""
+    match problem.kind:
+        case "length":
+            return (
+                f"CAD preflight failed PACS record length for {filename}, line {problem.line}: "
+                f"{problem.value:,} characters, but the file's records have {record_length:,}."
+            )
+        case "short" | "unexpected" | "blank":
+            return f"CAD preflight failed PACS key/year integrity for {filename}."
+        case "digits":
+            return f"Invalid canonical property key in {filename}, row {problem.record}."
+        case "conflict":
+            return f"Conflicting canonical key in {filename}, row {problem.record}."
+    return f"Malformed numeric {problem.field} in {filename}, row {problem.record}."
+
+
 def inspect_cad(operation: ImportOperation, preparation: StagePreparation) -> StageResult:
     """Retain, preflight, and inspect the selected CAD inputs in one pass per file."""
     payload = preparation.payload
@@ -792,6 +889,11 @@ def inspect_cad(operation: ImportOperation, preparation: StagePreparation) -> St
     duplicates = {}
     for description in PACS_FILE_DESCRIPTIONS:
         filename = description.filename
+        if description is LAND_DETAIL_DESCRIPTION:
+            counts[filename], duplicates[filename] = _inspect_as_read(
+                description, payload.text_files[filename], preparation.target_year
+            )
+            continue
         whole_numbers = pacs.whole_number_fields(description.layout)
         too_large = _too_large_check(description)
         seen = {}

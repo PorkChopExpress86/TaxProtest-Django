@@ -591,6 +591,9 @@ mapping there and nowhere else
 ([ADR-0026](../adr/0026-harris-etl-rust-pyo3-boundary.md),
 [ADR-0028](../adr/0028-harris-translator-is-single-authority-on-source-cells.md)).
 
+The crate also has the reader of the PACS format, `PacsReader`, which knows no county. So far it reads the land file
+of the Brazos property import. The layouts and rules are in the county's own Python code.
+
 ### Translated-row persistence
 - Callers submit one immutable request naming the Property, Building, or Extra Feature dataset and either Replace or Add Missing intent.
 - The rows stream from `hcad_fast` through `COPY` into a temporary table, and from there into the dataset's own table. The stream names its columns; persistence adds the timestamps and, for buildings and extra features, the batch id.
