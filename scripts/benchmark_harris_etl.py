@@ -52,7 +52,7 @@ django.setup()
 from django.db import connection, transaction  # noqa: E402
 
 from counties.common.candidate_staging import _SECONDARY_INDEXES  # noqa: E402
-from counties.harris.etl_pipeline.copy_text import escape_copy_text  # noqa: E402
+from counties.common.copy_text import escape_copy_text  # noqa: E402
 from counties.harris.etl_pipeline.gis_loader import _merged_coordinates  # noqa: E402
 from counties.harris.etl_pipeline.persistence import (  # noqa: E402
     _DATASET_CONTRACTS,

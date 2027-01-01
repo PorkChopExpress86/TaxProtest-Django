@@ -17,6 +17,7 @@ from __future__ import annotations
 import glob
 import logging
 import math
+from collections.abc import Mapping
 from datetime import date
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -24,8 +25,13 @@ from typing import Any
 
 from django.conf import settings
 from django.core.management.base import CommandError
+from django.db import connection, transaction
 
-from counties.brazoria.gis_coordinates import interpret_gis_coordinates, normalize_prop_id
+from counties.brazoria.gis_coordinates import (
+    Coordinate,
+    interpret_gis_coordinates,
+    normalize_prop_id,
+)
 from counties.brazoria.models import PropertyAccount
 from counties.brazoria.portal import (
     DOWNLOAD_PAGE_URL,
@@ -45,22 +51,13 @@ from counties.brazoria.stage_contract import (
     StageResult,
 )
 from counties.brazoria.stage_reporting import SilentStageReporter, StageReporter
+from counties.common.copy_text import copy_rows
 from counties.common.import_source_selection import warn_of_newer_version, working_source_root
 from counties.common.models import ImportOperation
 
 logger = logging.getLogger("brazoria_cad")
 
 NAMED_PROPERTY_LIMIT = 100
-
-PROPERTY_FIELDS_UPDATED = (
-    "situs_address",
-    "situs_state",
-    "state_class",
-    "latitude",
-    "longitude",
-    "coordinate_source",
-    "coordinate_source_year",
-)
 
 COORDINATE_SOURCE = "brazoria-cad-parcel"
 
@@ -93,6 +90,76 @@ def _state_class(row: Any) -> tuple[str, bool]:
     if limit is not None and len(code) > limit:
         return "", True
     return code, False
+
+
+def _update_accounts(
+    facts: Mapping[str, tuple[str, str]],
+    coordinates: Mapping[str, Coordinate],
+    *,
+    tax_year: int,
+    layer_year: int,
+) -> int:
+    """Give a tax year's accounts what the layer has for them, and count those it has.
+
+    ``facts`` holds the address and the state class of each property in the layer. One that is not
+    in ``coordinates`` has no usable point, and its account loses any position. An account that is
+    not in ``facts`` loses only a position that a parcel layer gave.
+    """
+    values = {"source": COORDINATE_SOURCE, "tax_year": tax_year, "layer_year": layer_year}
+    # The table is dropped here, not at the commit: one transaction can hold several loads.
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("""
+            CREATE TEMPORARY TABLE _parcel_layer (
+                prop_id text PRIMARY KEY,
+                situs_address text NOT NULL,
+                state_class text NOT NULL,
+                latitude numeric,
+                longitude numeric
+            )
+            """)
+        copy_rows(
+            "_parcel_layer",
+            ("prop_id", "situs_address", "state_class", "latitude", "longitude"),
+            (
+                (prop_id, *texts, *coordinates.get(prop_id, (None, None)))
+                for prop_id, texts in facts.items()
+            ),
+        )
+        cursor.execute(
+            """
+            UPDATE brazoria_cad_propertyaccount AS account
+            SET latitude = NULL,
+                longitude = NULL,
+                coordinate_source = '',
+                coordinate_source_year = NULL
+            WHERE account.tax_year = %(tax_year)s
+              AND account.coordinate_source = %(source)s
+            """,
+            values,
+        )
+        cursor.execute(
+            """
+            UPDATE brazoria_cad_propertyaccount AS account
+            SET latitude = parcel.latitude,
+                longitude = parcel.longitude,
+                coordinate_source =
+                    CASE WHEN parcel.latitude IS NULL THEN '' ELSE %(source)s END,
+                coordinate_source_year =
+                    CASE WHEN parcel.latitude IS NULL THEN NULL ELSE %(layer_year)s END,
+                situs_state = 'TX',
+                situs_address = CASE WHEN account.situs_address = ''
+                    THEN parcel.situs_address ELSE account.situs_address END,
+                state_class = CASE WHEN parcel.state_class = ''
+                    THEN account.state_class ELSE parcel.state_class END
+            FROM _parcel_layer AS parcel
+            WHERE account.prop_id = parcel.prop_id
+              AND account.tax_year = %(tax_year)s
+            """,
+            values,
+        )
+        matched = cursor.rowcount
+        cursor.execute("DROP TABLE _parcel_layer")
+    return matched
 
 
 def _modified_date(raw: str) -> date | None:
@@ -151,62 +218,26 @@ class ParcelLayerStage:
         evidence = interpret_gis_coordinates(gdf)
         coordinates = evidence.coordinates
 
-        layer_year = source_as_of.year if source_as_of else (source_year or tax_year)
         repeated = set(evidence.repeated_source_ids)
         unplaced = set(evidence.unplaced_repeated_ids)
-        updates: dict[str, dict[str, Any]] = {}
+        # The address and the state class of each property that the layer places or empties.
+        facts: dict[str, tuple[str, str]] = {}
         for row in gdf.itertuples(index=False):
-            raw_prop_id = _row_value(row, "prop_id")
-            prop_id = normalize_prop_id(raw_prop_id)
+            prop_id = normalize_prop_id(_row_value(row, "prop_id"))
             if prop_id is None or prop_id in unplaced:
                 continue
-            latitude, longitude = coordinates.get(prop_id, (None, None))
-            address = _clean_str(_row_value(row, "situs_disp"))
-            state_class, _ = _state_class(row)
             if prop_id in repeated:  # Its rows can disagree, so only the position is taken.
-                address = state_class = ""
-            updates[prop_id] = {
-                "situs_address": address,
-                "situs_state": "TX",
-                "state_class": state_class,
-                "latitude": latitude,
-                "longitude": longitude,
-                "coordinate_source": COORDINATE_SOURCE if latitude is not None else "",
-                "coordinate_source_year": layer_year if latitude is not None else None,
-            }
-
-        matched = 0
-        accounts = list(PropertyAccount.objects.filter(tax_year=tax_year))
-        for account in accounts:
-            fields = updates.get(account.prop_id)
-            if fields is None:
-                if account.coordinate_source == COORDINATE_SOURCE:
-                    account.latitude = None
-                    account.longitude = None
-                    account.coordinate_source = ""
-                    account.coordinate_source_year = None
-                continue
-            matched += 1
-            if fields["latitude"] is not None:
-                account.latitude = fields["latitude"]
-                account.longitude = fields["longitude"]
-                account.coordinate_source = fields["coordinate_source"]
-                account.coordinate_source_year = fields["coordinate_source_year"]
+                facts[prop_id] = "", ""
             else:
-                account.latitude = None
-                account.longitude = None
-                account.coordinate_source = ""
-                account.coordinate_source_year = None
-            if fields["situs_address"] and not account.situs_address:
-                account.situs_address = fields["situs_address"]
-            if fields["state_class"]:
-                account.state_class = fields["state_class"]
-            account.situs_state = fields["situs_state"]
-        if accounts:
-            PropertyAccount.objects.bulk_update(
-                accounts, list(PROPERTY_FIELDS_UPDATED), batch_size=5000
-            )
-        unmatched = len(updates) - matched
+                facts[prop_id] = _clean_str(_row_value(row, "situs_disp")), _state_class(row)[0]
+
+        matched = _update_accounts(
+            facts,
+            coordinates,
+            tax_year=tax_year,
+            layer_year=source_as_of.year if source_as_of else (source_year or tax_year),
+        )
+        unmatched = len(facts) - matched
         logger.info(
             "Parcel layer updated %d PropertyAccount rows (tax_year=%s); %d parcel ids unmatched",
             matched,

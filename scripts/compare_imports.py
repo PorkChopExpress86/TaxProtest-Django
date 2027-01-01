@@ -19,9 +19,11 @@ It compares, for the one county:
   counts, warnings, errors and evidence.
 
 What may differ is listed once, with the reason: ``IGNORED_COLUMNS`` and ``IGNORED_EVIDENCE``. Such
-a value must still be there on both sides. The identifiers of operations, candidates and their
-schemas are read as "<operation 1>" and so on wherever they occur in evidence, paths included. So is
-the random folder that scripts/measure_imports gives each run (``WORK_FOLDER``).
+a value must still be there on both sides. Of a list in ``UNORDERED_EVIDENCE`` only the order may
+differ: both versions must have the same entries, each as often. The identifiers of operations,
+candidates and their schemas are read as "<operation 1>" and so on wherever they occur in evidence,
+paths included. So is the random folder that scripts/measure_imports gives each run
+(``WORK_FOLDER``).
 
 Nothing passes without a comparison. These are reported like a difference: a table that the import
 writes but that is empty on both sides (name it with ``--empty`` when the files hold no such row), a
@@ -242,6 +244,12 @@ IGNORED_EVIDENCE: dict[str, str] = {
         ),
         "the number of a row; the row itself is compared",
     ),
+}
+
+#: Lists in the evidence that are compared without regard to order, each with the reason.
+UNORDERED_EVIDENCE: dict[str, str] = {
+    "candidate.evidence.coordinate_provenance": "older versions read it from the table without an "
+    "order, so it follows where the updates of the load left the rows",
 }
 
 #: The folder with the source files of one run of scripts/measure_imports. Its name is random, so
@@ -767,13 +775,31 @@ def shown_json(path: str, value: Any) -> str:
 _ABSENT = object()
 
 
+def compare_entries(path: str, old: list, new: list, findings: Findings) -> None:
+    """Compare two lists by their entries and the number of each, without regard to order."""
+    entries = [
+        Counter(json.dumps(entry, sort_keys=True, default=repr) for entry in side)
+        for side in (old, new)
+    ]
+    for kind, only_there in (
+        ("missing in new", entries[0] - entries[1]),
+        ("extra in new", entries[1] - entries[0]),
+    ):
+        for entry, copies in only_there.items():
+            times = f" ({copies} times)" if copies > 1 else ""
+            findings.add(f"entries {kind}", f"{path}: {kind}: {entry}{times}", number=copies)
+
+
 def compare_json(path: str, old: str | None, new: str | None, findings: Findings) -> None:
     if old == new:
         return
-    sides = [
-        {} if text is None else dict(leaves(json.loads(text, parse_float=Decimal), path))
-        for text in (old, new)
+    values = [
+        _ABSENT if text is None else json.loads(text, parse_float=Decimal) for text in (old, new)
     ]
+    if path in UNORDERED_EVIDENCE and isinstance(values[0], list) and isinstance(values[1], list):
+        compare_entries(path, *values, findings)
+        return
+    sides = [{} if value is _ABSENT else dict(leaves(value, path)) for value in values]
     for leaf in dict.fromkeys((*sides[0], *sides[1])):
         texts = [shown_json(leaf, side.get(leaf, _ABSENT)) for side in sides]
         if texts[0] != texts[1]:

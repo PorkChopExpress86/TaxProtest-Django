@@ -17,10 +17,9 @@ from pathlib import Path
 
 from django.db import connection, transaction
 
+from counties.common.copy_text import CopyTextStream, escape_copy_text
 from counties.common.import_source_digests import is_source_file
 from counties.harris.models import PropertyRecord
-
-from .copy_text import CopyTextStream, escape_copy_text
 
 logger = logging.getLogger(__name__)
 

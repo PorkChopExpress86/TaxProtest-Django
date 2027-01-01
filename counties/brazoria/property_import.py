@@ -192,6 +192,7 @@ def brazoria_candidate_load(
                 "coordinate_provenance": list(
                     PropertyAccount.objects.filter(tax_year=result.tax_year)
                     .exclude(coordinate_source="")
+                    .order_by("pk")
                     .values("prop_id", "coordinate_source", "coordinate_source_year")
                 ),
                 "outcome": result.outcome.value,
