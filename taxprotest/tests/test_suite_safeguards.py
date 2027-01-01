@@ -1,13 +1,14 @@
 """What the root conftest.py does for every test.
 
-No internet, no state left for later tests, own import folders, --clock-ahead, and reports that a
-parallel run can send.
+No internet, no state left for later tests, own import folders, --clock-ahead, --shard, the slowest
+files, and reports that a parallel run can send.
 
 Each case runs pytest on a small test file of its own under a copy of that conftest.py, because
 the safeguards act on a whole run, from before its test modules are imported.
 """
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -18,11 +19,12 @@ from unittest import TestCase
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def run_tests(source: str, *options: str) -> str:
-    """Run ``source`` as a test file and return what pytest printed."""
+def run_files(files: dict[str, str], *options: str) -> subprocess.CompletedProcess[str]:
+    """Run ``files``, test files by their names, with pytest."""
     with tempfile.TemporaryDirectory() as directory:
         (Path(directory) / "conftest.py").write_text((ROOT / "conftest.py").read_text())
-        (Path(directory) / "test_sample.py").write_text(source)
+        for name, source in files.items():
+            (Path(directory) / name).write_text(source)
         environment = os.environ | {
             "PYTHONPATH": str(ROOT),
             "DJANGO_SETTINGS_MODULE": "taxprotest.settings",
@@ -34,7 +36,12 @@ def run_tests(source: str, *options: str) -> str:
             capture_output=True,
             text=True,
             timeout=120,
-        ).stdout
+        )
+
+
+def run_tests(source: str, *options: str) -> str:
+    """Run ``source`` as a test file and return what pytest printed."""
+    return run_files({"test_sample.py": source}, *options).stdout
 
 
 class InternetTests(TestCase):
@@ -349,3 +356,86 @@ def test_dates():
         for name in now:
             # Midnight can pass between the two runs.
             self.assertIn((later[name] - now[name]).days, (200, 201), name)
+
+
+class ShardTests(TestCase):
+    #: Tests per file. The largest has as many as the others together.
+    sizes = {"test_a.py": 1, "test_b.py": 6, "test_c.py": 2, "test_d.py": 2, "test_e.py": 1}
+    files = {
+        name: "".join(f"def test_{number}(): pass\n" for number in range(size))
+        for name, size in sizes.items()
+    }
+
+    def passed(self, *options: str) -> list[str]:
+        result = run_files(self.files, *options)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return sorted(
+            line.removeprefix("PASSED ")
+            for line in result.stdout.splitlines()
+            if line.startswith("PASSED ")
+        )
+
+    def test_the_shards_together_run_every_test_once_and_keep_a_file_whole(self):
+        everything = self.passed()
+        self.assertEqual(len(everything), sum(self.sizes.values()))
+        for count in (2, 3):
+            with self.subTest(shards=count):
+                shards = [self.passed("--shard", f"{index}/{count}") for index in range(count)]
+
+                self.assertEqual(sorted(sum(shards, [])), everything)
+                files = [{test.partition("::")[0] for test in shard} for shard in shards]
+                self.assertEqual(sum(map(len, files)), len(self.sizes), "a file is in two shards")
+
+    def test_the_shards_have_about_as_many_tests_each(self):
+        sizes = [len(self.passed("--shard", f"{index}/2")) for index in range(2)]
+
+        self.assertEqual(sizes, [6, 6])
+
+    def test_parallel_workers_run_the_same_shard(self):
+        parallel = self.passed("--shard", "1/2", "-n", "2", "--dist", "loadfile")
+
+        self.assertEqual(parallel, self.passed("--shard", "1/2"))
+
+    def test_a_shard_that_does_not_exist_or_has_no_test_fails(self):
+        for shard in ("2/2", "-1/2", "1"):
+            with self.subTest(shard=shard):
+                result = run_files(self.files, f"--shard={shard}")
+                self.assertEqual(result.returncode, 4, result.stdout)
+                self.assertIn("such as 0/3 for the first of three", result.stderr)
+
+        empty = run_files(self.files, "--shard", "5/6")
+        self.assertEqual(empty.returncode, 5, empty.stdout)
+
+
+class SlowestFilesTests(TestCase):
+    source = """
+import time
+import unittest
+
+
+class Slow(unittest.TestCase):
+    def setUp(self):
+        time.sleep(0.2)
+
+    def test_with_subtests(self):
+        for number in range(3):
+            with self.subTest(number=number):
+                time.sleep(0.2)
+"""
+
+    def seconds(self, *options: str) -> float | None:
+        found = re.search(r"^ *([0-9.]+)s test_sample\.py$", run_tests(self.source, *options), re.M)
+        return float(found[1]) if found else None
+
+    def test_a_run_that_lists_slow_tests_lists_the_time_of_each_file_too(self):
+        for options in ((), ("-n", "2", "--dist", "loadfile")):
+            with self.subTest(options=options):
+                seconds = self.seconds("--durations=5", *options)
+
+                assert seconds is not None
+                # Setup and test. With the subtests counted again it would be 1.4 or more.
+                self.assertGreaterEqual(seconds, 0.8)
+                self.assertLess(seconds, 1.3)
+
+    def test_another_run_does_not(self):
+        self.assertIsNone(self.seconds())

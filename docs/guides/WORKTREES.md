@@ -331,9 +331,8 @@ git worktree remove --force .claude/worktrees/<name>-old
 
 On Windows the full suite takes 13–20 minutes in Docker, because the checkout is a slow
 bind mount, and longer when several agents share the machine. On the deployment host it took
-7 minutes 18 seconds while other work kept the machine busy, and a whole CI run takes
-about 6 minutes, of which the tests take 3 with four workers (December 2026). The log of its test step
-ends with the slowest tests. CI runs on every branch push, so:
+7 minutes 18 seconds while other work kept the machine busy (December 2026). CI runs it on several
+runners at once, on every branch push, so:
 
 - **Implementer:** run the focused tests, then `scripts/dc fmt` and `scripts/dc check` (`ruff`,
   `black --check`, `mypy`, and `makemigrations --check`). Push the ticket branch and read its CI run
@@ -371,13 +370,18 @@ the last 24 hours, the run on `main` links to that run, skips its own jobs and s
 seconds. A branch that is behind `main` when it is merged gets a full run instead. To run
 everything anyway, re-run all jobs or start CI by hand on `main`.
 
-CI splits the test files over four workers, each with its own database. Tests must not share
-files or ports between modules. Repeat a failure that needs the workers with
-`scripts/dc pytest -q -n 4 --dist loadfile`.
+CI deals the test files out to three runners, the shards, and each shard to four workers, each with its
+own database. Tests must not share files or ports between modules. Repeat a failure that needs the workers
+with `scripts/dc pytest -q -n 4 --dist loadfile`, and add `--shard <index>/3` for the files of one shard. Each
+shard's log ends with its slowest files. A file is never divided, so move tests out of one that takes much
+longer than the rest.
+
+The job `Quality gates & test suite`, which branch protection requires, only answers for the jobs before it.
+Add a new job of `ci.yml` to its `needs`, or its failure would not stop a merge.
 
 A weekly workflow, `shuffled-tests.yml`, runs the files in a random order to catch tests that
 leak state into later ones, and prints its seed. It uses one process, so the seed fixes the
-order. Repeat it with `scripts/dc pytest -q $(scripts/shuffled-tests <seed>)`. It then runs the
+order. Repeat it with `scripts/dc pytest -q $(scripts/shuffled-tests <seed>)`. A second job runs the
 suite with the clock 180 days ahead, to catch tests that will fail from some date on. A new test can
 reach its date before the next weekly run, so run one that uses dates that way before you push:
 `scripts/dc pytest <file> -q --clock-ahead 180`.

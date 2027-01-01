@@ -1,7 +1,9 @@
+import argparse
 import ipaddress
 import socket
 import sys
 import tempfile
+from collections import defaultdict
 from contextvars import ContextVar, copy_context
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -14,7 +16,20 @@ from taxprotest.celery import app
 from taxprotest.runtime_paths import COUNTY_RUNTIME_SPECS, resolve_runtime_paths
 
 
+def _shard(text: str) -> tuple[int, int]:
+    index, _, count = text.partition("/")
+    if not (index.isdecimal() and count.isdecimal() and int(index) < int(count)):
+        raise argparse.ArgumentTypeError("give INDEX/COUNT, such as 0/3 for the first of three")
+    return int(index), int(count)
+
+
 def pytest_addoption(parser):
+    parser.addoption(
+        "--shard",
+        type=_shard,
+        metavar="INDEX/COUNT",
+        help="run only one of COUNT parts of the test files, numbered from 0",
+    )
     parser.addoption(
         "--clock-ahead",
         type=int,
@@ -22,6 +37,50 @@ def pytest_addoption(parser):
         metavar="DAYS",
         help="run with a clock this many days ahead, to find tests that will fail by then",
     )
+
+
+def pytest_collection_modifyitems(config, items):
+    """Keep only the files of this --shard.
+
+    Each run deals out every file that pytest found, so a new file needs no list, and the shards
+    together run every test once. A file stays whole, because its tests can share their setup.
+    """
+    if not (shard := config.getoption("--shard")):
+        return
+    index, count = shard
+    sizes: defaultdict[str, int] = defaultdict(int)
+    for item in items:
+        sizes[_file_of(item)] += 1
+    # The largest file first, each to the shard that has the fewest tests so far.
+    loads = [0] * count
+    shard_of = {}
+    for file in sorted(sizes, key=lambda file: (-sizes[file], file)):
+        shard_of[file] = loads.index(min(loads))
+        loads[shard_of[file]] += sizes[file]
+    others = [item for item in items if shard_of[_file_of(item)] != index]
+    items[:] = [item for item in items if shard_of[_file_of(item)] == index]
+    config.hook.pytest_deselected(items=others)
+
+
+def _file_of(test) -> str:
+    """The file of a collected test or of a report."""
+    return test.nodeid.partition("::")[0]
+
+
+def pytest_terminal_summary(terminalreporter, config):
+    """With --durations, list the slowest files too: a file runs on one worker and in one shard."""
+    if config.option.durations is None:
+        return
+    seconds: defaultdict[str, float] = defaultdict(float)
+    for reports in terminalreporter.stats.values():
+        for report in reports:
+            if isinstance(report, pytest.TestReport):
+                seconds[_file_of(report)] += report.duration
+    terminalreporter.write_sep("=", "slowest files")
+    slowest = sorted(seconds, key=lambda file: (-seconds[file], file))
+    for file in slowest[: config.option.durations or None]:
+        terminalreporter.write_line(f"{seconds[file]:7.2f}s {file}")
+    terminalreporter.write_line(f"{sum(seconds.values()):7.2f}s in all {len(seconds)} files")
 
 
 def _is_local(host) -> bool:
