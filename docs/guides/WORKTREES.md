@@ -86,7 +86,7 @@ Run the scripts in Git Bash. They work as this guide says, with these difference
 - **`scripts/worktree-done`:** it does not see a program that was started outside Git Bash and works in the
   worktree, such as an editor or PowerShell. Git then deletes the files but not the folder, and the script
   says what is left and how to finish.
-- **Shell tests:** `test_ticket.sh`, `test_ci_wait.sh` and `test_find_passed_run.sh` need `jq`. Install it with
+- **Shell tests:** several need `jq`. Install it with
   `winget install -e --id jqlang.jq`, and open a new terminal. A line that starts with `SKIP:` names a case that
   Windows cannot run.
 - **Time:** the shell tests take far longer than on Linux. Four that ran at the same time took 14 seconds
@@ -370,10 +370,10 @@ the last 24 hours, the run on `main` links to that run, skips its own jobs and s
 seconds. A branch that is behind `main` when it is merged gets a full run instead. To run
 everything anyway, re-run all jobs or start CI by hand on `main`.
 
-CI deals the test files out to three runners, the shards, and each shard to four workers, each with its
+CI deals the test files out to several runners, the shards, and each shard to four workers, each with its
 own database. Tests must not share files or ports between modules. Repeat a failure that needs the workers
-with `scripts/dc pytest -q -n 4 --dist loadfile`, and add `--shard <index>/3` for the files of one shard. Each
-shard's log ends with its slowest files. A file is never divided, so move tests out of one that takes much
+with `scripts/dc pytest -q -n 4 --dist loadfile`, and add `--shard <index>/<count>`, with the numbers in the
+job's name, for the files of one shard. Each shard's log ends with its slowest files. A file is never divided, so move tests out of one that takes much
 longer than the rest.
 
 The job `Quality gates & test suite`, which branch protection requires, only answers for the jobs before it.

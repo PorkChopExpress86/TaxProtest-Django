@@ -360,7 +360,7 @@ def test_dates():
 
 class ShardTests(TestCase):
     #: Tests per file. The largest has as many as the others together.
-    sizes = {"test_a.py": 1, "test_b.py": 6, "test_c.py": 2, "test_d.py": 2, "test_e.py": 1}
+    sizes = {"test_a.py": 1, "test_b.py": 2, "test_c.py": 2, "test_d.py": 1, "test_e.py": 6}
     files = {
         name: "".join(f"def test_{number}(): pass\n" for number in range(size))
         for name, size in sizes.items()
