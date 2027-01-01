@@ -468,7 +468,7 @@ def _place(
                 if account.living_area is None:
                     account.living_area = report.export_living_areas.get(account.prop_id)
                 placed.append(account)
-        # Small batches: see GisRefreshStage._load.
+        # Small batches: the time of one statement grows with the square of its rows.
         PropertyAccount.objects.bulk_update(
             placed, [*COORDINATE_FIELDS, "living_area"], batch_size=200
         )

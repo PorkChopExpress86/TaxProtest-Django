@@ -80,7 +80,7 @@ class LoadGisDataTests(TestCase):
                 shp_path = Path(tmp) / "parcels.shp"
                 self._write_fixture_shapefile(shp_path)
 
-                results = GisRefreshStage()._load(shp_path, 2025)
+                results = GisRefreshStage()._load(shp_path, 2025, source_year=2025)
 
         self.assertEqual(results["matched"], 2)
         self.assertEqual(results["unmatched"], 0)
@@ -156,7 +156,7 @@ class LoadGisDataTests(TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             shp_path = Path(tmp) / "parcels.shp"
             self._write_fixture_shapefile(shp_path)
-            GisRefreshStage()._load(shp_path, 2025)
+            GisRefreshStage()._load(shp_path, 2025, source_year=2025)
 
         row = PropertyAccount.objects.get(prop_id="000000010013", tax_year=2025)
         self.assertIsNone(row.total_value)
@@ -180,7 +180,7 @@ class LoadGisDataTests(TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             shp_path = Path(tmp) / "parcels.shp"
             self._write_fixture_shapefile(shp_path)
-            results = GisRefreshStage()._load(shp_path, 2025)
+            results = GisRefreshStage()._load(shp_path, 2025, source_year=2025)
 
         self.assertEqual(results["matched"], 1)
         self.assertEqual(PropertyAccount.objects.values(*certified).get(), certified)
@@ -197,7 +197,7 @@ class LoadGisDataTests(TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             shp_path = Path(tmp) / "parcels.shp"
             self._write_fixture_shapefile(shp_path)
-            GisRefreshStage()._load(shp_path, 2025)
+            GisRefreshStage()._load(shp_path, 2025, source_year=2025)
 
         row = PropertyAccount.objects.get(prop_id="000000010013", tax_year=2025)
         self.assertEqual(row.situs_city, "")
@@ -231,7 +231,7 @@ class LoadGisDataTests(TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             shp_path = Path(tmp) / "parcels.shp"
             gdf.to_file(shp_path)
-            GisRefreshStage()._load(shp_path, 2025)
+            GisRefreshStage()._load(shp_path, 2025, source_year=2025)
 
         row = PropertyAccount.objects.get(prop_id="000000010013", tax_year=2025)
         self.assertEqual(row.situs_address, "5160 TWIN HILL (PVT) DR")
@@ -273,7 +273,7 @@ class CentroidCrsTests(TestCase):
             self._write_polygon_shapefile(shp)
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
-                GisRefreshStage()._load(shp, 2025)
+                GisRefreshStage()._load(shp, 2025, source_year=2025)
 
         geographic_crs_warnings = [w for w in caught if "geographic CRS" in str(w.message)]
         self.assertEqual(

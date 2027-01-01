@@ -1,25 +1,32 @@
 """Unit tests for the fixed-width BCAD parsers in counties/brazos/parsers/pacs.py.
 
 Most fixtures are hand-built fixed-width strings using the verified byte offsets
-(see the module docstring in parsers/pacs.py); the land rows are real ones. No DB,
+(see the module docstring in parsers/pacs.py); the land rows are real ones. Each goes
+through the reader of the property import, and entity rows also through the history's. No DB,
 fast, and the durable regression protection against future BCAD layout drift.
 """
 
 from __future__ import annotations
 
+import tempfile
 from decimal import Decimal
+from pathlib import Path
+from typing import Any
 
 from django.test import SimpleTestCase
 
 from counties.brazos.parsers.pacs import (
-    INFO_LAYOUT,
-    malformed_numeric_fields,
+    ENTITY_INFO_DESCRIPTION,
+    IMPROVEMENT_DETAIL_ATTR_DESCRIPTION,
+    IMPROVEMENT_DETAIL_DESCRIPTION,
+    IMPROVEMENT_INFO_DESCRIPTION,
+    INFO_DESCRIPTION,
+    LAND_DETAIL_DESCRIPTION,
+    PACS_ENCODING,
+    PacsFileDescription,
+    account_fields,
+    open_pacs_reader,
     parse_entity_info_line,
-    parse_improvement_detail_attr_line,
-    parse_improvement_detail_line,
-    parse_improvement_info_line,
-    parse_info_line,
-    parse_land_detail_line,
 )
 from counties.brazos.tests.real_info_values import (
     CIRCUIT_BREAKER_CAPPED_2025,
@@ -38,9 +45,25 @@ def _line(length: int, fields: dict[tuple[int, int], str]) -> str:
     return "".join(chars)
 
 
+def _read(description: PacsFileDescription, line: str) -> dict[str, Any]:
+    """The fields of one record, which has no number that the reader cannot read."""
+    names = [spec.name for spec in description.layout]
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / description.filename
+        path.write_bytes(f"{line}\r\n".encode(PACS_ENCODING))
+        [batch] = open_pacs_reader(path, description.layout, rows=names)
+    assert batch.problems == []
+    [(_, *values)] = batch.rows
+    return dict(zip(names, values, strict=True))
+
+
+def _read_account(line: str) -> dict[str, Any]:
+    return account_fields(_read(INFO_DESCRIPTION, line))
+
+
 class ParseLandDetailLineTests(SimpleTestCase):
     def test_parses_prop_id_and_money_and_acreage(self):
-        parsed = parse_land_detail_line(LAND_ROW_2025)
+        parsed = _read(LAND_DETAIL_DESCRIPTION, LAND_ROW_2025)
         self.assertEqual(parsed["prop_id"], "000000010002")
         self.assertEqual(parsed["tax_year"], 2025)
         self.assertEqual(parsed["land_seq"], 100000)
@@ -50,7 +73,7 @@ class ParseLandDetailLineTests(SimpleTestCase):
         self.assertEqual(parsed["acreage"], Decimal("573.9000"))
 
     def test_real_2026_rows_with_and_without_agricultural_value(self):
-        parsed = [parse_land_detail_line(line) for line in LAND_ROWS_2026]
+        parsed = [_read(LAND_DETAIL_DESCRIPTION, line) for line in LAND_ROWS_2026]
         self.assertEqual(
             [(row["land_use_code"], row["land_value"], row["acreage"]) for row in parsed],
             [
@@ -61,7 +84,7 @@ class ParseLandDetailLineTests(SimpleTestCase):
 
     def test_blank_land_value_and_acreage_are_none(self):
         line = _line(199, {(0, 12): "000000010002", (12, 16): "2025", (16, 28): "000000100000"})
-        parsed = parse_land_detail_line(line)
+        parsed = _read(LAND_DETAIL_DESCRIPTION, line)
         self.assertIsNone(parsed["land_value"])
         self.assertIsNone(parsed["acreage"])
 
@@ -78,7 +101,7 @@ class ParseImprovementInfoLineTests(SimpleTestCase):
                 (38, 49): "RESIDENTIAL",
             },
         )
-        parsed = parse_improvement_info_line(line)
+        parsed = _read(IMPROVEMENT_INFO_DESCRIPTION, line)
         self.assertEqual(parsed["prop_id"], "000000010002")
         self.assertEqual(parsed["imp_id"], "000000100000")
         self.assertEqual(parsed["improvement_type"], "R")
@@ -106,7 +129,7 @@ class ParseImprovementDetailLineTests(SimpleTestCase):
                 (122, 622): unit_text,
             },
         )
-        parsed = parse_improvement_detail_line(line)
+        parsed = _read(IMPROVEMENT_DETAIL_DESCRIPTION, line)
         self.assertEqual(parsed["prop_id"], "000000010002")
         self.assertEqual(parsed["imp_id"], "000000100000")
         self.assertEqual(parsed["detail_seq"], 937432)
@@ -118,13 +141,13 @@ class ParseImprovementDetailLineTests(SimpleTestCase):
 
     def test_zero_year_built_is_none(self):
         line = _line(622, {(85, 89): "0000"})
-        parsed = parse_improvement_detail_line(line)
+        parsed = _read(IMPROVEMENT_DETAIL_DESCRIPTION, line)
         self.assertIsNone(parsed["year_built"])
 
     def test_long_detail_unit_up_to_500_chars_survives(self):
         long_text = "X" * 500
         line = _line(622, {(122, 622): long_text})
-        parsed = parse_improvement_detail_line(line)
+        parsed = _read(IMPROVEMENT_DETAIL_DESCRIPTION, line)
         self.assertEqual(parsed["detail_unit"], long_text)
 
 
@@ -141,7 +164,7 @@ class ParseImprovementDetailAttrLineTests(SimpleTestCase):
                 (77, 87): "G",
             },
         )
-        parsed = parse_improvement_detail_attr_line(line)
+        parsed = _read(IMPROVEMENT_DETAIL_ATTR_DESCRIPTION, line)
         self.assertEqual(parsed["prop_id"], "000000010008")
         self.assertEqual(parsed["tax_year"], 2025)
         self.assertEqual(parsed["imp_id"], "000000100002")
@@ -158,7 +181,7 @@ class ParseInfoLineTests(SimpleTestCase):
         and BCAD's own live property search collapses them for display --
         matching that avoids a false-positive mismatch."""
         line = _line(9247, {(608, 678): "MILLER NORMAN B  & LESLIE B"})
-        parsed = parse_info_line(line)
+        parsed = _read_account(line)
         self.assertEqual(parsed["owner_name"], "MILLER NORMAN B & LESLIE B")
 
     def test_parses_owner_and_address_and_combines_zip(self):
@@ -175,7 +198,7 @@ class ParseInfoLineTests(SimpleTestCase):
                 (983, 987): "8087",
             },
         )
-        parsed = parse_info_line(line)
+        parsed = _read_account(line)
         self.assertEqual(parsed["prop_id"], "000000010002")
         self.assertEqual(parsed["tax_year"], 2025)
         self.assertEqual(parsed["owner_name"], "STASNY FAMILY RANCH LLC")
@@ -186,11 +209,11 @@ class ParseInfoLineTests(SimpleTestCase):
 
     def test_zip5_without_zip4_is_not_hyphenated(self):
         line = _line(9247, {(978, 983): "77845"})
-        parsed = parse_info_line(line)
+        parsed = _read_account(line)
         self.assertEqual(parsed["mailing_zip"], "77845")
 
     def test_the_property_and_the_owner_s_mailing_city_and_zip_are_kept_apart(self):
-        parsed = parse_info_line(
+        parsed = _read_account(
             _line(
                 9714,
                 {
@@ -209,7 +232,7 @@ class ParseInfoLineTests(SimpleTestCase):
 
     def test_a_property_city_and_zip_that_fill_their_fields_are_read_whole_and_alone(self):
         city = "NORTH AND SOUTH OF MILLICAN TX"
-        parsed = parse_info_line(
+        parsed = _read_account(
             _line(
                 9714,
                 {
@@ -240,7 +263,9 @@ class ParseInfoLineTests(SimpleTestCase):
             "7784\u00b2": "",
         }.items():
             with self.subTest(written=written):
-                parsed = parse_info_line(_line(9714, {(1139, 1149): written}))
+                parsed = _read_account(
+                    _line(9714, {(0, 12): "000000010002", (1139, 1149): written})
+                )
                 self.assertEqual(parsed["situs_zip"], stored)
 
     def _address_line(self, number="", prefix="", street="", suffix="", unit="") -> str:
@@ -270,14 +295,13 @@ class ParseInfoLineTests(SimpleTestCase):
         ):
             with self.subTest(parts=parts):
                 line = self._address_line(*parts)
-                parsed = parse_info_line(line)
+                parsed = _read_account(line)
                 self.assertEqual(parsed["situs_address"], address)
                 self.assertEqual(parsed["mailing_address"], "7932 DRUMMER CIR")
-                self.assertEqual(malformed_numeric_fields(line, INFO_LAYOUT), [])
 
     def test_street_address_parts_that_fill_their_fields_are_read_whole_and_alone(self):
         street = "FARM TO MARKET ROAD TWO THOUSAND EIGHT HUNDRED TWO"
-        parsed = parse_info_line(
+        parsed = _read_account(
             _line(
                 9714,
                 {
@@ -298,7 +322,7 @@ class ParseInfoLineTests(SimpleTestCase):
         )
 
     def _certified_values(self, real: RealInfoValues) -> dict[str, Decimal | None]:
-        parsed = parse_info_line(_line(9247, real.slices()))
+        parsed = _read_account(_line(9247, real.slices()))
         return {
             name: parsed[name]
             for name in (
@@ -345,7 +369,7 @@ class ParseInfoLineTests(SimpleTestCase):
         )
 
     def test_a_blank_component_leaves_its_total_unknown_rather_than_understated(self):
-        parsed = parse_info_line(
+        parsed = _read_account(
             _line(9247, {(1810, 1825): "000000001625000", (1825, 1840): "000000000071255"})
         )
         self.assertIsNone(parsed["land_value"])
@@ -356,6 +380,12 @@ class ParseInfoLineTests(SimpleTestCase):
 
 
 class ParseEntityInfoLineTests(SimpleTestCase):
+    def read(self, line: str) -> dict[str, Any]:
+        """What the property import reads, which is what the history reads."""
+        fields = _read(ENTITY_INFO_DESCRIPTION, line)
+        self.assertEqual(parse_entity_info_line(line), fields)
+        return fields
+
     def test_parses_prop_id_and_unscaled_amounts(self):
         line = _line(
             2750,
@@ -374,7 +404,7 @@ class ParseEntityInfoLineTests(SimpleTestCase):
                 (403, 418): "000000000243298",
             },
         )
-        parsed = parse_entity_info_line(line)
+        parsed = self.read(line)
         self.assertEqual(parsed["prop_id"], "000000010013")
         self.assertEqual(parsed["tax_year"], 2025)
         self.assertEqual(parsed["entity_id"], "000000237993")
@@ -393,7 +423,7 @@ class ParseEntityInfoLineTests(SimpleTestCase):
 
     def test_blank_amounts_are_none_not_zero(self):
         line = _line(2750, {(0, 12): "000000010055"})
-        parsed = parse_entity_info_line(line)
+        parsed = self.read(line)
         self.assertIsNone(parsed["hs_amt"])
         self.assertIsNone(parsed["ov65_amt"])
         self.assertIsNone(parsed["dp_amt"])

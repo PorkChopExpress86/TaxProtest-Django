@@ -16,12 +16,6 @@ from counties.brazos.parsers.pacs import (
     LAND_DETAIL_LAYOUT,
     PACS_FILE_DESCRIPTIONS,
     PacsFileDescription,
-    parse_entity_info_line,
-    parse_improvement_detail_attr_line,
-    parse_improvement_detail_line,
-    parse_improvement_info_line,
-    parse_info_line,
-    parse_land_detail_line,
 )
 
 
@@ -88,31 +82,16 @@ class PacsFileDescriptionTests(SimpleTestCase):
             ],
         )
 
-    def test_descriptions_bind_expected_layouts_and_row_parsers(self):
+    def test_descriptions_bind_expected_layouts(self):
         self.assertEqual(
+            [(description.filename, description.layout) for description in PACS_FILE_DESCRIPTIONS],
             [
-                (description.filename, description.layout, description.parse_fn)
-                for description in PACS_FILE_DESCRIPTIONS
-            ],
-            [
-                ("APPRAISAL_INFO.TXT", INFO_LAYOUT, parse_info_line),
-                ("APPRAISAL_LAND_DETAIL.TXT", LAND_DETAIL_LAYOUT, parse_land_detail_line),
-                (
-                    "APPRAISAL_IMPROVEMENT_INFO.TXT",
-                    IMPROVEMENT_INFO_LAYOUT,
-                    parse_improvement_info_line,
-                ),
-                (
-                    "APPRAISAL_IMPROVEMENT_DETAIL.TXT",
-                    IMPROVEMENT_DETAIL_LAYOUT,
-                    parse_improvement_detail_line,
-                ),
-                (
-                    "APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT",
-                    IMPROVEMENT_DETAIL_ATTR_LAYOUT,
-                    parse_improvement_detail_attr_line,
-                ),
-                ("APPRAISAL_ENTITY_INFO.TXT", ENTITY_INFO_LAYOUT, parse_entity_info_line),
+                ("APPRAISAL_INFO.TXT", INFO_LAYOUT),
+                ("APPRAISAL_LAND_DETAIL.TXT", LAND_DETAIL_LAYOUT),
+                ("APPRAISAL_IMPROVEMENT_INFO.TXT", IMPROVEMENT_INFO_LAYOUT),
+                ("APPRAISAL_IMPROVEMENT_DETAIL.TXT", IMPROVEMENT_DETAIL_LAYOUT),
+                ("APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT", IMPROVEMENT_DETAIL_ATTR_LAYOUT),
+                ("APPRAISAL_ENTITY_INFO.TXT", ENTITY_INFO_LAYOUT),
             ],
         )
 

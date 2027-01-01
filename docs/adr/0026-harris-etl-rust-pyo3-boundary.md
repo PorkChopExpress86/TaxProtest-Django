@@ -56,3 +56,24 @@ and recovery; the crate owns only pure file parsing, fixture aggregation, and
 Rust-backed Harris import was published in production on 2026-12-27. Both translators gave the same
 bytes and counts for the files of the newest published import (#532), and the Python one is gone.
 `hcad_fast` is the only translator, and its tests hold the expected output as literals.
+
+**Amended 2027-01-01 (#707, #723):** the boundary is no longer Harris alone. The name of the crate stays,
+and there is no second one.
+
+- **In:** the PACS files of the Brazos and Brazoria property imports, the files of the three assessment-history
+  imports, and the large files of `import_hcad_jur_exempt`. Each moves with a ticket of its own, and until then
+  its Python reader is the only one for it. The Brazos land file was the first (#723), and the other files of its property import (#724) and those of Brazoria's (#725) followed. There is no fallback and no
+  switch: the change that moves the last user of a Python reader removes that reader.
+- **Shared by Brazos and Brazoria:** `PacsReader`, which knows the PACS format and no county. It reads in blocks,
+  decodes latin-1, finds the line ends and the file's record length, joins a record that a line break has split,
+  cuts the fields, reads exact numbers, tells copies from conflicting rows, and writes `COPY` text.
+- **Owned by each county, in Python:** the layout, the rules of its values, its roll-ups, and what a problem means. The
+  reader reports each problem with the record's number and first line, and refuses nothing. So the strict property
+  import can stop at the first one, and the tolerant history import can count them.
+- **Values are those of the Python code before it**, never through floating point. Harris's number handling goes
+  through it and is not reused.
+- **Out: map data.** The library that reads it is compiled code already. On Brazoria's parcel file, from a copy inside the
+  container, it read the few columns that the import needs in 4.4 s, and the Rust crate `shapefile` read all columns in
+  7.5 s. Harris's layer is a file geodatabase, which that crate does not read. What was slow was the folder that Docker
+  Desktop shares from Windows: that file took 191 s from there and 21 s from the copy, and Brazos's 341 s and 8 s.
+- Web similarity stays out, as above.

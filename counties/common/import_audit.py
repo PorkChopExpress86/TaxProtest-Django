@@ -23,6 +23,7 @@ from counties.common.import_writers import (
     operation_alive,
     operation_is_alive,
 )
+from counties.common.map_layers import copied_once
 from counties.common.models import ImportAuditEntry, ImportCandidate, ImportOperation
 
 
@@ -173,6 +174,7 @@ def audited_operation(
                         registration.warning_logger, operation_id=str(operation.pk)
                     ) as warnings,
                     digest_once(),
+                    copied_once(),
                     county_writer(operation),
                 ):
                     _reconcile_dead_operations(operation)

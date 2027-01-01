@@ -7,8 +7,8 @@ It changes the year's rows and its coverage together, so a year has rows only wh
 is available. Neither prints anything: an answer carries what the operator has to read.
 
 Field mapping, all from ``APPRAISAL_ENTITY_INFO.TXT``, read through
-``parsers/pacs.py``'s ``ENTITY_INFO_DESCRIPTION`` (its file name, parser and
-minimum line length; the field offsets are ``ENTITY_INFO_LAYOUT``). The mapping
+``parsers/pacs.py``'s ``parse_entity_info_line`` and ``ENTITY_INFO_DESCRIPTION`` (its file
+name and minimum line length; the field offsets are ``ENTITY_INFO_LAYOUT``). The mapping
 was checked in Brazos's exports of the same format; that layout's comment has the
 details:
 
@@ -72,6 +72,7 @@ from counties.brazoria.parsers.pacs import (
     ENTITY_INFO_DESCRIPTION,
     iter_pacs_records,
     malformed_numeric_fields,
+    parse_entity_info_line,
 )
 from counties.brazoria.portal import resolve_timestamped_file
 from counties.brazoria.source_validation import came_from_archive
@@ -334,7 +335,7 @@ def _roll_up(entity_info_path: Path, tax_year: int, accounts: set[str] | None) -
             truncated += 1
             first_rejected_line = first_rejected_line or record.line_number
             continue
-        fields = ENTITY_INFO_DESCRIPTION.parse_fn(line)
+        fields = parse_entity_info_line(line)
         # A blank or all-zero year parses to None, which is not the requested year either.
         if fields.get("tax_year") != tax_year:
             mismatched += 1

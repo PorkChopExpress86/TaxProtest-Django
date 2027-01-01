@@ -201,7 +201,7 @@ test_docs_only_change_skips_rebuild_and_advances_state() {
 test_a_change_to_only_tests_skips_rebuild() {
     local changed_path
     for changed_path in "conftest.py" "counties/conftest.py" "tests/test_smoke.py" \
-        "taxprotest/tests/test_views.py" "counties/harris/etl_pipeline/tests/test_copy_text.py" \
+        "taxprotest/tests/test_views.py" "counties/harris/etl_pipeline/tests/test_etl_pipeline.py" \
         "counties/harris/tests/test_condition.py" \
         "counties/common/tests/persisted_evidence/harris_checked_binding.json" "scripts/tests/test_dc.sh"; do
         prepare_case "tests-${changed_path//\//-}" "$changed_path"
@@ -339,6 +339,7 @@ test_developer_tooling_change_skips_rebuild() {
     for changed_path in "scripts/dc" "scripts/ci-wait" "scripts/shuffled-tests" "scripts/lock-requirements" \
         "scripts/mutants.py" "scripts/ticket" "scripts/worktree-done" "scripts/throwaway-stack" \
         "scripts/production-status" "scripts/update-local" \
+        "scripts/measure_imports/brazos.py" \
         "scripts/tests/test_dc.sh" "docker-compose.dc.yml" "Makefile" ".pre-commit-config.yaml" \
         ".claude/skills/verify/scripts/verify.sh" "crates/hcad_fast/README.md"; do
         prepare_case "tooling-${changed_path//\//-}" "$changed_path"
@@ -371,20 +372,22 @@ test_runtime_script_or_compose_change_forces_full_rebuild() {
 }
 
 # A new script is a tool or part of the stack, and only its author knows which. Without this, a
-# forgotten tool restarts the live site each time it changes.
+# forgotten tool restarts the live site each time it changes. A folder counts as one script, written "name/".
 test_every_script_is_skipped_or_listed_as_rebuilding() {
     # The containers or the deploy itself run the first line. No container runs the others: they can move to
     # SKIP_PATTERNS when somebody decides so.
     local rebuilding=" deploy.sh entrypoint.sh
         bw_backup.py env_setup.py install-docker-ce.sh migrate_runtime_artifacts.py
         restart-openai-desktop.ps1 setup.sh "
-    local script skipped
+    local script changed_path skipped
     rebuilding="$(tr -s ' \n' ' ' <<< "$rebuilding")"
     for script in $rebuilding; do
-        [[ -f "$SCRIPT_DIRECTORY/../$script" ]] || fail "scripts/$script is listed but does not exist"
+        [[ -e "$SCRIPT_DIRECTORY/../$script" ]] || fail "scripts/$script is listed but does not exist"
     done
     while IFS= read -r script; do
-        prepare_case "script-$script" "scripts/$script"
+        changed_path="scripts/$script"
+        if [[ "$script" == */ ]]; then changed_path+="any_file.py"; fi
+        prepare_case "script-${script%/}" "$changed_path"
         mkdir -p "$CASE_PROJECT/.deploy-state"
         printf '%s\n' "$SOURCE_REVISION" > "$CASE_PROJECT/.deploy-state/last-complete-revision"
         run_deploy
@@ -395,7 +398,8 @@ test_every_script_is_skipped_or_listed_as_rebuilding() {
             *" $script "*:false | *:true) ;;
             *) fail "a change to scripts/$script restarts production: add it to SKIP_PATTERNS in scripts/deploy.sh, or to this test's list" ;;
         esac
-    done < <(find "$SCRIPT_DIRECTORY/.." -maxdepth 1 -type f -printf '%f\n' | sort)
+    done < <(find "$SCRIPT_DIRECTORY/.." -mindepth 1 -maxdepth 1 ! -name __pycache__ \
+        \( -type d -printf '%f/\n' -o -type f -printf '%f\n' \) | sort)
 }
 
 prepare_import_case() {

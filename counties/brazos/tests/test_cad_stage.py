@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import tempfile
-from collections import Counter
 from collections.abc import Sequence
 from decimal import Decimal
 from pathlib import Path
@@ -29,7 +28,7 @@ from counties.brazos.models import (
     PropertyLand,
     SnapshotOutcome,
 )
-from counties.brazos.parsers.pacs import iter_pacs_records
+from counties.brazos.parsers.pacs import open_pacs_reader
 from counties.brazos.stage_contract import RefreshOptions, StagePreparation, StageResult
 from counties.brazos.tests.real_info_values import (
     CIRCUIT_BREAKER_CAPPED_2025,
@@ -696,9 +695,9 @@ class CadStageTests(TestCase):
         stage = CadRefreshStage()
         reads: list[str] = []
 
-        def recording_iter_pacs_records(path: Path):
+        def recording_open_pacs_reader(path: Path, *args, **rules):
             reads.append(path.name)
-            return iter_pacs_records(path)
+            return open_pacs_reader(path, *args, **rules)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -712,9 +711,11 @@ class CadStageTests(TestCase):
                     BCAD_EXTRACT_DIR=str(root / "extracted"),
                 ),
                 patch(
-                    "counties.brazos.cad_refresh.iter_pacs_records",
-                    side_effect=recording_iter_pacs_records,
+                    "counties.brazos.cad_refresh.open_pacs_reader",
+                    side_effect=recording_open_pacs_reader,
                 ),
+                # The Python reader, which is for the assessment history.
+                patch("counties.brazos.parsers.pacs._open_pacs", side_effect=AssertionError),
             ):
                 preparation = stage.prepare(self._options())
                 inspection = stage.inspect(preparation, operation)
@@ -727,7 +728,7 @@ class CadStageTests(TestCase):
             "APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT": 4,
             "APPRAISAL_ENTITY_INFO.TXT": 1,
         }
-        self.assertEqual(Counter(reads), dict.fromkeys(expected_counts, 1))
+        self.assertEqual(reads, list(expected_counts))
         self.assertEqual(dict(inspection.metrics), expected_counts)
         self.assertEqual(
             operation.evidence["cad_inspection"],
@@ -844,7 +845,7 @@ class CadStageTests(TestCase):
                 self.assertEqual(str(exc_info.exception), expected_message)
                 self.assertNotIn("cad_inspection", operation.evidence)
 
-    def test_inspect_fingerprints_using_parse_fn_matching_persist(self):
+    def test_inspect_and_persist_agree_on_copies_after_the_rules_of_an_account(self):
         stage = CadRefreshStage()
 
         with tempfile.TemporaryDirectory() as tmp:

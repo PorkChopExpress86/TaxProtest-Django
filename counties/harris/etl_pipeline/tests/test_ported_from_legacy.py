@@ -15,10 +15,10 @@ import tempfile
 import warnings
 from decimal import Decimal
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
 
+import geopandas as gpd
 from django.test import TestCase
+from shapely.geometry import Point
 
 from counties.harris.etl_pipeline.gis_loader import load_gis_parcels
 from counties.harris.etl_pipeline.readiness import refresh_property_readiness
@@ -118,9 +118,7 @@ class LoadGisParcelsTests(TestCase):
     and parcel-id clobbering behavior.
     """
 
-    @patch("counties.harris.etl_pipeline.gis_loader.gpd.read_file")
-    @patch("counties.harris.etl_pipeline.gis_loader.GEOPANDAS_AVAILABLE", True)
-    def test_load_gis_parcels_updates_records_with_account_map(self, mocked_read_file) -> None:
+    def test_load_gis_parcels_updates_records_with_account_map(self) -> None:
         prop1 = PropertyRecord.objects.create(
             address="4 MAIN ST",
             city="Houston",
@@ -146,65 +144,22 @@ class LoadGisParcelsTests(TestCase):
             is_residential=False,
         )
 
-        class _FakeCentroid:
-            def __init__(self, rows):
-                self.x = [row["x"] for row in rows]
-                self.y = [row["y"] for row in rows]
-
-        class _FakeGeometry:
-            def __init__(self, rows):
-                self.centroid = _FakeCentroid(rows)
-
-        class _FakeCRS:
-            def to_epsg(self):
-                return 4326
-
-        class _FakeGDF:
-            def __init__(self, rows):
-                self._rows = rows
-                self.columns = ["ACCT", "PARCEL_ID"]
-                self.crs = _FakeCRS()
-                self.geometry = _FakeGeometry(rows)
-                self._derived = {}
-
-            def __len__(self):
-                return len(self._rows)
-
-            def __setitem__(self, key, value):
-                self._derived[key] = value
-                if key in ("latitude", "longitude"):
-                    for row, v in zip(self._rows, value, strict=True):
-                        row[key] = v
-
-            def __getitem__(self, key):
-                if key == "centroid":
-                    return self._derived.get("centroid", self.geometry.centroid)
-                return self._derived.get(key)
-
-            def to_crs(self, epsg):
-                return self
-
-            def itertuples(self, index=False):
-                for row in self._rows:
-                    yield SimpleNamespace(
-                        ACCT=row["ACCT"],
-                        PARCEL_ID=row["PARCEL_ID"],
-                        latitude=row.get("latitude"),
-                        longitude=row.get("longitude"),
-                    )
-
-        mocked_read_file.return_value = _FakeGDF(
-            [
-                {"ACCT": "GIS1", "PARCEL_ID": "P1", "x": -95.1, "y": 29.1},
-                {"ACCT": "GIS2", "PARCEL_ID": "P2", "x": -95.2, "y": 29.2},
-                {"ACCT": "GIS2", "PARCEL_ID": "P2", "x": -95.2, "y": 29.2},
-                {"ACCT": "GIS_NON", "PARCEL_ID": "PNR", "x": -95.26, "y": 29.26},
-                {"ACCT": "MISSING", "PARCEL_ID": "P3", "x": -95.3, "y": 29.3},
-                {"ACCT": "", "PARCEL_ID": "P4", "x": -95.4, "y": 29.4},
-            ]
-        )
-
-        updated = load_gis_parcels("fake.shp", chunk_size=2, refresh_readiness=False)
+        rows = [
+            ("GIS1", "P1", -95.1, 29.1),
+            ("GIS2", "P2", -95.2, 29.2),
+            ("GIS2", "P2", -95.2, 29.2),
+            ("GIS_NON", "PNR", -95.26, 29.26),
+            ("MISSING", "P3", -95.3, 29.3),
+            ("", "P4", -95.4, 29.4),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            layer = Path(folder) / "parcels.shp"
+            gpd.GeoDataFrame(
+                {"ACCT": [row[0] for row in rows], "PARCEL_ID": [row[1] for row in rows]},
+                geometry=[Point(row[2], row[3]) for row in rows],
+                crs="EPSG:4326",
+            ).to_file(layer)
+            updated = load_gis_parcels(str(layer), chunk_size=2, refresh_readiness=False)
 
         self.assertEqual(updated, 2)
         prop1.refresh_from_db()
@@ -212,6 +167,8 @@ class LoadGisParcelsTests(TestCase):
         non_res.refresh_from_db()
         self.assertEqual(prop1.parcel_id, "P1")
         self.assertEqual(prop2.parcel_id, "P2")
+        self.assertEqual((float(prop1.latitude), float(prop1.longitude)), (29.1, -95.1))
+        self.assertEqual((float(prop2.latitude), float(prop2.longitude)), (29.2, -95.2))
         self.assertIsNone(non_res.latitude)
         self.assertIsNone(non_res.longitude)
         self.assertNotEqual(non_res.parcel_id, "PNR")

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from itertools import combinations
@@ -83,8 +83,9 @@ class _Parcel:
     position: Coordinate | None
 
 
-def _column(frame: Any, name: str) -> str | None:
-    for column in frame.columns:
+def find_column(columns: Iterable[Any], name: str) -> str | None:
+    """The first of a layer's ``columns`` that is called ``name`` in any letter case."""
+    for column in columns:
         if str(column).lower() == name.lower():
             return str(column)
     return None
@@ -157,7 +158,7 @@ def _property_position(parcels: list[_Parcel]) -> Coordinate | None:
 
 def interpret_gis_coordinates(frame: Any) -> GisCoordinateEvidence:
     """Interpret one already-read BCAD parcel frame without publication policy."""
-    prop_column = _column(frame, "prop_id")
+    prop_column = find_column(frame.columns, "prop_id")
     if prop_column is None:
         raise CommandError("BCAD parcel layer has no prop_id column.")
     if getattr(frame, "crs", None) is None:

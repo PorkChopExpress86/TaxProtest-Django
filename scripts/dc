@@ -41,6 +41,8 @@
 # TAXPROTEST_DC_FSYNC=on to use one that waits for the disk as production does, for runs that
 # time writes. Set TAXPROTEST_HCAD_EXTRACT to a directory of extracted HCAD sources to mount
 # it read-only at /hcad. scripts/benchmark_harris_etl.py needs both.
+# TAXPROTEST_IMPORT_SOURCES does the same for a directory of the zips that an import kept, at
+# /sources. The commands in scripts/measure_imports need it, with TAXPROTEST_DC_FSYNC=on.
 #
 # Each run's container has a name of its own and is removed when the run ends, is interrupted
 # or hits a time limit. Only SIGKILL leaves it running.
@@ -152,6 +154,9 @@ fi
 
 if [ -n "${TAXPROTEST_HCAD_EXTRACT:-}" ]; then
   run_opts+=(-v "$TAXPROTEST_HCAD_EXTRACT:/hcad:ro")
+fi
+if [ -n "${TAXPROTEST_IMPORT_SOURCES:-}" ]; then
+  run_opts+=(-v "$TAXPROTEST_IMPORT_SOURCES:/sources:ro")
 fi
 
 postgres_hash="$(
