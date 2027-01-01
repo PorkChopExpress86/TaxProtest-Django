@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -30,20 +31,28 @@ from counties.brazoria.models import (
 from counties.brazoria.models import (
     PropertyAccount as BrazoriaPropertyAccount,
 )
+from counties.brazoria.models import (
+    PropertyExtraFeature as BrazoriaPropertyExtraFeature,
+)
 from counties.brazoria.tests.test_pages import seed_report_ready as brazoria_report_ready_subject
 from counties.brazos.adapter import adapter as brazos_adapter
 from counties.brazos.models import (
     BrazosPropertySnapshot,
     PropertyAccount,
+    PropertyExtraFeature,
     PropertyLand,
     SnapshotOutcome,
 )
 from counties.common.analysis import recommend_protest, summarize_equity
 from counties.common.contracts import Comp, Subject
 from counties.common.tax_models import AssessmentHistory
+from counties.common.tests.similarity_scenarios import (
+    build_brazos_residential_scenario,
+    build_harris_residential_scenario,
+)
 from counties.common.urls import _ROUTES
 from counties.harris.adapter import adapter as harris_adapter
-from counties.harris.models import BuildingDetail, PropertyRecord
+from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 from counties.harris.tests.test_readiness import add_distant_report_pool
 
 ADAPTERS = (harris_adapter, brazos_adapter, brazoria_adapter)
@@ -803,6 +812,72 @@ class FeaturesCellTests(TestCase):
     def test_a_home_without_features_says_none(self):
         for cell in self.features_cells("None"):
             self.assertEqual(cell.get_text(strip=True), "None")
+
+
+class FeatureKindsTests(TestCase):
+    """A comparable names as many kinds of feature as the subject, and counts the rest."""
+
+    def give_every_home(self, kinds: Sequence[str]) -> None:
+        """Every home of every county has one feature of each kind, and no others."""
+        ExtraFeature.objects.all().delete()
+        for prop in PropertyRecord.objects.all():
+            for number, kind in enumerate(kinds, start=1):
+                ExtraFeature.objects.create(
+                    property=prop,
+                    account_number=prop.account_number,
+                    feature_number=number,
+                    feature_code="X",
+                    feature_description=kind,
+                    is_active=True,
+                )
+        for accounts, model in (
+            (PropertyAccount, PropertyExtraFeature),
+            (BrazoriaPropertyAccount, BrazoriaPropertyExtraFeature),
+        ):
+            model.objects.all().delete()
+            for prop_id in accounts.objects.values_list("prop_id", flat=True):
+                for number, kind in enumerate(kinds, start=1):
+                    model.objects.create(
+                        prop_id=prop_id, tax_year=2025, detail_seq=number, feature_type=kind
+                    )
+
+    def assert_every_home_says(self, expected: str) -> None:
+        for adapter, key in self.subjects:
+            with self.subTest(county=adapter.profile.slug, expected=expected):
+                subject = adapter.get_subject(key)
+                found = [
+                    *adapter.find_comps(key, max_distance_miles=10, max_results=10, min_score=0),
+                    *adapter.find_closest_comps(key, max_distance_miles=10, max_results=3),
+                ]
+                self.assertGreater(len(found), 3)
+                self.assertEqual({home.features for home in [subject, *found]}, {expected})
+
+                url = reverse(adapter.profile.url_name("similar_properties"), args=[key])
+                page = BeautifulSoup(self.client.get(url).content, "lxml")
+                rows = page.find("th", string="Features").find_parent("table").tbody.find_all("tr")
+                self.assertGreater(len(rows), 1)
+                cells = [row.find_all("td")[-1].get_text(strip=True) for row in rows]
+                self.assertEqual(set(cells), {expected})
+
+    def setUp(self):
+        self.subjects = (
+            (harris_adapter, build_harris_residential_scenario()),
+            (brazos_adapter, build_brazos_residential_scenario()),
+            (brazoria_adapter, "000000010013"),
+        )
+        brazoria_report_ready_subject()
+
+    def test_a_comparable_names_every_kind_up_to_ten(self):
+        for count in (6, 10):
+            kinds = [f"Kind {number:02d}" for number in range(1, count + 1)]
+            self.give_every_home(kinds)
+            self.assert_every_home_says(", ".join(kinds))
+
+    def test_more_than_ten_kinds_end_with_the_number_left_out(self):
+        # Two rows of one kind are one kind.
+        kinds = [f"Kind {number:02d}" for number in range(1, 13)]
+        self.give_every_home([*kinds, kinds[-1]])
+        self.assert_every_home_says(", ".join(kinds[:10]) + ", +2 more")
 
 
 class ComparableShortfallTests(TestCase):

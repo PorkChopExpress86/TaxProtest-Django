@@ -92,6 +92,37 @@ class PropertySearchViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.context["results"]), 5)
 
+    def test_search_names_up_to_ten_kinds_of_feature_and_says_how_many_more(self):
+        prop = PropertyRecord.objects.get(account_number="0001")
+        for number in range(1, 13):
+            ExtraFeature.objects.create(
+                property=prop,
+                account_number=prop.account_number,
+                feature_number=number,
+                feature_code="X",
+                feature_description=f"Kind {number:02d}",
+                is_active=number <= 6,
+            )
+        kinds = [f"Kind {number:02d}" for number in range(1, 13)]
+        for count, expected in (
+            (6, ", ".join(kinds[:6])),
+            (10, ", ".join(kinds[:10])),
+            (12, ", ".join(kinds[:10]) + ", +2 more"),
+        ):
+            with self.subTest(kinds=count):
+                prop.extra_features.filter(feature_number__lte=count).update(is_active=True)
+                page = self.client.get(reverse("index"), {"zip_code": "77001"})
+                [row] = [r for r in page.context["results"] if r["account_number"] == "0001"]
+                self.assertEqual(row["features"], expected)
+                self.assertContains(page, expected)
+                export = self.client.get(reverse("export_csv"), {"zip_code": "77001"})
+                [line] = [
+                    line
+                    for line in csv.DictReader(StringIO(export.content.decode()))
+                    if line["Account Number"] == "0001"
+                ]
+                self.assertEqual(line["Features"], expected)
+
     def test_export_csv_returns_rows(self):
         response = self.client.get(reverse("export_csv"), {"zip_code": "77001"})
         self.assertEqual(response.status_code, 200)

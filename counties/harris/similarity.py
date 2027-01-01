@@ -446,7 +446,8 @@ def format_feature_list(features: list[ExtraFeature], max_features: int = 10) ->
     Format a list of features into a readable string using feature descriptions.
 
     Returns:
-        Comma-separated list like "Reinforced Concrete Pool, Frame Detached Garage"
+        Comma-separated list like "Reinforced Concrete Pool, Frame Detached Garage". When there
+        are more kinds than ``max_features``, it ends with how many are left out: "+2 more".
     """
     # Group features by description and count them
     feature_counts = {}
@@ -456,10 +457,14 @@ def format_feature_list(features: list[ExtraFeature], max_features: int = 10) ->
 
     # Format as readable list
     items = []
-    for desc, count in sorted(feature_counts.items())[:max_features]:
+    shown = sorted(feature_counts.items())[:max_features]
+    for desc, count in shown:
         if count > 1:
             items.append(f"{desc} ({count})")
         else:
             items.append(desc)
+    omitted = len(feature_counts) - len(shown)
+    if omitted:
+        items.append(f"+{omitted} more")
 
     return ", ".join(items) if items else "None"
