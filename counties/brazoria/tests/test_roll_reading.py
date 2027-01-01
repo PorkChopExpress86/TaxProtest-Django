@@ -1,8 +1,8 @@
 """How an import reads the fixed-width files of a certified roll, and which it refuses (#725).
 
-Each test builds the files, runs the import and looks at the stored rows or at the refusal. None
-calls the reader, so they hold for any reader. The positions are those of BCAD's layout, written
-here a second time on purpose: 0-based, the end not included.
+Each test builds the files, runs the import and looks at the stored rows or at the refusal.
+None calls the reader itself, so they hold for any reader. The positions are those of BCAD's
+layout, written here a second time on purpose: 0-based, the end not included.
 """
 
 from __future__ import annotations
@@ -10,11 +10,13 @@ from __future__ import annotations
 import zipfile
 from decimal import Decimal
 from io import StringIO
+from pathlib import Path
 
 from django.contrib.auth import get_user_model
 from django.core.management import CommandError, call_command
 from django.db import DataError
 
+from counties.brazoria.cad_refresh import CadRefreshStage
 from counties.brazoria.models import (
     PropertyAccount,
     PropertyBuildingCharacteristic,
@@ -23,6 +25,7 @@ from counties.brazoria.models import (
     PropertyImprovementDetail,
     PropertyLand,
 )
+from counties.brazoria.parsers.pacs import INFO_DESCRIPTION, LAND_DETAIL_DESCRIPTION
 from counties.brazoria.tests.helpers import (
     PROP,
     YEAR,
@@ -859,6 +862,8 @@ class RecordTests(RollReadingTestCase):
         )
         self.stage({LAND: lambda lines: blanks_before(2)(row(3, letter)(lines))})
         self.assert_refused(malformed("acreage", LAND, 3))
+        self.stage({LAND: lambda lines: blanks_before(2)(row(3, {KEY: "x"})(lines))})
+        self.assert_refused(f"Invalid canonical property key in {LAND}, row 3.")
         self.stage({LAND: lambda lines: blanks_before(2)([*lines[:2], lines[2][:150], lines[3]])})
         self.assert_refused(wrong_length(LAND, 5, 150, 199))
 
@@ -1113,6 +1118,41 @@ class CountyRuleTests(RollReadingTestCase):
         )
         self.assertEqual(self.dry_run().status, "completed")
 
+    def test_a_count_after_one_that_cannot_be_read_is_checked(self):
+        """The first readable count is the one that is stored."""
+        self.stage(
+            {
+                ATTRIBUTES: instead(
+                    attr_line(attribute_type="Number of Rooms", attribute_value="many"),
+                    attr_line(attribute_type="Number of Rooms", attribute_value="9999999999"),
+                )
+            }
+        )
+        self.assert_refused(malformed("attribute_value", ATTRIBUTES, 2))
+
+    def test_a_main_area_of_zero_is_a_living_area(self):
+        self.publish({DETAILS: instead(improvement_detail_line(area="0.00"))})
+        self.assertEqual(PropertyAccount.objects.get(prop_id=PROP).living_area, 0)
+
+    def test_exemptions_above_the_assessed_value_leave_nothing_taxable(self):
+        self.publish({ENTITIES: instead(entity_info_line(assessed=5, hs=10, taxable=0))})
+        codes = PropertyJurisdictionExemption.objects.values_list("exemption_code", flat=True)
+        self.assertEqual(sorted(codes), ["", "HS"])
+
+    def test_a_loader_refuses_the_rows_of_another_year_by_itself(self):
+        self.stage()
+        for filename, load in (
+            (LAND, lambda stage, path: stage._load_file(LAND_DETAIL_DESCRIPTION, path, YEAR - 1)),
+            (INFO, lambda stage, path: stage._load_file(INFO_DESCRIPTION, path, YEAR - 1)),
+            (ENTITIES, lambda stage, path: stage._load_entity_info(path, YEAR - 1)),
+        ):
+            with self.subTest(filename), zipfile.ZipFile(self.roll) as roll:
+                (member,) = (name for name in roll.namelist() if name.endswith(filename))
+                path = Path(roll.extract(member, self.root))
+                message = f"{filename}: record tax_year {YEAR} does not match requested {YEAR - 1}."
+                with self.assertRaisesMessage(CommandError, message):
+                    load(CadRefreshStage(), path)
+
     def test_accounts_are_compared_after_the_rules_of_their_fields(self):
         line, parts = info_line(owner="ONE"), (SITUS_NUMBER, SITUS_STREET, SITUS_SUFFIX)
         plain = put(line, {SITUS_ZIP: "", MAILING_ZIP5: ""} | dict.fromkeys(parts, ""))
@@ -1139,6 +1179,8 @@ class CountyRuleTests(RollReadingTestCase):
         self.assertEqual(inspection["records_by_file"][INFO], 7)
         self.assertEqual(inspection["duplicates_by_file"][INFO], 5)
         self.assertEqual(candidate.evidence["cad"][INFO], 2)
+        dropped = f"2026-07-23_003457_{INFO}: dropped 5 exact duplicate source rows"
+        self.assertIn(dropped, candidate.operation.warnings)
 
         with self.subTest("the sum is the same number, written differently"):
             other = put(rows[0], {LAND_HOMESTEAD: "50000.0", LAND_OTHER: "0"})
