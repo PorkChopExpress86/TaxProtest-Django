@@ -174,11 +174,7 @@ class HarrisAdapter(CountyAdapter):
                     "bedrooms": building.bedrooms if building else None,
                     "bathrooms": building.bathrooms if building else None,
                     "quality_code": building.quality_code if building else None,
-                    "features": (
-                        format_feature_list(prop_features, max_features=5)
-                        if prop_features
-                        else None
-                    ),
+                    "features": format_feature_list(prop_features) if prop_features else None,
                     "similar_url": reverse("similar_properties", args=[prop.account_number]),
                 }
             )
@@ -281,7 +277,7 @@ class HarrisAdapter(CountyAdapter):
                     year_built=building.year_built if building else None,
                     quality_code=building.quality_code if building else None,
                     condition_code=building.condition_code if building else None,
-                    features=format_feature_list(features, max_features=5),
+                    features=format_feature_list(features),
                     distance=result["distance"],
                     similarity_score=result["similarity_score"],
                     match_label=get_similarity_label(result["similarity_score"]),

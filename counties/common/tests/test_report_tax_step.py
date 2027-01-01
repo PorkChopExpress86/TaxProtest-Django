@@ -1,7 +1,7 @@
 """What the report's tax step is given, and what a reader sees of it (spec #562).
 
 Driven through the shared report page, CSV and PDF with real records of every county. Only the
-comparables are given. The tax-ready case uses Harris and Brazos.
+comparables are given.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from django.test.utils import CaptureQueriesContext
 from counties.common.tax_models import PropertyJurisdictionExemption, TaxUnitRate
 from counties.common.tests.test_shared_pages import comparables_at
 from counties.common.tests.test_shared_route_characterization import (
+    BRAZORIA,
     BRAZOS,
     COUNTIES,
     CSV,
@@ -98,7 +99,7 @@ class ReadinessIsJudgedOnceTests(TestCase):
             self.assert_one_pool_count(county, "missing")
 
     def test_for_a_tax_ready_home(self):
-        for county, year in ((HARRIS, 2026), (BRAZOS, 2025)):
+        for county, year in ((HARRIS, 2026), (BRAZOS, 2025), (BRAZORIA, 2025)):
             TaxUnitRate.objects.create(
                 county=county.slug, tax_year=year, tax_unit_code="A", adopted_rate=Decimal("0.01")
             )

@@ -30,7 +30,7 @@ results) or a dataclass (comparables) — the `field` filter reads either.
 {% elif column.format == "mono" %}
   <span class="font-mono text-gray-800">{{ value|default:"&ndash;" }}</span>
 {% elif column.truncate %}
-  <div class="max-w-[200px] truncate" title="{{ value }}">{{ value|default:"&ndash;" }}</div>
+  <div class="min-w-[10rem] max-w-[200px] break-words">{{ value|default:"&ndash;" }}</div>
 {% else %}
   {% if value or value == 0 %}{{ value }}{% else %}<span class="text-gray-400">&ndash;</span>{% endif %}
 {% endif %}

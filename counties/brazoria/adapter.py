@@ -127,9 +127,12 @@ def _format_feature_list(
 
     # The limit is for the feature rows: an amenity counts in the score, so it is always named.
     shown = sorted(counts.items())[:max_features]
+    omitted = len(counts) - len(shown)
     shown += [(amenity, 1) for amenity in amenities]
 
     items = [f"{label} x{count}" if count > 1 else label for label, count in sorted(shown)]
+    if omitted:
+        items.append(f"+{omitted} more")
     return ", ".join(items) if items else "None"
 
 
@@ -344,9 +347,7 @@ class BrazoriaAdapter(CountyAdapter):
                     bathrooms=building.bathrooms if building else None,
                     # BCAD's class code plays the role Harris's quality grade does.
                     quality_code=account.class_code,
-                    features=_format_feature_list(
-                        result["features"], result["amenities"], max_features=5
-                    ),
+                    features=_format_feature_list(result["features"], result["amenities"]),
                     distance=result["distance"],
                     similarity_score=result["similarity_score"],
                     match_label=get_similarity_label(result["similarity_score"]),
