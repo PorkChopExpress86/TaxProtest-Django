@@ -131,7 +131,7 @@ Project layout:
 
 ```
 taxprotest/               # Django project (settings, URLs, Celery, site-wide views)
-  var/                    #   project runtime state (Celery beat schedule)
+  var/                    #   schedule file of a Celery beat that runs without Compose
 counties/
   common/                 # Shared web layer: contracts, analysis, charts, views, exports
   harris/                 # Harris County (HCAD): models, ETL, similarity, adapter

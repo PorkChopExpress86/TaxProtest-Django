@@ -121,7 +121,7 @@ ipython_config.py
 # PEP 582; used by e.g. github.com/David-OConnor/pyflow and github.com/pdm-project/pdm
 __pypackages__/
 
-# Celery stuff (the beat schedule DB now lives in taxprotest/var/)
+# Celery stuff (a beat that runs without Compose keeps its schedule file in taxprotest/var/)
 celerybeat-schedule*
 celerybeat.pid
 

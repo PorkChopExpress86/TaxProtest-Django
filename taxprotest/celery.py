@@ -11,9 +11,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 app = Celery("taxprotest")
 
-# Beat writes a shelve database next to its schedule. Keep it in the project
-# package's runtime directory rather than the repository root, matching how each
-# county app keeps its runtime data under counties/<slug>/var/.
+# Beat keeps when it last sent each task in this file. Compose puts it in a volume of
+# its own (docker-compose.yml). The default, for a beat that runs without Compose, is the
+# project package's runtime directory, as each county app has counties/<slug>/var/.
 app.conf.beat_schedule_filename = os.environ.get(
     "CELERY_BEAT_SCHEDULE_FILENAME",
     str(BASE_DIR / "taxprotest" / "var" / "celerybeat-schedule"),

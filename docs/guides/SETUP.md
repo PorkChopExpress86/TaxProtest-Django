@@ -292,6 +292,12 @@ app.conf.beat_schedule = {
 }
 ```
 
+Beat keeps when it last sent each task in `/var/lib/celerybeat/celerybeat-schedule`, in the Docker volume
+`beat_schedule`. `docker compose down` and a rebuild keep the volume, so a task that fell due while the
+containers were down is sent at the next start. With a new, empty volume such a task waits for its next
+turn. A beat that runs without Compose keeps the file in `taxprotest/var/`, unless
+`CELERY_BEAT_SCHEDULE_FILENAME` names another place.
+
 ## Docker Services
 
 ### Service Overview
@@ -316,6 +322,7 @@ app.conf.beat_schedule = {
 
 **beat** - Celery Beat scheduler
 - Schedules: Automated periodic tasks
+- Data: When it last sent each task, in Docker volume `beat_schedule`, which `docker compose down` keeps
 - Depends on: postgres, redis
 
 ### Managing Services
@@ -330,7 +337,8 @@ docker compose up -d web postgres redis
 # Stop all services
 docker compose down
 
-# Stop and remove volumes. Development only: this deletes the database.
+# Stop and remove volumes. Development only: this deletes the database, and beat's record of when
+# each task last ran.
 docker compose down -v
 
 # View logs
@@ -556,7 +564,8 @@ sudo systemctl status docker
 # Check logs
 docker compose logs
 
-# Rebuild from scratch. Development only: `down -v` deletes the database.
+# Rebuild from scratch. Development only: `down -v` deletes the database, and beat's record of when
+# each task last ran.
 docker compose down -v
 docker compose build --no-cache
 docker compose up
@@ -588,7 +597,8 @@ docker compose restart postgres
 
 **Migrations fail:**
 ```bash
-# Start again with an empty database. Development only: `down -v` deletes the database.
+# Start again with an empty database. Development only: `down -v` deletes the database, and beat's
+# record of when each task last ran.
 docker compose down -v
 docker compose up -d
 ```

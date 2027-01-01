@@ -74,6 +74,10 @@ FROM base AS production
 # doubling the image; --chown on the COPY sets ownership as the layer is built.
 RUN addgroup --system django && adduser --system --ingroup django django
 
+# Where Compose mounts beat's schedule volume. A new volume takes over this mode, and Compose can run
+# beat as a user that the image does not know.
+RUN install -d -m 1777 /var/lib/celerybeat
+
 # Copy project
 COPY --chown=django:django . /app/
 
