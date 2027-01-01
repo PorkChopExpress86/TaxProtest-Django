@@ -62,7 +62,7 @@ and there is no second one.
 
 - **In:** the PACS files of the Brazos and Brazoria property imports, the files of the three assessment-history
   imports, and the large files of `import_hcad_jur_exempt`. Each moves with a ticket of its own, and until then
-  its Python reader is the only one for it. The Brazos land file was the first (#723), and the other files of its property import followed (#724). There is no fallback and no
+  its Python reader is the only one for it. The Brazos land file was the first (#723), and the other files of its property import (#724) and those of Brazoria's (#725) followed. There is no fallback and no
   switch: the change that moves the last user of a Python reader removes that reader.
 - **Shared by Brazos and Brazoria:** `PacsReader`, which knows the PACS format and no county. It reads in blocks,
   decodes latin-1, finds the line ends and the file's record length, joins a record that a line break has split,
