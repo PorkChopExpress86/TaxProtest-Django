@@ -29,6 +29,7 @@ from django.db import connection, transaction
 
 from counties.brazoria.gis_coordinates import (
     Coordinate,
+    find_column,
     interpret_gis_coordinates,
     normalize_prop_id,
 )
@@ -53,6 +54,7 @@ from counties.brazoria.stage_contract import (
 from counties.brazoria.stage_reporting import SilentStageReporter, StageReporter
 from counties.common.copy_text import copy_rows
 from counties.common.import_source_selection import warn_of_newer_version, working_source_root
+from counties.common.map_layers import read_map_layer
 from counties.common.models import ImportOperation
 
 logger = logging.getLogger("brazoria_cad")
@@ -60,6 +62,9 @@ logger = logging.getLogger("brazoria_cad")
 NAMED_PROPERTY_LIMIT = 100
 
 COORDINATE_SOURCE = "brazoria-cad-parcel"
+
+#: The columns of the parcel layer whose values are read, under a name that ``_spellings`` gives.
+VALUE_COLUMNS = ("prop_id", "situs_disp", "state_cd")
 
 
 def _is_nan(value: object) -> bool:
@@ -76,8 +81,12 @@ def _clean_str(value: object) -> str:
     return "" if text.upper() in {"NULL", "NONE"} else text
 
 
+def _spellings(name: str) -> tuple[str, ...]:
+    return (name, name.lower(), name.upper())
+
+
 def _row_value(row: Any, name: str) -> Any:
-    for attr in (name, name.lower(), name.upper()):
+    for attr in _spellings(name):
         if hasattr(row, attr):
             return getattr(row, attr)
     return None
@@ -211,10 +220,8 @@ class ParcelLayerStage:
         source_identity: str = "",
         source_as_of: date | None = None,
     ) -> dict[str, Any]:
-        import geopandas as gpd
-
         self.stdout.write(f"Reading {shapefile_path} ...")
-        gdf = gpd.read_file(shapefile_path)
+        gdf = read_parcel_layer(shapefile_path)
         evidence = interpret_gis_coordinates(gdf)
         coordinates = evidence.coordinates
 
@@ -364,6 +371,21 @@ def shapefile_files(shapefile_path: Path) -> list[Path]:
     return sorted(path for path in beside if path.is_file())
 
 
+def read_parcel_layer(shapefile_path: Path) -> Any:
+    """Read a parcel layer's shapes and the columns that an import uses.
+
+    The positions take ``prop_id`` in any letter case, the values only in the spellings of
+    ``_row_value``.
+    """
+
+    def choose(names: list[str]) -> list[str]:
+        wanted = {spelling for column in VALUE_COLUMNS for spelling in _spellings(column)}
+        wanted.add(find_column(names, "prop_id") or "")
+        return [name for name in names if name in wanted]
+
+    return read_map_layer(shapefile_path, shapefile_files(shapefile_path), choose)
+
+
 def _named(prop_ids: tuple[str, ...]) -> str:
     named = ", ".join(prop_ids[:NAMED_PROPERTY_LIMIT])
     others = len(prop_ids) - NAMED_PROPERTY_LIMIT
@@ -401,14 +423,12 @@ def _ignored_state_codes_warning(prop_ids: tuple[str, ...]) -> str:
 
 
 def inspect_parcel_layer(operation: ImportOperation, preparation: StagePreparation) -> StageResult:
-    import geopandas as gpd
-
     payload = preparation.payload
     if not isinstance(payload, ParcelSourcePayload) or payload.shapefile_path is None:
         raise CommandError("A validated parcel-layer preview requires a prepared shapefile.")
     retain_sources(operation, preparation, shapefile_files(payload.shapefile_path))
     try:
-        frame = gpd.read_file(payload.shapefile_path)
+        frame = read_parcel_layer(payload.shapefile_path)
         evidence = interpret_gis_coordinates(frame)
     except Exception as exc:
         raise CommandError(f"Unusable requested parcel layer: {exc}") from exc

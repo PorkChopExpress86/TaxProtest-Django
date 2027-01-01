@@ -253,15 +253,16 @@ The groups:
 | --- | --- |
 | Reading and checking the files | Up to the load, without copying, unpacking and reading map files. For Harris, history has only its digests here, because it reads the files while it stores them. |
 | First staged write to last index built | From the start of the load to its last write or index. The load reads the files again, so that time is in it. For history it is the time spent storing, summed over the years. |
-| Reading the map files | Every reading of the layer, the one within the load too. |
+| Reading the map files | Every reading of the layer, the one within the load too, and the temporary copy that they read. |
 | Whole import | The command from start to end, without starting Python and Django. The two lines below it are the parts that no other group has. |
 | Peak resident memory | Taken by the kernel for the import's process. `tracemalloc` cannot see what Rust allocates. |
 
 The marks that divide the time are names of functions, listed in the county's file. A run whose import no longer
 has such a function, or never reaches it, fails and prints no numbers. A change that moves work to another
-function therefore changes the marks with it: a copy of the map files gets a mark of the group `MAP`.
+function therefore changes the marks with it.
 
-To measure an older commit, copy `scripts/dc` and `scripts/measure_imports` into a worktree of it.
+To measure an older commit, copy `scripts/dc` and `scripts/measure_imports` into a worktree of it. Take the
+folder from a commit whose marks name functions that the older code has.
 
 ## Comparing two versions of an import
 

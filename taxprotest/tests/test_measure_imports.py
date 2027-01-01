@@ -146,6 +146,15 @@ class RecordedImportTests(TransactionTestCase):
         for name in ("checking", "loading", "loading_in_database", "unpacking", "rest"):
             self.assertGreater(groups[name], 0, name)
 
+    def assert_counts_the_layer(self, result: dict) -> None:
+        """The layer is read before the load and in it, and copied within the first reading."""
+        calls = [call for call in result["calls"] if call[2] == harness.MAP]
+        reads = [call for call in calls if call[0] == "Read the parcel layer"]
+        ((_, _, _, start, end),) = (call for call in calls if call[0] == "Copy the parcel layer")
+        self.assertEqual(len(reads), 2)
+        self.assertTrue(reads[0][3] <= start < end <= reads[0][4])
+        self.assertGreater(result["groups"]["maps_in_load"], 0)
+
     def zip_members(self, name: str, members: dict[str, str]) -> None:
         path = self.sources / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -167,13 +176,13 @@ class RecordedImportTests(TransactionTestCase):
         self.stage_brazos()
         result = self.record("brazos", "property", "--year=2026")
         self.assertEqual(result["operation"]["status"], "published")
-        self.assertGreater(result["groups"]["maps_in_load"], 0)
+        self.assert_counts_the_layer(result)
 
     def test_brazoria_property(self):
         self.stage_brazoria()
         result = self.record("brazoria", "property", "--year=2026")
         self.assertEqual(result["operation"]["status"], "published")
-        self.assertGreater(result["groups"]["maps_in_load"], 0)
+        self.assert_counts_the_layer(result)
 
     def test_brazos_history_loads_every_account(self):
         self.stage_brazos()
@@ -201,7 +210,7 @@ class RecordedImportTests(TransactionTestCase):
         ):
             result = self.record("harris", "property", "--year=2026")
         self.assertEqual(result["operation"]["status"], "published")
-        self.assertGreater(result["groups"]["maps_in_load"], 0)
+        self.assert_counts_the_layer(result)
 
     def test_harris_history(self):
         header = "acct\tyr\tassessed_val\ttot_appr_val\ttot_mkt_val\n"
