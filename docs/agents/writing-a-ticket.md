@@ -12,7 +12,8 @@ A ticket an agent will implement, or the agent brief that triage adds to one, is
   exist, and kept a warning only its unit test reaches.) Operator advice, such as a workaround or a
   release note, is a premise too: run its exact command sequence first. `scripts/throwaway-stack` runs
   `docker compose` commands away from the live stack; name it in the ticket in place of steps that isolate
-  one. (A note drafted for #232 called `--skip-extract` safe after one normal import; that sequence deleted
+  one. For what an import command needs, reuses, replaces and publishes, start from
+  [the import facts](../guides/import-facts/README.md). (A note drafted for #232 called `--skip-extract` safe after one normal import; that sequence deleted
   rows, #254.) Run it for every import that reads the same files. (#429's way out left the assessment history on older values.)
 - **What a new refusal refuses**: when the ticket makes code stop at a state that it let pass, find
   everything that writes that state and run a valid case of each. Tests that pass show only the cases they

@@ -122,6 +122,18 @@ whether it worked or failed.
 The edited guide is in the copy that `create` prints: after another edit, copy the file there again. For an
 import, put small synthetic source files under the copy's `counties/harris/var/extracted`.
 
+## Updating a stack that is not production
+
+A merge to `main` deploys to the server only. To bring the stack on another computer to the newest `main`:
+
+```bash
+scripts/update-local
+```
+
+It refuses on the deployment host, while an import runs, and when the main checkout is not a clean `main`. It
+rebuilds the images each time, replaces `web`, `worker` and `beat`, and ends when the pages answer and `beat`
+has stayed up for a minute.
+
 ## Creating a worktree
 
 Create a worktree from the main checkout:

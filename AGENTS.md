@@ -17,6 +17,8 @@ protest report surface.
   `counties/harris/tests/hcad_imports.py`, whose docstring has the rules for source files, from
   `BcadArchiveTestCase` in `counties/brazos/tests/test_bcad_archives.py`, or, for Brazoria, from the
   source-file builders in `counties/brazoria/tests/helpers.py`.
+- What an import command needs, reuses, replaces and publishes, and how the counties differ:
+  `docs/guides/import-facts/README.md`.
 - Code review: use the saved workflow `review-branch` (Standards, Spec and Correctness reviewers, then
   a skeptic for each) on a worktree of the branch under review, per `docs/guides/WORKTREES.md`.
   The repository owner has approved running it without asking first. The header
@@ -31,7 +33,9 @@ protest report surface.
 - Writing an agent brief or a ticket, also under a skill that has a brief format of its own: read
   `docs/agents/writing-a-ticket.md` first.
 
-Edit and commit only in a worktree (`docs/guides/WORKTREES.md`, "Creating a worktree"). On the
+Edit and commit only in a worktree (`docs/guides/WORKTREES.md`, "Creating a worktree"). The deployment host
+is the computer whose main checkout has the folder `.deploy-state/`. Any other `taxprotest-*` stack is a local
+copy: a merge does not update it (`scripts/update-local` does), and it says nothing about production. On the
 deployment host the main checkout is production: the live `taxprotest-*` containers run its files,
 and a deploy can reset it, which discards uncommitted edits. Preserve unrelated work, runtime data,
 databases, and secrets.
@@ -102,9 +106,6 @@ you do need the live stack, preview with `docker compose --dry-run`.
 - Merging to `main` deploys to production (`.github/workflows/deploy.yml`), so time it as a release.
   A change to stored import evidence, such as a readiness rule, follows the ADR-0024 release rule:
   merge it with the option `--no-candidates <county>` of `scripts/ticket`, which stops when a candidate of
-  that county waits. To list the open candidates yourself, run
-  `docker exec taxprotest-web timeout 60 python manage.py check_running_imports`, which works from
-  any checkout on the deployment host.
-- To see what the live site has published, each county's tax year and how many tax rates it has for each
-  year, run `docker exec taxprotest-web timeout 60 python manage.py show_published_data` there. It only
-  reads.
+  that county waits.
+- To see the live site's open candidates and running import, and each county's published tax year and number of
+  tax rates for each year, run `scripts/production-status` on any computer. It only reads.

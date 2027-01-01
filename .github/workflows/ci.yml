@@ -153,6 +153,9 @@ jobs:
       - name: Check the ticket script
         run: bash scripts/tests/test_ticket.sh
 
+      - name: Check the production status and local update scripts
+        run: bash scripts/tests/test_production_status.sh
+
       - name: Validate passed-run lookup
         run: bash scripts/tests/test_find_passed_run.sh
 

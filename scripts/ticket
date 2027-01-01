@@ -6,6 +6,7 @@
 #   scripts/ticket merge <pr> <commit> [--no-candidates <county>,...]   # check the conditions, then merge
 #   scripts/ticket confirm <commit>        # wait for the deploy, then check the live pages
 #   scripts/ticket land <pr> <worktree> [--no-candidates <county>,...]  # push, merge, confirm; again if main moved
+#   scripts/ticket publish <parent> <folder>  # make a sub-issue of each ticket file, with its blockers
 #
 # `merge` and `land` deploy to production, so run them only when the user has approved merging. Each
 # command stops at the first condition that does not hold and says which. They cannot judge that the review
@@ -15,11 +16,21 @@
 # `land` takes as long as CI and the deploy, so run it in the background.
 # Building and reviewing are described in docs/agents/building-an-issue.md.
 #
-# TICKET_SITE (default http://127.0.0.1:8020) is the site that `confirm` checks.
+# On a computer that is not the deployment host, `merge` and `confirm` ask production through
+# scripts/production-status, and never a stack that runs there.
+#
+# `publish` reads the files <number>-<name>.md of a folder, such as 01-measure.md. Each starts with "# <title>".
+# The next lines can be "Blocked by: 01, #692", with earlier files and existing issues, and "Label: <label>" in
+# place of ready-for-agent; then an empty line and the text. {{03}} in a text becomes the number of the issue of
+# that file. It checks every file and blocker before it writes to GitHub, and adds the labels last, so that no agent takes a
+# ticket of a set that is not complete. The file `published` in the folder lists the issues that it made: after
+# a failure, run it again and it goes on from there.
+#
+# TICKET_SITE is the site whose pages `confirm` checks, in place of production's.
 set -euo pipefail
 
 usage() {
-  sed -n '4,8p' "${BASH_SOURCE[0]}" | sed 's/^#   //' >&2
+  sed -n '4,9p' "${BASH_SOURCE[0]}" | sed 's/^#   //' >&2
   exit 2
 }
 stop() {
@@ -32,6 +43,9 @@ MAIN_MOVED=75
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 main="$(git -C "$root" worktree list --porcelain | sed -n '1s/^worktree //p')"
+
+# Whether this computer runs production. Only a deploy makes this folder.
+on_deployment_host() { [ -d "$main/.deploy-state" ]; }
 
 # Two fetches at the same time can fail to lock a ref, and the second attempt then works.
 fetch() { git fetch --quiet origin || { sleep 5; git fetch --quiet origin; }; }
@@ -131,9 +145,14 @@ merge() {
   [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || stop "give the full commit id, not '$commit'"
   cd "$main"
   CI_WAIT_RUN_SECONDS=60 "$root/scripts/ci-wait" "$commit" || stop "CI has not passed on $commit"
-  listed="$(docker exec taxprotest-web timeout 60 python manage.py check_running_imports)" || code=$?
+  if on_deployment_host; then
+    listed="$(docker exec taxprotest-web timeout 60 python manage.py check_running_imports)" || code=$?
+  else
+    listed="$("$root/scripts/production-status")" || code=$?
+  fi
   [ -z "$listed" ] || printf '%s\n' "$listed"
   [ "$code" -ne 3 ] || stop "an import is running; wait for it to end"
+  [ "$code" -eq 0 ] || on_deployment_host || stop "could not read the state of production"
   if [ "$code" -ne 0 ]; then
     # The same exit code 1 comes from a container that is stopped, as a backup of the host leaves it.
     state="$(docker inspect -f '{{.State.Status}} {{.State.FinishedAt}}' taxprotest-web)" ||
@@ -161,14 +180,21 @@ merge() {
 }
 
 confirm() {
-  local site="${TICKET_SITE:-http://127.0.0.1:8020}" failed="" page status
+  local site="${TICKET_SITE:-}" failed="" page status report=""
   cd "$main"
   # ci-wait fetches only once. Fetch here with the retry, so that the merge commit is known if that
   # fetch fails. The pages are checked anyway.
   fetch || true
   "$root/scripts/ci-wait" "$1" --deploy || failed=1
+  if [ -z "$site" ] && on_deployment_host; then site=http://127.0.0.1:8020; fi
+  # An import that runs, which its exit code says, does not matter here.
+  [ -n "$site" ] || report="$("$root/scripts/production-status")" || true
   for page in /healthz/ / /brazos/ /brazoria/; do
-    status="$(curl -s -o /dev/null -m 30 -w '%{http_code}' "$site$page" || true)"
+    if [ -n "$site" ]; then
+      status="$(curl -s -o /dev/null -m 30 -w '%{http_code}' "$site$page" || true)"
+    else
+      status="$(sed -n "s|^$page \\([0-9]*\\)\$|\\1|p" <<<"$report")"
+    fi
     echo "$page $status"
     [ "$status" = 200 ] || failed=1
   done
@@ -195,10 +221,148 @@ land() {
   "$self" confirm "$landed"
 }
 
+# The files of `publish`, by number. Each array is indexed by the number without its leading zeros.
+declare -A file title blockers label issue
+numbers=()
+
+# Reads the head of ticket file $2, of number $1, and checks it.
+read_ticket() {
+  local n="$1" path="$2" line blocker other
+  [ -z "${file[$n]:-}" ] || stop "two files have the number $n"
+  file[$n]="$path" label[$n]=ready-for-agent blockers[$n]=""
+  {
+    IFS= read -r line || true
+    [[ "$line" =~ ^#\ +([^[:space:]].*)$ ]] || stop "$path does not start with '# <title>'"
+    title[$n]="${BASH_REMATCH[1]}"
+    # publish compares it with the titles on GitHub, and a space at the end is not visible in the file.
+    title[$n]="${title[$n]%"${title[$n]##*[![:space:]]}"}"
+    for other in "${numbers[@]}"; do
+      [ "${title[$other]}" != "${title[$n]}" ] || stop "files $other and $n have the same title"
+    done
+    while IFS= read -r line && [ -n "$line" ]; do
+      case "$line" in
+        "Label: "*) label[$n]="${line#Label: }" ;;
+        "Blocked by: "*)
+          for blocker in ${line#Blocked by: }; do
+            blocker="${blocker%,}"
+            if [[ "$blocker" =~ ^[0-9]+$ ]]; then
+              blocker=$((10#$blocker))
+              [ -n "${file[$blocker]:-}" ] && [ "$blocker" -ne "$n" ] ||
+                stop "$path is blocked by $blocker, which is no earlier file"
+            elif [[ ! "$blocker" =~ ^#[0-9]+$ ]]; then
+              stop "$path: '$blocker' is no file number and no #<issue>"
+            fi
+            blockers[$n]+=" $blocker"
+          done
+          ;;
+        *) stop "$path: expected 'Blocked by: ', 'Label: ' or an empty line after the title, got: $line" ;;
+      esac
+    done
+  } < <(tr -d '\r' <"$path")
+  case "${label[$n]}" in
+    ready-for-agent | ready-for-human | needs-triage | needs-info) ;;
+    *) stop "$path: '${label[$n]}' is no label for a ticket" ;;
+  esac
+  [ -n "$(ticket_body "$n")" ] || stop "$path has no text"
+  numbers+=("$n")
+}
+
+ticket_body() { tr -d '\r' <"${file[$1]}" | sed '1,/^$/d'; }
+# Only a number between the braces: a ticket can quote Django's {{ value }}.
+references() { grep -oE '\{\{[0-9]+\}\}' | sort -u || true; }
+
+publish() {
+  local parent="$1" folder="$2" path n blocker listed reference body url state record recorded made made_title links
+  [[ "$parent" =~ ^[0-9]+$ ]] || usage
+  folder="$(cd "$folder" 2>/dev/null && pwd)" || stop "no folder $2"
+  record="$folder/published"
+  for path in "$folder"/[0-9]*.md; do
+    [ -f "$path" ] || stop "no ticket files in $folder"
+    [[ "${path##*/}" =~ ^([0-9]+)-[^/]+\.md$ ]] || stop "${path##*/} is not named <number>-<name>.md"
+    read_ticket "$((10#${BASH_REMATCH[1]}))" "$path"
+  done
+  for n in "${numbers[@]}"; do
+    while IFS= read -r reference; do
+      [ -n "$reference" ] || continue
+      path="${reference//[\{\}]/}"
+      [ -n "${file[$((10#$path))]:-}" ] ||
+        stop "${file[$n]}: $reference names no file"
+    done < <(ticket_body "$n" | references)
+  done
+  if [ -f "$record" ]; then
+    # A line that someone added by hand can end as Windows ends it, or lack its line end.
+    recorded="$(tr -d '\r' <"$record")"
+    if grep -qx "complete" <<<"$recorded"; then stop "$folder is published already; see $record"; fi
+    grep -qx "parent $parent" <<<"$recorded" || stop "$folder was started for another parent; see $record"
+    [ -z "$(tail -c 1 "$record")" ] || echo >>"$record"
+    while read -r n url; do [ "$n" = parent ] || issue[$n]="$url"; done <<<"$recorded"
+  fi
+
+  cd "$main"
+  # gh answers for a pull request too, and GitHub cannot make one a parent.
+  state="$(gh issue view "$parent" --json state,url --jq '"\(.state) \(.url)"')" || stop "could not read issue $parent"
+  [[ "$state" = *" "*/issues/* ]] || stop "$parent is no issue"
+  [ "${state%% *}" = OPEN ] || stop "issue $parent is ${state%% *}"
+  for blocker in $(printf '%s\n' "${blockers[@]}" | tr ' ' '\n' | grep '^#' | sort -u); do
+    url="$(gh issue view "${blocker#\#}" --json url --jq .url)" && [[ "$url" = */issues/* ]] ||
+      stop "$blocker, which blocks a file, is no issue"
+  done
+  [ -f "$record" ] || echo "parent $parent" >"$record"
+  # An issue that was made just before a failure is not in the record.
+  listed="$(gh issue list --state open --limit 1000 --json number,title --jq '.[] | "\(.number) \(.title)"')" ||
+    stop "could not read the open issues"
+  for n in "${numbers[@]}"; do
+    [ -z "${issue[$n]:-}" ] || continue
+    while read -r made made_title; do
+      [ "$made_title" != "${title[$n]}" ] ||
+        stop "open issue $made has the title of file $n already; add the line '$n $made' to $record if it is that ticket"
+    done <<<"$listed"
+  done
+  # gh makes an issue before it looks at its parent and blockers, and names none when those fail. So they come
+  # after the number is in the record. Without a label nobody takes the issues yet.
+  for n in "${numbers[@]}"; do
+    [ -z "${issue[$n]:-}" ] || continue
+    # Git Bash takes a title such as "/brazos/ is slow" for a path, and would change it.
+    url="$(ticket_body "$n" | MSYS_NO_PATHCONV=1 gh issue create --title "${title[$n]}" --body-file -)" ||
+      stop "could not make the issue of file $n"
+    [[ "$url" =~ /issues/([0-9]+)$ ]] || stop "gh did not name the issue of file $n: $url"
+    issue[$n]="${BASH_REMATCH[1]}"
+    echo "$n ${issue[$n]}" >>"$record"
+  done
+  for n in "${numbers[@]}"; do
+    links="$(gh issue view "${issue[$n]}" --json parent,blockedBy \
+      --jq '"parent \(.parent.number)", (.blockedBy.nodes[] | "blocker \(.number)")')" ||
+      stop "could not read the links of issue ${issue[$n]}"
+    set --
+    grep -qx "parent $parent" <<<"$links" || set -- --parent "$parent"
+    for blocker in ${blockers[$n]}; do
+      [[ "$blocker" = \#* ]] || blocker="#${issue[$blocker]}"
+      grep -qx "blocker ${blocker#\#}" <<<"$links" || set -- "$@" --add-blocked-by "${blocker#\#}"
+    done
+    [ $# -eq 0 ] || gh issue edit "${issue[$n]}" "$@" >/dev/null || stop "could not link issue ${issue[$n]}"
+  done
+  for n in "${numbers[@]}"; do
+    body="$(ticket_body "$n")"
+    [[ "$body" = *"{{"* ]] || continue
+    while IFS= read -r reference; do
+      [ -n "$reference" ] || continue
+      path="${reference//[\{\}]/}"
+      body="${body//"$reference"/"#${issue[$((10#$path))]}"}"
+    done < <(references <<<"$body")
+    gh issue edit "${issue[$n]}" --body-file - <<<"$body" >/dev/null || stop "could not complete issue ${issue[$n]}"
+  done
+  for n in "${numbers[@]}"; do
+    gh issue edit "${issue[$n]}" --add-label "${label[$n]}" >/dev/null || stop "could not label issue ${issue[$n]}"
+    echo "$n: #${issue[$n]} ${title[$n]}"
+  done
+  echo complete >>"$record"
+}
+
 case "${1:-}:$#" in
   claim:[012]) usage ;;
   claim:*) claim "${@:2}" ;;
   merge:3 | land:3 | merge:5 | land:5) read_options "${@:4}"; "$1" "$2" "$3" ;;
   push:2 | confirm:2) "$1" "$2" ;;
+  publish:3) publish "$2" "$3" ;;
   *) usage ;;
 esac
