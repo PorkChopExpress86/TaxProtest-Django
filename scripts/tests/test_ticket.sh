@@ -34,6 +34,7 @@ echo "gh $*" >>"$LOG"
 "$REAL_GIT" rev-parse --git-dir >/dev/null 2>&1 || { echo "gh: not a git repository" >&2; exit 1; }
 case "$1 $2" in
     "issue view") case "$*" in
+            *"--json state,url "*) echo "${FAKE_ISSUE:-OPEN} https://github.com/o/r/${FAKE_PARENT_KIND:-issues}/$3"; exit ;;
             *"--json url "*) [ "$3" != "${FAKE_NO_ISSUE:-}" ] || exit 1; echo "https://github.com/o/r/${FAKE_KIND:-issues}/$3"; exit ;;
             *"--json parent,blockedBy "*) [ -z "${FAKE_LINKS_DOWN:-}" ] || exit 1; cat "$TEST_ROOT/links-$3" 2>/dev/null || echo "parent null"; exit ;;
         esac
@@ -466,6 +467,7 @@ new_tickets; printf '# First thing\n\nx\n' >"$T/03-x.md"; expect_refused "files 
 new_tickets; printf '# First thing \t\n\nx\n' >"$T/03-x.md"; expect_refused "files 1 and 3 have the same title"
 new_tickets; FAKE_NO_ISSUE=692 expect_refused "#692, which blocks a file, is no issue"
 new_tickets; FAKE_KIND=pull expect_refused "#692, which blocks a file, is no issue"
+new_tickets; FAKE_PARENT_KIND=pull expect_refused "707 is no issue"
 new_tickets; FAKE_ISSUE=CLOSED expect_refused "issue 707 is CLOSED"
 expect_stop "no ticket files" publish 707 "$TEST_ROOT/bin"
 expect_stop "no folder" publish 707 "$T/none"
@@ -531,6 +533,18 @@ run publish 707 "$T" || fail "publish did not finish: $(cat "$TEST_ROOT/output")
 if grep -q "issue create" "$LOG"; then fail "publish made a ticket twice"; fi
 grep -qx complete "$T/published" || fail "a finished set is not recorded"
 expect_links
+# What publish adds to the record starts a line of its own.
+new_tickets
+printf 'parent 707\n8 9' >"$T/published"
+run publish 707 "$T" || fail "publish refused a record without a last line end: $(cat "$TEST_ROOT/output")"
+grep -qx "8 9" "$T/published" && grep -qx "1 701" "$T/published" || fail "the record is wrong: $(cat "$T/published")"
+# PowerShell ends a line that it adds with a carriage return too.
+new_tickets
+printf 'parent 707\r\n8 9\r\n' >"$T/published"
+run publish 707 "$T" || fail "publish refused a record from Windows: $(cat "$TEST_ROOT/output")"
+grep -qxF "gh issue edit 9 --parent 707 --add-blocked-by 702" "$LOG" || fail "the added issue is not linked: $(cat "$LOG")"
+printf 'parent 707\r\ncomplete\r\n' >"$T/published"
+expect_stop "is published already" publish 707 "$T"
 unset FAKE_ISSUE
 
 FAKE_COLLISION=1 run claim 8 topic || fail "claim did not retry a fetch"

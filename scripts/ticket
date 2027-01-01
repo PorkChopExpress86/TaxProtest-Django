@@ -272,7 +272,7 @@ ticket_body() { tr -d '\r' <"${file[$1]}" | sed '1,/^$/d'; }
 references() { grep -oE '\{\{[0-9]+\}\}' | sort -u || true; }
 
 publish() {
-  local parent="$1" folder="$2" path n blocker listed reference body url state record made made_title links
+  local parent="$1" folder="$2" path n blocker listed reference body url state record recorded made made_title links
   [[ "$parent" =~ ^[0-9]+$ ]] || usage
   folder="$(cd "$folder" 2>/dev/null && pwd)" || stop "no folder $2"
   record="$folder/published"
@@ -290,16 +290,19 @@ publish() {
     done < <(ticket_body "$n" | references)
   done
   if [ -f "$record" ]; then
-    if grep -qx "complete" "$record"; then stop "$folder is published already; see $record"; fi
-    grep -qx "parent $parent" "$record" || stop "$folder was started for another parent; see $record"
-    # A line that someone added by hand can lack its line end.
+    # A line that someone added by hand can end as Windows ends it, or lack its line end.
+    recorded="$(tr -d '\r' <"$record")"
+    if grep -qx "complete" <<<"$recorded"; then stop "$folder is published already; see $record"; fi
+    grep -qx "parent $parent" <<<"$recorded" || stop "$folder was started for another parent; see $record"
     [ -z "$(tail -c 1 "$record")" ] || echo >>"$record"
-    while read -r n url; do [ "$n" = parent ] || issue[$n]="$url"; done <"$record"
+    while read -r n url; do [ "$n" = parent ] || issue[$n]="$url"; done <<<"$recorded"
   fi
 
   cd "$main"
-  state="$(gh issue view "$parent" --json state --jq .state)" || stop "could not read issue $parent"
-  [ "$state" = OPEN ] || stop "issue $parent is $state"
+  # gh answers for a pull request too, and GitHub cannot make one a parent.
+  state="$(gh issue view "$parent" --json state,url --jq '"\(.state) \(.url)"')" || stop "could not read issue $parent"
+  [[ "$state" = *" "*/issues/* ]] || stop "$parent is no issue"
+  [ "${state%% *}" = OPEN ] || stop "issue $parent is ${state%% *}"
   for blocker in $(printf '%s\n' "${blockers[@]}" | tr ' ' '\n' | grep '^#' | sort -u); do
     url="$(gh issue view "${blocker#\#}" --json url --jq .url)" && [[ "$url" = */issues/* ]] ||
       stop "$blocker, which blocks a file, is no issue"

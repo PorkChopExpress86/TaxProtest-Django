@@ -30,8 +30,10 @@ change that makes a sentence here false corrects it in the same pull request.
   output.
 - An import starts from the files that the last usable import kept; a file that changed in the base folder
   since then wins. Usable is an import that ended without an error, or that failed only after its candidate was
-  complete, such as in the publication step. One whose candidate is blocked, rejected or superseded is not. A
-  recovery counts from when its candidate is published. `_reusable_operations` in
-  `counties/common/import_source_selection.py` decides.
+  complete, such as in the publication step. One whose candidate is blocked, rejected or superseded is not,
+  except an incomplete Harris load under --allow-partial: its candidate is blocked, but its files count until
+  that candidate is rejected. [The database guide](../DATABASE.md) names one more exception, for
+  `enrich_brazos_coordinates --apply`. A recovery counts from when its candidate is published.
+  `_reusable_operations` in `counties/common/import_source_selection.py` decides.
 - After a kill, the next import can be refused with "Recovery required" until an operator recovers the county
   writer in Django admin.
