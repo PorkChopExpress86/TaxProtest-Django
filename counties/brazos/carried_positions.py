@@ -97,7 +97,7 @@ def carry_positions(placements: Sequence[PropertyAccount], tax_year: int) -> Map
                 account.living_area = areas.get(account.prop_id)
             carried.append(account)
     counts["carried"] = len(carried)
-    # Small batches: see GisRefreshStage._load.
+    # Small batches: the time of one statement grows with the square of its rows.
     PropertyAccount.objects.bulk_update(
         carried, [*COORDINATE_FIELDS, "living_area"], batch_size=200
     )
