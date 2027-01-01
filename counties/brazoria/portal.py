@@ -342,7 +342,7 @@ def _current_rates_urls(page: str, page_url: str) -> tuple[list[str], list[str]]
     urls: list[str] = []
     malformed: list[str] = []
     for anchor in BeautifulSoup(page, "lxml").find_all("a", href=True):
-        href = str(anchor["href"])
+        href = str(anchor["href"]).strip()  # As a browser does (#739).
         text = anchor.get_text(" ", strip=True)
         # Only a matching address is parsed: another one on the page can be malformed. A matching
         # one that is malformed is named, because it can be the page with the newest rates.
