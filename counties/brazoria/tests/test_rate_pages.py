@@ -10,7 +10,7 @@ from django.core.management import CommandError, call_command
 from django.test import TestCase
 
 from counties.brazoria.models import BrazoriaPropertySnapshot, SnapshotOutcome
-from counties.brazoria.portal import HOME_URL, RATES_HISTORICAL_URL
+from counties.brazoria.portal import HOME_URL, RATES_HISTORICAL_URL, RatesNotShown
 from counties.brazoria.source_check import run_source_check
 from counties.brazoria.tests import test_cad_import as cad
 from counties.brazoria.tests.helpers import write_xlsx_bytes
@@ -171,6 +171,26 @@ class RatePageTests(TestCase):
 
         self.run_import("--year", "2026", "--url", f"{SITE}/files/2026-rates.xlsx")
         self.assertEqual(self.stored(), [2025, 2026])
+
+    def test_a_year_that_no_page_lists_is_told_from_a_failed_download(self):
+        with self.assertRaises(RatesNotShown) as raised:
+            self.run_import("--year", "2027")
+        self.assertEqual(
+            str(raised.exception),
+            "BCAD has no tax-rate workbook for 2027 (offered: 2024, 2025, 2026).",
+        )
+
+        for changes in (
+            {current(2026): DOWN},  # A gap: the workbook can be on the page that failed.
+            dict.fromkeys(self.pages, DOWN),
+        ):
+            with (
+                self.subTest(changes),
+                patch.dict(self.pages, changes),
+                self.assertRaises(CommandError) as raised,
+            ):
+                self.run_import("--year", "2027")
+            self.assertNotIsInstance(raised.exception, RatesNotShown)
 
     def test_the_current_page_is_found_through_the_menu(self):
         """In 2027 the menu leads to a new page, whether the old one is still there or not."""

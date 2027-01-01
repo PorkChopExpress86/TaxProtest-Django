@@ -1,6 +1,6 @@
 """When the links of BCAD's pages stop an import, through the commands an operator runs.
 
-An import never chooses between two GIS archives of the newest year (#536). It never leaves out a
+An import never chooses between two GIS archives of the year it takes (#536). It never leaves out a
 certified export or GIS archive whose address cannot be parsed, whichever year it is for, because
 that can be the newest (#587). The last test checks the User-Agent of each request.
 """
@@ -148,6 +148,76 @@ class SeveralGisArchivesTests(PageLinksTestCase):
         ]
 
         self.assert_loaded(self.SECOND, NEWER_LONGITUDE)
+
+
+class NamedYearTests(PageLinksTestCase):
+    """The property imports take the GIS archive of the year that ``--year`` names (#693)."""
+
+    OLDER, WANTED, NEWEST = (on_site(f"{year}-Parcels.zip") for year in (2025, 2026, 2027))
+    NAMED = (ANNUAL, GIS)
+
+    def list_archives(self, *addresses: str) -> None:
+        self.bcad.links[GIS_PORTAL_URL] = [
+            (f"{address.rsplit('/', 1)[1][:4]} Certified Shapefiles Download", address)
+            for address in addresses
+        ]
+
+    def test_the_archive_of_the_year_is_loaded_beside_a_newer_one(self):
+        second = on_site("2027-Parcels-corrected.zip")
+        for newer in ((self.NEWEST,), (self.NEWEST, second)):
+            self.list_archives(*newer, self.WANTED, self.OLDER)
+            for command in self.NAMED:
+                with self.subTest(command, newer=newer):
+                    BrazosPropertySnapshot.objects.update(outcome=SnapshotOutcome.PARTIAL)
+                    PropertyAccount.objects.update(longitude=None)
+                    with self.bcad.online():
+                        self.publish(command, *GIS_IMPORTS[command], download=True)
+
+                    self.assertEqual(
+                        [url for url in self.bcad.downloaded if "Parcels" in url], [self.WANTED]
+                    )
+                    self.assertEqual(self.longitude(YEAR), OLDER_LONGITUDE)
+                    snapshot = BrazosPropertySnapshot.objects.get(is_active=True)
+                    self.assertEqual((snapshot.tax_year, snapshot.gis_source_year), (YEAR, YEAR))
+
+    def test_a_year_without_an_archive_is_refused(self):
+        self.list_archives(self.NEWEST, self.OLDER)
+        for command in self.NAMED:
+            with self.subTest(command):
+                self.assertEqual(
+                    self.refusal(command, *GIS_IMPORTS[command], page=GIS_PORTAL_URL),
+                    "BCAD lists no GIS archive for 2026 (offered: 2025, 2027).",
+                )
+
+    def test_a_year_with_two_archives_is_refused_beside_a_newer_one(self):
+        second = on_site("2026-Parcels-corrected.zip")
+        self.list_archives(self.NEWEST, self.WANTED, second)
+        for command in self.NAMED:
+            with self.subTest(command):
+                self.assertEqual(
+                    self.refusal(command, *GIS_IMPORTS[command], page=GIS_PORTAL_URL),
+                    f"BCAD lists more than one GIS archive for 2026: {self.WANTED} and {second}",
+                )
+
+    def test_without_a_year_only_the_newest_archive_is_taken(self):
+        self.list_archives(self.NEWEST, self.WANTED)
+        for command in self.NAMED:
+            with self.subTest(command):
+                self.assertEqual(
+                    self.refusal(command, "--force", page=GIS_PORTAL_URL),
+                    "BCAD GIS portal selected source year 2027, not requested source year 2026.",
+                )
+
+    def test_the_coordinate_import_takes_only_the_newest_archive(self):
+        self.activate_later_year()
+        self.list_archives(self.WANTED, self.OLDER)
+
+        self.assertEqual(
+            self.refusal(
+                ENRICH, *GIS_IMPORTS[ENRICH], "--source-year", "2025", page=GIS_PORTAL_URL
+            ),
+            "BCAD GIS portal selected source year 2026, not requested source year 2025.",
+        )
 
 
 class GisArchiveYearTests(PageLinksTestCase):

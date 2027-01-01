@@ -40,7 +40,7 @@ import requests
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from counties.brazos.history_year import RefusedYear, examine, settle
+from counties.brazos.history_year import RefusedYear, YearOutcome, examine, expect_years, settle
 from counties.brazos.models import HistoricalCoverageFailure, PropertyAccount
 from counties.brazos.portal import (
     BCAD_PORTAL_URL,
@@ -323,6 +323,8 @@ class Command(BaseCommand):
 
         years = list(range(start_year, end_year + 1))
         self._operation.evidence.update(target_years=years, dry_run=dry_run)
+        if not dry_run:
+            expect_years(self._operation, years)
         self.stdout.write(f"Loading Brazos assessment history for {years}")
 
         accounts: set[str] | None = None
@@ -350,6 +352,11 @@ class Command(BaseCommand):
                         year,
                         HistoricalCoverageFailure.SOURCE_UNAVAILABLE,
                         f"  source unavailable for {year}; continuing",
+                        outcome=(
+                            YearOutcome.OFFERED_SEVERAL_TIMES
+                            if year in self._clashing_exports
+                            else YearOutcome.NOT_OFFERED
+                        ),
                     )
                     settle(self._operation, refused, dry_run=dry_run)
                     if year in self._clashing_exports:

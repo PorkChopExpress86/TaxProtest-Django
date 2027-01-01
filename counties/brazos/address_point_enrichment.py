@@ -1,7 +1,8 @@
 """Address-point enrichment, for the Brazos properties that BCAD's parcel layer leaves out.
 
 ``address_points`` reads the county's points, and ``address_matching`` has the rules of the match.
-``census_geocoder`` asks the US Census geocoder about the addresses that the points do not place.
+``census_geocoder`` asks the US Census geocoder about the addresses that the points do not place,
+unless the request leaves it out, and then no address is sent.
 This module chooses the properties, writes their positions and records the operation. A placed
 property that the layer gave no living area also gets that of the certified export (#585). It also
 measures the match on the homes that have a parcel (``check_accuracy``). It is separate from
@@ -86,6 +87,9 @@ class AddressPointEnrichmentRequest:
     target_year: int
     actor: str = ""
     origin: str = "operator"
+    #: Whether the US Census geocoder is asked, which sends it the address of each home that the
+    #: county's points do not place.
+    ask_geocoder: bool = True
 
 
 def _unplaced_counts(matches: Mapping[str, Placement | Unplaced]) -> dict[str, int]:
@@ -149,8 +153,9 @@ class AddressPointEnrichmentReport:
     source: AddressPointSource
     #: The answer of the county's points for each eligible property, by its ``prop_id``.
     matches: Mapping[str, Placement | Unplaced]
-    #: The answer of the geocoder for each property that it was asked about.
-    geocoded: Mapping[str, Geocode | NotGeocoded]
+    #: The answer of the geocoder for each property that it was asked about. ``None`` when the
+    #: request left the geocoder out.
+    geocoded: Mapping[str, Geocode | NotGeocoded] | None
     #: The certified export's living area of each eligible property that has none, by its
     #: ``prop_id``. It is ``None`` where the export has none either.
     export_living_areas: Mapping[str, Decimal | None]
@@ -168,8 +173,19 @@ class AddressPointEnrichmentReport:
         }
 
     @property
+    def not_asked_accounts(self) -> int:
+        """How many properties a request that leaves the geocoder out did not ask it about."""
+        if self.geocoded is not None:
+            return 0
+        return sum(match in ASKED_OF_GEOCODER for match in self.matches.values())
+
+    @property
     def geocoder_counts(self) -> dict[str, int]:
-        """The same for the geocoder, and how many properties share a position."""
+        """The same for the geocoder, and how many properties share a position.
+
+        Only for a geocoder that was asked.
+        """
+        assert self.geocoded is not None
         places = [answer for answer in self.geocoded.values() if isinstance(answer, Geocode)]
         exact = sum(place.exact for place in places)
         shared = Counter((place.latitude, place.longitude) for place in places)
@@ -189,9 +205,10 @@ class AddressPointEnrichmentReport:
     @property
     def placed_accounts(self) -> int:
         """How many properties either source placed."""
-        return (
-            self.address_point_counts["placed_accounts"] + self.geocoder_counts["placed_accounts"]
-        )
+        by_points = self.address_point_counts["placed_accounts"]
+        if self.geocoded is None:
+            return by_points
+        return by_points + self.geocoder_counts["placed_accounts"]
 
     @property
     def match_rate(self) -> float:
@@ -217,7 +234,11 @@ class AddressPointEnrichmentReport:
             "unplaced_accounts": len(self.matches) - self.placed_accounts,
             "match_rate": self.match_rate,
             "address_points": self.address_point_counts,
-            "geocoder": self.geocoder_counts,
+            "geocoder": (
+                {"asked": False, "not_asked_accounts": self.not_asked_accounts}
+                if self.geocoded is None
+                else self.geocoder_counts
+            ),
             "living_area": self.living_area,
         }
 
@@ -226,7 +247,7 @@ class AddressPointEnrichmentReport:
         match = self.matches.get(prop_id)
         if isinstance(match, Placement):
             return match, CoordinateSource.ADDRESS_POINT, self.source.source_year
-        answer = self.geocoded.get(prop_id)
+        answer = (self.geocoded or {}).get(prop_id)
         if isinstance(answer, Geocode):
             # The geocoder publishes no year of its own.
             return answer, CoordinateSource.STREET_GEOCODE, self.target_year
@@ -346,7 +367,11 @@ class BrazosAddressPointEnrichment:
             target_year=request.target_year,
             source=source,
             matches=matches,
-            geocoded=self._geocode(left, source, operation),
+            geocoded=(
+                self._geocode(left, source, operation)
+                if request.ask_geocoder
+                else self._leave_geocoder_out(operation)
+            ),
             export_living_areas=export_living_areas(request.target_year),
         )
         operation.evidence["measured"] = report.evidence()
@@ -365,6 +390,10 @@ class BrazosAddressPointEnrichment:
             source_year=source.source_year,
         )
         return source
+
+    @staticmethod
+    def _leave_geocoder_out(operation: ImportOperation) -> None:
+        operation.evidence["geocoder"] = {"asked": False}
 
     def _geocode(
         self,
@@ -405,6 +434,11 @@ def _rejection(report: AddressPointEnrichmentReport, minimum_match_rate: float) 
     """Why the positions of ``report`` must not be written, if anything says so."""
     if not report.matches:
         return "No property that owns a residential improvement is without coordinates."
+    if not report.placed_accounts and report.geocoded is None:
+        return (
+            "The county's address points place no property, and the US Census geocoder was not "
+            "asked."
+        )
     if not report.placed_accounts:
         return "Neither the county's address points nor the US Census geocoder places a property."
     if report.match_rate < minimum_match_rate:

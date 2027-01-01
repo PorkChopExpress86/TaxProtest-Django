@@ -358,7 +358,12 @@ class BrazosPropertyImport:
         if gis_stage is not None:
             gis = self._checked_source(
                 gis_stage,
-                replace(options, tax_year=target_year, source_year=target_year),
+                replace(
+                    options,
+                    tax_year=target_year,
+                    source_year=target_year,
+                    named_year=options.tax_year,
+                ),
                 operation,
             )
         return _CheckedSources(target_year, cad_source_year, cad, gis)

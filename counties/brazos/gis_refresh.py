@@ -43,11 +43,12 @@ direct use of ``load_brazos_cad`` for the same year, because its
 APPRAISAL_INFO.TXT step fully recreates PropertyAccount rows.
 
 Pipeline:
-  1. Scrape https://brazoscad.org/tax-information/gis/ for the latest
-     "... Certified Shapefiles Download" .zip link (the page also lists
-     older years, a monthly-update variant, and unrelated map-book
-     downloads, so link text -- not just file extension -- must be checked).
-     Stop when the newest year has more than one.
+  1. Scrape https://brazoscad.org/tax-information/gis/ for the
+     "... Certified Shapefiles Download" .zip link of the year that the
+     caller named, or else of the newest year (the page also lists
+     a monthly-update variant and unrelated map-book downloads, so
+     link text -- not just file extension -- must be checked).
+     Stop when that year has more than one, or none.
   2. Stream-download the archive into BCAD_DOWNLOAD_DIR. Without --force, a
      zip already there is used instead, with a warning unless BCAD's file is
      known to have the same size.
@@ -100,7 +101,7 @@ from counties.brazos.portal import (
     GIS_PAGE,
     choose_archive,
     extract_zip,
-    newest_gis_link,
+    gis_archive_link,
     offered_files,
     select_offline_source_year,
 )
@@ -269,8 +270,14 @@ def _offline_advice(
         and any(download_dir.glob(f"{GIS_PAGE.archive_prefix}*.zip"))
     ):
         ways.append("name the year of an archive already on disk")
-    refused = f", which is refused unless it is of {wanted}" if wanted else ""
-    ways.append(f"drop --skip-download to fetch BCAD's newest GIS archive{refused}")
+    if options.named_year is not None:
+        ways.append(
+            f"drop --skip-download to fetch the GIS archive of {options.named_year}, if BCAD "
+            "lists one"
+        )
+    else:
+        refused = f", which is refused unless it is of {wanted}" if wanted else ""
+        ways.append(f"drop --skip-download to fetch BCAD's newest GIS archive{refused}")
     advice = "; or ".join(ways)
     leave_out = " Leave out --skip-extract too." if options.skip_extract else ""
     return f"{advice[0].upper()}{advice[1:]}.{leave_out}"
@@ -450,8 +457,10 @@ class GisRefreshStage:
                 )
         else:
             archives = offered_files(GIS_PAGE, log=self.stdout.write)
-            url, source_year = newest_gis_link(archives)
-            self.stdout.write(f"Latest GIS archive: {url} (year={source_year})")
+            wanted = "Latest" if options.named_year is None else "Requested"
+            source_year = options.named_year or max(archives)
+            url = gis_archive_link(archives, source_year)
+            self.stdout.write(f"{wanted} GIS archive: {url} (year={source_year})")
             if options.source_year is not None and source_year != options.source_year:
                 raise CommandError(
                     f"BCAD GIS portal selected source year {source_year}, not requested "

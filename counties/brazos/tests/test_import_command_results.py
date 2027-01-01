@@ -43,12 +43,12 @@ PARTIAL_2026 = (
     "year-matched GIS. It has no coordinates, state codes, living areas, years built or class "
     "codes, so no comparables, protest reports or tax estimates. To get them back once BCAD offers "
     "a GIS layer of 2026, run load_brazos_gis --year 2026, then approve and apply in Django admin "
-    "the candidate that it prepares. Without --skip-download that command takes only BCAD's newest "
-    "layer and fails when it is of another year: for an older year, add --skip-download and have "
-    "that year's GIS archive on disk. If BCAD has only a GIS layer of an earlier year, "
-    "enrich_brazos_coordinates with --apply can take the coordinates, and nothing else, from that "
-    "one. Once the candidate or these coordinates are applied, run enrich_brazos_address_points "
-    "with --apply again: the positions and living areas that it had added are lost too."
+    "the candidate that it prepares. It fails while BCAD lists no layer of 2026, or several: then "
+    "add --skip-download and have that year's GIS archive on disk. If BCAD has only a GIS layer of "
+    "an earlier year, enrich_brazos_coordinates with --apply can take the coordinates, and nothing "
+    "else, from that one. Once the candidate or these coordinates are applied, run "
+    "enrich_brazos_address_points with --apply again: the positions and living areas that it had "
+    "added are lost too."
 )
 
 
