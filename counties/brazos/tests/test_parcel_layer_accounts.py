@@ -118,9 +118,7 @@ class ParcelLayerAccountTests(LayerTestCase):
         for prop_id in (*absent, SPLIT):
             with self.subTest(prop_id):
                 account = self.account(prop_id)
-                self.assertEqual(
-                    (account.situs_address, account.situs_state), ("7 LAYER RD", "TX")
-                )
+                self.assertEqual((account.situs_address, account.situs_state), ("7 LAYER RD", "TX"))
                 self.assertEqual(self.building(prop_id), BUILDING_STORED)
         # None of them counts as cleared: the layer has them.
         self.assertEqual(
@@ -277,4 +275,24 @@ class ParcelLayerAccountTests(LayerTestCase):
             f"GIS load complete for tax_year={YEAR}: 3 PropertyAccount rows updated, "
             "1 shapefile parcels had no match.",
             self.output.getvalue(),
+        )
+
+    def test_the_evidence_lists_positions_in_the_order_of_the_accounts(self):
+        """The order of the roll: not that of the layer, the numbers or the table's updates."""
+        in_order = (UNTOUCHED, GOOD, SPLIT, FROM_LAYER)
+        self.publish_roll(*in_order)
+        self.store(GOOD, state_class="B2")
+
+        candidate = self.load_layer(*(parcel(prop_id) for prop_id in reversed(in_order)))
+
+        self.assertEqual(
+            candidate.evidence["coordinate_provenance"],
+            [
+                {
+                    "prop_id": f"{prop_id:012d}",
+                    "coordinate_source": LAYER,
+                    "coordinate_source_year": YEAR,
+                }
+                for prop_id in in_order
+            ],
         )
