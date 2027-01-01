@@ -347,7 +347,8 @@ container="$(sed -n 's/^.* run .*--name \([^ ]*\) .*/\1/p' "$shell_log")"
 [[ "$container" =~ taxprotest-dc-.*-run- ]] || fail "unexpected shell-tests container '$container'"
 tail -1 "$shell_log" | grep -q " rm -f $container$" || fail "shell-tests left '$container' behind"
 
-shell_tests test_two.sh scripts/tests/test_three.mjs >/dev/null
+shell_tests test_two.sh scripts/tests/test_three.mjs >/dev/null ||
+    fail "shell-tests refused the name of a test, or its path from the root"
 grep -q " run .* test_two.sh test_three.mjs$" "$shell_log" || fail "shell-tests did not run the named tests only"
 if grep -q " run .*test_one.sh" "$shell_log"; then fail "shell-tests ran a test that was not named"; fi
 for name in test_four.sh windows.sh "test_one.sh test_two.sh" ""; do
