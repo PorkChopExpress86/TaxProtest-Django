@@ -1055,3 +1055,63 @@ class SearchListsOnlyQueryableRecordsTests(TestCase):
                 self.assertContains(response, listed)
                 for key in unlisted:
                     self.assertNotContains(response, key)
+
+
+class LongTextWrapsTests(TestCase):
+    """A long name, address or list is shown in full, on a phone too (#709)."""
+
+    LONG = (
+        "SAMPLE-TESTFAMILY JONATHAN ALEXANDER & MARGARETE ELIZABETH REVOCABLE LIVING TRUST DATED 1"
+    )
+
+    def assert_wraps(self, cell: Tag, text: str) -> None:
+        self.assertEqual(cell.get_text(strip=True), text)
+        self.assertNotIn("truncate", cell["class"])
+        self.assertIn("break-words", cell["class"])
+        # Without a minimum, a phone shrinks the column to one word per line.
+        self.assertTrue([name for name in cell["class"] if name.startswith("min-w-[")], cell)
+        self.assertTrue([name for name in cell["class"] if name.startswith("max-w-")], cell)
+        # A phone cannot show a tooltip.
+        self.assertFalse(cell.has_attr("title"))
+
+    def test_the_owner_names_of_the_comparables_table(self):
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+            subject = adapter.get_subject(key)
+            assert subject is not None
+            subject = replace(subject, owner_name=self.LONG)
+            comps = [replace(comp, owner_name=self.LONG) for comp in comparables_at(140, 150)]
+            with (
+                self.subTest(adapter.profile.slug),
+                patch.object(adapter, "get_subject", return_value=subject),
+                patch.object(adapter, "find_comps", return_value=comps),
+            ):
+                url = reverse(adapter.profile.url_name("similar_properties"), args=[key])
+                page = BeautifulSoup(self.client.get(url).content, "lxml")
+                rows = page.find("th", string="Features").find_parent("table").tbody.find_all("tr")
+                self.assertEqual(len(rows), 3)
+                for row in rows:
+                    _address, owner = row.find_all("td")[2].find_all("div")
+                    self.assert_wraps(owner, self.LONG)
+
+    def test_the_long_text_columns_of_the_search_results(self):
+        for adapter in ADAPTERS:
+            columns = adapter.profile.search_columns
+            populate = SearchListsOnlyQueryableRecordsTests.POPULATIONS[adapter.profile.slug]
+            zip_code, _listed, _unlisted = populate()
+            results = [{c.key: text for c in columns if c.truncate} for text in (self.LONG, None)]
+            with (
+                self.subTest(adapter.profile.slug),
+                patch.object(adapter, "search_rows", return_value=results),
+            ):
+                url = reverse(adapter.profile.url_name("index"))
+                page = BeautifulSoup(self.client.get(url, {"zip_code": zip_code}).content, "lxml")
+                rows = page.find("th", string="Actions").find_parent("table").tbody.find_all("tr")
+                self.assertEqual(len(rows), 2)
+                for row, text in zip(rows, (self.LONG, "–"), strict=True):
+                    *cells, _actions = row.find_all("td")
+                    for column, cell in zip(columns, cells, strict=True):
+                        nowrap = "whitespace-nowrap" in cell["class"]
+                        self.assertEqual(nowrap, not column.truncate, column.label)
+                        if column.truncate:
+                            self.assert_wraps(cell.div, text)
