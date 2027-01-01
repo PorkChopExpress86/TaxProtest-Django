@@ -18,6 +18,8 @@ from typing import Any
 # No county's logger: what that one logs is stored as a warning of the import.
 logger = logging.getLogger(__name__)
 
+_IN_PLACE = "Reading %s in place, without a temporary copy: %s"
+
 
 class _Copies:
     """The copies made in one block, in a temporary folder that is created with the first."""
@@ -30,9 +32,14 @@ class _Copies:
         """Where to read ``layer``: its copy, made at the first call, or itself without room."""
         if layer not in self._places:
             if self._folder is None:
-                self._folder = tempfile.TemporaryDirectory(
-                    prefix="map-layer-", ignore_cleanup_errors=True
-                )
+                try:
+                    self._folder = tempfile.TemporaryDirectory(
+                        prefix="map-layer-", ignore_cleanup_errors=True
+                    )
+                except OSError as exc:
+                    logger.warning(_IN_PLACE, layer, exc)
+                    self._places[layer] = layer
+                    return layer
             target = Path(self._folder.name) / str(len(self._places))
             self._places[layer] = copy_layer(layer, files, target)
         return self._places[layer]
@@ -73,7 +80,7 @@ def copy_layer(layer: Path, files: Sequence[Path], target: Path) -> Path:
             shutil.copyfile(path, copy)
     except OSError as exc:
         shutil.rmtree(target, ignore_errors=True)
-        logger.warning("Reading %s in place, without a temporary copy: %s", layer, exc)
+        logger.warning(_IN_PLACE, layer, exc)
         return layer
     return target / layer.name
 

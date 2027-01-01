@@ -70,8 +70,8 @@ docker compose version
 
 ### System Requirements
 
-- **RAM:** 4GB minimum, 8GB recommended, for Docker itself. A full Brazoria import needs more than
-  5 GB: see [BRAZORIA.md](BRAZORIA.md)
+- **RAM:** 4GB minimum, 8GB recommended, for Docker itself. For the memory and disk of a full Brazoria
+  import, see [BRAZORIA.md](BRAZORIA.md)
 - **Disk Space:** 10GB minimum, 20GB recommended
 - **CPU:** 2+ cores recommended
 - **OS:** Linux, macOS, or Windows 10/11 with WSL2

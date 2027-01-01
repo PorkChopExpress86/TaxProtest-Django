@@ -6,7 +6,6 @@ an import has them again. BCAD's parcel layer leaves out the homes that are plac
 
 from __future__ import annotations
 
-import re
 import tempfile
 import zipfile
 from dataclasses import dataclass, replace
@@ -269,12 +268,11 @@ class CarriedPositionTests(CarriedPositionTestCase):
             with self.subTest(table):
                 counted = statements.index(f'ANALYZE "brazos_cad_{table}"')
                 self.assertLess(counted, search)
-                # The captured statements lack a COPY, which follows the DELETE of the year's rows.
                 loaded = max(
                     i
                     for i, sql in enumerate(statements[:search])
-                    if sql.strip().startswith(("DELETE", "UPDATE"))
-                    and re.search(rf"\bbrazos_cad_{table}\b", sql)
+                    if sql.startswith(("INSERT", "UPDATE", "COPY"))
+                    and f'"brazos_cad_{table}"' in sql
                 )
                 self.assertLess(loaded, counted)
 

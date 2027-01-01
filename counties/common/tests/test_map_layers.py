@@ -122,6 +122,11 @@ class MapLayerTests(SimpleTestCase):
             self.read()
         self.assertEqual(len(self.reads.copies()), 1)
 
+    def test_without_a_folder_for_the_copy_it_reads_the_retained_file_and_says_so(self):
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with patch("tempfile.mkdtemp", side_effect=full):
+            self.assert_reads_the_retained_file()
+
     def test_a_disk_that_fills_during_the_copy_counts_as_no_room(self):
         def fill(source, target):
             Path(target).write_bytes(b"part")

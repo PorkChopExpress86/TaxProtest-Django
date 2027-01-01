@@ -593,6 +593,26 @@ class ComparisonTests(TwoDatabases, TransactionTestCase):
 
         self.assert_differs("candidate.evidence.positions.0: old '1', new '2'")
 
+    def test_evidence_of_another_shape_differs_when_its_dotted_paths_are_the_same(self):
+        self.fill()
+        for old, new, texts in (
+            (
+                {"names": ["x"]},
+                {"names": {"0": "x"}},
+                ("names.0: old 'x', new (absent)", "names.0: old (absent), new 'x'"),
+            ),
+            (
+                {"rows": {"a.txt": 1}},
+                {"rows": {"a": {"txt": 1}}},
+                ("rows.a.txt: old 1, new (absent)", "rows.a.txt: old (absent), new 1"),
+            ),
+        ):
+            with self.subTest(old=old, new=new):
+                for database in (self.old, self.new):
+                    self.sql(database, "TRUNCATE data_importoperation CASCADE")
+                self.evidence(old, new)
+                self.assert_differs(*(f"candidate.evidence.{text}" for text in texts))
+
     def test_the_random_folder_of_a_measured_import_is_no_difference(self):
         self.fill()
         for database, folder in ((self.old, "measure-x1_abcd9"), (self.new, "measure-q2zzzz_0")):
@@ -639,6 +659,21 @@ class ComparisonTests(TwoDatabases, TransactionTestCase):
 
         self.sql(self.new, "UPDATE data_importoperation SET errors = '[\"line 4\"]'")
         self.assert_differs(f"errors.0: old '{refusal}', new 'line 4'", options=("--refused",))
+
+    def test_a_failed_import_before_the_last_one_needs_no_option(self):
+        for database in (self.old, self.new):
+            self.operation(database, status="failed", errors=["line 3 is cut off"])
+        self.fill()
+
+        self.assert_same()
+        self.assertIn("operation 1 (annual): failed, the same", self.output)
+        self.assertIn("operation 2 (annual): published, the same", self.output)
+
+        self.sql(
+            self.new,
+            "UPDATE data_importoperation SET errors = '[\"line 4\"]' WHERE status = 'failed'",
+        )
+        self.assert_differs("errors.0: old 'line 3 is cut off', new 'line 4'")
 
     def test_a_refusal_needs_a_refused_import_with_its_message(self):
         self.fill()
