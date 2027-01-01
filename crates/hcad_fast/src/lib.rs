@@ -8,6 +8,9 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyFrozenSet, PyList, PyString, PyTuple};
 
 pub mod fixtures;
+pub mod pacs;
+pub mod pacs_decimal;
+mod pacs_python;
 pub mod problems;
 pub mod rows;
 
@@ -628,6 +631,12 @@ mod hcad_fast {
     use super::open_extra_feature_copy_stream;
     #[pymodule_export]
     use super::open_property_copy_stream;
+    #[pymodule_export]
+    use super::pacs_python::PyPacsBatch;
+    #[pymodule_export]
+    use super::pacs_python::PyPacsProblem;
+    #[pymodule_export]
+    use super::pacs_python::PyPacsReader;
     #[pymodule_export]
     use super::validate_dataset;
 }

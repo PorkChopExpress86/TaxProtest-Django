@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import logging
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from django.db import DataError, IntegrityError, connection, transaction
+from django.db import DataError, IntegrityError, connection, models, transaction
 from django.test import TestCase
+from django.test.utils import isolate_apps
 
-from counties.common.copy_text import CopyTextStream, copy_rows, escape_copy_text
+from counties.common.copy_text import (
+    CopyTextStream,
+    copy_rows,
+    escape_copy_text,
+    replace_year_with_text,
+)
 
 
 class CopyTextTests(TestCase):
@@ -117,3 +124,55 @@ class CopyRowsTests(TestCase):
         self.assertIn("DETAIL:", str(expected.exception))
         self.assertEqual(str(raised.exception), str(expected.exception))
         self.assertIn("CONTEXT:", str(raised.exception.__cause__))
+
+
+@isolate_apps("counties.common")
+class ReplaceYearWithTextTests(TestCase):
+    def test_the_blocks_replace_the_year_and_get_what_every_row_has(self) -> None:
+        class Plot(models.Model):
+            name = models.CharField(max_length=9)
+            tax_year = models.IntegerField()
+            source_file = models.CharField(max_length=99)
+            note = models.CharField(max_length=99, default="a\tb")
+            size = models.IntegerField(null=True)
+            kind = models.CharField(max_length=9, db_default="lot")
+
+            class Meta:
+                app_label = "counties_common"
+
+        with connection.schema_editor() as editor:
+            editor.create_model(Plot)
+        for year in (2025, 2026):
+            Plot.objects.create(name="old", tax_year=year)
+        given: list[Sequence[str | None]] = []
+
+        def blocks(common: Sequence[str | None]) -> Iterator[bytes]:
+            given.append(common)
+            tail = "\t2026\tF.TXT\ta\\tb\t\\N\n"
+            # A row can end anywhere, and a block can be longer than what the driver asks for.
+            text = "".join(f"{number}{tail}" for number in range(5000)).encode()
+            yield from (b"", text[:10], text[10:-3], b"", text[-3:])
+
+        with self.assertLogs("plots", "INFO") as logs:
+            written = replace_year_with_text(
+                Plot,
+                ("name",),
+                blocks,
+                tax_year=2026,
+                source_file="F.TXT",
+                log=logging.getLogger("plots"),
+            )
+
+        self.assertEqual(written, 5000)
+        self.assertEqual(
+            logs.output,
+            ["INFO:plots:Loaded 5000 rows into counties_common_plot (tax_year=2026)"],
+        )
+        columns = ("name", "tax_year", "source_file", "note", "size", "kind")
+        rows = list(Plot.objects.order_by("pk").values_list(*columns))
+        self.assertEqual(rows[0], ("old", 2025, "", "a\tb", None, "lot"))
+        self.assertEqual(
+            rows[1:],
+            [(str(number), 2026, "F.TXT", "a\tb", None, "lot") for number in range(5000)],
+        )
+        self.assertEqual(given, [["2026", "F.TXT", "a\tb", None]])
