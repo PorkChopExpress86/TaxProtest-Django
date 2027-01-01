@@ -33,7 +33,11 @@ echo "gh $*" >>"$LOG"
 # Like the real one, it knows the repository only from the directory it runs in.
 "$REAL_GIT" rev-parse --git-dir >/dev/null 2>&1 || { echo "gh: not a git repository" >&2; exit 1; }
 case "$1 $2" in
-    "issue view") if [ "$3" = "${FAKE_TAKEN:-}" ]; then echo "OPEN 1 true"; else echo "${FAKE_ISSUE:-OPEN 0 true}"; fi ;;
+    "issue view") case "$*" in
+            *"--json url "*) [ "$3" != "${FAKE_NO_ISSUE:-}" ] || exit 1; echo "https://github.com/o/r/${FAKE_KIND:-issues}/$3"; exit ;;
+            *"--json parent,blockedBy "*) [ -z "${FAKE_LINKS_DOWN:-}" ] || exit 1; cat "$TEST_ROOT/links-$3" 2>/dev/null || echo "parent null"; exit ;;
+        esac
+        if [ "$3" = "${FAKE_TAKEN:-}" ]; then echo "OPEN 1 true"; else echo "${FAKE_ISSUE:-OPEN 0 true}"; fi ;;
     "pr view") [ "${FAKE_NO_COMMIT:-}" != offline ] || exit 1; case "$*" in *"--json mergeCommit "*) [ "${FAKE_NO_COMMIT:-}" != error ] || exit 1; [ -z "${FAKE_NO_COMMIT:-}" ] && echo abc || echo ;; *) echo "${FAKE_PR:-MERGED abc}" ;; esac ;;
     "issue list") [ -z "${FAKE_LIST_DOWN:-}" ] || { echo "gh: no answer" >&2; exit 1; }; jq -r "${!#}" <<<"${FAKE_OPEN:-[]}" ;;
     "issue create") [ -z "${FAKE_CREATE_DOWN:-}" ] || exit 1
@@ -42,9 +46,17 @@ case "$1 $2" in
         echo "$made" >"$TEST_ROOT/made"
         cat >"$TEST_ROOT/body-$made"
         echo "https://github.com/o/r/issues/$made" ;;
-    "issue edit") if [[ "$*" = *"--body-file -"* ]]; then cat >"$TEST_ROOT/body-$3"; fi ;;
+    "issue edit")
+        # Like the real one, it sets each link by itself: the parent is there when a blocker fails.
+        edited="$3" was=""
+        for word in "$@"; do
+            case "$was" in --parent) echo "parent $word" >>"$TEST_ROOT/links-$edited" ;; esac
+            [ -n "${FAKE_EDIT_DOWN:-}" ] && [ "$word" = "$FAKE_EDIT_DOWN" ] && exit 1
+            case "$was" in --add-blocked-by) echo "blocker $word" >>"$TEST_ROOT/links-$edited" ;; esac
+            was="$word"
+        done
+        if [[ "$*" = *"--body-file -"* ]]; then cat >"$TEST_ROOT/body-$edited"; fi ;;
     "pr merge") exit "${FAKE_MERGE:-0}" ;;
-    "api --paginate") jq -r "${!#}" <<<"${FAKE_SUBS:-[]}" ;;
     "api "*) [ -z "${FAKE_API_DOWN:-}" ] || exit 1; jq -r "${!#}" <<<"${FAKE_BLOCKERS:-[]}" ;;
 esac
 FAKE
@@ -428,7 +440,7 @@ if grep -q production-status "$LOG"; then fail "confirm asked production althoug
 # publish: every file is checked before anything is written.
 T="$TEST_ROOT/tickets"
 new_tickets() {
-    rm -rf "$T" "$TEST_ROOT/made" "$TEST_ROOT"/body-*
+    rm -rf "$T" "$TEST_ROOT/made" "$TEST_ROOT"/body-* "$TEST_ROOT"/links-*
     mkdir "$T"
     printf '# First thing\n\nText of {{02}} and {{ value }}.\n' >"$T/01-first.md"
     printf '# Second: it'"'"'s "quoted"\r\nBlocked by: 01, #692\r\nLabel: ready-for-human\r\n\r\nAfter {{01}}.\r\n' >"$T/02-second.md"
@@ -450,6 +462,9 @@ new_tickets; printf '# T\nx\n' >"$T/03-x.md"; expect_refused "expected 'Blocked 
 new_tickets; printf '# T\n\nx {{09}}\n' >"$T/03-x.md"; expect_refused "{{09}} names no file"
 new_tickets; printf '# T\n\nx\n' >"$T/1-x.md"; expect_refused "two files have the number 1"
 new_tickets; printf '# T\n\nx\n' >"$T/03.md"; expect_refused "is not named"
+new_tickets; printf '# First thing\n\nx\n' >"$T/03-x.md"; expect_refused "files 1 and 3 have the same title"
+new_tickets; FAKE_NO_ISSUE=692 expect_refused "#692, which blocks a file, is no issue"
+new_tickets; FAKE_KIND=pull expect_refused "#692, which blocks a file, is no issue"
 new_tickets; FAKE_ISSUE=CLOSED expect_refused "issue 707 is CLOSED"
 expect_stop "no ticket files" publish 707 "$TEST_ROOT/bin"
 expect_stop "no folder" publish 707 "$T/none"
@@ -457,10 +472,16 @@ expect_stop "scripts/ticket publish" publish x707 "$T"
 
 new_tickets
 run publish 707 "$T" || fail "publish failed: $(cat "$TEST_ROOT/output")"
-grep -qxF "gh issue create --title First thing --parent 707 --body-file -" "$LOG" || fail "file 1: $(cat "$LOG")"
-grep -qxF "gh issue create --title Second: it's \"quoted\" --parent 707 --blocked-by 701 --blocked-by 692 --body-file -" \
-    "$LOG" || fail "file 2: $(cat "$LOG")"
-grep -qxF "gh issue create --title Eighth --parent 707 --blocked-by 702 --body-file -" "$LOG" || fail "file 8: $(cat "$LOG")"
+grep -qxF "gh issue create --title First thing --body-file -" "$LOG" || fail "file 1: $(cat "$LOG")"
+grep -qxF "gh issue create --title Second: it's \"quoted\" --body-file -" "$LOG" || fail "file 2: $(cat "$LOG")"
+grep -qxF "gh issue create --title Eighth --body-file -" "$LOG" || fail "file 8: $(cat "$LOG")"
+expect_links() {
+    [ "$(cat "$TEST_ROOT/links-701")" = "parent 707" ] && [ "$(cat "$TEST_ROOT/links-702")" = "parent 707
+blocker 701
+blocker 692" ] && [ "$(cat "$TEST_ROOT/links-703")" = "parent 707
+blocker 702" ] || fail "the links are wrong: $(tail "$TEST_ROOT"/links-*)"
+}
+expect_links
 [ "$(cat "$TEST_ROOT/body-701")" = "Text of #702 and {{ value }}." ] || fail "text 1: $(cat "$TEST_ROOT/body-701")"
 [ "$(cat "$TEST_ROOT/body-702")" = "After #701." ] || fail "text 2: $(cat "$TEST_ROOT/body-702")"
 [ "$(cat "$TEST_ROOT/body-703")" = "$(printf 'Nothing\n\nmore.')" ] || fail "text 8: $(cat "$TEST_ROOT/body-703")"
@@ -476,11 +497,30 @@ new_tickets
 FAKE_CREATE_STOPS_AT=702 expect_stop "could not make the issue of file 2" publish 707 "$T"
 if grep -q -- "--add-label" "$LOG"; then fail "an unfinished set got a label"; fi
 expect_stop "started for another parent" publish 708 "$T"
-FAKE_SUBS='[{"number": 701, "title": "First thing"}, {"number": 9, "title": "Eighth"}]' \
-    expect_stop "issue 9 of 707 has the title of file 8 already" publish 707 "$T"
+FAKE_OPEN='[{"number": 701, "title": "First thing"}, {"number": 9, "title": "Eighth"}]' \
+    expect_stop "open issue 9 has the title of file 8 already" publish 707 "$T"
+if grep -q "issue create" "$LOG"; then fail "publish made an issue beside one of that title"; fi
 run publish 707 "$T" || fail "publish did not go on: $(cat "$TEST_ROOT/output")"
-[ "$(grep -c "issue create" "$LOG")" = 1 ] || fail "publish made a ticket twice: $(cat "$LOG")"
+[ "$(grep -c "issue create" "$LOG")" = 2 ] || fail "publish made a ticket twice: $(cat "$LOG")"
 [ "$(cat "$TEST_ROOT/body-701")" = "Text of #702 and {{ value }}." ] || fail "text 1 after a failure"
+expect_links
+# Each step alone fails. No label is set before the links and texts are right, and the next run goes on.
+new_tickets
+expect_unfinished() {
+    expect_stop "$1" publish 707 "$T"
+    if grep -qx complete "$T/published" 2>/dev/null; then fail "an unfinished set is recorded as complete: $1"; fi
+}
+FAKE_LIST_DOWN=1 expect_unfinished "could not read the open issues"
+if grep -q "issue create" "$LOG"; then fail "publish made issues without knowing the open ones"; fi
+FAKE_LINKS_DOWN=1 expect_unfinished "could not read the links of issue 701"
+FAKE_EDIT_DOWN=--add-blocked-by expect_unfinished "could not link issue 702"
+FAKE_EDIT_DOWN=--body-file expect_unfinished "could not complete issue 701"
+if grep -q -- "--add-label" "$LOG"; then fail "an unfinished set got a label"; fi
+FAKE_EDIT_DOWN=--add-label expect_unfinished "could not label issue 701"
+run publish 707 "$T" || fail "publish did not finish: $(cat "$TEST_ROOT/output")"
+if grep -q "issue create" "$LOG"; then fail "publish made a ticket twice"; fi
+grep -qx complete "$T/published" || fail "a finished set is not recorded"
+expect_links
 unset FAKE_ISSUE
 
 FAKE_COLLISION=1 run claim 8 topic || fail "claim did not retry a fetch"

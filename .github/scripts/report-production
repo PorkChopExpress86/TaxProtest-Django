@@ -18,7 +18,10 @@ trap 'rm -f "$errors"' EXIT
 
 listed="$(manage check_running_imports 2>"$errors")"
 code=$?
-sed 's/^\(Candidates could not be listed\).*/\1/' <<<"$listed" | show
+# Only lines of a known form, because a database error can go on over several lines.
+sed -nE -e 's/^(Candidates could not be listed).*/\1/p' -e '/^No import is running\.$/p' \
+  -e '/^[a-z_]+ candidate [a-z_]+ [0-9a-f-]+, prepared [0-9-]+(, out of date: cannot be published)?$/p' \
+  <<<"$listed" | show
 if [ "$code" -eq 3 ]; then
   grep -oE 'An import is running: .*' "$errors" | show
 elif [ "$code" -ne 0 ]; then

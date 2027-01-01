@@ -12,8 +12,8 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   year the active snapshot at once if at most 1% of the searchable properties are lost. Rows of other
   years stay in the tables, but the site shows only the active snapshot's year.
 - refresh_brazos_annual, load_brazos_cad and load_brazos_gis end normally (exit code 0) when their
-  candidate is held, or blocked because an outcome has no ready property. Read the message or Django admin
-  to know whether data was published.
+  candidate awaits review, or is blocked because an outcome has no ready property. Read the message or
+  Django admin to know whether data was published.
 - While a candidate waits in Django admin, run no other Brazos command that changes data: both enrich
   commands with --apply, and import_brazos_tax_rates when it adds or removes a rate, can make the
   candidate impossible to approve or apply. It must then be imported again.
@@ -21,9 +21,9 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   time. After a kill the next command can be refused with "Recovery required": try again first, and if it
   is refused again, recover the county writer in Django admin and run again.
 - Each zip-based import works in its own copy under `.imports/<operation id>` of the download and extract
-  folders. It starts from the last reusable import's copy plus files changed in the base folder; the files
-  of a failed, blocked or rejected import are not reused, except when enrich_brazos_coordinates was
-  rejected only for its match rate.
+  folders. It starts from the last reusable import's copy plus files changed in the base folder. Which
+  earlier import that is: [the overview](README.md#true-of-all-three). An enrich_brazos_coordinates run
+  that was rejected only for its match rate counts too.
 - import_brazos_assessment_history removes the extracted folders of its years when it ends, unless
   --keep-extracted or --skip-extract is given. A later property import with --skip-extract can then find
   no files, because it starts from that copy; run it without --skip-extract.
@@ -50,12 +50,12 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   AssessmentHistory and TaxUnitRate are not touched.
 - **Publishes:** Through a candidate, in one publication transaction. It publishes at once unless a
   supported outcome (search, comparables, reports, tax) has zero ready properties (blocked), or loses more
-  than 1% of its ready properties or had none before (held for review). A first import is not held; one
+  than 1% of its ready properties or had none before (awaits review). A first import needs no review; one
   over a Partial snapshot normally is. A loss of tax readiness does not hold it when no property is
   tax-ready any more, as when the new year's rates are not loaded.
 - **After a failure:** Published data is unchanged; the candidate of a failed load is blocked, and its
-  files are not reused by the next import. Fix the cause and run again. For a held candidate, approve and
-  apply it in Django admin; a blocked one cannot be approved.
+  files are not reused by the next import. Fix the cause and run again. For a candidate that awaits
+  review, approve and apply it in Django admin; a blocked one cannot be approved.
 - **Decided in:** counties/brazos/property_import.py: BrazosPropertyImport._checked_sources, _load,
   outcome_populations; cad_refresh.py: CadRefreshStage.prepare, _choose_export, _ingest_all, inspect_cad;
   gis_refresh.py: GisRefreshStage.prepare, _find_shapefile, inspect_gis; portal.py: choose_archive,
@@ -77,8 +77,8 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   coordinate, state_class, living_area, year_built and class_code on PropertyAccount, including what both
   enrich commands wrote; nothing is carried over. AssessmentHistory and TaxUnitRate stay.
 - **Publishes:** Through a candidate, in one publication transaction, as a Partial snapshot. Only search
-  is judged: it is held when more than 1% of searchable properties are lost and blocked when none are
-  left. The loss of all comparables and reports does not hold it, so it normally publishes at once.
+  is judged: it awaits review when more than 1% of searchable properties are lost and blocked when none
+  are left. The loss of all comparables and reports does not hold it, so it normally publishes at once.
 - **After a failure:** Published data is unchanged after a failure; run again. After a success the site
   has no comparables, reports or tax estimates: run load_brazos_gis for the same year and approve its
   candidate. If BCAD has only an earlier layer, enrich_brazos_coordinates --apply restores coordinates but
@@ -106,11 +106,12 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   Coordinates are replaced by the layer's; an address-point or geocoder position stays if the layer has no
   single usable position. Coordinates from an earlier year's layer are cleared where the new layer has
   none. Certified values are not changed.
-- **Publishes:** Through a candidate, in one publication transaction, as a Completed snapshot. It is
-  normally held for review, because the Partial snapshot has no ready comparables or reports to compare
-  with; if every supported outcome has a baseline and loses at most 1%, it publishes at once.
-- **After a failure:** The Partial snapshot stays published. Fix the cause and run again. For a held
-  candidate, approve and apply it in Django admin; the command exits normally when its candidate is held.
+- **Publishes:** Through a candidate, in one publication transaction, as a Completed snapshot. It normally
+  awaits review, because the Partial snapshot has no ready comparables or reports to compare with; if
+  every supported outcome has a baseline and loses at most 1%, it publishes at once.
+- **After a failure:** The Partial snapshot stays published. Fix the cause and run again. For a candidate
+  that awaits review, approve and apply it in Django admin; the command exits normally when its candidate
+  awaits review.
 - **Decided in:** counties/brazos/property_import.py: BrazosPropertyImport._recoverable_snapshot,
   _checked_sources; gis_refresh.py: GisRefreshStage.prepare, _find_shapefile, _load,
   _clear_older_coordinates, inspect_gis; portal.py: newest_gis_link, choose_archive,

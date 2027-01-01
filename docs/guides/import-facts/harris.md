@@ -19,13 +19,15 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 - No candidate import loads tax rates, exemptions or history. Publishing property values of a new year
   makes the tax section unavailable until import_hcad_jur_exempt has run for that year, and that loss
   never holds the candidate.
-- Imports other than import_hcad_jur_exempt download and extract into their own copy, `.imports/<operation id>` below the source folder, not into the base folder. A later import starts from the last usable copy,
-  unless the base file changed since; copies of failed runs and of blocked candidates are not reused.
+- Imports other than import_hcad_jur_exempt download and extract into their own copy, `.imports/<operation
+  id>` below the source folder, not into the base folder. A later import starts from the last usable copy,
+  unless the base file changed since. Which earlier import that is: [the
+  overview](README.md#true-of-all-three).
 - A direct change to the live data can make a waiting candidate unpublishable: load_gis_data changes the
   published rows it was compared with, and import_hcad_jur_exempt can change its tax coverage. Prepare a
   new candidate then.
-- A held or blocked candidate of a complete load ends the command with exit code 0, so a script must read
-  the output or Django admin to know whether data was published.
+- A candidate that awaits review or is blocked of a complete load ends the command with exit code 0, so a
+  script must read the output or Django admin to know whether data was published.
 - A killed import (not Ctrl-C) leaves the county writer reserved, and every other Harris import is refused
   with 'Recovery required' until an operator recovers it in Django admin.
 
@@ -54,11 +56,11 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   section needs rates and exemptions of the new source year.
 - **Publishes:** Through a candidate, published at once in one transaction when the load is complete, the
   completeness check passes (--skip-contract-validation skips it) and coverage has no hard failure and no
-  review reason. It is held as awaiting_review when more than 1% of the homes ready for search,
-  comparables or reports (or for tax, if the candidate still supports tax) are lost, or a supported
-  outcome had no ready homes before; a first import needs no review. It is blocked when a supported
-  outcome has zero ready homes. A held or blocked candidate of a complete load still exits with code 0, so
-  read the output.
+  review reason. It awaits review when more than 1% of the homes ready for search, comparables or reports
+  (or for tax, if the candidate still supports tax) are lost, or a supported outcome had no ready homes
+  before; a first import needs no review. It is blocked when a supported outcome has zero ready homes. A
+  candidate that awaits review or is blocked of a complete load still exits with code 0, so read the
+  output.
 - **After a failure:** Published data stays as it was. A failed or Ctrl-C-interrupted load leaves a
   blocked candidate, and the files that run downloaded are not reused; fix the cause and run again. A
   killed run leaves its candidate 'preparing' and the county writer reserved: recover the writer in Django
@@ -102,8 +104,9 @@ Run is the only subcommand that loads data.
   history are not touched.
 - **Publishes:** Through a candidate, published at once in one transaction when it qualifies, by the same
   completeness and coverage rules as import_all_data. --prepare-only always stops at the candidate;
-  --dry-run and --skip-load prepare none; an incomplete load under --allow-partial is blocked. A held or
-  blocked candidate of a complete load, or a partial one under --allow-partial, exits with code 0.
+  --dry-run and --skip-load prepare none; an incomplete load under --allow-partial is blocked. A candidate
+  that awaits review or is blocked of a complete load, or a partial one under --allow-partial, exits with
+  code 0.
 - **After a failure:** Published data stays as it was and a failed load leaves a blocked candidate, which
   cannot be applied. Fix the cause and run again; after a kill the candidate stays 'preparing' and the
   county writer reserved, so recover the writer in Django admin when the next run says 'Recovery
@@ -137,8 +140,9 @@ Run is the only subcommand that loads data.
   if one is missing, it runs the import with downloads, which keeps unchanged zips.
 - **Replaces:** Nothing when the data is present. Otherwise the same as a full import_all_data: all
   PropertyRecord, BuildingDetail and ExtraFeature rows, coordinates included.
-- **Publishes:** Through the candidate of import_all_data, by the same rule. A held or blocked candidate
-  of a complete load counts as success (exit code 0), and so does not importing because a candidate waits.
+- **Publishes:** Through the candidate of import_all_data, by the same rule. A candidate that awaits
+  review or is blocked of a complete load counts as success (exit code 0), and so does not importing
+  because a candidate waits.
 - **After a failure:** It prints 'Automatic import failed' and exits 1, and published data stays as it
   was. When the web container starts, scripts/entrypoint.sh only warns and starts the site anyway; the
   check runs again at the next web start, or an operator runs import_all_data. After a kill, no start can
@@ -166,9 +170,9 @@ Run is the only subcommand that loads data.
   coordinates stay; with --with-gis, latitude, longitude and non-blank parcel_id of the homes in the layer
   are overwritten. Rates, exemptions and history are not touched.
 - **Publishes:** Through a candidate, published at once in one transaction when it qualifies, otherwise
-  held or blocked with exit code 0, by the same rules as import_all_data. It has no --prepare-only; use
-  etl_pipeline run --prepare-only --scope building-only. --async only queues the same import in Celery, so
-  its success message says nothing about the result.
+  awaiting review or blocked with exit code 0, by the same rules as import_all_data. It has no
+  --prepare-only; use etl_pipeline run --prepare-only --scope building-only. --async only queues the same
+  import in Celery, so its success message says nothing about the result.
 - **After a failure:** Published data stays as it was, a blocked candidate remains and the command raises
   an error (with --async, only the Celery task fails). Fix the cause and run again; after a kill, recover
   the county writer in Django admin first. If only the publication step failed, the prepared candidate can

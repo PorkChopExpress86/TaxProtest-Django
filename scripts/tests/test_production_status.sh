@@ -25,8 +25,12 @@ git config --global init.defaultBranch main
 mkdir "$TEST_ROOT/bin"
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
-echo "docker $*" >>"$LOG"
+if [ "$2" = -i ]; then cat >"$TEST_ROOT/query"; echo "docker psql" >>"$LOG"; else echo "docker $*" >>"$LOG"; fi
+if [ -n "${FAKE_LATE_IMPORT:-}" ] && grep -q "^docker compose build" "$LOG"; then FAKE_IMPORTS=3; fi
+# A migration that is still to come: the command fails from the update until the containers are new.
+if [ -n "${FAKE_MIGRATION:-}" ] && grep -q "^docker compose build" "$LOG"; then FAKE_IMPORTS=1 FAKE_STATE=running; fi
 case "$*" in
+    "exec -i taxprotest-postgres"*) [ -n "${FAKE_PSQL:-}" ] || exit 1; [ "$FAKE_PSQL" = none ] || echo "$FAKE_PSQL" ;;
     *check_running_imports)
         echo "${FAKE_LISTED:-harris candidate prepared 0b7e, prepared 2026-12-28}"
         case "${FAKE_IMPORTS:-0}" in
@@ -40,11 +44,14 @@ case "$*" in
         echo "harris: published 2026" ;;
     version) exit "${FAKE_ENGINE:-0}" ;;
     *StartedAt*)
+        [ -z "${FAKE_BEAT:-}" ] || { echo "$FAKE_BEAT same"; exit; }
         starts=$(($(cat "$TEST_ROOT/starts" 2>/dev/null || echo 0) + 1))
         echo "$starts" >"$TEST_ROOT/starts"
         [ "$starts" -le "${FAKE_CRASHES:-0}" ] && echo "running $starts" || echo "running steady" ;;
+    inspect*"${FAKE_RUNNING:-nothing}") echo running ;;
     inspect*) [ -n "${FAKE_STATE:-}" ] || exit 1; echo "$FAKE_STATE" ;;
     "compose build"*) exit "${FAKE_BUILD:-0}" ;;
+    "compose up"*) exit "${FAKE_UP:-0}" ;;
 esac
 FAKE
 cat >"$TEST_ROOT/bin/curl" <<'FAKE'
@@ -116,7 +123,8 @@ running="$(FAKE_IMPORTS=3 report)"
 grep -qx "production: An import is running: harris property_import 77, started 2026-12-31 10:00 UTC" <<<"$running" ||
     fail "the running import is not named"
 broken="$(FAKE_IMPORTS=1 FAKE_STATE=exited FAKE_NO_DATA=1 FAKE_BROKEN_PAGE=/brazos/ \
-    FAKE_LISTED="Candidates could not be listed: secret" report)"
+    FAKE_LISTED=$'Candidates could not be listed: secret\nLINE 1: secret\n  ^\nHINT:  secret' report)"
+if grep -q "LINE\|HINT\|\^" <<<"$broken"; then fail "a later line of an error is in the public report: $broken"; fi
 if grep -qi "secret\|Traceback" <<<"$broken"; then fail "error text is in the public report: $broken"; fi
 for line in "Candidates could not be listed" "check_running_imports failed; taxprotest-web is exited" \
     "show_published_data failed" "/brazos/ 500" "imports exit 1"; do
@@ -158,6 +166,11 @@ expect_error "did not appear"
 FAKE_NO_START=1 expect_exit 1 production-status
 expect_error "could not start"
 expect_exit 2 production-status now
+expect_error "PRODUCTION_STATUS_SECONDS"
+if grep -q "set -euo" "$TEST_ROOT/errors"; then fail "the usage shows code"; fi
+FAKE_LISTED="brazos candidate awaiting_review 0b7e-11, prepared 2026-12-28, out of date: cannot be published" \
+    report | grep -xF "production: brazos candidate awaiting_review 0b7e-11, prepared 2026-12-28, out of date: cannot be published" \
+    >/dev/null || fail "a candidate that is out of date is not in the report"
 
 # update-local: refuses before it changes anything.
 export UPDATE_LOCAL_SECONDS=0
@@ -181,6 +194,14 @@ FAKE_IMPORTS=3 expect_refused "wait for the import to end"
 FAKE_IMPORTS=1 FAKE_STATE=running expect_refused "could not tell whether an import runs"
 FAKE_IMPORTS=1 FAKE_STATE=restarting expect_refused "could not tell whether an import runs"
 FAKE_IMPORTS=1 FAKE_ENGINE=1 expect_refused "docker does not answer"
+# Only one of them runs: each can hold an import.
+for container in taxprotest-web taxprotest-worker; do
+    FAKE_IMPORTS=1 FAKE_STATE=exited FAKE_RUNNING=$container expect_refused "an import runs: $container is running"
+done
+FAKE_IMPORTS=1 FAKE_STATE=running FAKE_PSQL=harris expect_refused "wait for the import to end"
+grep -q "data_countywriter" "$TEST_ROOT/query" || fail "it asked Postgres something else: $(cat "$TEST_ROOT/query")"
+expect_exit 2 update-local now
+if grep -q "set -euo" "$TEST_ROOT/errors"; then fail "the usage shows code"; fi
 
 expect_exit 0 update-local
 [ -f "$MAIN/one" ] || fail "the code is not updated"
@@ -192,6 +213,17 @@ FAKE_IMPORTS=1 FAKE_STATE=exited expect_exit 0 ../.claude/worktrees/other/script
 grep -q "up --detach" "$LOG" || fail "a second run did not replace the containers"
 FAKE_BUILD=1 expect_exit 1 update-local
 if grep -q "up --detach" "$LOG"; then fail "it started containers after a failed build"; fi
+FAKE_LATE_IMPORT=1 expect_exit 1 update-local
+expect_error "the code is updated but the containers are not replaced"
+if grep -q "up --detach" "$LOG"; then fail "it cut off an import that started during the build"; fi
+FAKE_MIGRATION=1 FAKE_PSQL=none expect_exit 0 update-local
+grep -q "up --detach" "$LOG" || fail "a migration kept the containers on the old image"
+FAKE_MIGRATION=1 FAKE_PSQL=harris expect_exit 1 update-local
+if grep -q "up --detach" "$LOG"; then fail "it cut off an import that only Postgres knew of"; fi
+FAKE_UP=1 expect_exit 1 update-local
+expect_error "the containers did not start"
+FAKE_BEAT=exited expect_exit 1 update-local
+expect_error "beat keeps restarting"
 FAKE_BROKEN_PAGE=/brazos/ expect_exit 1 update-local
 expect_error "/brazos/ answers 500"
 FAKE_CRASHES=9 expect_exit 1 update-local

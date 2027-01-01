@@ -22,7 +22,7 @@
 # `publish` reads the files <number>-<name>.md of a folder, such as 01-measure.md. Each starts with "# <title>".
 # The next lines can be "Blocked by: 01, #692", with earlier files and existing issues, and "Label: <label>" in
 # place of ready-for-agent; then an empty line and the text. {{03}} in a text becomes the number of the issue of
-# that file. It checks every file before it writes to GitHub, and adds the labels last, so that no agent takes a
+# that file. It checks every file and blocker before it writes to GitHub, and adds the labels last, so that no agent takes a
 # ticket of a set that is not complete. The file `published` in the folder lists the issues that it made: after
 # a failure, run it again and it goes on from there.
 #
@@ -227,13 +227,16 @@ numbers=()
 
 # Reads the head of ticket file $2, of number $1, and checks it.
 read_ticket() {
-  local n="$1" path="$2" line blocker
+  local n="$1" path="$2" line blocker other
   [ -z "${file[$n]:-}" ] || stop "two files have the number $n"
   file[$n]="$path" label[$n]=ready-for-agent blockers[$n]=""
   {
     IFS= read -r line || true
     [[ "$line" =~ ^#\ +([^[:space:]].*)$ ]] || stop "$path does not start with '# <title>'"
     title[$n]="${BASH_REMATCH[1]}"
+    for other in "${numbers[@]}"; do
+      [ "${title[$other]}" != "${title[$n]}" ] || stop "files $other and $n have the same title"
+    done
     while IFS= read -r line && [ -n "$line" ]; do
       case "$line" in
         "Label: "*) label[$n]="${line#Label: }" ;;
@@ -267,7 +270,7 @@ ticket_body() { tr -d '\r' <"${file[$1]}" | sed '1,/^$/d'; }
 references() { grep -oE '\{\{[0-9]+\}\}' | sort -u || true; }
 
 publish() {
-  local parent="$1" folder="$2" path n blocker listed reference body url state record made made_title
+  local parent="$1" folder="$2" path n blocker listed reference body url state record made made_title links
   [[ "$parent" =~ ^[0-9]+$ ]] || usage
   folder="$(cd "$folder" 2>/dev/null && pwd)" || stop "no folder $2"
   record="$folder/published"
@@ -293,27 +296,43 @@ publish() {
   cd "$main"
   state="$(gh issue view "$parent" --json state --jq .state)" || stop "could not read issue $parent"
   [ "$state" = OPEN ] || stop "issue $parent is $state"
+  for blocker in $(printf '%s\n' "${blockers[@]}" | tr ' ' '\n' | grep '^#' | sort -u); do
+    url="$(gh issue view "${blocker#\#}" --json url --jq .url)" && [[ "$url" = */issues/* ]] ||
+      stop "$blocker, which blocks a file, is no issue"
+  done
   [ -f "$record" ] || echo "parent $parent" >"$record"
-  # Without a label nobody takes them yet.
+  # An issue that was made just before a failure is not in the record.
+  listed="$(gh issue list --state open --limit 1000 --json number,title --jq '.[] | "\(.number) \(.title)"')" ||
+    stop "could not read the open issues"
   for n in "${numbers[@]}"; do
     [ -z "${issue[$n]:-}" ] || continue
-    # An issue that was made just before a failure is not in the record.
-    listed="$(gh api --paginate "repos/{owner}/{repo}/issues/$parent/sub_issues" --jq '.[] | "\(.number) \(.title)"')" ||
-      stop "could not read the sub-issues of $parent"
     while read -r made made_title; do
       [ "$made_title" != "${title[$n]}" ] ||
-        stop "issue $made of $parent has the title of file $n already; add the line '$n $made' to $record if it is that ticket"
+        stop "open issue $made has the title of file $n already; add the line '$n $made' to $record if it is that ticket"
     done <<<"$listed"
-    set --
-    for blocker in ${blockers[$n]}; do
-      [[ "$blocker" = \#* ]] || blocker="#${issue[$blocker]}"
-      set -- "$@" --blocked-by "${blocker#\#}"
-    done
-    url="$(ticket_body "$n" | gh issue create --title "${title[$n]}" --parent "$parent" "$@" --body-file -)" ||
+  done
+  # gh makes an issue before it looks at its parent and blockers, and names none when those fail. So they come
+  # after the number is in the record. Without a label nobody takes the issues yet.
+  for n in "${numbers[@]}"; do
+    [ -z "${issue[$n]:-}" ] || continue
+    # Git Bash takes a title such as "/brazos/ is slow" for a path, and would change it.
+    url="$(ticket_body "$n" | MSYS_NO_PATHCONV=1 gh issue create --title "${title[$n]}" --body-file -)" ||
       stop "could not make the issue of file $n"
     [[ "$url" =~ /issues/([0-9]+)$ ]] || stop "gh did not name the issue of file $n: $url"
     issue[$n]="${BASH_REMATCH[1]}"
     echo "$n ${issue[$n]}" >>"$record"
+  done
+  for n in "${numbers[@]}"; do
+    links="$(gh issue view "${issue[$n]}" --json parent,blockedBy \
+      --jq '"parent \(.parent.number)", (.blockedBy.nodes[] | "blocker \(.number)")')" ||
+      stop "could not read the links of issue ${issue[$n]}"
+    set --
+    grep -qx "parent $parent" <<<"$links" || set -- --parent "$parent"
+    for blocker in ${blockers[$n]}; do
+      [[ "$blocker" = \#* ]] || blocker="#${issue[$blocker]}"
+      grep -qx "blocker ${blocker#\#}" <<<"$links" || set -- "$@" --add-blocked-by "${blocker#\#}"
+    done
+    [ $# -eq 0 ] || gh issue edit "${issue[$n]}" "$@" >/dev/null || stop "could not link issue ${issue[$n]}"
   done
   for n in "${numbers[@]}"; do
     body="$(ticket_body "$n")"

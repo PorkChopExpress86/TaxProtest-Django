@@ -17,7 +17,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 main="$(git -C "$root" worktree list --porcelain | sed -n '1s/^worktree //p')"
 workflow=production-status.yml
 
-[ $# -eq 0 ] || { sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+[ $# -eq 0 ] || { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 stop() {
   echo "scripts/production-status: $1" >&2
   exit 1

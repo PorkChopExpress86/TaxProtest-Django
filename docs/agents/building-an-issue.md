@@ -25,8 +25,9 @@ it. `scripts/ticket` does the mechanical steps; its header lists them.
    and confirms, and starts over when `main` moved meanwhile. When the branch changes stored import evidence
    (ADR-0024), add `--no-candidates <county>[,<county>...]` with every county whose evidence changes. `land`
    then stops before the merge when a candidate of such a county waits, and the operator has to decide about
-   that candidate. On another computer than the deployment host, the script asks production through
-   `scripts/production-status`, which takes about a minute. It does not stop at a `prepared` one: prepare it again after the release.
+   that candidate. It does not stop at a `prepared` one: prepare it again after the release. On another
+   computer than the deployment host, the script asks production through `scripts/production-status`, which
+   takes about a minute.
 6. **Tidy:** [After your pull request merges](issue-tracker.md#after-your-pull-request-merges), then
    `scripts/worktree-done`.
 

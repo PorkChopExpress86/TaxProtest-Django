@@ -7,15 +7,16 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 - The site reads the tax_year of the one active BrazoriaPropertySnapshot, not the newest year in
   PropertyAccount. Loading an older year with --year makes that older year the live one.
 - load_brazoria_cad normally publishes at once and removes coordinates and state codes from the live year,
-  while the load_brazoria_gis run that restores them is normally held for review. Use
-  refresh_brazoria_annual for a normal yearly load.
-- A property import whose candidate is held, or blocked because a supported outcome has zero ready homes,
-  still exits normally and leaves published data unchanged, so read its output. A source that is missing
-  or fails a check ends the command with an error. A held candidate cannot be applied if the published
-  property data changes first, or if a rates or history import changes which homes are ready for tax.
+  while the load_brazoria_gis run that restores them normally awaits review. Use refresh_brazoria_annual
+  for a normal yearly load.
+- A property import whose candidate awaits review, or is blocked because a supported outcome has zero
+  ready homes, still exits normally and leaves published data unchanged, so read its output. A source that
+  is missing or fails a check ends the command with an error. A candidate that awaits review cannot be
+  applied if the published property data changes first, or if a rates or history import changes which
+  homes are ready for tax.
 - "On disk" for the property and history commands means the Brazoria downloads and extracted folders
   together with the copy kept by the last import that may be reused; a file that changed in the base
-  folder since then wins. Copies of failed, blocked, rejected or superseded imports are not reused. If
+  folder since then wins. Which earlier import that is: [the overview](README.md#true-of-all-three). If
   someone changed files in the kept copy, the next import normally stops with "Retained source files
   changed or are unavailable".
 - No schedule loads Brazoria data. The weekly task check_brazoria_sources only warns when BCAD offers
@@ -53,14 +54,15 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   AssessmentHistory, BrazoriaHistoricalCoverage and TaxUnitRate are untouched.
 - **Publishes:** Through a candidate, cut over in one transaction. It publishes at once unless coverage
   needs review: an outcome (search, comparable, report, tax) loses more than 1% of its ready homes, or a
-  supported outcome had none before. The first import needs no review. A loss of tax is only recorded, not
-  held, when the candidate has no home ready for tax. After load_brazoria_cad it is normally held, because
-  comparables had no ready homes. A supported outcome with zero ready homes blocks the candidate.
+  supported outcome had none before. The first import needs no review. A loss of tax is only recorded and
+  needs no review when the candidate has no home ready for tax. After load_brazoria_cad it normally awaits
+  review, because comparables had no ready homes. A supported outcome with zero ready homes blocks the
+  candidate.
 - **After a failure:** Published data is unchanged and any candidate is blocked; a blocked one cannot be
   approved. Fix the cause and run it again; downloads of a failed import are normally not reused. After a
   hard kill the next import is refused with "Recovery required": recover the county writer on that
-  operation in Django admin, then run again. A held candidate is approved and then applied in Django
-  admin.
+  operation in Django admin, then run again. A candidate that awaits review is approved and then applied
+  in Django admin.
 - **Decided in:** counties/brazoria/property_import.py: BrazoriaPropertyImport._run_annual, _preview,
   _publish, outcome_populations; counties/brazoria/cad_refresh.py: CadRefreshStage.prepare, _replace_year,
   _load_entity_info, inspect_cad; counties/brazoria/parcel_layer.py: ParcelLayerStage.prepare, _load;
@@ -73,7 +75,8 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 ## `load_brazoria_cad`
 
 - **Needs:** No earlier import is needed. It needs only the certified roll, with all six required
-  `APPRAISAL_*.TXT` files, and refuses if one is missing or fails a check. It never loads the parcel layer.
+  `APPRAISAL_*.TXT` files, and refuses if one is missing or fails a check. It never loads the parcel
+  layer.
 - **Year:** --year; the default is the newest year with a full certified roll on BCAD's portal (with
   --skip-download, the newest year on disk). A year not posted, or with more than one full roll, is
   refused and nothing changes. Rolls in the layout from before the 2024 export are refused.
@@ -88,8 +91,8 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   working. It adds a new active BrazoriaPropertySnapshot marked Partial and deactivates the old one. Other
   years, AssessmentHistory and TaxUnitRate are untouched.
 - **Publishes:** Through a candidate, cut over in one transaction. The loss of comparables, reports and
-  tax is deliberate and only recorded, so it normally publishes at once. It is held when search loses more
-  than 1% of its ready homes.
+  tax is deliberate and only recorded, so it normally publishes at once. It awaits review when search
+  loses more than 1% of its ready homes.
 - **After a failure:** Published data is unchanged and any candidate is blocked; fix the cause and run it
   again. After a hard kill, recover the county writer in Django admin first. After a success, run
   load_brazoria_gis --year YEAR (or refresh_brazoria_annual), then approve and apply its candidate in
@@ -121,8 +124,8 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   accounts; state_class changes only if the layer has a code, and situs_address only if it was blank. A
   matched account without a usable point gets no coordinates. It adds a new active Completed snapshot and
   deactivates the Partial one. Values, exemptions, history and rates are untouched.
-- **Publishes:** Through a candidate, cut over in one transaction. It is normally held for review, because
-  the Partial data had no comparables to compare with. An operator approves and then applies it in Django
+- **Publishes:** Through a candidate, cut over in one transaction. It normally awaits review, because the
+  Partial data had no comparables to compare with. An operator approves and then applies it in Django
   admin.
 - **After a failure:** The Partial data stays published and any candidate is blocked. Fix the cause and
   run it again; after a hard kill, the next import is refused with "Recovery required" until the county
