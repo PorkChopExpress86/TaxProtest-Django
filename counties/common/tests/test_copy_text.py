@@ -5,7 +5,7 @@ from __future__ import annotations
 from django.db import connection
 from django.test import TestCase
 
-from counties.harris.etl_pipeline.copy_text import CopyTextStream, escape_copy_text
+from counties.common.copy_text import CopyTextStream, escape_copy_text
 
 
 class CopyTextTests(TestCase):

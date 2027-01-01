@@ -201,7 +201,7 @@ test_docs_only_change_skips_rebuild_and_advances_state() {
 test_a_change_to_only_tests_skips_rebuild() {
     local changed_path
     for changed_path in "conftest.py" "counties/conftest.py" "tests/test_smoke.py" \
-        "taxprotest/tests/test_views.py" "counties/harris/etl_pipeline/tests/test_copy_text.py" \
+        "taxprotest/tests/test_views.py" "counties/harris/etl_pipeline/tests/test_etl_pipeline.py" \
         "counties/harris/tests/test_condition.py" \
         "counties/common/tests/persisted_evidence/harris_checked_binding.json" "scripts/tests/test_dc.sh"; do
         prepare_case "tests-${changed_path//\//-}" "$changed_path"

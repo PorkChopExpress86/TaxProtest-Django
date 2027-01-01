@@ -1,7 +1,6 @@
 """Rows built in Python as the text that PostgreSQL ``COPY ... WITH (FORMAT text)`` reads.
 
-The parcel load stages its coordinates this way. Translated rows come from ``hcad_fast`` as
-``COPY`` text already.
+A parcel load stages what it takes from the layer this way.
 """
 
 from __future__ import annotations
