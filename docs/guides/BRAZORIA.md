@@ -92,9 +92,9 @@ outcome that it supports. `compare_coverage` in `counties/common/import_coverage
 [ADR-0010](../adr/0010-property-publication-reviews-coverage-loss.md) has the policy behind it and the losses
 that are only recorded.
 
-A full import needs much memory and time. On 2026-12-29 the real 2026 files took 27 minutes and 5.3 GB
-of memory, and each extracted copy took about 10 GB of disk. With a limit of 5 GB the import was killed
-while it read the parcel layer.
+A full import needs time and disk. On 2027-01-01 the real 2026 files took about 10 minutes on a development
+computer, and the import's process used 1.1 GiB of memory at its peak. Each extracted copy takes about 10 GB
+of disk.
 
 When the parcel layer cannot be fetched, read or validated, `refresh_brazoria_annual` fails and
 changes nothing, with or without `--dry-run`. To publish without the parcel layer, run

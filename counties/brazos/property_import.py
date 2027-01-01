@@ -44,6 +44,7 @@ from counties.common.candidate_lifecycle import (
     candidate_operation,
     prepare,
 )
+from counties.common.candidate_staging import defer_secondary_indexes
 from counties.common.import_coverage import OutcomePopulation
 from counties.common.import_states import CandidateState, OperationStatus, operation_status_for
 from counties.common.import_writers import fenced_write
@@ -137,13 +138,19 @@ def brazos_candidate_load(
     cad: PropertyImportStage, gis: PropertyImportStage | None, request: PropertyImportRequest
 ) -> CandidateLoad:
     """Load the requested Brazos snapshot into a staged candidate schema."""
+    # GIS recovery keeps the published CAD rows, so inherits their sources.
+    carries_published = request.mode is PropertyImportMode.GIS_RECOVERY
 
     def run(candidate: ImportCandidate, operation: ImportOperation) -> Loaded:
+        # A load of the certified roll writes every row of its year, so it maintains only the keys.
+        deferred = None if carries_published else defer_secondary_indexes(candidate, MODELS)
         operation.evidence["validation"] = {
             "valid": False,
             "database_publication": "Database publication untested",
         }
         result = BrazosPropertyImport(cad, gis)._load(request, operation)
+        if deferred is not None:
+            deferred.build()
         operation.evidence["validation"]["valid"] = True
         operation.requested_year = result.tax_year
         return Loaded(
@@ -157,6 +164,7 @@ def brazos_candidate_load(
                 "coordinate_provenance": list(
                     PropertyAccount.objects.filter(tax_year=result.tax_year)
                     .exclude(coordinate_source="")
+                    .order_by("pk")
                     .values("prop_id", "coordinate_source", "coordinate_source_year")
                 ),
                 "outcome": result.outcome.value,
@@ -182,8 +190,7 @@ def brazos_candidate_load(
 
     return CandidateLoad(
         identity={"mode": request.mode.value, "tax_year": request.options.tax_year},
-        # GIS recovery keeps the published CAD rows, so inherits their sources.
-        carries_published=request.mode is PropertyImportMode.GIS_RECOVERY,
+        carries_published=carries_published,
         run=run,
     )
 

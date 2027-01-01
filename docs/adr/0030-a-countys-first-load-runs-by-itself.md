@@ -52,10 +52,11 @@ that year, and history covers the five years that end with it. When no year has 
 published for search alone and the map data follows. For a first load this replaces the explicit
 request of ADR-0015.
 
-**The site stays up.** The load runs outside the web server, one county at a time, because one
-Brazoria import alone needs more than 5 GB of memory. A deploy waits up to 10 minutes for a running
-load, then stops with nothing changed and has to be run again. The hour between two tries does not
-count as running.
+**The site stays up.** The load runs outside the web server, one county at a time. The reason when
+this was decided was memory: on 2026-12-29 one Brazoria import alone needed more than 5 GB.
+**Amended 2027-01-01 (#718 to #725):** the process of that import now peaks at 1.1 GiB. The decision
+is unchanged. A deploy waits up to 10 minutes for a running load, then stops with nothing changed
+and has to be run again. The hour between two tries does not count as running.
 
 **Brazos homes without a parcel** are placed from the state's address points only. The US Census
 geocoder receives home addresses, so asking it stays an explicit command.

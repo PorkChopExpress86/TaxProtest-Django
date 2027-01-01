@@ -8,7 +8,12 @@ from decimal import Decimal
 from pathlib import Path
 
 from counties.brazos.gis_coordinates import interpret_gis_coordinates
-from counties.brazos.gis_refresh import COORDINATE_FIELDS, GisRefreshStage, shapefile_files
+from counties.brazos.gis_refresh import (
+    COORDINATE_FIELDS,
+    GisRefreshStage,
+    read_parcel_layer,
+    shapefile_files,
+)
 from counties.brazos.models import (
     BrazosPropertySnapshot,
     CoordinateCleanupState,
@@ -160,10 +165,7 @@ class BrazosCoordinateEnrichment:
     def _coordinate_candidates(
         shapefile_path: Path,
     ) -> tuple[dict[str, tuple[Decimal, Decimal]], dict[str, int]]:
-        import geopandas as gpd
-
-        gdf = gpd.read_file(shapefile_path)
-        evidence = interpret_gis_coordinates(gdf)
+        evidence = interpret_gis_coordinates(read_parcel_layer(shapefile_path))
         return dict(evidence.coordinates), {
             "source_records": evidence.source_records,
             "usable_coordinate_records": evidence.usable_coordinate_records,

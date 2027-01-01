@@ -1,10 +1,4 @@
-"""Tests for the fixed-width BCAD loader (brazos_cad management command).
-
-Replaces the old COPY-based test_copy_ingest.py: the loader now parses real
-fixed-width records (see counties/brazos/parsers/pacs.py) and loads them via the
-Django ORM, so plain TestCase is sufficient — no more raw-cursor TRUNCATE
-workaround needed for a psycopg2 COPY path that no longer exists.
-"""
+"""Tests for the fixed-width BCAD loader (brazos_cad management command)."""
 
 from __future__ import annotations
 

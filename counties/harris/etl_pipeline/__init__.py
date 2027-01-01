@@ -10,7 +10,6 @@ Modules:
     extract: Safe extraction of zip files
     persistence: Authoritative translated-row persistence
     header_keyed_reader: HCAD text files as rows keyed by their header, for other imports
-    copy_text: Rows built in Python as PostgreSQL COPY text
     source_pipeline: Stateless tabular transformation and persistence pipeline
     orchestrator: Deep, stateless Harris import boundary
     logging: Structured logging infrastructure

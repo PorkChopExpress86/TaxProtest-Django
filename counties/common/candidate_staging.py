@@ -458,8 +458,9 @@ def defer_secondary_indexes(
 ) -> DeferredIndexes:
     """Drop the staged indexes that neither enforce uniqueness nor back a constraint.
 
-    A load that replaces every staged row then maintains only its keys, and ``build``
-    gives the tables production's definitions again before anything reads them.
+    A load that writes most of the staged rows then maintains only its keys, whether or not the
+    tables started with the published rows. ``build`` gives them production's definitions again
+    before anything reads them.
     """
     schema = candidate.storage_schema
     validate_schema_name(schema, county=candidate.county)

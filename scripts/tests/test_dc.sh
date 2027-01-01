@@ -303,6 +303,10 @@ if grep -q " $project " "$dc_log"; then fail "a changed postgres definition touc
 TAXPROTEST_HCAD_EXTRACT=/data/hcad run_dc "$worktree" python -
 grep -q " run .*-v /data/hcad:/hcad:ro .*taxprotest-dev python -$" "$dc_log" ||
     fail "TAXPROTEST_HCAD_EXTRACT was not mounted read-only"
+# The files that an import kept are mounted the same way.
+TAXPROTEST_IMPORT_SOURCES=/data/kept run_dc "$worktree" python measure.py
+grep -q " run .*-v /data/kept:/sources:ro .*taxprotest-dev python measure.py$" "$dc_log" ||
+    fail "TAXPROTEST_IMPORT_SOURCES was not mounted read-only"
 
 # Without a development Postgres nothing runs, and the failure reaches the caller.
 if FAKE_POSTGRES_DOWN=1 run_dc "$production" pytest -q 2>"$TEST_ROOT/down.err"; then

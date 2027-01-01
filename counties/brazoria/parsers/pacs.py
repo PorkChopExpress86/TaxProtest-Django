@@ -6,10 +6,14 @@ with no delimiter and no header row. Offsets below are those of BCAD's bundled P
 pin these offsets down as regression tests. What was checked in Brazoria's own 2026 roll
 is in docs/research/brazoria-2026-source-files.md.
 
-Money fields in the files read here are either whole dollars (``_money_flat``) or
-contain a literal decimal point (``_decimal_literal``, as do ``detail_value`` and
-``detail_quantity`` in APPRAISAL_IMPROVEMENT_DETAIL.TXT); no money field has
-implied decimals. Acreage has 4 implied decimal places (``_qty4``).
+Money fields in the files read here are either whole dollars or contain a literal
+decimal point (``detail_value`` in APPRAISAL_IMPROVEMENT_DETAIL.TXT, and its
+``detail_quantity``); no money field has implied decimals. Acreage has 4 implied
+decimal places.
+
+The property import reads every file with ``open_pacs_reader``. The assessment history
+still reads the entity file in Python: ``iter_pacs_records``, ``parse_entity_info_line``
+and ``malformed_numeric_fields`` are for it alone, and read a field as the reader does.
 
 ``APPRAISAL_INFO.TXT`` holds the *owner's mailing* address as well as the
 property's own; do not use one for the other. The ``mailing_*`` fields below are
@@ -28,9 +32,16 @@ from dataclasses import dataclass
 from decimal import Context, Decimal, InvalidOperation
 from itertools import islice
 from pathlib import Path
-from typing import Any, NamedTuple, TextIO, TypedDict, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, TextIO, Unpack
 
-#: Every reader of a PACS ``APPRAISAL_*.TXT`` file decodes with this. Offsets
+import hcad_fast
+
+if TYPE_CHECKING:
+    from hcad_fast import PacsKind, PacsRules
+
+#: The Python reader, which only the assessment history uses, decodes an
+#: ``APPRAISAL_*.TXT`` file with this. ``hcad_fast.PacsReader``, which reads the files for
+#: the property import, has the same decoding built in: change both together. Offsets
 #: in the layouts below are byte positions. In Brazos's 2026 export of the same format
 #: each file has one uniform byte width per line and no byte above 0x7F, so the true
 #: charset is unconfirmed. A single-byte decoding maps each byte to exactly one
@@ -112,12 +123,13 @@ def _next_line(
 
 @dataclass(frozen=True)
 class FieldSpec:
-    """One fixed-width field: ``line[start:end]`` cast via ``cast``."""
+    """One fixed-width field: ``line[start:end]``. ``hcad_fast.PacsReader`` reads each ``kind``."""
 
     name: str
     start: int
     end: int
-    cast: Callable[[str], Any]
+    kind: PacsKind
+    implied_places: int = 0
 
 
 _WHITESPACE_RE = re.compile(r"\s+")
@@ -131,29 +143,7 @@ def _text(raw: str) -> str:
     return _WHITESPACE_RE.sub(" ", raw.strip())
 
 
-#: Gives Infinity or NaN where Decimal's own arithmetic raises, so that a parser never fails
-#: and CAD inspection can say which field is wrong.
-_UNTRAPPED = Context(traps=[])
-
-
-def _qty4(raw: str) -> Decimal | None:
-    """4 implied decimal places (acreage only), e.g. ``'00000005739000'``
-    -> ``Decimal('573.9000')``."""
-    raw = raw.strip()
-    if not raw:
-        return None
-    try:
-        return _UNTRAPPED.divide(Decimal(raw), 10000)
-    except InvalidOperation:
-        return None
-
-
-def _decimal_literal(raw: str) -> Decimal | None:
-    """Parse a numeric field; blank or invalid -> None.
-
-    Used for fields with a literal decimal point (e.g. ``'00001800.000000'``) and
-    for whole-dollar amounts such as ``'000000000075000'`` -> ``Decimal('75000')``.
-    """
+def _decimal(raw: str) -> Decimal | None:
     raw = raw.strip()
     if not raw:
         return None
@@ -161,11 +151,6 @@ def _decimal_literal(raw: str) -> Decimal | None:
         return Decimal(raw)
     except InvalidOperation:
         return None
-
-
-def _money_flat(raw: str) -> Decimal | None:
-    """Whole-dollar amount; shares the literal-decimal parser."""
-    return _decimal_literal(raw)
 
 
 def _int_or_none(raw: str) -> int | None:
@@ -179,26 +164,31 @@ def _int_or_none(raw: str) -> int | None:
         return None
 
 
-def _int_or_zero(raw: str) -> int:
-    """For NOT NULL integer fields (land_seq, detail_seq) — never returns None."""
-    raw = raw.strip()
-    if not raw:
-        return 0
-    try:
-        return int(raw)
-    except ValueError:
-        return 0
+#: The kinds of field that the entity file has.
+_CASTS: dict[PacsKind, Callable[[str], Any]] = {
+    "text": _text,
+    "whole": _int_or_none,
+    "decimal": _decimal,
+}
 
 
-def parse_fixed_width(line: str, layout: Sequence[FieldSpec]) -> dict[str, Any]:
-    return {spec.name: spec.cast(line[spec.start : spec.end]) for spec in layout}
+def open_pacs_reader(
+    path: Path, layout: Sequence[FieldSpec], **rules: Unpack[PacsRules]
+) -> hcad_fast.PacsReader:
+    """The Rust reader on the fields of ``layout``, with ``rules`` of its own interface."""
+    return hcad_fast.PacsReader(
+        path,
+        [(spec.name, spec.start, spec.end, spec.kind) for spec in layout],
+        implied_places={spec.name: spec.implied_places for spec in layout if spec.implied_places},
+        **rules,
+    )
 
 
 def row_fingerprint(fields: Mapping[str, Any]) -> bytes:
-    """A compact digest of one parsed row; equal rows share it.
+    """A compact digest of one account; equal ones share it.
 
-    Inspection counts exact duplicate rows with it and persist drops them with
-    it, so the two always agree on what an exact duplicate is.
+    Inspection counts exact duplicates with it and persist drops them with it, so the two
+    always agree on what an exact duplicate is. In the other files the reader finds them.
     """
     return hashlib.sha256(repr(fields).encode()).digest()
 
@@ -207,13 +197,13 @@ def malformed_numeric_fields(line: str, layout: Sequence[FieldSpec]) -> list[str
     """Names of numeric fields whose non-blank text is not a finite number.
 
     Integer fields must also hold a whole number. The casts above read such
-    text as None or 0 without saying so, so a caller that must not trust a
+    text as None without saying so, so a caller that must not trust a
     silent None asks here first.
     """
     malformed = []
     for spec in layout:
         raw = line[spec.start : spec.end].strip()
-        if not raw or spec.cast is _text:
+        if not raw or spec.kind == "text":
             continue
         try:
             numeric = Decimal(raw)
@@ -221,29 +211,8 @@ def malformed_numeric_fields(line: str, layout: Sequence[FieldSpec]) -> list[str
             malformed.append(spec.name)
             continue
         if not numeric.is_finite() or (
-            spec.cast in (_int_or_none, _int_or_zero) and numeric != numeric.to_integral_value()
+            spec.kind != "decimal" and numeric != numeric.to_integral_value()
         ):
-            malformed.append(spec.name)
-    return malformed
-
-
-def whole_number_fields(layout: Sequence[FieldSpec]) -> tuple[FieldSpec, ...]:
-    """The fields of ``layout`` that hold a whole number."""
-    return tuple(spec for spec in layout if spec.cast in (_int_or_none, _int_or_zero))
-
-
-def malformed_whole_numbers(line: str, fields: Sequence[FieldSpec]) -> list[str]:
-    """Names of those ``whole_number_fields`` that hold anything but the digits 0 to 9.
-
-    A blank field is not malformed. ``malformed_numeric_fields`` also accepts a sign, ``7.0``
-    and ``2E3``. The casts store a sign as part of the number, and read the other two as None
-    or 0 without saying so.
-    """
-    malformed = []
-    for spec in fields:
-        raw = line[spec.start : spec.end].strip()
-        # Not isdigit: it also accepts the superscripts of latin-1, which int() cannot read.
-        if raw and not raw.isdecimal():
             malformed.append(spec.name)
     return malformed
 
@@ -256,18 +225,14 @@ def malformed_whole_numbers(line: str, fields: Sequence[FieldSpec]) -> list[str]
 # stays last because it ends furthest: PacsFileDescription.minimum_length reads
 # the last field's end.
 LAND_DETAIL_LAYOUT: tuple[FieldSpec, ...] = (
-    FieldSpec("prop_id", 0, 12, _text),
-    FieldSpec("tax_year", 12, 16, _int_or_none),
-    FieldSpec("land_seq", 16, 28, _int_or_zero),
-    FieldSpec("land_use_code", 28, 38, _text),
-    FieldSpec("land_use_description", 38, 63, _text),
-    FieldSpec("acreage", 69, 83, _qty4),
-    FieldSpec("land_value", 140, 154, _money_flat),
+    FieldSpec("prop_id", 0, 12, "text"),
+    FieldSpec("tax_year", 12, 16, "whole"),
+    FieldSpec("land_seq", 16, 28, "whole_or_zero"),
+    FieldSpec("land_use_code", 28, 38, "text"),
+    FieldSpec("land_use_description", 38, 63, "text"),
+    FieldSpec("acreage", 69, 83, "decimal", implied_places=4),
+    FieldSpec("land_value", 140, 154, "decimal"),
 )
-
-
-def parse_land_detail_line(line: str) -> dict[str, Any]:
-    return parse_fixed_width(line, LAND_DETAIL_LAYOUT)
 
 
 # ------------------------------------------------------------ APPRAISAL_IMPROVEMENT_INFO.TXT
@@ -276,16 +241,12 @@ def parse_land_detail_line(line: str) -> dict[str, Any]:
 # value at 70-83 is not loaded; the field that is always zero is the
 # omitted-improvement value (100-114).
 IMPROVEMENT_INFO_LAYOUT: tuple[FieldSpec, ...] = (
-    FieldSpec("prop_id", 0, 12, _text),
-    FieldSpec("tax_year", 12, 16, _int_or_none),
-    FieldSpec("imp_id", 16, 28, _text),
-    FieldSpec("improvement_type", 28, 38, _text),
-    FieldSpec("improvement_description", 38, 63, _text),
+    FieldSpec("prop_id", 0, 12, "text"),
+    FieldSpec("tax_year", 12, 16, "whole"),
+    FieldSpec("imp_id", 16, 28, "text"),
+    FieldSpec("improvement_type", 28, 38, "text"),
+    FieldSpec("improvement_description", 38, 63, "text"),
 )
-
-
-def parse_improvement_info_line(line: str) -> dict[str, Any]:
-    return parse_fixed_width(line, IMPROVEMENT_INFO_LAYOUT)
 
 
 # ---------------------------------------------------------- APPRAISAL_IMPROVEMENT_DETAIL.TXT
@@ -294,21 +255,17 @@ def parse_improvement_info_line(line: str) -> dict[str, Any]:
 # export of the same format it holds construction/perimeter codes like
 # "R30,U60,L30,D60", hence the model field is a TextField, not CharField(32).
 IMPROVEMENT_DETAIL_LAYOUT: tuple[FieldSpec, ...] = (
-    FieldSpec("prop_id", 0, 12, _text),
-    FieldSpec("tax_year", 12, 16, _int_or_none),
-    FieldSpec("imp_id", 16, 28, _text),
-    FieldSpec("detail_seq", 28, 40, _int_or_zero),
-    FieldSpec("detail_description", 50, 75, _text),
-    FieldSpec("detail_class_code", 75, 85, _text),
-    FieldSpec("year_built", 85, 89, _int_or_none),
-    FieldSpec("detail_quantity", 93, 108, _decimal_literal),
-    FieldSpec("detail_value", 108, 122, _decimal_literal),
-    FieldSpec("detail_unit", 122, 622, _text),
+    FieldSpec("prop_id", 0, 12, "text"),
+    FieldSpec("tax_year", 12, 16, "whole"),
+    FieldSpec("imp_id", 16, 28, "text"),
+    FieldSpec("detail_seq", 28, 40, "whole_or_zero"),
+    FieldSpec("detail_description", 50, 75, "text"),
+    FieldSpec("detail_class_code", 75, 85, "text"),
+    FieldSpec("year_built", 85, 89, "whole"),
+    FieldSpec("detail_quantity", 93, 108, "decimal"),
+    FieldSpec("detail_value", 108, 122, "decimal"),
+    FieldSpec("detail_unit", 122, 622, "text"),
 )
-
-
-def parse_improvement_detail_line(line: str) -> dict[str, Any]:
-    return parse_fixed_width(line, IMPROVEMENT_DETAIL_LAYOUT)
 
 
 # ------------------------------------------------------------ APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT
@@ -326,17 +283,13 @@ def parse_improvement_detail_line(line: str) -> dict[str, Any]:
 # values across 1,135,870 rows of the 2026 roll) -- not decoded, not needed.
 # `attribute_value` (77:87) is only 10 chars.
 IMPROVEMENT_DETAIL_ATTR_LAYOUT: tuple[FieldSpec, ...] = (
-    FieldSpec("prop_id", 0, 12, _text),
-    FieldSpec("tax_year", 12, 16, _int_or_none),
-    FieldSpec("imp_id", 16, 28, _text),
-    FieldSpec("detail_seq", 28, 40, _int_or_zero),
-    FieldSpec("attribute_type", 52, 77, _text),
-    FieldSpec("attribute_value", 77, 87, _text),
+    FieldSpec("prop_id", 0, 12, "text"),
+    FieldSpec("tax_year", 12, 16, "whole"),
+    FieldSpec("imp_id", 16, 28, "text"),
+    FieldSpec("detail_seq", 28, 40, "whole_or_zero"),
+    FieldSpec("attribute_type", 52, 77, "text"),
+    FieldSpec("attribute_value", 77, 87, "text"),
 )
-
-
-def parse_improvement_detail_attr_line(line: str) -> dict[str, Any]:
-    return parse_fixed_width(line, IMPROVEMENT_DETAIL_ATTR_LAYOUT)
 
 
 # ------------------------------------------------------------------- APPRAISAL_ENTITY_INFO.TXT
@@ -368,46 +321,25 @@ def parse_improvement_detail_attr_line(line: str) -> dict[str, Any]:
 # that separately reduce taxable_value) -- used as this county's cap_account
 # signal for AssessmentHistory.
 ENTITY_INFO_LAYOUT: tuple[FieldSpec, ...] = (
-    FieldSpec("prop_id", 0, 12, _text),
-    FieldSpec("tax_year", 12, 17, _int_or_none),
-    FieldSpec("entity_id", 41, 53, _text),
-    FieldSpec("tax_unit_code", 53, 63, _text),
-    FieldSpec("tax_unit_name", 63, 113, _text),
-    FieldSpec("assessed_value", 148, 163, _money_flat),
-    FieldSpec("taxable_value", 163, 178, _money_flat),
-    FieldSpec("hs_amt", 298, 313, _money_flat),
-    FieldSpec("ov65_amt", 313, 328, _money_flat),
-    FieldSpec("dp_amt", 328, 343, _money_flat),
-    FieldSpec("market_value", 388, 403, _money_flat),
-    FieldSpec("appraised_value", 403, 418, _money_flat),
+    FieldSpec("prop_id", 0, 12, "text"),
+    FieldSpec("tax_year", 12, 17, "whole"),
+    FieldSpec("entity_id", 41, 53, "text"),
+    FieldSpec("tax_unit_code", 53, 63, "text"),
+    FieldSpec("tax_unit_name", 63, 113, "text"),
+    FieldSpec("assessed_value", 148, 163, "decimal"),
+    FieldSpec("taxable_value", 163, 178, "decimal"),
+    FieldSpec("hs_amt", 298, 313, "decimal"),
+    FieldSpec("ov65_amt", 313, 328, "decimal"),
+    FieldSpec("dp_amt", 328, 343, "decimal"),
+    FieldSpec("market_value", 388, 403, "decimal"),
+    FieldSpec("appraised_value", 403, 418, "decimal"),
 )
 
 
-class EntityInfoRow(TypedDict):
-    """One parsed line from APPRAISAL_ENTITY_INFO.TXT; field set/types mirror
-    ENTITY_INFO_LAYOUT exactly. Two independent callers (``cad_refresh``'s
-    ``_load_entity_info`` and ``history_year.examine``) pull fields out of this
-    shape -- typing it means a field renamed here, or a typo at either call site,
-    is a mypy error instead of a silent ``KeyError``/``None`` deep inside a
-    bulk-load loop.
-    """
-
-    prop_id: str
-    tax_year: int | None
-    entity_id: str
-    tax_unit_code: str
-    tax_unit_name: str
-    assessed_value: Decimal | None
-    taxable_value: Decimal | None
-    hs_amt: Decimal | None
-    ov65_amt: Decimal | None
-    dp_amt: Decimal | None
-    market_value: Decimal | None
-    appraised_value: Decimal | None
-
-
-def parse_entity_info_line(line: str) -> EntityInfoRow:
-    return cast(EntityInfoRow, parse_fixed_width(line, ENTITY_INFO_LAYOUT))
+def parse_entity_info_line(line: str) -> dict[str, Any]:
+    return {
+        spec.name: _CASTS[spec.kind](line[spec.start : spec.end]) for spec in ENTITY_INFO_LAYOUT
+    }
 
 
 # --------------------------------------------------------------------------- APPRAISAL_INFO.TXT
@@ -447,32 +379,32 @@ def parse_entity_info_line(line: str) -> EntityInfoRow:
 # circuit_breaker_cap_amount stays last because it ends furthest:
 # PacsFileDescription.minimum_length reads the last field's end.
 INFO_LAYOUT: tuple[FieldSpec, ...] = (
-    FieldSpec("prop_id", 0, 12, _text),
-    FieldSpec("property_type", 12, 17, _text),
-    FieldSpec("tax_year", 17, 22, _int_or_none),
-    FieldSpec("owner_name", 608, 678, _text),
-    FieldSpec("mailing_line1", 693, 753, _text),
-    FieldSpec("mailing_line2", 753, 813, _text),
-    FieldSpec("mailing_line3", 813, 873, _text),
-    FieldSpec("mailing_city", 873, 923, _text),
-    FieldSpec("mailing_state", 923, 973, _text),
-    FieldSpec("mailing_zip5", 978, 983, _text),
-    FieldSpec("mailing_zip4", 983, 987, _text),
-    FieldSpec("situs_prefix", 1039, 1049, _text),
-    FieldSpec("situs_street", 1049, 1099, _text),
-    FieldSpec("situs_suffix", 1099, 1109, _text),
-    FieldSpec("situs_city", 1109, 1139, _text),
-    FieldSpec("situs_zip", 1139, 1149, _text),
-    FieldSpec("land_homestead_value", 1795, 1810, _money_flat),
-    FieldSpec("land_non_homestead_value", 1810, 1825, _money_flat),
-    FieldSpec("improvement_homestead_value", 1825, 1840, _money_flat),
-    FieldSpec("improvement_non_homestead_value", 1840, 1855, _money_flat),
-    FieldSpec("homestead_cap_amount", 1930, 1945, _money_flat),
-    FieldSpec("assessed_value", 1945, 1960, _money_flat),
-    FieldSpec("total_value", 4213, 4227, _money_flat),
-    FieldSpec("situs_number", 4459, 4474, _text),
-    FieldSpec("situs_unit", 4474, 4479, _text),
-    FieldSpec("circuit_breaker_cap_amount", 9067, 9082, _money_flat),
+    FieldSpec("prop_id", 0, 12, "text"),
+    FieldSpec("property_type", 12, 17, "text"),
+    FieldSpec("tax_year", 17, 22, "whole"),
+    FieldSpec("owner_name", 608, 678, "text"),
+    FieldSpec("mailing_line1", 693, 753, "text"),
+    FieldSpec("mailing_line2", 753, 813, "text"),
+    FieldSpec("mailing_line3", 813, 873, "text"),
+    FieldSpec("mailing_city", 873, 923, "text"),
+    FieldSpec("mailing_state", 923, 973, "text"),
+    FieldSpec("mailing_zip5", 978, 983, "text"),
+    FieldSpec("mailing_zip4", 983, 987, "text"),
+    FieldSpec("situs_prefix", 1039, 1049, "text"),
+    FieldSpec("situs_street", 1049, 1099, "text"),
+    FieldSpec("situs_suffix", 1099, 1109, "text"),
+    FieldSpec("situs_city", 1109, 1139, "text"),
+    FieldSpec("situs_zip", 1139, 1149, "text"),
+    FieldSpec("land_homestead_value", 1795, 1810, "decimal"),
+    FieldSpec("land_non_homestead_value", 1810, 1825, "decimal"),
+    FieldSpec("improvement_homestead_value", 1825, 1840, "decimal"),
+    FieldSpec("improvement_non_homestead_value", 1840, 1855, "decimal"),
+    FieldSpec("homestead_cap_amount", 1930, 1945, "decimal"),
+    FieldSpec("assessed_value", 1945, 1960, "decimal"),
+    FieldSpec("total_value", 4213, 4227, "decimal"),
+    FieldSpec("situs_number", 4459, 4474, "text"),
+    FieldSpec("situs_unit", 4474, 4479, "text"),
+    FieldSpec("circuit_breaker_cap_amount", 9067, 9082, "decimal"),
 )
 
 
@@ -481,6 +413,11 @@ def predates_circuit_breaker(record_length: int) -> bool:
     amount but hold every other field, as those of the exports before 2024 do."""
     *older_fields, circuit_breaker = INFO_LAYOUT
     return max(field.end for field in older_fields) <= record_length <= circuit_breaker.start
+
+
+#: Gives Infinity or NaN where Decimal's own arithmetic raises, so that CAD inspection can say
+#: which sum is wrong.
+_UNTRAPPED = Context(traps=[])
 
 
 def _component_total(first: Decimal | None, second: Decimal | None) -> Decimal | None:
@@ -503,17 +440,17 @@ _SITUS_ADDRESS_PARTS = (
 _KNOWN_ZIP_RE = re.compile(r"(?!00000)[0-9]{5}(-[0-9]{4})?")
 
 
-def parse_info_line(line: str) -> dict[str, Any]:
-    data = parse_fixed_width(line, INFO_LAYOUT)
+def account_fields(read: Mapping[str, Any]) -> dict[str, Any]:
+    """The fields of one account, from those of INFO_LAYOUT as the reader gives them."""
+    data = dict(read)
     address_parts = [data.pop(name) for name in _SITUS_ADDRESS_PARTS]
     data["situs_address"] = " ".join(part for part in address_parts if part)
-    # Not a cast in INFO_LAYOUT: malformed_numeric_fields takes any cast but _text for a number.
     if not _KNOWN_ZIP_RE.fullmatch(data["situs_zip"]):
         data["situs_zip"] = ""
     lines = [data.pop(name) for name in ("mailing_line1", "mailing_line2", "mailing_line3")]
     data["mailing_address"] = " ".join(line for line in lines if line)
-    zip5 = data.pop("mailing_zip5", "") or ""
-    zip4 = data.pop("mailing_zip4", "") or ""
+    zip5 = data.pop("mailing_zip5")
+    zip4 = data.pop("mailing_zip4")
     data["mailing_zip"] = f"{zip5}-{zip4}" if zip5 and zip4 else zip5
     data["land_value"] = _component_total(
         data.pop("land_homestead_value"), data.pop("land_non_homestead_value")
@@ -532,7 +469,6 @@ class PacsFileDescription:
     layout: tuple[FieldSpec, ...]
     required_fields: tuple[str, ...]
     identity_key: tuple[str, ...]
-    parse_fn: Callable[[str], Mapping[str, Any]]
 
     @property
     def minimum_length(self) -> int:
@@ -548,42 +484,36 @@ INFO_DESCRIPTION = PacsFileDescription(
     layout=INFO_LAYOUT,
     required_fields=("prop_id",),
     identity_key=("prop_id",),
-    parse_fn=parse_info_line,
 )
 LAND_DETAIL_DESCRIPTION = PacsFileDescription(
     filename="APPRAISAL_LAND_DETAIL.TXT",
     layout=LAND_DETAIL_LAYOUT,
     required_fields=("prop_id",),
     identity_key=("prop_id", "land_seq"),
-    parse_fn=parse_land_detail_line,
 )
 IMPROVEMENT_INFO_DESCRIPTION = PacsFileDescription(
     filename="APPRAISAL_IMPROVEMENT_INFO.TXT",
     layout=IMPROVEMENT_INFO_LAYOUT,
     required_fields=("prop_id", "imp_id"),
     identity_key=("prop_id", "imp_id"),
-    parse_fn=parse_improvement_info_line,
 )
 IMPROVEMENT_DETAIL_DESCRIPTION = PacsFileDescription(
     filename="APPRAISAL_IMPROVEMENT_DETAIL.TXT",
     layout=IMPROVEMENT_DETAIL_LAYOUT,
     required_fields=("prop_id", "imp_id"),
     identity_key=("prop_id", "imp_id", "detail_seq"),
-    parse_fn=parse_improvement_detail_line,
 )
 IMPROVEMENT_DETAIL_ATTR_DESCRIPTION = PacsFileDescription(
     filename="APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT",
     layout=IMPROVEMENT_DETAIL_ATTR_LAYOUT,
     required_fields=("prop_id", "imp_id"),
     identity_key=("prop_id", "imp_id", "detail_seq", "attribute_type", "attribute_value"),
-    parse_fn=parse_improvement_detail_attr_line,
 )
 ENTITY_INFO_DESCRIPTION = PacsFileDescription(
     filename="APPRAISAL_ENTITY_INFO.TXT",
     layout=ENTITY_INFO_LAYOUT,
     required_fields=("prop_id", "tax_unit_code"),
     identity_key=("prop_id", "tax_unit_code"),
-    parse_fn=parse_entity_info_line,
 )
 
 # Declared in the preflight and inspection pass order.
