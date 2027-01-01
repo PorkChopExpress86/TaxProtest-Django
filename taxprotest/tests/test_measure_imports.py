@@ -134,6 +134,14 @@ class DiskSpaceTests(SimpleTestCase):
         self.check(free=50)
 
 
+class KeptDatabaseTests(SimpleTestCase):
+    def test_a_database_that_is_being_dropped_is_not_listed(self):
+        # PostgreSQL gives no size for it while another session drops it.
+        rows = [("kept", 5), ("going", None)]
+        with patch.object(harness, "_query", return_value=rows):
+            self.assertEqual(harness._databases(None), {"kept": 5})
+
+
 class RecordedImportTests(TransactionTestCase):
     """Each import of each county, in this process, on files that it can publish."""
 

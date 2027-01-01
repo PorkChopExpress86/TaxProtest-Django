@@ -417,14 +417,14 @@ def _query(server: Any, sql: str, *parameters: object) -> list[tuple]:
 
 def _databases(server: Any) -> dict[str, int]:
     """The databases that this tool created, with the bytes that each takes."""
-    return dict(
-        _query(
-            server,
-            "SELECT datname, pg_database_size(oid) FROM pg_database "
-            "WHERE shobj_description(oid, 'pg_database') = %s ORDER BY datname",
-            DATABASE_COMMENT,
-        )
+    rows = _query(
+        server,
+        "SELECT datname, pg_database_size(oid) FROM pg_database "
+        "WHERE shobj_description(oid, 'pg_database') = %s ORDER BY datname",
+        DATABASE_COMMENT,
     )
+    # One without a size is being dropped by another run.
+    return {name: size for name, size in rows if size is not None}
 
 
 def _create_database(server: Any, name: str, *, start_from: str | None) -> None:
