@@ -40,7 +40,7 @@ helper() {
 case "${1:-}" in
   stage)
     [[ $# -le 4 && "${2:-}" =~ ^[0-9]+$ && "${3:-}" =~ ^[0-9]+$ ]] || usage
-    [[ "${4:-}" =~ ^(|damaged|missing|utf-16|clash)$ ]] || usage
+    [[ "${4:-}" =~ ^(damaged|missing|utf-16|clash)?$ ]] || usage
     helper "$@"
     ;;
   state)
