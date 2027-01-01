@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Behavior checks for scripts/production-status, .github/scripts/report-production and scripts/update-local.
-# Runs with Bash, jq, a real git repository in a temporary directory, and fake gh, docker, curl and sleep; it
-# never contacts GitHub, a Docker daemon or a site.
+# Behavior checks for scripts/production-status, .github/scripts/report-production, the command of
+# .github/workflows/production-status.yml and scripts/update-local. Runs with Bash, jq, a real git repository in a
+# temporary directory, and fake gh, docker, curl, sleep, ssh and ssh-keyscan; it never contacts GitHub, a Docker
+# daemon, a server or a site.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

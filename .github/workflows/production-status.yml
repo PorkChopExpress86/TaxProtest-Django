@@ -34,8 +34,8 @@ jobs:
           mkdir -p "$HOME/.ssh"
           (umask 077; printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/deploy_key")
           ssh-keyscan -T 20 -p "$SERVER_PORT" "$SERVER_HOST" >> "$HOME/.ssh/known_hosts" 2>/dev/null
-          # The server can limit the key to the commands it knows, this one included: docs/guides/DEPLOYMENT.md
-          # says how. So the command never varies, and the script is the one of the deployed checkout.
+          # The server can limit the key to the commands it knows. docs/guides/DEPLOYMENT.md gives this one for the
+          # operator to allow, so it never varies, and the script is the one of the deployed checkout.
           ssh -n -i "$HOME/.ssh/deploy_key" -p "$SERVER_PORT" \
               -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
               -o ServerAliveInterval=30 -o ServerAliveCountMax=6 \
