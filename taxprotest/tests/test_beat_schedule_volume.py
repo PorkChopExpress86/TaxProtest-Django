@@ -7,7 +7,10 @@ The file has to outlive the container too: beat reads from it when each task las
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path, PurePosixPath
 
 import yaml
@@ -49,6 +52,21 @@ class BeatScheduleVolumeTests(SimpleTestCase):
         self.assertIn(volume, volumes)
         # A fixed name or an external volume would be shared with a throwaway stack.
         self.assertFalse({"name", "external"} & set(volumes[volume] or {}))
+
+    def test_celery_takes_the_place_of_the_file_from_the_setting(self):
+        # In a new process: this one imported the Celery app without the setting.
+        place = "/somewhere/else/celerybeat-schedule"
+        code = "from taxprotest.celery import app; print(app.conf.beat_schedule_filename)"
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=ROOT,
+            env={**os.environ, SETTING: place},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+        self.assertEqual(result.stdout.strip(), place)
 
     def test_production_leaves_the_schedule_file_where_it_is(self):
         production = _compose(PRODUCTION_COMPOSE)
