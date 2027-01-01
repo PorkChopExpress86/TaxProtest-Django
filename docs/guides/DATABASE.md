@@ -263,6 +263,10 @@ When the recorded years and the rows of the property file show that the files on
 different years, a full import with `--skip-download` is refused whatever year is named. Run it
 without `--skip-download` or `--skip-extract`.
 
+A download keeps a file on the disk that has the size and date of HCAD's. To fetch every file again, add
+`--force-download` to `import_all_data`, `etl_pipeline run`, `etl_pipeline download` or
+`import_assessment_history`.
+
 `etl_pipeline download` uses `ETL_DATA_YEAR`, then the current calendar year: before a building or
 GIS import with `--skip-download`, give it `--year` with the published source year.
 
@@ -302,8 +306,11 @@ only from that year's own files:
   with a warning and keeps them. A year that has none loads its certified values with a warning. A
   file in a subfolder of the zip or under another spelling, such as capitals, is not read.
 - **No real-account file posted for the newest year:** the year is skipped with a warning and its
-  stored rows stay. When only one year was requested, or when an older year's file is missing, the
-  import fails.
+  stored rows stay. Without `--skip-years-not-offered`, when only one year was requested, or when an
+  older year's file is missing, the import fails.
+- **With `--skip-years-not-offered`:** any requested year whose real-account file HCAD does not have,
+  older or newest, is skipped in the same way. The operation's evidence lists all of these years as
+  `years_not_offered`. The import still fails when HCAD has none of the years.
 - **Rows of another year in a file:** they are skipped, with a warning that counts them. A
   real-account file with no rows for its year fails the import; a hearing file with none leaves the
   year's certified values, with a warning.
@@ -341,7 +348,9 @@ docker compose exec web python manage.py etl_pipeline download --source "Real Ju
 ```
 
 It prints the url for an unchanged file too. Check its year here as well: when HCAD does not have the
-file of the year you asked for, this command also falls back to the year before.
+file of the year you asked for, this command also falls back to the year before. Add `--exact-year` to
+refuse that: when HCAD does not have the year's file, the command then fails, and removes any
+`Real_jur_exempt.zip` and `Real_jur_exempt` folder on the disk, so that no import takes them for that year's.
 
 Then load the tax rows:
 
@@ -521,7 +530,9 @@ a held candidate can no longer be approved once new rates have changed what it s
 Command 3 saves each year as soon as it has checked it. After a failed import, the good years before the
 error are loaded, and later years are as they were. Until the import is run again without an error, the
 site can show new and old years side by side. Running the same command again is safe: a good year's rows
-replace its earlier ones.
+replace its earlier ones. The Import operation in Django admin stores under `year_outcomes` in its evidence
+whether each year was `loaded`, `not_offered` by BCAD, `offered_several_times` or `failed`. A dry run stores
+none. The Brazoria history import does the same.
 
 BCAD can publish a rate of 0 for a unit that has not adopted its rate yet. `import_brazos_tax_rates` then
 stores no rate for that unit, removes the one stored for the same year, and names the unit in a warning:
@@ -672,11 +683,12 @@ was loaded without one.
    ```
 
 **When a warning says that `refresh_brazos_annual` cannot load a file:** the command needs both files of one
-year, and it takes only BCAD's newest GIS archive. That archive can come long after the certified export: the
-one for 2025 is dated May 2026.
+year. The GIS archive can come long after the certified export: the one for 2025 is dated May 2026.
+With `--year`, the command takes the two files that BCAD lists for that year. Without it, it takes BCAD's
+newest certified export, and fails when BCAD's newest GIS archive is of another year.
 
 **When an import or a warning says that BCAD lists more than one GIS archive for a year:** no import chooses
-between them, so each import that reads the GIS page stops until BCAD lists one. To load one now, download it
+between them, so each import that takes the archive of that year stops until BCAD lists one. To load one now, download it
 from BCAD, and the certified export of the same year too, because `--skip-download` takes both from disk. Put
 them in the download folder and run the refresh:
 
@@ -873,18 +885,17 @@ imports, hold here too.
 4. If the folder also had certified zips of other years, which a history import downloaded, run
    `import_brazos_assessment_history` with `--force` for these years.
 
-**If the refresh is refused** with `BCAD GIS portal selected source year <other year>, not requested source year
-<year>.`, the published data is as it was. BCAD's newest GIS archive is then of another year, and the command
-downloads no other. What to do depends on the GIS zips that you can get: from the download folder, from a kept
-folder, or from [BCAD's GIS page](https://brazoscad.org/tax-information/gis/), which lists older years too and
-from where you can download by hand. The zips of 2020 to 2024 there hold several parcel layers, and every
+**If the refresh is refused** with `BCAD lists no GIS archive for <year>`, the published data is as it was. What
+to do depends on the GIS zips that you can get: from the download folder, from a kept
+folder, or of an earlier year from [BCAD's GIS page](https://brazoscad.org/tax-information/gis/). The zips of
+2020 to 2024 there hold several parcel layers, and every
 import refuses them. Whichever row applies, do step 4 afterwards too.
 
-| GIS zip that you can get | BCAD's newest | What to do | Result |
-|---|---|---|---|
-| Of the published year | Any other year | [Load both zips from disk](#both-brazos-zips-from-disk) | Complete, and never without coordinates |
-| None of the published year or an earlier one | A later year | Nothing. Do **not** run `load_brazos_cad`: no command could then load coordinates | The published data stays as it is |
-| Of an earlier year only | Any other year | [Load the roll, then the earlier coordinates](#the-brazos-roll-with-earlier-coordinates) | Without coordinates between the two commands. Then with the earlier ones, but without the living areas and other facts of the parcel data |
+| GIS zip that you can get | What to do | Result |
+|---|---|---|
+| Of the published year | [Load both zips from disk](#both-brazos-zips-from-disk) | Complete, and never without coordinates |
+| None of the published year or an earlier one | Nothing. Do **not** run `load_brazos_cad`: no command could then load coordinates | The published data stays as it is |
+| Of an earlier year only | [Load the roll, then the earlier coordinates](#the-brazos-roll-with-earlier-coordinates) | Without coordinates between the two commands. Then with the earlier ones, but without the living areas and other facts of the parcel data |
 
 ##### Both Brazos zips from disk
 
@@ -928,7 +939,7 @@ When `load_brazos_cad` has published, no home has coordinates, so there are no c
 the parcel layer of the published year, use the first of these that fits:
 
 - With both zips of that year: [load both zips from disk](#both-brazos-zips-from-disk).
-- When BCAD's newest GIS archive is of that year:
+- When BCAD lists one GIS archive of that year:
 
   ```bash
   docker compose exec web python manage.py refresh_brazos_annual --year <year> --force
@@ -940,7 +951,7 @@ the parcel layer of the published year, use the first of these that fits:
   docker compose exec web python manage.py load_brazos_gis --skip-download --year <year>
   ```
 
-  When BCAD's newest is of that year, this also works without `--skip-download` and without the zip.
+  When BCAD lists one GIS archive of that year, this also works without `--skip-download` and without the zip.
 
 Each ends with a candidate that is `awaiting_review`, with the reason `comparable: eligible comparison baseline
 unavailable`: approve and apply it in Django admin. With only a GIS zip of an earlier year, run the second

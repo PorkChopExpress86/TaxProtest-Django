@@ -100,7 +100,8 @@ _Avoid_: source archive, coordinate cache, command log
 A non-annual update that adds coordinates to the active property snapshot's
 year, for the properties that own a residential improvement and have no
 coordinates, from Brazos County's 911 address points and then from the US Census
-geocoder. A property that it places and that has no living area also gets the
+geocoder, unless the request leaves the geocoder out. A property that it places
+and that has no living area also gets the
 one in the certified export. It records the source of every coordinate it
 writes; it never creates an Annual refresh and never supplies tax impact. A later
 import with parcel data keeps its positions, and one without loses them.

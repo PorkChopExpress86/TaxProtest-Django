@@ -63,7 +63,7 @@ ANOTHER = (
 )
 ANOTHER_BLOCKED = (
     "BCAD has posted another 2026 certified export, dated 2026-12-20. refresh_brazos_annual "
-    "cannot load it now, because BCAD's newest GIS archive is for {gis_year}."
+    "cannot load it now, because BCAD lists no GIS archive for 2026."
 )
 NEWER_YEAR = (
     "BCAD has posted property data for 2027. The published data is for 2026. Load it with: "
@@ -77,8 +77,8 @@ HALF_A_YEAR = (
 )
 YEARS_APART = (
     "BCAD has posted the 2027 certified export, but its newest GIS archive is for 2028. The "
-    "published data is for 2026. refresh_brazos_annual cannot load 2027, and cannot load 2028 "
-    "until its certified export is there too."
+    "published data is for 2026. refresh_brazos_annual cannot load 2027 until its GIS archive is "
+    "there too, and cannot load 2028 until its certified export is there too."
 )
 
 
@@ -360,14 +360,30 @@ class AnotherFileTests(SourceCheckTestCase):
         self.assertEqual(self.longitude(YEAR), NEWER_LONGITUDE)
         self.assertEqual(self.check().warnings, [])
 
-    def test_no_command_is_named_while_the_newest_gis_archive_is_of_another_year(self):
+    def test_no_command_is_named_while_bcad_lists_no_gis_archive_of_the_year(self):
         self.offer(CAD, YEAR, certified_archive(YEAR, NEWER_VALUE), posted=POSTED_AGAIN)
         self.offer(GIS, YEAR + 1, self.parcels(newer=True))
+        self.list_links(GIS, YEAR, [])
 
-        self.assertEqual(self.check().warnings, [ANOTHER_BLOCKED.format(gis_year=2027)])
+        self.assertEqual(self.check().warnings, [ANOTHER_BLOCKED])
 
-        with self.bcad.online(), self.assertRaisesMessage(CommandError, "source year 2027"):
+        with self.bcad.online(), self.assertRaisesMessage(CommandError, "no GIS archive for 2026"):
             self.run_command("refresh_brazos_annual", "--year", str(YEAR), "--force", download=True)
+
+    def test_a_newer_gis_archive_hides_no_file_of_the_published_year(self):
+        """The refresh takes the archive of the year that it is given (#693)."""
+        self.offer(CAD, YEAR, certified_archive(YEAR, NEWER_VALUE), posted=POSTED_AGAIN)
+        self.offer(GIS, YEAR, self.parcels(newer=True), posted=POSTED_AGAIN)
+        self.offer(GIS, YEAR + 1, self.parcels())
+        (warning,) = self.check().warnings
+        self.assertEqual(
+            warning, ANOTHER.format(files="certified export and GIS archive", dated="2026-12-20")
+        )
+
+        self.follow(warning)
+
+        self.assertEqual(self.longitude(YEAR), NEWER_LONGITUDE)
+        self.assertEqual(self.check().warnings, [])
 
 
 class TaxRateTests(SourceCheckTestCase):
@@ -595,9 +611,35 @@ class NewerYearTests(SourceCheckTestCase):
 
         self.assertEqual(self.check().warnings, [YEARS_APART])
 
-        for year, reason in ((YEAR + 1, "source year 2028"), (YEAR + 2, "archive for 2028")):
+        for year, reason in (
+            (YEAR + 1, "no GIS archive for 2027"),
+            (YEAR + 2, "certified archive for 2028"),
+        ):
             with self.bcad.online(), self.assertRaisesMessage(CommandError, reason):
                 self.run_command("refresh_brazos_annual", "--year", str(year), download=True)
+
+    def test_a_gis_archive_of_a_still_newer_year_hides_no_complete_year(self):
+        self.offer(GIS, YEAR + 1, self.parcels(newer=True))
+        self.offer(GIS, YEAR + 2, self.parcels())
+        (warning,) = self.check().warnings
+        self.assertEqual(warning, NEWER_YEAR)
+
+        self.follow(warning)
+
+        self.assertEqual(BrazosPropertySnapshot.objects.get(is_active=True).tax_year, YEAR + 1)
+        self.assertEqual(self.longitude(YEAR + 1), NEWER_LONGITUDE)
+
+    def test_a_newer_year_with_two_gis_archives_cannot_be_loaded(self):
+        urls = [f"https://brazoscad.org/{name}.zip" for name in ("one", "two")]
+        self.list_links(GIS, YEAR + 1, urls)
+
+        self.assertEqual(
+            self.check().warnings,
+            [
+                "BCAD's GIS page could not be checked: BCAD lists more than one GIS archive for "
+                f"2027: {urls[0]} and {urls[1]}"
+            ],
+        )
 
     def test_a_newer_year_leaves_out_another_file_for_the_published_one(self):
         self.offer(GIS, YEAR + 1, self.parcels(newer=True))
@@ -614,7 +656,7 @@ class NewerYearTests(SourceCheckTestCase):
             [ANOTHER.format(files="certified export", dated="2026-12-20"), HALF_A_YEAR],
         )
 
-        with self.bcad.online(), self.assertRaisesMessage(CommandError, "source year 2026"):
+        with self.bcad.online(), self.assertRaisesMessage(CommandError, "no GIS archive for 2027"):
             self.run_command("refresh_brazos_annual", "--year", str(YEAR + 1), download=True)
 
     def test_the_export_alone_while_the_gis_page_cannot_be_read(self):
