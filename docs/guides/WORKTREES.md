@@ -194,9 +194,9 @@ An abandoned branch gets the same cleanup, but `worktree-done` refuses unmerged 
 you delete them.
 
 Leave what is shared: the `taxprotest-dc-<hash>` Postgres with its volume, which every checkout uses, the dev
-images, and the main stack (`taxprotest-web`, `-worker`, `-beat`, `-postgres`, `-redis` and the volume
-`taxprotest-django_pgdata`). `docker system prune`, `docker volume prune` and `docker container prune` do not
-know whose things they delete, so do not run them.
+images, and the main stack (`taxprotest-web`, `-worker`, `-beat`, `-postgres`, `-redis` and the volumes
+`taxprotest-django_pgdata` and `taxprotest-django_beat_schedule`). `docker system prune`,
+`docker volume prune` and `docker container prune` do not know whose things they delete, so do not run them.
 
 ## Harris ETL benchmark
 

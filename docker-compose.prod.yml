@@ -119,7 +119,8 @@ services:
 
 volumes:
   # External, so Compose never deletes the live database: `docker compose down -v` keeps it.
-  # A new server creates it once (docs/guides/DEPLOYMENT.md, "First-time deployment").
+  # That command does delete `beat_schedule` of the base file: when beat last sent each task.
+  # A new server creates `pgdata` once (docs/guides/DEPLOYMENT.md, "First-time deployment").
   pgdata: !override
     external: true
     name: ${COMPOSE_PROJECT_NAME}_pgdata

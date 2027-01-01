@@ -126,6 +126,7 @@ services:
       - PROJECT_REPORT_DIR=${PROJECT_REPORT_DIR:-/app/counties/harris/var/reports}
       - BCAD_DOWNLOAD_DIR=${BCAD_DOWNLOAD_DIR:-/app/counties/brazos/var/downloads}
       - BCAD_EXTRACT_DIR=${BCAD_EXTRACT_DIR:-/app/counties/brazos/var/extracted}
+      - CELERY_BEAT_SCHEDULE_FILENAME=/var/lib/celerybeat/celerybeat-schedule
     depends_on:
       postgres:
         condition: service_healthy
@@ -133,6 +134,9 @@ services:
         condition: service_healthy
     volumes:
       - .:/app
+      # Not in the checkout: on Docker Desktop for Windows, beat dies with SIGBUS as it starts when
+      # its schedule file is in a folder shared from Windows. The Dockerfile makes the mount point.
+      - beat_schedule:/var/lib/celerybeat
     command: celery -A taxprotest beat --loglevel=info
 
   # Lightweight dev service for linting, type checking, and testing.
@@ -242,3 +246,5 @@ services:
 volumes:
   pgdata:
     driver: local
+  # When beat last sent each task. With an empty one, an overdue task waits for its next turn.
+  beat_schedule:

@@ -79,7 +79,7 @@ for page in /healthz/ / /brazos/ /brazoria/; do
   echo "$page $status"
 done
 
-# On Windows beat can crash at its start several times in a row before it stays up (#743).
+# `up` also succeeds when beat then crashes and restarts again and again, so wait until one start has lasted.
 deadline=$((SECONDS + seconds))
 beat() { docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' taxprotest-beat; }
 while before="$(beat)"; sleep "$STEADY_SECONDS"; [[ "$before" != running\ * ]] || [ "$before" != "$(beat)" ]; do
