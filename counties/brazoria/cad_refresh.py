@@ -9,9 +9,9 @@ Pipeline:
      BCAD offers now. A zip that was not downloaded is compared by its size.
   3. Extract the archive to BRAZORIA_EXTRACT_DIR/<year>/ and locate the real
      (timestamp-prefixed) APPRAISAL_*.TXT files.
-  4. Parse each fixed-width .TXT file (see counties/brazoria/parsers/pacs.py for the
-     verified field layout) and write its rows with COPY, scoped to (and replacing)
-     only that tax_year's existing rows.
+  4. Read each fixed-width .TXT file with the Rust reader (see
+     counties/brazoria/parsers/pacs.py for the verified field layout) and write its rows
+     with COPY, scoped to (and replacing) only that tax_year's existing rows.
 
 Only fields with reliable evidence from an export of this format are ingested — see
 counties/brazoria/models.py and counties/brazoria/parsers/pacs.py docstrings for exactly
@@ -45,10 +45,10 @@ from __future__ import annotations
 import logging
 import re
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, ClassVar, TypeVar, cast
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from django.conf import settings
 from django.core.management.base import CommandError
@@ -64,7 +64,6 @@ from counties.brazoria.models import (
     PropertyImprovementDetail,
     PropertyLand,
 )
-from counties.brazoria.parsers import pacs
 from counties.brazoria.parsers.pacs import (
     ENTITY_INFO_DESCRIPTION,
     IMPROVEMENT_DETAIL_ATTR_DESCRIPTION,
@@ -73,9 +72,9 @@ from counties.brazoria.parsers.pacs import (
     INFO_DESCRIPTION,
     LAND_DETAIL_DESCRIPTION,
     PACS_FILE_DESCRIPTIONS,
-    EntityInfoRow,
     PacsFileDescription,
-    iter_pacs_records,
+    account_fields,
+    open_pacs_reader,
     predates_circuit_breaker,
     row_fingerprint,
 )
@@ -100,14 +99,61 @@ from counties.brazoria.stage_contract import (
 )
 from counties.brazoria.stage_reporting import SilentStageReporter, StageReporter
 from counties.brazoria.tax_units import whole_property_rank
-from counties.common.copy_text import replace_year, temporary_table
+from counties.common.copy_text import (
+    NUL_REFUSAL,
+    replace_year,
+    replace_year_with_text,
+    temporary_table,
+)
 from counties.common.import_source_selection import warn_of_newer_version, working_source_root
 from counties.common.models import ImportOperation
 from counties.common.tax_models import PropertyJurisdictionExemption
 
+if TYPE_CHECKING:
+    from hcad_fast import PacsBatch, PacsProblem, PacsReader, PacsRules
+
 logger = logging.getLogger("brazoria_cad")
 
-_Record = TypeVar("_Record", bound=Mapping[str, object])
+
+class _Detail(NamedTuple):
+    """The fields of a detail that make the facts of its improvement and of its home."""
+
+    record: int
+    prop_id: str
+    imp_id: str
+    detail_description: str
+    detail_class_code: str
+    year_built: int | None
+    detail_quantity: Decimal | None
+    detail_value: Decimal | None
+
+
+class _Attribute(NamedTuple):
+    record: int
+    prop_id: str
+    imp_id: str
+    detail_seq: int
+    attribute_type: str
+    attribute_value: str
+
+
+class _Entity(NamedTuple):
+    """What one taxing entity has of one property."""
+
+    record: int
+    prop_id: str
+    tax_unit_code: str
+    tax_unit_name: str
+    assessed_value: Decimal | None
+    taxable_value: Decimal | None
+    hs_amt: Decimal | None
+    ov65_amt: Decimal | None
+    dp_amt: Decimal | None
+
+
+def _names(row_type: type[_Detail | _Attribute | _Entity]) -> tuple[str, ...]:
+    """The fields to ask the reader for. It adds the record's number, which comes first."""
+    return row_type._fields[1:]
 
 
 # Only these three exemption-amount fields are ingested; unverified exemption
@@ -212,11 +258,6 @@ def _parse_bathrooms(raw: str) -> tuple[Decimal | None, int | None]:
     return None, None
 
 
-def _exemption_amounts(fields: EntityInfoRow) -> dict[str, Decimal | None]:
-    values = cast(dict[str, Decimal | None], fields)
-    return {name: values[name] for name, _ in EXEMPTION_AMOUNT_FIELDS}
-
-
 def _attr_int_or_none(raw: str) -> int | None:
     """For "Number of Bedrooms"/"Number of Rooms" -- blank or non-numeric -> None."""
     text = raw.strip()
@@ -226,6 +267,14 @@ def _attr_int_or_none(raw: str) -> int | None:
         return int(text)
     except ValueError:
         return None
+
+
+def _exemptions(row: _Entity) -> list[tuple[str, str, Decimal]]:
+    """The field, the code and the amount of each exemption that ``row`` has."""
+    amounts = {"hs_amt": row.hs_amt, "ov65_amt": row.ov65_amt, "dp_amt": row.dp_amt}
+    return [
+        (name, code, amount) for name, code in EXEMPTION_AMOUNT_FIELDS if (amount := amounts[name])
+    ]
 
 
 def _require_matching_tax_year(filename: str, record_year: int | None, tax_year: int) -> None:
@@ -257,21 +306,53 @@ CAD_LOAD_ORDER: tuple[PacsFileDescription, ...] = (
 )
 
 
-def _parsed_names(description: PacsFileDescription) -> tuple[str, ...]:
-    """The fields that each parsed row of a file has."""
-    return tuple(description.parse_fn(" " * description.minimum_length))
+#: The files whose rows are stored as they are read, each with its model. The year built of a
+#: detail is the exception: it has no column there.
+_STORED_AS_READ: dict[PacsFileDescription, type[models.Model]] = {
+    LAND_DETAIL_DESCRIPTION: PropertyLand,
+    IMPROVEMENT_INFO_DESCRIPTION: PropertyImprovement,
+    IMPROVEMENT_DETAIL_DESCRIPTION: PropertyImprovementDetail,
+}
+
+
+def _checked_batches(
+    reader: PacsReader, description: PacsFileDescription, tax_year: int
+) -> Iterator[PacsBatch]:
+    """The batches of ``reader`` for the load. Inspection refused the other problems."""
+    for batch in reader:
+        for problem in batch.problems:
+            if problem.kind == "unexpected":
+                _require_matching_tax_year(description.filename, problem.value, tax_year)
+            elif problem.kind == "nul":
+                raise ValueError(NUL_REFUSAL)
+        yield batch
+
+
+def _warn_of_copies(text_file: Path, copies: int) -> None:
+    """Certified exports do repeat rows byte for byte (the 2026 roll has 2,584 in
+    APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT), so rejecting the source would block a real
+    import. Dropping them keeps persist from raising IntegrityError on unique-constrained
+    tables and from doubling PropertyExtraFeature, which has no unique constraint. Inspection
+    counts the same duplicates into ``duplicates_by_file`` and still rejects rows that share a
+    key but differ.
+    """
+    if copies:
+        logger.warning("%s: dropped %d exact duplicate source rows", text_file.name, copies)
+
+
+_INFO_NAMES = tuple(spec.name for spec in INFO_DESCRIPTION.layout)
+
+
+def _account(values: tuple[Any, ...]) -> tuple[int, dict[str, Any]]:
+    """The record's number and the account of a row that has all fields of the layout."""
+    record, *read = values
+    return record, account_fields(dict(zip(_INFO_NAMES, read, strict=True)))
 
 
 class CadRefreshStage:
     """Prepare, persist, and clean up the certified CAD source for one year."""
 
     name = "cad"
-
-    _PLAIN_LOAD_MODELS: ClassVar[dict[PacsFileDescription, type]] = {
-        INFO_DESCRIPTION: PropertyAccount,
-        LAND_DETAIL_DESCRIPTION: PropertyLand,
-        IMPROVEMENT_INFO_DESCRIPTION: PropertyImprovement,
-    }
 
     def __init__(self, reporter: StageReporter | None = None):
         self._reporter = reporter or SilentStageReporter()
@@ -315,48 +396,81 @@ class CadRefreshStage:
 
     # ------------------------------------------------------------------ ingest
 
-    def _iter_unique_records(
-        self, text_file: Path, parse_fn: Callable[[str], _Record]
-    ) -> Iterator[_Record]:
-        """Yield each parsed record once, dropping exact duplicate source rows.
-
-        Certified exports do repeat rows byte for byte (the 2026 roll has 2,584
-        in APPRAISAL_IMPROVEMENT_DETAIL_ATTR.TXT), so rejecting the source would
-        block a real import. Dropping them here
-        keeps persist from raising IntegrityError on unique-constrained tables
-        and from doubling PropertyExtraFeature, which has no unique constraint.
-        Inspection counts the same duplicates into ``duplicates_by_file`` and
-        still rejects rows that share a key but differ.
-        """
-        seen: set[bytes] = set()
-        duplicates = 0
-        for source_record in iter_pacs_records(text_file):
-            fields = parse_fn(source_record.text)
-            # A digest keeps memory flat on the largest files.
-            fingerprint = row_fingerprint(fields)
-            if fingerprint in seen:
-                duplicates += 1
-                continue
-            seen.add(fingerprint)
-            yield fields
-        if duplicates:
-            logger.warning("%s: dropped %d exact duplicate source rows", text_file.name, duplicates)
-
-    def _iter_year_matched_records(
-        self, description: PacsFileDescription, text_file: Path, tax_year: int
-    ) -> Iterator[dict[str, Any]]:
-        """Yield unique parsed records, checking that any record year present is ``tax_year``."""
-        for record in self._iter_unique_records(text_file, description.parse_fn):
-            _require_matching_tax_year(description.filename, record.get("tax_year"), tax_year)
-            yield dict(record)
-
     def _load_file(self, description: PacsFileDescription, text_file: Path, tax_year: int) -> int:
         # Scoped to this tax_year (not a blind TRUNCATE) so re-running for one
         # year doesn't destroy other years' already-loaded data.
+        if description is INFO_DESCRIPTION:
+            return self._load_accounts(text_file, tax_year)
+        return self._load_as_read(description, text_file, tax_year)
+
+    def _load_accounts(self, text_file: Path, tax_year: int) -> int:
+        blank = {spec.name: "" if spec.kind == "text" else None for spec in INFO_DESCRIPTION.layout}
+
+        def accounts() -> Iterator[dict[str, Any]]:
+            reader = open_pacs_reader(
+                text_file,
+                INFO_DESCRIPTION.layout,
+                expected={"tax_year": tax_year},
+                rows=_INFO_NAMES,
+            )
+            # The reader drops the rows that are equal as read. These are equal as stored.
+            seen: set[bytes] = set()
+            copies = 0
+            for batch in _checked_batches(reader, INFO_DESCRIPTION, tax_year):
+                for _, fields in map(_account, batch.rows):
+                    fingerprint = row_fingerprint(fields)
+                    if fingerprint in seen:
+                        copies += 1
+                        continue
+                    seen.add(fingerprint)
+                    yield fields
+            _warn_of_copies(text_file, reader.duplicates + copies)
+
         return replace_year(
-            self._PLAIN_LOAD_MODELS[description],
-            _parsed_names(description),
-            self._iter_year_matched_records(description, text_file, tax_year),
+            PropertyAccount,
+            account_fields(blank),
+            accounts(),
+            tax_year=tax_year,
+            source_file=text_file.name,
+            log=logger,
+        )
+
+    def _load_as_read(
+        self,
+        description: PacsFileDescription,
+        text_file: Path,
+        tax_year: int,
+        *,
+        not_stored: str | None = None,
+        rows: Sequence[str] = (),
+        collect: Callable[[PacsBatch], None] = lambda batch: None,
+    ) -> int:
+        """Load a file whose rows are stored as they are read, straight from the Rust reader.
+
+        ``collect`` gets each batch on the way, with the fields ``rows`` of its rows.
+        """
+        names = [
+            spec.name for spec in description.layout if spec.name not in ("tax_year", not_stored)
+        ]
+
+        def blocks(common: Sequence[str | None]) -> Iterator[bytes]:
+            reader = open_pacs_reader(
+                text_file,
+                description.layout,
+                expected={"tax_year": tax_year},
+                rows=rows,
+                copy=names,
+                constants=common,
+            )
+            for batch in _checked_batches(reader, description, tax_year):
+                collect(batch)
+                yield batch.copy_text
+            _warn_of_copies(text_file, reader.duplicates)
+
+        return replace_year_with_text(
+            _STORED_AS_READ[description],
+            names,
+            blocks,
             tax_year=tax_year,
             source_file=text_file.name,
             log=logger,
@@ -369,7 +483,7 @@ class CadRefreshStage:
         quality class come from the dominant main-area row. The parcel layer is
         not a source for these certified-year facts.
 
-        All of them come from the parsed rows: the stored ones have no year built, and their
+        All of them come from the rows as read: the stored ones have no year built, and their
         amounts are rounded.
         """
         # The value of the most valuable row with a year, and that year. The first of equals stays.
@@ -377,40 +491,31 @@ class CadRefreshStage:
         living_area_by_prop: dict[str, Decimal] = {}
         main_best: dict[str, tuple[Decimal, int | None, str]] = {}
 
-        def details() -> Iterator[dict[str, Any]]:
-            for fields in self._iter_year_matched_records(
-                IMPROVEMENT_DETAIL_DESCRIPTION, text_file, tax_year
-            ):
-                year_built = fields.pop("year_built")
-                prop_id = fields["prop_id"]
-                detail_value = fields["detail_value"] or Decimal("0")
-                key = (prop_id, fields["imp_id"])
-                if year_built is not None and (
+        def collect(batch: PacsBatch) -> None:
+            for row in map(_Detail._make, batch.rows):
+                detail_value = row.detail_value or Decimal("0")
+                key = (row.prop_id, row.imp_id)
+                if row.year_built is not None and (
                     key not in improvement_best or detail_value > improvement_best[key][0]
                 ):
-                    improvement_best[key] = (detail_value, year_built)
-                if fields["detail_description"].upper().startswith("MAIN AREA"):
-                    quantity = fields["detail_quantity"]
-                    if quantity is not None:
-                        living_area_by_prop[prop_id] = (
-                            living_area_by_prop.get(prop_id, Decimal(0)) + quantity
-                        )
-                    if prop_id not in main_best or detail_value > main_best[prop_id][0]:
-                        main_best[prop_id] = (
-                            detail_value,
-                            year_built,
-                            fields["detail_class_code"],
-                        )
-                yield fields
+                    improvement_best[key] = (detail_value, row.year_built)
+                if not row.detail_description.upper().startswith("MAIN AREA"):
+                    continue
+                if row.detail_quantity is not None:
+                    living_area_by_prop[row.prop_id] = (
+                        living_area_by_prop.get(row.prop_id, Decimal(0)) + row.detail_quantity
+                    )
+                if row.prop_id not in main_best or detail_value > main_best[row.prop_id][0]:
+                    main_best[row.prop_id] = (detail_value, row.year_built, row.detail_class_code)
 
         with transaction.atomic():
-            loaded = replace_year(
-                PropertyImprovementDetail,
-                (n for n in _parsed_names(IMPROVEMENT_DETAIL_DESCRIPTION) if n != "year_built"),
-                details(),
-                tax_year=tax_year,
-                source_file=text_file.name,
-                log=logger,
+            loaded = self._load_as_read(
+                IMPROVEMENT_DETAIL_DESCRIPTION,
+                text_file,
+                tax_year,
+                not_stored="year_built",
+                rows=_names(_Detail),
+                collect=collect,
             )
             self._roll_up_improvement_years(improvement_best, tax_year)
             self._roll_up_building_facts(living_area_by_prop, main_best, tax_year)
@@ -502,38 +607,38 @@ class CadRefreshStage:
 
         def exemptions() -> Iterator[tuple[object, ...]]:
             """The rows in ``columns``. Each has the assessed value of its own unit."""
-            for record in self._iter_year_matched_records(
-                ENTITY_INFO_DESCRIPTION, text_file, tax_year
+            reader = open_pacs_reader(
+                text_file,
+                ENTITY_INFO_DESCRIPTION.layout,
+                expected={"tax_year": tax_year},
+                rows=_names(_Entity),
+            )
+            for batch in _checked_batches(reader, ENTITY_INFO_DESCRIPTION, tax_year):
+                for row in map(_Entity._make, batch.rows):
+                    yield from rows_of(row)
+            _warn_of_copies(text_file, reader.duplicates)
+
+        def rows_of(row: _Entity) -> Iterator[tuple[object, ...]]:
+            prop_id, assessed_value = row.prop_id, row.assessed_value
+            if assessed_value is not None:
+                rank = whole_property_rank(row.tax_unit_code, assessed_value)
+                if prop_id not in rank_by_prop or rank > rank_by_prop[prop_id]:
+                    rank_by_prop[prop_id] = rank
+                    assessed_value_by_prop[prop_id] = assessed_value
+
+            unit = (prop_id, row.tax_unit_code, row.tax_unit_name)
+            yield *unit, "", "", None, assessed_value, assessed_value
+            amounts = _exemptions(row)
+            verified_total = sum(amount for _, _, amount in amounts)
+            if (
+                assessed_value is None
+                or row.taxable_value is None
+                or max(Decimal(0), assessed_value - verified_total) != row.taxable_value
             ):
-                fields = cast(EntityInfoRow, record)
-                prop_id = fields["prop_id"]
-                taxable_value = fields["taxable_value"]
-                assessed_value = fields["assessed_value"]
-
-                if assessed_value is not None:
-                    rank = whole_property_rank(fields["tax_unit_code"], assessed_value)
-                    if prop_id not in rank_by_prop or rank > rank_by_prop[prop_id]:
-                        rank_by_prop[prop_id] = rank
-                        assessed_value_by_prop[prop_id] = assessed_value
-
-                unit = (prop_id, fields["tax_unit_code"], fields["tax_unit_name"])
-                yield *unit, "", "", None, assessed_value, assessed_value
-                # EXEMPTION_AMOUNT_FIELDS names a fixed subset of EntityInfoRow's
-                # typed fields; look each one up by its literal key here so mypy
-                # still checks it, rather than indexing `fields` with the loop's
-                # dynamic `amount_field` string.
-                exemption_amounts = _exemption_amounts(fields)
-                verified_total = sum(amount or Decimal(0) for amount in exemption_amounts.values())
-                if (
-                    assessed_value is None
-                    or taxable_value is None
-                    or max(Decimal(0), assessed_value - verified_total) != taxable_value
-                ):
-                    unexplained = "Source net value does not reconcile with verified exemptions"
-                    yield *unit, "UNVERIFIED", unexplained, None, None, None
-                for amount_field, exemption_code in EXEMPTION_AMOUNT_FIELDS:
-                    if amount := exemption_amounts.get(amount_field):
-                        yield *unit, exemption_code, "", amount, taxable_value, assessed_value
+                unexplained = "Source net value does not reconcile with verified exemptions"
+                yield *unit, "UNVERIFIED", unexplained, None, None, None
+            for _, code, amount in amounts:
+                yield *unit, code, "", amount, row.taxable_value, assessed_value
 
         columns = {
             "account_number": "text",
@@ -636,42 +741,45 @@ class CadRefreshStage:
 
         def features() -> Iterator[dict[str, Any]]:
             """The rows that are features. The others are collected or counted on the way."""
-            for fields in self._iter_year_matched_records(
-                IMPROVEMENT_DETAIL_ATTR_DESCRIPTION, text_file, tax_year
-            ):
-                key = (fields["prop_id"], fields["imp_id"])
-                attribute_type = fields.pop("attribute_type")
-                attribute_value = fields.pop("attribute_value")
-
-                if attribute_type == "Plumbing":
-                    bathrooms, half_baths = _parse_bathrooms(attribute_value)
-                    if bathrooms is None:
-                        self.unparseable_bathrooms += 1
-                        continue
-                    row = wide_fields.setdefault(key, {})
-                    row.setdefault("bathrooms", bathrooms)
-                    row.setdefault("half_baths", half_baths)
-                    continue
-
-                model_field = WIDE_ATTRIBUTE_FIELDS.get(attribute_type)
-                if model_field is not None:
-                    row = wide_fields.setdefault(key, {})
-                    if model_field not in row:
-                        value = attribute_value
-                        if model_field in ("bedrooms", "room_count"):
-                            value = _attr_int_or_none(attribute_value)
-                            if value is None and attribute_value.strip():
+            reader = open_pacs_reader(
+                text_file,
+                IMPROVEMENT_DETAIL_ATTR_DESCRIPTION.layout,
+                expected={"tax_year": tax_year},
+                rows=_names(_Attribute),
+            )
+            for batch in _checked_batches(reader, IMPROVEMENT_DETAIL_ATTR_DESCRIPTION, tax_year):
+                for row in map(_Attribute._make, batch.rows):
+                    column = WIDE_ATTRIBUTE_FIELDS.get(row.attribute_type)
+                    if row.attribute_type == "Plumbing":
+                        bathrooms, half_baths = _parse_bathrooms(row.attribute_value)
+                        if bathrooms is None:
+                            self.unparseable_bathrooms += 1
+                            continue
+                        kept = wide_fields.setdefault((row.prop_id, row.imp_id), {})
+                        kept.setdefault("bathrooms", bathrooms)
+                        kept.setdefault("half_baths", half_baths)
+                    elif column is not None:
+                        kept = wide_fields.setdefault((row.prop_id, row.imp_id), {})
+                        if column in kept:
+                            continue
+                        value: str | int | None = row.attribute_value
+                        if column in ("bedrooms", "room_count"):
+                            value = _attr_int_or_none(row.attribute_value)
+                            if value is None and row.attribute_value:
                                 self.unparseable_numeric_attributes += 1
                         if value is not None and value != "":
-                            row[model_field] = value
-                    continue
-
-                if attribute_type not in FEATURE_ATTRIBUTE_TYPES:
-                    if attribute_type not in IGNORED_ATTRIBUTE_TYPES:
-                        self.unknown_attribute_types[attribute_type] += 1
-                    continue
-
-                yield {**fields, "feature_type": attribute_type, "feature_value": attribute_value}
+                            kept[column] = value
+                    elif row.attribute_type in FEATURE_ATTRIBUTE_TYPES:
+                        yield {
+                            "prop_id": row.prop_id,
+                            "imp_id": row.imp_id,
+                            "detail_seq": row.detail_seq,
+                            "feature_type": row.attribute_type,
+                            "feature_value": row.attribute_value,
+                        }
+                    elif row.attribute_type not in IGNORED_ATTRIBUTE_TYPES:
+                        self.unknown_attribute_types[row.attribute_type] += 1
+            _warn_of_copies(text_file, reader.duplicates)
 
         with transaction.atomic():
             extra_features = replace_year(
@@ -704,10 +812,10 @@ class CadRefreshStage:
         results: dict[str, int] = {}
         for description in CAD_LOAD_ORDER:
             text_file = text_files[description.filename]
-            if description in self._PLAIN_LOAD_MODELS:
-                results[description.filename] = self._load_file(description, text_file, tax_year)
-            else:
+            if description in special_loaders:
                 results[description.filename] = special_loaders[description](text_file, tax_year)
+            else:
+                results[description.filename] = self._load_file(description, text_file, tax_year)
         return results
 
     def prepare(self, options: RefreshOptions) -> StagePreparation:
@@ -830,96 +938,175 @@ class CadRefreshStage:
         return StageResult(name=self.name, metrics=results, warnings=tuple(warnings))
 
 
-#: Names a field of a parsed row whose number the load stores and its column cannot hold.
-_TooLargeCheck = Callable[[Mapping[str, Any]], str | None]
+#: Why the import refuses a row by a rule of this county, if it does. It gets the rows of one
+#: file in their order.
+_RowCheck = Callable[[tuple[Any, ...]], str | None]
 
 
-def _too_large_check(description: PacsFileDescription) -> _TooLargeCheck:
-    """The check for the rows of one file, which must get them in the order of the file.
-
-    A number that the load does not store never fails it.
-    """
-    if description is ENTITY_INFO_DESCRIPTION:
-        return _entity_check()
-    if description is IMPROVEMENT_DETAIL_ATTR_DESCRIPTION:
-        return _attribute_check()
-    if description is IMPROVEMENT_DETAIL_DESCRIPTION:
-        return _plain_check(description, PropertyImprovementDetail)
-    return _plain_check(description, CadRefreshStage._PLAIN_LOAD_MODELS[description])
+def _malformed(description: PacsFileDescription, field: str | None, record: int) -> str:
+    return f"Malformed numeric {field} in {description.filename}, row {record}."
 
 
-def _plain_check(description: PacsFileDescription, model: type[models.Model]) -> _TooLargeCheck:
-    """For a file whose parsed fields are stored under their own names in ``model``."""
-    limits = limits_by_column(model)
-    del limits["tax_year"]  # Already the year of the import, by the key and year check.
-    columns = [(name, limits[name]) for name in _parsed_names(description) if name in limits]
+def _conflicting(description: PacsFileDescription, record: int) -> str:
+    return f"Conflicting canonical key in {description.filename}, row {record}."
 
-    def check(fields: Mapping[str, Any]) -> str | None:
-        for name, column_limits in columns:
-            if not fits_column(fields[name], column_limits):
-                return name
+
+class _AccountCheck:
+    """Compares the accounts as they are stored, and counts the copies among those it gets."""
+
+    def __init__(self) -> None:
+        self.copies = 0
+        self._limits = limits_by_column(PropertyAccount)
+        self._seen: dict[str, bytes] = {}
+
+    def __call__(self, values: tuple[Any, ...]) -> str | None:
+        record, fields = _account(values)
+        for name, number in fields.items():
+            if name in self._limits and not fits_column(number, self._limits[name]):
+                return _malformed(INFO_DESCRIPTION, name, record)
+        prop_id, fingerprint = fields["prop_id"], row_fingerprint(fields)
+        if prop_id not in self._seen:
+            self._seen[prop_id] = fingerprint
+        elif self._seen[prop_id] != fingerprint:
+            return _conflicting(INFO_DESCRIPTION, record)
+        else:
+            self.copies += 1
         return None
 
-    return check
 
-
-def _entity_check() -> _TooLargeCheck:
+def _entity_check() -> _RowCheck:
     """Follows ``_load_entity_info``: only a row with an exemption stores its taxable value."""
     limits = limits_by_column(PropertyJurisdictionExemption)
 
-    def check(fields: Mapping[str, Any]) -> str | None:
+    def check(values: tuple[Any, ...]) -> str | None:
+        row = _Entity._make(values)
         # PropertyAccount.assessed_value, which gets this number too, has the same size.
-        if not fits_column(fields["assessed_value"], limits["assessed_value"]):
-            return "assessed_value"
-        has_exemption = False
-        for name, _ in EXEMPTION_AMOUNT_FIELDS:
-            if amount := fields[name]:
-                has_exemption = True
-                if not fits_column(amount, limits["exemption_amount"]):
-                    return name
-        if has_exemption and not fits_column(fields["taxable_value"], limits["taxable_value"]):
-            return "taxable_value"
+        stored = [("assessed_value", row.assessed_value, limits["assessed_value"])]
+        if exemptions := _exemptions(row):
+            stored += [(name, amount, limits["exemption_amount"]) for name, _, amount in exemptions]
+            stored.append(("taxable_value", row.taxable_value, limits["taxable_value"]))
+        for name, number, column_limits in stored:
+            if not fits_column(number, column_limits):
+                return _malformed(ENTITY_INFO_DESCRIPTION, name, row.record)
         return None
 
     return check
 
 
-def _attribute_check() -> _TooLargeCheck:
+def _attribute_check() -> _RowCheck:
     """Follows ``_load_improvement_detail_attr``: an improvement keeps its first readable value
     of each column, and only an extra feature stores its ``detail_seq``."""
     limits = limits_by_column(PropertyBuildingCharacteristic)
     feature_limits = limits_by_column(PropertyExtraFeature)
     kept: set[tuple[str, str, str]] = set()
 
-    def check(fields: Mapping[str, Any]) -> str | None:
-        attribute_type = fields["attribute_type"]
-        if attribute_type == "Plumbing":
+    def too_large(row: _Attribute) -> str | None:
+        if row.attribute_type == "Plumbing":
             column = "bathrooms"
-        elif attribute_type in WIDE_ATTRIBUTE_FIELDS:
-            column = WIDE_ATTRIBUTE_FIELDS[attribute_type]
+        elif row.attribute_type in WIDE_ATTRIBUTE_FIELDS:
+            column = WIDE_ATTRIBUTE_FIELDS[row.attribute_type]
             if column not in limits:
                 return None
-        elif attribute_type in FEATURE_ATTRIBUTE_TYPES:
-            fits = fits_column(fields["detail_seq"], feature_limits["detail_seq"])
+        elif row.attribute_type in FEATURE_ATTRIBUTE_TYPES:
+            fits = fits_column(row.detail_seq, feature_limits["detail_seq"])
             return None if fits else "detail_seq"
         else:
             return None
 
-        key = (fields["prop_id"], fields["imp_id"], column)
+        key = (row.prop_id, row.imp_id, column)
         if key in kept:
             return None
         number: Decimal | int | None
         if column == "bathrooms":
             # The half baths always fit: the ten characters of the value leave them eight digits.
-            number, _ = _parse_bathrooms(fields["attribute_value"])
+            number, _ = _parse_bathrooms(row.attribute_value)
         else:
-            number = _attr_int_or_none(fields["attribute_value"])
+            number = _attr_int_or_none(row.attribute_value)
         if number is None:
             return None
         kept.add(key)
         return None if fits_column(number, limits[column]) else "attribute_value"
 
+    def check(values: tuple[Any, ...]) -> str | None:
+        row = _Attribute._make(values)
+        name = too_large(row)
+        return name and _malformed(IMPROVEMENT_DETAIL_ATTR_DESCRIPTION, name, row.record)
+
     return check
+
+
+def _inspect_file(
+    description: PacsFileDescription, text_file: Path, tax_year: int
+) -> tuple[int, int]:
+    """Check one file. Returns the number of its records and of the copies among them."""
+    rules: PacsRules = {
+        "required": description.required_fields,
+        "expected": {"tax_year": tax_year},
+        "digits": {"prop_id": 12},
+    }
+    check: _RowCheck | None = None
+    accounts = None
+    if description is INFO_DESCRIPTION:
+        # Without the key: the reader would compare the rows before this county's rules.
+        rules["rows"] = _INFO_NAMES
+        check = accounts = _AccountCheck()
+    else:
+        rules["key"] = description.identity_key
+        if description is ENTITY_INFO_DESCRIPTION:
+            rules["rows"] = _names(_Entity)
+            check = _entity_check()
+        elif description is IMPROVEMENT_DETAIL_ATTR_DESCRIPTION:
+            rules["rows"] = _names(_Attribute)
+            check = _attribute_check()
+        else:
+            limits = limits_by_column(_STORED_AS_READ[description])
+            names = [spec.name for spec in description.layout]
+            rules["limits"] = {name: limits[name] for name in names if name in limits}
+
+    reader = open_pacs_reader(text_file, description.layout, **rules)
+    for batch in reader:
+        problem = batch.problems[0] if batch.problems else None
+        if check is not None:
+            for row in batch.rows:
+                # A row's own check is after those of the reader, but for the one of its key.
+                if problem is not None and (
+                    row[0] > problem.record
+                    or (row[0] == problem.record and problem.kind != "conflict")
+                ):
+                    break
+                if refusal := check(row):
+                    raise CommandError(refusal)
+        if problem is not None:
+            raise CommandError(_refusal(description, problem, reader.record_length))
+    if not reader.records:
+        raise CommandError(
+            f"CAD preflight failed PACS key/year integrity for {description.filename}."
+        )
+    return reader.records, reader.duplicates + (accounts.copies if accounts else 0)
+
+
+def _refusal(description: PacsFileDescription, problem: PacsProblem, record_length: int) -> str:
+    """Why the first problem of a file refuses it."""
+    filename = description.filename
+    match problem.kind:
+        case "length":
+            return (
+                f"CAD preflight failed PACS record length for {filename}, line {problem.line}: "
+                f"{problem.value:,} characters, but the file's records have {record_length:,}."
+            )
+        case "short" if description is INFO_DESCRIPTION and predates_circuit_breaker(record_length):
+            return (
+                "This certified export predates the circuit-breaker cap field: the records "
+                f"in {filename} have {record_length:,} characters and end before it. "
+                "Property data can be loaded only from the 2024 export or a later one."
+            )
+        case "short" | "unexpected" | "blank":
+            return f"CAD preflight failed PACS key/year integrity for {filename}."
+        case "digits":
+            return f"Invalid canonical property key in {filename}, row {problem.record}."
+        case "conflict":
+            return _conflicting(description, problem.record)
+    return _malformed(description, problem.field, problem.record)
 
 
 def inspect_cad(operation: ImportOperation, preparation: StagePreparation) -> StageResult:
@@ -946,58 +1133,9 @@ def inspect_cad(operation: ImportOperation, preparation: StagePreparation) -> St
     duplicates = {}
     for description in PACS_FILE_DESCRIPTIONS:
         filename = description.filename
-        whole_numbers = pacs.whole_number_fields(description.layout)
-        too_large = _too_large_check(description)
-        seen = {}
-        count = duplicate = 0
-        for number, record in enumerate(iter_pacs_records(payload.text_files[filename]), 1):
-            line = record.text
-            if not record.is_whole:
-                raise CommandError(
-                    f"CAD preflight failed PACS record length for {filename}, line "
-                    f"{record.line_number}: {len(line):,} characters, but the file's records "
-                    f"have {record.record_length:,}."
-                )
-            if description is INFO_DESCRIPTION and predates_circuit_breaker(len(line)):
-                raise CommandError(
-                    "This certified export predates the circuit-breaker cap field: the records "
-                    f"in {filename} have {len(line):,} characters and end before it. "
-                    "Property data can be loaded only from the 2024 export or a later one."
-                )
-            if len(line) < description.minimum_length:
-                raise CommandError(f"CAD preflight failed PACS key/year integrity for {filename}.")
-            try:
-                fields = description.parse_fn(line)
-            except (TypeError, ValueError) as exc:
-                raise CommandError(
-                    f"CAD preflight failed PACS key/year integrity for {filename}."
-                ) from exc
-            if fields.get("tax_year") != preparation.target_year or any(
-                not fields.get(key) for key in description.required_fields
-            ):
-                raise CommandError(f"CAD preflight failed PACS key/year integrity for {filename}.")
-            prop_id = fields["prop_id"]
-            if not prop_id.isdigit() or len(prop_id) != 12:
-                raise CommandError(f"Invalid canonical property key in {filename}, row {number}.")
-            malformed = pacs.malformed_numeric_fields(
-                line, description.layout
-            ) or pacs.malformed_whole_numbers(line, whole_numbers)
-            refused = malformed[0] if malformed else too_large(fields)
-            if refused:
-                raise CommandError(f"Malformed numeric {refused} in {filename}, row {number}.")
-            key = tuple(fields[name] for name in description.identity_key)
-            fingerprint = pacs.row_fingerprint(fields)
-            if key in seen:
-                if seen[key] != fingerprint:
-                    raise CommandError(f"Conflicting canonical key in {filename}, row {number}.")
-                duplicate += 1
-            else:
-                seen[key] = fingerprint
-            count += 1
-        if not count:
-            raise CommandError(f"CAD preflight failed PACS key/year integrity for {filename}.")
-        counts[filename] = count
-        duplicates[filename] = duplicate
+        counts[filename], duplicates[filename] = _inspect_file(
+            description, payload.text_files[filename], preparation.target_year
+        )
     operation.evidence["cad_inspection"] = {
         "records_by_file": counts,
         "duplicates_by_file": duplicates,
