@@ -104,3 +104,16 @@ class CopyRowsTests(TestCase):
                 with self.assertRaises(error), transaction.atomic():
                     copy_rows("copied", ("name", "id"), rows)
                 self.assertEqual(self.stored(), [])
+
+    def test_the_error_has_the_text_that_an_insert_gives(self) -> None:
+        """An import stores it, and the line that COPY adds can quote a person's data."""
+        with self.assertRaises(DataError) as expected, transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("INSERT INTO copied (amount) VALUES (123456)")
+
+        with self.assertRaises(DataError) as raised, transaction.atomic():
+            copy_rows("copied", ("amount",), [(123456,)])
+
+        self.assertIn("DETAIL:", str(expected.exception))
+        self.assertEqual(str(raised.exception), str(expected.exception))
+        self.assertIn("CONTEXT:", str(raised.exception.__cause__))

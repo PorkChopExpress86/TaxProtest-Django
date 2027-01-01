@@ -45,8 +45,7 @@ from __future__ import annotations
 import logging
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator, Mapping
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar, cast
@@ -54,7 +53,6 @@ from typing import Any, ClassVar, TypeVar, cast
 from django.conf import settings
 from django.core.management.base import CommandError
 from django.db import connection, models, transaction
-from django.db.models.fields import NOT_PROVIDED
 from django.utils import timezone
 
 from counties.brazoria.column_limits import fits_column, limits_by_column
@@ -102,7 +100,7 @@ from counties.brazoria.stage_contract import (
 )
 from counties.brazoria.stage_reporting import SilentStageReporter, StageReporter
 from counties.brazoria.tax_units import whole_property_rank
-from counties.common.copy_text import copy_rows
+from counties.common.copy_text import replace_year, temporary_table
 from counties.common.import_source_selection import warn_of_newer_version, working_source_root
 from counties.common.models import ImportOperation
 from counties.common.tax_models import PropertyJurisdictionExemption
@@ -264,58 +262,6 @@ def _parsed_names(description: PacsFileDescription) -> tuple[str, ...]:
     return tuple(description.parse_fn(" " * description.minimum_length))
 
 
-def _replace_year(
-    model: type[models.Model],
-    names: Iterable[str],
-    records: Iterable[Mapping[str, Any]],
-    *,
-    tax_year: int,
-    source_file: str,
-) -> int:
-    """Replace a tax year's rows with ``records``, in their order, and return their number.
-
-    ``names`` are the columns that a record can give. A column that a record does not give gets
-    its default, of the model or of the database.
-    """
-    given = {"tax_year": tax_year, "source_file": source_file}
-    # COPY applies the defaults of the database only.
-    defaults = {
-        field.name: field.get_default()
-        for field in model._meta.concrete_fields
-        if not field.primary_key and field.db_default is NOT_PROVIDED
-    }
-    columns = tuple({**defaults, **dict.fromkeys(names), **given})
-
-    def rows() -> Iterator[list[object]]:
-        for record in records:
-            values = {**defaults, **record, **given}
-            yield [values[column] for column in columns]
-
-    with transaction.atomic():
-        model._default_manager.filter(tax_year=tax_year).delete()
-        written = copy_rows(model._meta.db_table, columns, rows())
-    logger.info("Loaded %s rows into %s (tax_year=%s)", written, model._meta.db_table, tax_year)
-    return written
-
-
-@contextmanager
-def _temporary_table(
-    name: str, columns: Mapping[str, str], rows: Iterable[Sequence[object]]
-) -> Iterator[None]:
-    """A temporary table with ``rows``, for one statement that joins it.
-
-    It is dropped here and not at the commit, because one transaction can hold several loads.
-    ``columns`` gives each column's type. Numbers are ``numeric``, which rounds nothing.
-    """
-    definition = ", ".join(f"{column} {kind}" for column, kind in columns.items())
-    with connection.cursor() as cursor:
-        cursor.execute(f"CREATE TEMPORARY TABLE {name} ({definition})")
-        copy_rows(name, tuple(columns), rows)
-        cursor.execute(f"ANALYZE {name}")
-        yield
-        cursor.execute(f"DROP TABLE {name}")
-
-
 class CadRefreshStage:
     """Prepare, persist, and clean up the certified CAD source for one year."""
 
@@ -407,12 +353,13 @@ class CadRefreshStage:
     def _load_file(self, description: PacsFileDescription, text_file: Path, tax_year: int) -> int:
         # Scoped to this tax_year (not a blind TRUNCATE) so re-running for one
         # year doesn't destroy other years' already-loaded data.
-        return _replace_year(
+        return replace_year(
             self._PLAIN_LOAD_MODELS[description],
             _parsed_names(description),
             self._iter_year_matched_records(description, text_file, tax_year),
             tax_year=tax_year,
             source_file=text_file.name,
+            log=logger,
         )
 
     def _load_improvement_detail(self, text_file: Path, tax_year: int) -> int:
@@ -457,12 +404,13 @@ class CadRefreshStage:
                 yield fields
 
         with transaction.atomic():
-            loaded = _replace_year(
+            loaded = replace_year(
                 PropertyImprovementDetail,
                 (n for n in _parsed_names(IMPROVEMENT_DETAIL_DESCRIPTION) if n != "year_built"),
                 details(),
                 tax_year=tax_year,
                 source_file=text_file.name,
+                log=logger,
             )
             self._roll_up_improvement_years(improvement_best, tax_year)
             self._roll_up_building_facts(living_area_by_prop, main_best, tax_year)
@@ -473,7 +421,7 @@ class CadRefreshStage:
         best: Mapping[tuple[str, str], tuple[Decimal, int]], tax_year: int
     ) -> None:
         with (
-            _temporary_table(
+            temporary_table(
                 "_improvement_year",
                 {"prop_id": "text", "imp_id": "text", "year_built": "integer"},
                 ((*key, year_built) for key, (_, year_built) in best.items()),
@@ -501,7 +449,7 @@ class CadRefreshStage:
     ) -> None:
         # Every home with a living area has a dominant main-area row too.
         with (
-            _temporary_table(
+            temporary_table(
                 "_building_facts",
                 {
                     "prop_id": "text",
@@ -601,12 +549,12 @@ class CadRefreshStage:
         # the rows in the order in which they are stored. So they wait in a table of their own.
         with (
             transaction.atomic(),
-            _temporary_table(
+            temporary_table(
                 "_exemption",
                 {"file_order": "bigint", **columns},
                 ((number, *row) for number, row in enumerate(exemptions())),
             ),
-            _temporary_table(
+            temporary_table(
                 "_whole_property",
                 {"prop_id": "text PRIMARY KEY", "assessed_value": "numeric"},
                 assessed_value_by_prop.items(),
@@ -726,14 +674,15 @@ class CadRefreshStage:
                 yield {**fields, "feature_type": attribute_type, "feature_value": attribute_value}
 
         with transaction.atomic():
-            extra_features = _replace_year(
+            extra_features = replace_year(
                 PropertyExtraFeature,
                 (),
                 features(),
                 tax_year=tax_year,
                 source_file=text_file.name,
+                log=logger,
             )
-            characteristics = _replace_year(
+            characteristics = replace_year(
                 PropertyBuildingCharacteristic,
                 (),
                 (
@@ -742,6 +691,7 @@ class CadRefreshStage:
                 ),
                 tax_year=tax_year,
                 source_file=text_file.name,
+                log=logger,
             )
         return characteristics + extra_features
 
