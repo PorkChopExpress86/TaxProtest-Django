@@ -92,17 +92,24 @@ class StoredRollTestCase(TestCase):
         for filename, edit in (edits or {}).items():
             edit_member(self.roll, filename, edit)
 
-    def replace_bytes(self, filename: str, old: bytes, new: bytes) -> None:
-        """Change one text of a file, as BCAD writes it: one byte for each character."""
-        self.assertEqual(len(old), len(new))
+    def change_member(self, filename: str, change: Callable[[bytes], bytes]) -> None:
         with zipfile.ZipFile(self.roll) as source:
             members = {name: source.read(name) for name in source.namelist()}
         (member,) = (name for name in members if name.endswith(filename))
-        self.assertEqual(members[member].count(old), 1)
-        members[member] = members[member].replace(old, new)
+        members[member] = change(members[member])
         with zipfile.ZipFile(self.roll, "w") as target:
             for name, content in members.items():
                 target.writestr(name, content)
+
+    def replace_bytes(self, filename: str, old: bytes, new: bytes) -> None:
+        """Change one text of a file, as BCAD writes it: one byte for each character."""
+
+        def change(content: bytes) -> bytes:
+            self.assertEqual(content.count(old), 1)
+            return content.replace(old, new)
+
+        self.assertEqual(len(old), len(new))
+        self.change_member(filename, change)
 
     def load(self, command: str = "load_brazoria_cad") -> ImportOperation:
         out = StringIO()
@@ -111,6 +118,9 @@ class StoredRollTestCase(TestCase):
 
     def publish(self, edits: dict[str, Edit] | None = None, **roll) -> ImportCandidate:
         self.stage(edits, **roll)
+        return self.publish_staged()
+
+    def publish_staged(self) -> ImportCandidate:
         candidate = ImportCandidate.objects.get(operation=self.load())
         self._review_and_apply(candidate.pk)
         candidate.refresh_from_db()
