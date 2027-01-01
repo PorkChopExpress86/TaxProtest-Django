@@ -33,6 +33,7 @@ import inspect
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -580,7 +581,9 @@ def _measure(chosen: CountyImport, options: argparse.Namespace, arguments: list[
             "TAXPROTEST_DC_FSYNC=on, or pass --allow-fsync-off to try the command out."
         )
     files = _selected(chosen.files(options), options.sources)
-    name = options.keep_database or f"measure_{chosen.county}_{os.getpid()}_{int(time.time())}"
+    # Random too: each container has the same process numbers, and two can start in one second.
+    unique = f"{int(time.time())}_{secrets.token_hex(4)}"
+    name = options.keep_database or f"measure_{chosen.county}_{unique}"
     if _query(server, "SELECT 1 FROM pg_database WHERE datname = %s", name):
         raise Refused(f"The database {name} exists. Drop it first, or choose another name.")
     kept = _databases(server)

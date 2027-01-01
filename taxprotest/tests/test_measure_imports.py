@@ -18,6 +18,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlparse
+from uuid import uuid4
 
 from django.db import connection
 from django.db.backends.utils import CursorWrapper
@@ -293,7 +294,8 @@ class CommandTests(TransactionTestCase):
         self.sources = self.root / "sources"
         self.sources.mkdir()
         brazoria_files.write_cad_archive(self.sources / "brazoria_certified_2026.zip")
-        self.name = f"measure_test_{os.getpid()}"
+        # Pytest is process 1 in each container, and runs of several share the server.
+        self.name = f"measure_test_{uuid4().hex}"
         settings = connection.settings_dict
         self.address = (
             f"postgresql://{settings['USER']}:{settings['PASSWORD']}@{settings['HOST']}:"
@@ -389,6 +391,18 @@ class CommandTests(TransactionTestCase):
                 output = self.measure("--allow-fsync-off", f"--keep-database={self.name}")[1]
                 self.assertEqual(self.manage_databases("drop", self.name)[0], 0)
                 self.assertIn(f"{command}measure_imports/harness.py drop {self.name}", output)
+
+    def test_two_runs_of_one_second_get_a_database_each(self):
+        with (
+            patch("time.time", return_value=1_800_000_000),
+            patch("subprocess.run"),
+            patch.object(harness, "_run_import", return_value=(1, 0)),
+        ):
+            self.measure("--allow-fsync-off")
+            self.measure("--allow-fsync-off")
+        names = [call.args[1] for call in self.create.call_args_list]
+        self.assertEqual(len(names), 2)
+        self.assertNotEqual(*names)
 
     def test_a_name_that_another_run_takes_first_stays_with_that_run(self):
         create = self.create_database
