@@ -158,7 +158,8 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 - **Publishes:** Directly on the live rows, without a candidate or review, in one transaction. Rates for
   the published year change the site's tax estimates at once.
 - **After a failure:** The rates stored before stay as they were; a kept copy of the workbook may remain.
-  Fix the cause or pass --url with --year, and run it again. After a hard kill, the next import is refused
+  Fix the cause or pass --url with --year, and run it again; for a workbook without any adopted rate, run it
+  again when BCAD has posted one with adopted rates. After a hard kill, the next import is refused
   with "Recovery required" until the county writer is recovered in Django admin.
 - **Decided in:** counties/brazoria/management/commands/import_brazoria_tax_rates.py: Command._handle,
   _rate_column; counties/brazoria/portal.py: offered_rate_workbooks, select_rate_workbook, fetch_bytes;

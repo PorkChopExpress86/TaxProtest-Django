@@ -199,7 +199,8 @@ class Command(BaseCommand):
         if not parsed:
             raise CommandError(
                 f"BCAD's tax-rate workbook {url} has no adopted tax rates for {target_year}. "
-                f"The rates stored for {target_year} are unchanged."
+                f"The rates stored for {target_year} are unchanged. "
+                "Run the import again when BCAD has posted a workbook with adopted rates."
             )
         operation.evidence.update(
             rows_parsed=len(parsed) + len(not_adopted),

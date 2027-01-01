@@ -403,7 +403,8 @@ class TaxRateWorkbookTests(TestCase):
                 self.content = write_xlsx_bytes([HEADER, *rows])
                 self.assert_refused(
                     f"BCAD's tax-rate workbook {URL} has no adopted tax rates for 2026. The rates "
-                    "stored for 2026 are unchanged.",
+                    "stored for 2026 are unchanged. Run the import again when BCAD has posted a "
+                    "workbook with adopted rates.",
                     "--year",
                     "2026",
                     "--url",
