@@ -183,6 +183,14 @@ one of those, so editing the deployment module triggers a full rebuild. A
 failure to list the changed files also selects **FULL**, and a moved file counts
 under its old path as well as its new one.
 
+### Seeing the state of production
+
+`scripts/production-status` prints the open candidates, a running import, what each county has published, its
+tax rates, and whether the pages answer. On the server it asks the site directly. Elsewhere it starts the
+workflow **Production status**, which uses the same secrets to run `.github/scripts/report-production` on the
+server. You can also start that workflow from the Actions tab. Its log is public, so the script prints no error
+text, and nothing may be added to it that names an owner, an account or an address.
+
 ## 7. Troubleshooting
 
 | Symptom | Likely cause | Fix |

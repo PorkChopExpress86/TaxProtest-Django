@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Print the state of the live site, from any computer: open candidates, a running import, what each county
+# has published, its tax rates for each year, and whether the pages answer. It only reads.
+#
+#   scripts/production-status
+#
+# Exits 0 when no import runs, 3 when one does, and 1 when the site or this script could not tell.
+#
+# On the deployment host it asks the live site directly. Elsewhere it runs the workflow production-status.yml,
+# which asks the server and takes about a minute; that needs `gh` with write access to the repository.
+# .github/scripts/report-production says what is shown, because the log of the workflow is public.
+#
+# PRODUCTION_STATUS_SECONDS (default 600) bounds the wait for the workflow.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+main="$(git -C "$root" worktree list --porcelain | sed -n '1s/^worktree //p')"
+workflow=production-status.yml
+
+[ $# -eq 0 ] || { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+stop() {
+  echo "scripts/production-status: $1" >&2
+  exit 1
+}
+
+deadline=$((SECONDS + ${PRODUCTION_STATUS_SECONDS:-600}))
+# Runs "$@" until it prints something, and prints that. An error counts as nothing yet.
+wait_for() {
+  local answer
+  until answer="$("$@" 2>/dev/null)" && [ -n "$answer" ]; do
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 5
+  done
+  printf '%s\n' "$answer"
+}
+report_of() { sed -nE 's/^(.*[0-9]Z )?production: //p' | tr -d '\r'; }
+
+# Only a deploy makes this folder.
+if [ -d "$main/.deploy-state" ]; then
+  report="$(bash "$root/.github/scripts/report-production" | report_of)"
+else
+  cd "$root"
+  request="$(date +%s)-$$-$RANDOM"
+  gh workflow run "$workflow" --ref main -f request="$request" >/dev/null || stop "could not start $workflow"
+  find_run() {
+    gh run list --workflow "$workflow" --limit 20 --json databaseId,displayTitle \
+      --jq ".[] | select(.displayTitle == \"Production status $request\") | .databaseId"
+  }
+  run="$(wait_for find_run)" || stop "the run of $workflow did not appear"
+  conclusion() { gh run view "$run" --json status,conclusion --jq 'select(.status == "completed") | .conclusion'; }
+  result="$(wait_for conclusion)" || stop "run $run did not end in time"
+  [ "$result" = success ] || stop "run $run ended with $result; see gh run view $run --log"
+  # The log can come a moment after the end of the run.
+  read_log() { gh run view "$run" --log | report_of | grep .; }
+  report="$(wait_for read_log)" || stop "run $run has no report"
+fi
+
+last="$(tail -n 1 <<<"$report")"
+[[ "$last" =~ ^imports\ exit\ ([0-9]+)$ ]] || stop "the report is not complete: $last"
+sed '$d' <<<"$report"
+case "${BASH_REMATCH[1]}" in 0 | 3) exit "${BASH_REMATCH[1]}" ;; *) exit 1 ;; esac

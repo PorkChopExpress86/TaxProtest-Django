@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Bring a stack that is not production to the newest `main`: a merge deploys to the server only.
+#
+#   scripts/update-local
+#
+# It works on the main checkout, whichever checkout it is started from. It stops, with nothing changed, on the
+# deployment host, while an import runs, and when the checkout is not a clean `main`. Then it updates the code,
+# builds the images, replaces web, worker and beat, and waits until the pages answer and beat stays up. It also
+# stops before it replaces them when an import has started during the build. When it stops after the update, run
+# it again: it does every step each time.
+#
+# UPDATE_LOCAL_SECONDS (default 900) bounds the wait for the pages, and then the wait for beat.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+main="$(git -C "$root" worktree list --porcelain | sed -n '1s/^worktree //p')"
+site="http://127.0.0.1:8020"
+seconds="${UPDATE_LOCAL_SECONDS:-900}"
+STEADY_SECONDS=60
+
+[ $# -eq 0 ] || { sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+stop() {
+  echo "scripts/update-local: $1" >&2
+  exit 1
+}
+
+cd "$main"
+# Only a deploy makes this folder.
+[ ! -d .deploy-state ] || stop "this is the deployment host; a merge to main deploys it"
+[ "$(git branch --show-current)" = main ] || stop "$main is not on main"
+[ -z "$(git status --porcelain --untracked-files=no)" ] || stop "$main has uncommitted changes"
+
+# $1 is what it says when an import runs.
+no_running_import() {
+  local code=0 state running container
+  docker exec taxprotest-web timeout 60 python manage.py check_running_imports || code=$?
+  [ "$code" -ne 3 ] || stop "$1"
+  [ "$code" -ne 0 ] || return 0
+  docker version >/dev/null 2>&1 || stop "docker does not answer"
+  # The old containers run the new code after the update, and then the command fails when a migration is still
+  # to come. Postgres knows too: it is the rule of writer_status in counties/common/import_writers.py.
+  if running="$(docker exec -i taxprotest-postgres sh -c \
+    'psql -qAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' 2>/dev/null <<'SQL'
+SELECT county FROM data_countywriter w WHERE operation_id IS NOT NULL AND EXISTS (
+  SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND classid = 0 AND objsubid = 1 AND granted
+  AND pid = w.backend_pid)
+SQL
+  )"; then
+    [ -z "$running" ] || stop "$1"
+    return 0
+  fi
+  for container in taxprotest-web taxprotest-worker; do
+    state="$(docker inspect -f '{{.State.Status}}' "$container" 2>/dev/null)" || state=missing
+    case "$state" in
+      missing | created | exited | dead) ;;
+      *) stop "could not tell whether an import runs: $container is $state" ;;
+    esac
+  done
+}
+no_running_import "wait for the import to end"
+
+# Two fetches at the same time can fail to lock a ref, and the second attempt then works.
+git fetch --quiet origin || { sleep 5; git fetch --quiet origin; } || stop "could not fetch origin"
+git merge --quiet --ff-only origin/main || stop "$main cannot follow origin/main"
+[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || stop "$main has commits that origin/main lacks"
+echo "code: $(git log -1 --format='%h %s')"
+
+docker compose build web worker beat || stop "the build failed; the containers still run the old image"
+# The build takes minutes, and an import can start meanwhile.
+no_running_import "the code is updated but the containers are not replaced; run this again when the import has ended"
+docker compose up --detach --force-recreate web worker beat || stop "the containers did not start"
+
+deadline=$((SECONDS + seconds))
+for page in /healthz/ / /brazos/ /brazoria/; do
+  until status="$(curl -s -o /dev/null -m 30 -w '%{http_code}' "$site$page")" && [ "$status" = 200 ]; do
+    [ "$SECONDS" -lt "$deadline" ] || stop "$page answers ${status:-nothing}; see docker logs taxprotest-web"
+    sleep 5
+  done
+  echo "$page $status"
+done
+
+# On Windows beat can crash at its start several times in a row before it stays up (#743).
+deadline=$((SECONDS + seconds))
+beat() { docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' taxprotest-beat; }
+while before="$(beat)"; sleep "$STEADY_SECONDS"; [[ "$before" != running\ * ]] || [ "$before" != "$(beat)" ]; do
+  [ "$SECONDS" -lt "$deadline" ] || stop "beat keeps restarting; see docker logs taxprotest-beat"
+done
+echo "beat runs"
