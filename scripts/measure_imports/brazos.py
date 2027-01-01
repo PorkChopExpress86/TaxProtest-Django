@@ -82,6 +82,9 @@ IMPORTS = {
                 ("counties.brazos.gis_refresh:GisRefreshStage.persist",),
                 LOAD,
             ),
+            # Nothing to carry unless the import starts from published homes (--start-from).
+            Mark("Carry the positions", ("counties.brazos.property_import:carry_positions",)),
+            Mark("Build the indexes", ("counties.common.candidate_staging:DeferredIndexes.build",)),
             Mark("Publish", ("counties.common.candidate_lifecycle:publish",)),
         ),
         load_ends_with_last_write=True,
