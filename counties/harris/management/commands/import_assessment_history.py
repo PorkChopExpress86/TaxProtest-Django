@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import shutil
-import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
@@ -18,7 +17,7 @@ from counties.harris.assessment_history import HEARING_MEMBER, AssessmentHistory
 from counties.harris.etl_pipeline import DownloadManager, ETLConfig, ExtractManager
 from counties.harris.etl_pipeline.config import DataSource
 from counties.harris.etl_pipeline.download import DownloadResult
-from counties.harris.etl_pipeline.extract import ZIP_READ_ERRORS
+from counties.harris.etl_pipeline.extract import ZIP_READ_ERRORS, open_zip
 from counties.harris.etl_pipeline.logging import ETLLogger
 from counties.harris.history_check import check_imported_history
 from counties.harris.management.commands._force_download import (
@@ -366,7 +365,7 @@ class Command(BaseCommand):
 
 def _member_digest(archive: Path, name: str) -> str | None:
     """Return the SHA-256 of the archive's member with exactly this name, if it holds one."""
-    with zipfile.ZipFile(archive) as contents:
+    with open_zip(archive) as contents:
         if name not in contents.namelist():
             return None
         return ExtractManager.member_digest(contents, name)

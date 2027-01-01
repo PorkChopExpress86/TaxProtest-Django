@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -30,20 +31,28 @@ from counties.brazoria.models import (
 from counties.brazoria.models import (
     PropertyAccount as BrazoriaPropertyAccount,
 )
+from counties.brazoria.models import (
+    PropertyExtraFeature as BrazoriaPropertyExtraFeature,
+)
 from counties.brazoria.tests.test_pages import seed_report_ready as brazoria_report_ready_subject
 from counties.brazos.adapter import adapter as brazos_adapter
 from counties.brazos.models import (
     BrazosPropertySnapshot,
     PropertyAccount,
+    PropertyExtraFeature,
     PropertyLand,
     SnapshotOutcome,
 )
 from counties.common.analysis import recommend_protest, summarize_equity
 from counties.common.contracts import Comp, Subject
 from counties.common.tax_models import AssessmentHistory
+from counties.common.tests.similarity_scenarios import (
+    build_brazos_residential_scenario,
+    build_harris_residential_scenario,
+)
 from counties.common.urls import _ROUTES
 from counties.harris.adapter import adapter as harris_adapter
-from counties.harris.models import BuildingDetail, PropertyRecord
+from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 from counties.harris.tests.test_readiness import add_distant_report_pool
 
 ADAPTERS = (harris_adapter, brazos_adapter, brazoria_adapter)
@@ -805,6 +814,72 @@ class FeaturesCellTests(TestCase):
             self.assertEqual(cell.get_text(strip=True), "None")
 
 
+class FeatureKindsTests(TestCase):
+    """A comparable names as many kinds of feature as the subject, and counts the rest."""
+
+    def give_every_home(self, kinds: Sequence[str]) -> None:
+        """Every home of every county has one feature of each kind, and no others."""
+        ExtraFeature.objects.all().delete()
+        for prop in PropertyRecord.objects.all():
+            for number, kind in enumerate(kinds, start=1):
+                ExtraFeature.objects.create(
+                    property=prop,
+                    account_number=prop.account_number,
+                    feature_number=number,
+                    feature_code="X",
+                    feature_description=kind,
+                    is_active=True,
+                )
+        for accounts, model in (
+            (PropertyAccount, PropertyExtraFeature),
+            (BrazoriaPropertyAccount, BrazoriaPropertyExtraFeature),
+        ):
+            model.objects.all().delete()
+            for prop_id in accounts.objects.values_list("prop_id", flat=True):
+                for number, kind in enumerate(kinds, start=1):
+                    model.objects.create(
+                        prop_id=prop_id, tax_year=2025, detail_seq=number, feature_type=kind
+                    )
+
+    def assert_every_home_says(self, expected: str) -> None:
+        for adapter, key in self.subjects:
+            with self.subTest(county=adapter.profile.slug, expected=expected):
+                subject = adapter.get_subject(key)
+                found = [
+                    *adapter.find_comps(key, max_distance_miles=10, max_results=10, min_score=0),
+                    *adapter.find_closest_comps(key, max_distance_miles=10, max_results=3),
+                ]
+                self.assertGreater(len(found), 3)
+                self.assertEqual({home.features for home in [subject, *found]}, {expected})
+
+                url = reverse(adapter.profile.url_name("similar_properties"), args=[key])
+                page = BeautifulSoup(self.client.get(url).content, "lxml")
+                rows = page.find("th", string="Features").find_parent("table").tbody.find_all("tr")
+                self.assertGreater(len(rows), 1)
+                cells = [row.find_all("td")[-1].get_text(strip=True) for row in rows]
+                self.assertEqual(set(cells), {expected})
+
+    def setUp(self):
+        self.subjects = (
+            (harris_adapter, build_harris_residential_scenario()),
+            (brazos_adapter, build_brazos_residential_scenario()),
+            (brazoria_adapter, "000000010013"),
+        )
+        brazoria_report_ready_subject()
+
+    def test_a_comparable_names_every_kind_up_to_ten(self):
+        for count in (6, 10):
+            kinds = [f"Kind {number:02d}" for number in range(1, count + 1)]
+            self.give_every_home(kinds)
+            self.assert_every_home_says(", ".join(kinds))
+
+    def test_more_than_ten_kinds_end_with_the_number_left_out(self):
+        # Two rows of one kind are one kind.
+        kinds = [f"Kind {number:02d}" for number in range(1, 13)]
+        self.give_every_home([*kinds, kinds[-1]])
+        self.assert_every_home_says(", ".join(kinds[:10]) + ", +2 more")
+
+
 class ComparableShortfallTests(TestCase):
     """A report-ready dossier with fewer than three comparables says so, in every county.
 
@@ -980,3 +1055,63 @@ class SearchListsOnlyQueryableRecordsTests(TestCase):
                 self.assertContains(response, listed)
                 for key in unlisted:
                     self.assertNotContains(response, key)
+
+
+class LongTextWrapsTests(TestCase):
+    """A long name, address or list is shown in full, on a phone too (#709)."""
+
+    LONG = (
+        "SAMPLE-TESTFAMILY JONATHAN ALEXANDER & MARGARETE ELIZABETH REVOCABLE LIVING TRUST DATED 1"
+    )
+
+    def assert_wraps(self, cell: Tag, text: str) -> None:
+        self.assertEqual(cell.get_text(strip=True), text)
+        self.assertNotIn("truncate", cell["class"])
+        self.assertIn("break-words", cell["class"])
+        # Without a minimum, a phone shrinks the column to one word per line.
+        self.assertTrue([name for name in cell["class"] if name.startswith("min-w-[")], cell)
+        self.assertTrue([name for name in cell["class"] if name.startswith("max-w-")], cell)
+        # A phone cannot show a tooltip.
+        self.assertFalse(cell.has_attr("title"))
+
+    def test_the_owner_names_of_the_comparables_table(self):
+        for adapter, key, make_subject in REPORT_READY_SUBJECTS:
+            make_subject()
+            subject = adapter.get_subject(key)
+            assert subject is not None
+            subject = replace(subject, owner_name=self.LONG)
+            comps = [replace(comp, owner_name=self.LONG) for comp in comparables_at(140, 150)]
+            with (
+                self.subTest(adapter.profile.slug),
+                patch.object(adapter, "get_subject", return_value=subject),
+                patch.object(adapter, "find_comps", return_value=comps),
+            ):
+                url = reverse(adapter.profile.url_name("similar_properties"), args=[key])
+                page = BeautifulSoup(self.client.get(url).content, "lxml")
+                rows = page.find("th", string="Features").find_parent("table").tbody.find_all("tr")
+                self.assertEqual(len(rows), 3)
+                for row in rows:
+                    _address, owner = row.find_all("td")[2].find_all("div")
+                    self.assert_wraps(owner, self.LONG)
+
+    def test_the_long_text_columns_of_the_search_results(self):
+        for adapter in ADAPTERS:
+            columns = adapter.profile.search_columns
+            populate = SearchListsOnlyQueryableRecordsTests.POPULATIONS[adapter.profile.slug]
+            zip_code, _listed, _unlisted = populate()
+            results = [{c.key: text for c in columns if c.truncate} for text in (self.LONG, None)]
+            with (
+                self.subTest(adapter.profile.slug),
+                patch.object(adapter, "search_rows", return_value=results),
+            ):
+                url = reverse(adapter.profile.url_name("index"))
+                page = BeautifulSoup(self.client.get(url, {"zip_code": zip_code}).content, "lxml")
+                rows = page.find("th", string="Actions").find_parent("table").tbody.find_all("tr")
+                self.assertEqual(len(rows), 2)
+                for row, text in zip(rows, (self.LONG, "–"), strict=True):
+                    *cells, _actions = row.find_all("td")
+                    for column, cell in zip(columns, cells, strict=True):
+                        nowrap = "whitespace-nowrap" in cell["class"]
+                        self.assertEqual(nowrap, not column.truncate, column.label)
+                        if column.truncate:
+                            self.assert_wraps(cell.div, text)

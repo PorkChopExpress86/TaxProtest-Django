@@ -141,8 +141,9 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 ## `import_brazoria_tax_rates`
 
 - **Needs:** Nothing has to be loaded first. It needs a workbook in xlsx format with CODE and TAX ENTITY
-  headers and exactly one rate column whose heading names the year; otherwise it refuses and the stored
-  rates stay. One rate that is negative or 100% or more also refuses the whole workbook.
+  headers, exactly one rate column whose heading names the year, and a rate above 0 for at least one unit;
+  otherwise it refuses and the stored rates stay. One rate that is negative or 100% or more also refuses
+  the whole workbook. A row with a rate and no code is skipped with a warning.
 - **Year:** --year; the default is the newest year among BCAD's workbooks, not the published property
   year. A year not posted, or with several workbooks to choose from, is refused. If BCAD's list could not
   be read in full, the default is refused too, so pass --year (and --url if that year was not found).
@@ -152,12 +153,14 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   Brazoria downloads. No zip or extracted folder is used.
 - **Replaces:** In TaxUnitRate, county="brazoria" and the target tax_year only: units with a rate are
   created or updated, and every other row of that year is deleted. That includes units that are blank,
-  zero, "Will not Collect", unreadable or absent from the workbook, so a workbook whose rates are all
-  still blank deletes every rate of that year and exits normally. No other table or year changes.
+  zero, "Will not Collect", unreadable, without a code or absent from the workbook. No other table or year
+  changes.
 - **Publishes:** Directly on the live rows, without a candidate or review, in one transaction. Rates for
   the published year change the site's tax estimates at once.
 - **After a failure:** The rates stored before stay as they were; a kept copy of the workbook may remain.
-  Fix the cause or pass --url with --year, and run it again. After a hard kill, the next import is refused
+  Fix the cause or pass --url with --year, and run it again; for a workbook without any adopted rate, look
+  first whether a skipped row has one, which means that the layout may have changed; otherwise run it again
+  when BCAD has posted one with adopted rates. After a hard kill, the next import is refused
   with "Recovery required" until the county writer is recovered in Django admin.
 - **Decided in:** counties/brazoria/management/commands/import_brazoria_tax_rates.py: Command._handle,
   _rate_column; counties/brazoria/portal.py: offered_rate_workbooks, select_rate_workbook, fetch_bytes;

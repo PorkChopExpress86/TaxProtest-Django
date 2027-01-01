@@ -41,7 +41,7 @@ helper() {
 case "${1:-}" in
   stage)
     [[ "${2:-}" =~ ^[0-9]+$ && "${3:-}" =~ ^([0-9]+|none)$ ]] || usage
-    [[ "${4:-}" =~ ^(|subfolder|capitals|missing|damaged)$ && $# -le 4 ]] || usage
+    [[ "${4:-}" =~ ^(subfolder|capitals|missing|damaged)?$ && $# -le 4 ]] || usage
     [[ "$3" != none || -z "${4:-}" ]] || usage
     helper "$@"
     ;;

@@ -5,6 +5,8 @@ per $100 of value. Only an xlsx workbook can be read, not one of BCAD's old xls 
 The workbook is retained as source evidence, the rate is converted to a fraction, and
 rows are written with ``county="brazoria"``. Blank, unadopted and "Will not Collect"
 entries are not stored as zero and remove any stale rate for that unit/year (ADR-0019).
+But a workbook without any adopted rate is refused, and the year's stored rates stay (#710).
+A row with a rate and no code is not stored either, and the import warns of it.
 
 The rates are stored only when the heading of the rate column names the year that they are
 stored under. Otherwise the import fails and the stored rates stay.
@@ -139,20 +141,24 @@ class Command(BaseCommand):
         parsed: dict[str, tuple[str, Decimal]] = {}
         not_adopted: dict[str, str] = {}
         invalid_rows: list[str] = []
+        without_code: list[str] = []
         skipped = 0
         for cells in rows[1:]:
             # A row holds no cells after its last filled one: the missing ones are blank.
             row = cells + [None] * (len(header) - len(cells))
             raw_code = row[code_col]
             code = str(raw_code).strip() if raw_code is not None else ""
-            if not code:
-                continue
             name = str(row[name_col]).strip() if row[name_col] is not None else ""
             raw_rate = row[rate_col]
+            blank = raw_rate is None or str(raw_rate).strip() == ""
+            if not code:
+                if not blank:  # Otherwise it is a heading or an empty row.
+                    without_code.append(f"{name or 'no name'}: {raw_rate!r}")
+                continue
             if isinstance(raw_rate, str) and "will not collect" in raw_rate.lower():
                 not_adopted[code] = name
                 continue
-            if raw_rate is None or str(raw_rate).strip() == "":
+            if blank:
                 not_adopted[code] = name
                 continue
             try:
@@ -180,8 +186,27 @@ class Command(BaseCommand):
             )
             operation.evidence["invalid_rate_rows"] = invalid_rows
             self.stdout.write(self.style.WARNING(f"Skipped {skipped} row(s): {detail}"))
+        if without_code:
+            warning = (
+                f"Skipped {len(without_code)} source rows with a rate but no code: "
+                + ", ".join(without_code[:10])
+            )
+            operation.warnings.append(warning)
+            operation.evidence["rate_rows_without_code"] = without_code
+            self.stdout.write(self.style.WARNING(warning))
         if not parsed and not not_adopted:
             raise CommandError("No jurisdiction rows parsed; the workbook layout may have changed.")
+        if not parsed:
+            advice = "Run the import again when BCAD has posted a workbook with adopted rates."
+            if skipped or without_code:
+                advice = (
+                    "If a skipped row has a rate, the workbook layout may have changed. Otherwise "
+                    "run the import again when BCAD has posted a workbook with adopted rates."
+                )
+            raise CommandError(
+                f"BCAD's tax-rate workbook {url} has no adopted tax rates for {target_year}. "
+                f"The rates stored for {target_year} are unchanged. {advice}"
+            )
         operation.evidence.update(
             rows_parsed=len(parsed) + len(not_adopted),
             rows_skipped=skipped,

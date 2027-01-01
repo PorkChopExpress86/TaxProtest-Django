@@ -29,6 +29,7 @@ from counties.harris.tests.damaged_archives import (
     encrypt_member,
     garble_member_name,
     mislabel_as_zstandard,
+    misplace_member,
     recompress_and_corrupt,
     use_unsupported_compression,
 )
@@ -96,6 +97,10 @@ def unsupported_compression(archive: Path) -> None:
     use_unsupported_compression(archive, HEARING_MEMBER)
 
 
+def misplaced(archive: Path) -> None:
+    misplace_member(archive, HEARING_MEMBER)
+
+
 def zero_bytes(archive: Path) -> None:
     archive.write_bytes(b"")
 
@@ -114,6 +119,7 @@ UNREADABLE = (
     encrypted,
     unsupported_compression,
     garbled_name,
+    misplaced,
     zero_bytes,
 )
 

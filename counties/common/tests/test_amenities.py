@@ -22,6 +22,33 @@ from counties.common.tests.test_shared_pages import brazos_report_ready_subject 
 SUBJECT = "000000010013"
 HOMES = ["000000020001", "000000020002", "000000020003"]
 MAIN_HOUSE, OTHER_BUILDING = "000000000001", "000000000002"
+#: Eleven kinds of feature, one more than the page names.
+CUT_AFTER_TEN = (
+    "Balcony",
+    "Cabana",
+    "Canopy",
+    "Deck",
+    "Dock",
+    "Elevator",
+    "Fireplace",
+    "Generator",
+    "Hot Tub",
+    "Patio",
+    "Workshop",
+)
+#: Ten kinds of feature that sort before a carport.
+BEFORE_CARPORT = (
+    "Alcove",
+    "Arbor",
+    "Atrium",
+    "Balcony",
+    "Barbecue",
+    "Boat Lift",
+    "Built-ins",
+    "Cabana",
+    "Canopy",
+    "Card Room",
+)
 
 
 @dataclass(frozen=True)
@@ -191,11 +218,14 @@ class AmenityTests(TestCase):
         for county in self.each_county():
             for home in (SUBJECT, HOMES[0]):
                 self.add(county, home, county.pools[0], county.garages[0])
-                for name in ("Balcony", "Dock", "Elevator", "Fireplace", "Generator", "Hot Tub"):
+                for name in CUT_AFTER_TEN:
                     self.add_feature(county, home, name)
             url = reverse(county.adapter.profile.url_name("similar_properties"), args=[SUBJECT])
-            # The limit of five for a comparable holds for the rows of the attribute file.
-            text = "Balcony (2), Dock (2), Elevator (2), Fireplace (2), Garage, Generator (2), Pool"
+            # The limit of ten holds for the rows of the attribute file.
+            text = (
+                "Balcony (2), Cabana (2), Canopy (2), Deck (2), Dock (2), Elevator (2), "
+                "Fireplace (2), Garage, Generator (2), Hot Tub (2), Patio (2), Pool, +1 more"
+            )
             self.assertEqual(self.comps(county)[HOMES[0]].features, text)
             self.assertContains(self.client.get(url), text)
 
@@ -210,13 +240,14 @@ class AmenityTests(TestCase):
             self.add_feature(county, HOMES[1], "Carport")
             self.assertEqual(self.points(county), [4.0, 4.0, 0.0])
             self.assertEqual(self.comps(county)[HOMES[0]].features, "Carport (2)")
-            # Five labels come before it, so the limit cuts the feature row of the comparable.
-            for name in ("Balcony", "Built-ins", "Cabana", "Canopy", "Card Room"):
+            # Ten labels come before it, so the limit cuts the feature row of the comparable.
+            for name in BEFORE_CARPORT:
                 self.add_feature(county, HOMES[0], name)
-            self.assertEqual(
-                self.comps(county)[HOMES[0]].features,
-                "Balcony (2), Built-ins (2), Cabana (2), Canopy (2), Card Room (2), Carport",
-            )
+            text = ", ".join(f"{name} (2)" for name in BEFORE_CARPORT) + ", Carport"
+            self.assertEqual(self.comps(county)[HOMES[0]].features, text)
+            # Another kind that the limit cuts is named nowhere, so it alone counts as left out.
+            self.add_feature(county, HOMES[0], "Dock")
+            self.assertEqual(self.comps(county)[HOMES[0]].features, f"{text}, +1 more")
 
     def test_amenities_do_not_count_when_only_the_land_is_compared(self):
         for county in self.each_county():

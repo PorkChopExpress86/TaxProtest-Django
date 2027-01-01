@@ -128,11 +128,17 @@ def _format_feature_list(
         types[label] = feature.feature_type
 
     # The limit is for the feature rows: an amenity counts in the score, so it is always named.
-    shown = sorted(counts.items())[:max_features]
+    kinds = sorted(counts.items())
+    shown = kinds[:max_features]
     # A carport can be in both sources. When its feature row is shown, that one names it.
-    shown += [(amenity, 1) for amenity in amenities - {types[label] for label, _ in shown}]
+    added = amenities - {types[label] for label, _ in shown}
+    # When its feature row is past the limit, the amenity names it, so the row is not left out.
+    omitted = sum(types[label] not in added for label, _ in kinds[max_features:])
+    shown += [(amenity, 1) for amenity in added]
 
     items = [f"{label} x{count}" if count > 1 else label for label, count in sorted(shown)]
+    if omitted:
+        items.append(f"+{omitted} more")
     return ", ".join(items) if items else "None"
 
 
@@ -336,9 +342,7 @@ class BrazosAdapter(CountyAdapter):
                     bathrooms=building.bathrooms if building else None,
                     # BCAD's class code plays the role Harris's quality grade does.
                     quality_code=account.class_code,
-                    features=_format_feature_list(
-                        result["features"], result["amenities"], max_features=5
-                    ),
+                    features=_format_feature_list(result["features"], result["amenities"]),
                     distance=result["distance"],
                     similarity_score=result["similarity_score"],
                     match_label=get_similarity_label(result["similarity_score"]),

@@ -19,9 +19,18 @@
 # imports the source files in the copy, or fails to download any. It serves pages once that has ended: ask
 # the site from inside, at http://127.0.0.1:8000 in `web`. The first start builds the images, from this
 # checkout and never under the live stack's names.
+#
+# It also works in Git Bash on Windows, with two differences:
+# - In `run`, Git Bash passes a path on as it is written, so that `/app/scripts` reaches the container. Give
+#   `docker` a path on this computer in the form `C:/...`.
+# - `answer` takes only `docker compose exec <service> <command...>`: one command, with no option before the
+#   service. It runs in the service, which must have Python, because Python on Windows has no terminal to offer.
 set -euo pipefail
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# From Git, because Git Bash keeps the letter case in which a path was typed, and the name below depends on it.
+# In two steps, so that a failure of Git stops the script.
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && git rev-parse --show-toplevel)"
+root="$(cd "$root" && pwd -P)"
 # scripts/worktree-done finds a stack by this project name and this directory: change both together.
 # The checksum of the checkout's path keeps two checkouts of one name apart.
 slug="$(basename "$root" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-')"
@@ -29,6 +38,8 @@ project="tpstack-$slug-$(printf '%08x' "$(printf '%s' "$root" | cksum | cut -d '
 # Not under TMPDIR, which can differ between shells that must find the same copy.
 directory="/tmp/$project-$(id -u)"
 tree="$directory/tree"
+windows=""
+case "$(uname -s)" in MINGW* | MSYS*) windows=1 ;; esac
 
 usage() {
   sed -n '5,12p' "${BASH_SOURCE[0]}" | sed 's/^#   //' >&2
@@ -39,17 +50,33 @@ stop() {
   exit 1
 }
 
+# On Windows, Python is "python", and "python3" can be a Microsoft Store link that only prints a message.
+find_python() {
+  python=python3
+  if python3 -c "" &>/dev/null; then return; fi
+  python=python
+  python -c 'import sys; sys.exit(sys.version_info < (3,))' &>/dev/null ||
+    stop "neither python3 nor python runs Python 3"
+}
+
+# Path $1 as Windows programs read it: C:/... in Git Bash.
+native() { if [ -n "$windows" ]; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
+
 # Point plain `docker compose` at the copy. A value in the shell would win over the copy's .env.
 use_copy() {
   cd "$tree"
   unset COMPOSE_PROFILES COMPOSE_ENV_FILES
   unset POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB DJANGO_SECRET_KEY
   export COMPOSE_PROJECT_NAME="$project" COMPOSE_PATH_SEPARATOR=:
-  export COMPOSE_FILE="$tree/docker-compose.yml:$directory/overlay.yml"
+  # A Windows path has a colon after its drive letter.
+  if [ -n "$windows" ]; then COMPOSE_PATH_SEPARATOR=";"; fi
+  COMPOSE_FILE="$(native "$tree")/docker-compose.yml$COMPOSE_PATH_SEPARATOR$(native "$directory")/overlay.yml"
+  export COMPOSE_FILE
 }
 
 enter() {
   [ -O "$directory" ] && [ -f "$directory/overlay.yml" ] || stop "no stack; run: scripts/throwaway-stack create"
+  find_python
   use_copy
   check_isolation
 }
@@ -59,11 +86,11 @@ enter() {
 check_isolation() {
   local config
   config="$(docker compose --profile '*' config --format json)" || stop "Compose cannot read the copy"
-  python3 -I -c '
+  "$python" -I -c '
 import json, os, sys
 
 project, tree = sys.argv[1], os.path.realpath(sys.argv[2])
-config = json.load(sys.stdin)
+config = json.load(sys.stdin.buffer)  # UTF-8, which an older Python on Windows does not assume
 faults = [] if config["name"] == project else ["the project is named " + config["name"]]
 for name, service in config["services"].items():
     for key in ("container_name", "ports", "network_mode"):
@@ -73,7 +100,7 @@ for name, service in config["services"].items():
         faults.append(f"service {name} builds an image named " + service["image"])
     for volume in service.get("volumes") or []:
         source = os.path.realpath(volume.get("source") or tree)
-        if volume["type"] == "bind" and os.path.commonpath([source, tree]) != tree:
+        if volume["type"] == "bind" and not (source + os.sep).startswith(tree + os.sep):
             faults.append(f"service {name} mounts {source}")
 for kind in ("networks", "volumes"):
     for name, item in (config.get(kind) or {}).items():
@@ -83,7 +110,7 @@ for kind in ("networks", "volumes"):
             faults.append(f"network {name} reaches the internet")
 if faults:
     sys.exit("not isolated: " + "; ".join(faults))
-' "$project" "$tree" <<<"$config" || stop "nothing was run"
+' "$project" "$(native "$tree")" <<<"$config" || stop "nothing was run"
 }
 
 create() {
@@ -93,7 +120,14 @@ create() {
   # A new copy has a new password, and a database that is left keeps the old one.
   [ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$project")" ] ||
     stop "volumes of $project are left; run: scripts/throwaway-stack remove"
-  mkdir -m 700 "$directory"
+  find_python
+  if [ -n "$windows" ]; then
+    # Git Bash cannot set the mode. Its /tmp is the user's own temporary folder, which only that user,
+    # administrators and the system can open.
+    mkdir "$directory"
+  else
+    mkdir -m 700 "$directory"
+  fi
   mkdir "$tree"
   # What git tracks or would add: never .env or the data under var/. A deleted file is still listed.
   (cd "$root" && git ls-files -z --cached --others --exclude-standard |
@@ -113,15 +147,15 @@ networks:
 YML
   # It asks Compose for a running database, and can change its password.
   local output
-  output="$(use_copy && python3 scripts/env_setup.py)" || stop "$output"
+  output="$(use_copy && "$python" scripts/env_setup.py)" || stop "$output"
   printf '\nUID=%s\nGID=%s\n' "$(id -u)" "$(id -g)" >>"$tree/.env"
   (enter)
   echo "$tree"
 }
 
-# Types an answer only once its prompt shows, because a password prompt drops what was typed before it.
-answer() {
-  python3 -I -c '
+# The program behind `answer`. It types an answer only once its prompt shows, because a password prompt drops
+# what was typed before it.
+terminal_program='
 import os, pty, select, sys, time
 
 command, *pairs = sys.argv[1:]
@@ -153,7 +187,31 @@ while time.monotonic() < deadline:
 os.kill(pid, 9)
 waiting = f"no prompt {answers[0][0]!r}" if answers else "not finished"
 sys.exit(f"\nstopped after 120 seconds without output: {waiting}")
-' "$@"
+'
+
+# For Windows: split $1, `docker compose exec <service> <command...>`, into $service and $service_command.
+# It refuses a variable, a command substitution, a redirection and a second command, unless they are quoted or
+# escaped so that the shell leaves them alone. An unquoted `~`, wildcard or `{a,b}` is expanded in the service.
+split_service_command() {
+  local quote="'" newline=$'\n'
+  local plain="[^$quote\"\$\`\\;&|<>()$newline]" escaped='\\.'
+  local single="${quote}[^$quote]*$quote" double='"([^"$`\]|\\.)*"'
+  [[ "$1" =~ ^docker\ compose\ exec\ ([[:alnum:]][[:alnum:]_.-]*)\ (($plain|$escaped|$single|$double)+)$ ]] ||
+    stop "on Windows, answer takes one command in a service, on one line and with every quote closed: \
+docker compose exec <service> <command...>, with one space between the words up to the command. Put what has any of \
+\$ \` ; & | < > ( ) in single quotes, and the whole command in double quotes with a \\ before each \$ \` \" \\ in it: \
+answer \"docker compose exec worker sh -c 'echo \\\$HOME'\" ..."
+  service="${BASH_REMATCH[1]}" service_command="${BASH_REMATCH[2]}"
+}
+
+answer() {
+  if [ -n "$windows" ]; then
+    # /dev/null, because Compose reads to the end of its input.
+    MSYS_NO_PATHCONV=1 docker compose exec -T "$service" python -I -c "$terminal_program" \
+      "$service_command" "${@:2}" </dev/null
+  else
+    "$python" -I -c "$terminal_program" "$@"
+  fi
 }
 
 remove() {
@@ -161,7 +219,7 @@ remove() {
   # That file names the dev image that every checkout shares; name the one that the overlay gives instead.
   TAXPROTEST_DEV_IMAGE="$project-taxprotest-dev" \
     POSTGRES_PASSWORD=unused DJANGO_SECRET_KEY=unused docker compose -p "$project" \
-    --project-directory "$root" -f "$root/docker-compose.yml" --profile '*' --progress quiet \
+    --project-directory "$(native "$root")" -f "$(native "$root")/docker-compose.yml" --profile '*' --progress quiet \
     down --volumes --remove-orphans --rmi local
   if [ -O "$directory" ]; then rm -rf "$directory"; fi
 }
@@ -176,12 +234,14 @@ case "$action" in
   run)
     [ "$#" -gt 0 ] || usage
     enter
+    if [ -n "$windows" ]; then export MSYS_NO_PATHCONV=1; fi
     if [ "$#" -eq 1 ]; then set -- bash -ec "$1"; fi
     "$@"
     ;;
   answer)
     [ "$#" -gt 1 ] || usage
     for pair in "${@:2}"; do [[ "$pair" = ?*=* ]] || usage; done
+    if [ -n "$windows" ]; then split_service_command "$1"; fi
     enter
     answer "$@"
     ;;
