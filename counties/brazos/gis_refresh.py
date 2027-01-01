@@ -32,7 +32,7 @@ that file has none (#337). An address stored before this stage runs is the expor
 the property import runs it only on rows that the certified CAD stage loaded and that
 no GIS stage has written to since.
 
-This stage UPDATES existing PropertyAccount rows (via bulk_update, joined
+This stage UPDATES existing PropertyAccount rows (in one statement, joined
 on prop_id + tax_year) rather than the delete-then-recreate pattern
 load_brazos_cad uses for the fixed-width files -- PropertyAccount rows must
 already exist (from load_brazos_cad) before this command has anything to
@@ -59,7 +59,7 @@ Pipeline:
      lat/long.
   5. Zero-pad the shapefile's plain-integer PROP_ID to match
      PropertyAccount.prop_id's 12-char zero-padded string convention, and
-     bulk_update matching PropertyAccount rows for --year.
+     update the matching PropertyAccount rows for --year from a temporary table.
 
 A property with several parcel rows gets no coordinates, because nothing says which
 parcel is meant, and a parcel row with PROP_ID 0 belongs to no property and is
@@ -85,7 +85,7 @@ import glob
 import logging
 import math
 import shutil
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -93,9 +93,14 @@ from typing import Any, NamedTuple
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.management.base import CommandError
+from django.db import connection, transaction
 
 from counties.brazos.column_limits import fits_column, limits_by_column
-from counties.brazos.gis_coordinates import interpret_gis_coordinates, normalize_prop_id
+from counties.brazos.gis_coordinates import (
+    Coordinate,
+    interpret_gis_coordinates,
+    normalize_prop_id,
+)
 from counties.brazos.models import CoordinateSource, PropertyAccount
 from counties.brazos.portal import (
     GIS_PAGE,
@@ -113,6 +118,7 @@ from counties.brazos.stage_contract import (
     StageResult,
 )
 from counties.brazos.stage_reporting import SilentStageReporter, StageReporter
+from counties.common.copy_text import copy_rows
 from counties.common.import_source_selection import working_source_root
 from counties.common.models import ImportOperation
 
@@ -121,26 +127,8 @@ logger = logging.getLogger("brazos_cad")
 #: How many properties a stored warning names, before it only counts them.
 NAMED_PROPERTIES = 100
 
-PROPERTY_FIELDS_UPDATED = (
-    "situs_address",
-    "situs_state",
-    "state_class",
-    "latitude",
-    "longitude",
-    "living_area",
-    "year_built",
-    "class_code",
-    "coordinate_source",
-    "coordinate_source_year",
-)
-
 #: The fields of a property's position, which are replaced or kept together.
 COORDINATE_FIELDS = ("latitude", "longitude", "coordinate_source", "coordinate_source_year")
-
-
-def _from_parcel_layer(account: PropertyAccount) -> bool:
-    """Whether the account's position is one that a parcel layer gave, and so can take back."""
-    return account.coordinate_source == CoordinateSource.PARCEL_LAYER
 
 
 def _is_nan(value: object) -> bool:
@@ -244,6 +232,103 @@ class _BuildingValueReader:
         return ("", True) if len(code) > max_length else (code, False)
 
 
+def _update_accounts(
+    parcels: Mapping[str, tuple[str, _BuildingValues]],
+    coordinates: Mapping[str, Coordinate],
+    *,
+    tax_year: int,
+    layer_year: int,
+) -> int:
+    """Give a tax year's accounts what the layer has for them, and count those it has.
+
+    ``parcels`` holds the address and the building values of each property in the layer. One that
+    is not in ``coordinates`` has no usable position, and its account loses only a position that a
+    parcel layer gave. An account that is not in ``parcels`` is not touched.
+    """
+    address_length = PropertyAccount._meta.get_field("situs_address").max_length
+    # The table is dropped here, not at the commit: one transaction can hold several loads.
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("""
+            CREATE TEMPORARY TABLE _parcel_layer (
+                prop_id text PRIMARY KEY,
+                situs_address text NOT NULL,
+                latitude numeric,
+                longitude numeric,
+                living_area numeric,
+                year_built integer,
+                state_class text NOT NULL,
+                class_code text NOT NULL
+            )
+            """)
+        copy_rows(
+            "_parcel_layer",
+            (
+                "prop_id",
+                "situs_address",
+                "latitude",
+                "longitude",
+                "living_area",
+                "year_built",
+                "state_class",
+                "class_code",
+            ),
+            (
+                (
+                    prop_id,
+                    # Joined from five columns, so it can be too long, and is then cut.
+                    address[:address_length],
+                    *coordinates.get(prop_id, (None, None)),
+                    building.living_area,
+                    building.year_built,
+                    building.state_class,
+                    building.class_code,
+                )
+                for prop_id, (address, building) in parcels.items()
+            ),
+        )
+        # An address stored already is the certified export's, which wins. Without a position of its
+        # own, the layer takes away only one that a parcel layer gave.
+        cursor.execute(
+            """
+            UPDATE brazos_cad_propertyaccount AS account
+            SET situs_address = CASE WHEN account.situs_address = ''
+                    THEN parcel.situs_address ELSE account.situs_address END,
+                situs_state = 'TX',
+                living_area = parcel.living_area,
+                year_built = parcel.year_built,
+                state_class = parcel.state_class,
+                class_code = parcel.class_code,
+                latitude = CASE
+                    WHEN parcel.latitude IS NOT NULL THEN parcel.latitude
+                    WHEN account.coordinate_source = %(layer)s THEN NULL
+                    ELSE account.latitude END,
+                longitude = CASE
+                    WHEN parcel.latitude IS NOT NULL THEN parcel.longitude
+                    WHEN account.coordinate_source = %(layer)s THEN NULL
+                    ELSE account.longitude END,
+                coordinate_source = CASE
+                    WHEN parcel.latitude IS NOT NULL THEN %(layer)s
+                    WHEN account.coordinate_source = %(layer)s THEN ''
+                    ELSE account.coordinate_source END,
+                coordinate_source_year = CASE
+                    WHEN parcel.latitude IS NOT NULL THEN %(layer_year)s
+                    WHEN account.coordinate_source = %(layer)s THEN NULL
+                    ELSE account.coordinate_source_year END
+            FROM _parcel_layer AS parcel
+            WHERE account.prop_id = parcel.prop_id
+              AND account.tax_year = %(tax_year)s
+            """,
+            {
+                "layer": CoordinateSource.PARCEL_LAYER.value,
+                "layer_year": layer_year,
+                "tax_year": tax_year,
+            },
+        )
+        matched = cursor.rowcount
+        cursor.execute("DROP TABLE _parcel_layer")
+    return matched
+
+
 def _offline_advice(
     options: RefreshOptions, download_dir: Path, *, extracted_year: int | None = None
 ) -> str:
@@ -330,24 +415,22 @@ class GisRefreshStage:
         shapefile_path: Path,
         tax_year: int,
         *,
-        source_year: int | None = None,
+        source_year: int,
     ) -> dict[str, int]:
         import geopandas as gpd
 
         self.stdout.write(f"Reading {shapefile_path} ...")
         gdf = gpd.read_file(shapefile_path)
         self.stdout.write(f"Loaded {len(gdf)} parcel features (CRS={gdf.crs})")
-        coordinates_by_id = interpret_gis_coordinates(gdf).unambiguous_coordinates
+        coordinates = interpret_gis_coordinates(gdf).unambiguous_coordinates
 
         building_values = _BuildingValueReader()
-        updates: dict[str, dict] = {}
+        parcels: dict[str, tuple[str, _BuildingValues]] = {}
         for row in gdf.itertuples(index=False):
             prop_id = normalize_prop_id(row.PROP_ID)
             if prop_id is None:
                 # Only a row with id 0 gets here: inspection refuses any other unusable id.
                 continue
-            latitude, longitude = coordinates_by_id.get(prop_id, (None, None))
-
             situs_address = _join_address(
                 getattr(row, "situs_num", None),
                 getattr(row, "situs_stre", None),
@@ -358,72 +441,20 @@ class GisRefreshStage:
             if situs_unit:
                 situs_address = f"{situs_address} {situs_unit}".strip()
 
-            building = building_values.read(row)
-            fields = {
-                "situs_address": situs_address,
-                # No situs_city/situs_zip: the shapefile has no genuine situs
-                # city/zip field, only situs_num/stre/st_1/st_2/unit (street
-                # level). addr_city/addr_state/addr_zip are confirmed MAILING
-                # fields (see module docstring) -- do not use them here, that
-                # would reintroduce the exact mailing/situs conflation this
-                # command exists to fix, and would overwrite the certified city
-                # and ZIP load_brazos_cad stored. situs_state is safe to hardcode:
-                # every Brazos County parcel is in Texas.
-                "situs_state": "TX",
-                # total_value/land_value/improvement_value/assessed_value:
-                # deliberately NOT sourced here -- see module docstring.
-                "state_class": building.state_class,
-                "latitude": latitude,
-                "longitude": longitude,
-                "living_area": building.living_area,
-                "year_built": building.year_built,
-                "class_code": building.class_code,
-            }
-            if latitude is None:
-                # The property can still name the source of the coordinates that this replaces.
-                fields.update(coordinate_source="", coordinate_source_year=None)
-            elif source_year is not None:
-                fields["coordinate_source"] = CoordinateSource.PARCEL_LAYER
-                fields["coordinate_source_year"] = source_year
-            updates[prop_id] = fields
+            # No situs_city/situs_zip: the shapefile has no genuine situs
+            # city/zip field, only situs_num/stre/st_1/st_2/unit (street
+            # level). addr_city/addr_state/addr_zip are confirmed MAILING
+            # fields (see module docstring) -- do not use them here, that
+            # would reintroduce the exact mailing/situs conflation this
+            # command exists to fix, and would overwrite the certified city
+            # and ZIP load_brazos_cad stored. The update hardcodes situs_state,
+            # which is safe: every Brazos County parcel is in Texas.
+            # total_value/land_value/improvement_value/assessed_value:
+            # deliberately NOT sourced here -- see module docstring.
+            parcels[prop_id] = situs_address, building_values.read(row)
 
-        # Fetch every PropertyAccount row for this tax_year up front and match
-        # in Python, rather than prop_id__in=updates.keys() -- with ~77k
-        # shapefile parcels, that generates a single SQL IN clause with tens
-        # of thousands of literals, which is a genuine (observed) performance
-        # cliff for Postgres query planning. A plain tax_year filter uses the
-        # existing (tax_year, prop_id) index and is comparably cheap however
-        # many rows come back.
-        accounts_by_prop_id = {
-            account.prop_id: account
-            for account in PropertyAccount.objects.filter(tax_year=tax_year)
-        }
-        accounts = []
-        for prop_id, fields in updates.items():
-            account = accounts_by_prop_id.get(prop_id)
-            if account is None:
-                continue
-            # An address stored already is the certified export's, which wins.
-            fields["situs_address"] = account.situs_address or fields["situs_address"]
-            if fields["latitude"] is None and not _from_parcel_layer(account):
-                # Without a position of its own, the layer replaces only an earlier layer's.
-                for name in COORDINATE_FIELDS:
-                    fields.pop(name)
-            for name, value in fields.items():
-                setattr(account, name, value)
-            accounts.append(account)
-
-        # NOT batch_size=5000: unlike bulk_create (a plain multi-row INSERT),
-        # bulk_update generates one UPDATE per batch with a CASE-WHEN
-        # expression per column, keyed by a WHERE id IN (...) of batch_size
-        # ids -- cost scales with rows_per_batch^2 x column_count. With 14
-        # columns, batch_size=5000 was observed to hang for 6+ minutes
-        # (verified stuck server-side via pg_stat_activity) and had to be
-        # killed. batch_size=200 keeps each statement small.
-        PropertyAccount.objects.bulk_update(accounts, PROPERTY_FIELDS_UPDATED, batch_size=200)
-
-        matched = len(accounts)
-        unmatched = len(updates) - matched
+        matched = _update_accounts(parcels, coordinates, tax_year=tax_year, layer_year=source_year)
+        unmatched = len(parcels) - matched
         logger.info(
             "Updated %d PropertyAccount rows from GIS shapefile (tax_year=%s); "
             "%d shapefile prop_ids had no matching PropertyAccount row",
