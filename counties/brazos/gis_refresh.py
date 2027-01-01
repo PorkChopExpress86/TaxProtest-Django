@@ -120,6 +120,7 @@ from counties.brazos.stage_contract import (
 from counties.brazos.stage_reporting import SilentStageReporter, StageReporter
 from counties.common.copy_text import copy_rows
 from counties.common.import_source_selection import working_source_root
+from counties.common.map_layers import read_map_layer
 from counties.common.models import ImportOperation
 
 logger = logging.getLogger("brazos_cad")
@@ -129,6 +130,9 @@ NAMED_PROPERTIES = 100
 
 #: The fields of a property's position, which are replaced or kept together.
 COORDINATE_FIELDS = ("latitude", "longitude", "coordinate_source", "coordinate_source_year")
+
+#: The columns of the parcel layer that make up a property's address.
+ADDRESS_COLUMNS = ("situs_num", "situs_stre", "situs_st_1", "situs_st_2", "situs_unit")
 
 
 def _is_nan(value: object) -> bool:
@@ -417,10 +421,8 @@ class GisRefreshStage:
         *,
         source_year: int,
     ) -> dict[str, int]:
-        import geopandas as gpd
-
         self.stdout.write(f"Reading {shapefile_path} ...")
-        gdf = gpd.read_file(shapefile_path)
+        gdf = read_parcel_layer(shapefile_path, *ADDRESS_COLUMNS, *_BuildingValueReader.COLUMNS)
         self.stdout.write(f"Loaded {len(gdf)} parcel features (CRS={gdf.crs})")
         coordinates = interpret_gis_coordinates(gdf).unambiguous_coordinates
 
@@ -609,6 +611,16 @@ def shapefile_files(shapefile_path: Path) -> list[Path]:
     return sorted(path for path in beside if path.is_file())
 
 
+def read_parcel_layer(shapefile_path: Path, *columns: str) -> Any:
+    """Read a parcel layer's shapes, its ``PROP_ID``, and those of ``columns`` that it has."""
+    wanted = {"PROP_ID", *columns}
+    return read_map_layer(
+        shapefile_path,
+        shapefile_files(shapefile_path),
+        lambda names: [name for name in names if name in wanted],
+    )
+
+
 def _clear_older_coordinates(tax_year: int, layer_year: int) -> int:
     """Clear coordinates of another year's layer, once the layer of ``layer_year`` is loaded.
 
@@ -683,14 +695,12 @@ def _properties_with_ignored_values(frame: Any) -> list[str]:
 
 def inspect_gis(operation: ImportOperation, preparation: StagePreparation) -> StageResult:
     """Retain the selected parcel layer and record its inspection without persisting."""
-    import geopandas as gpd
-
     payload = preparation.payload
     if not isinstance(payload, GisSourcePayload) or payload.shapefile_path is None:
         raise CommandError("A validated GIS preview requires a prepared parcel shapefile.")
     retain_sources(operation, preparation, shapefile_files(payload.shapefile_path))
     try:
-        frame = gpd.read_file(payload.shapefile_path)
+        frame = read_parcel_layer(payload.shapefile_path, *_BuildingValueReader.COLUMNS)
         evidence = interpret_gis_coordinates(frame)
     except Exception as exc:
         raise CommandError(f"Unusable requested GIS: {exc}") from exc

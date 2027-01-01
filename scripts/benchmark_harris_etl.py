@@ -404,10 +404,10 @@ def _gis_inspect_split(
     gdb_path: Path,
 ) -> tuple[dict[str, tuple[float, float, str]], dict[str, Any]]:
     """Mirror counties/harris/etl_pipeline/gis_loader.py::inspect_gis_parcels in timed phases."""
-    import geopandas as gpd  # type: ignore[import-untyped]
+    from counties.harris.etl_pipeline.gis_loader import layer_columns, read_parcel_layer
 
     t0 = time.perf_counter()
-    gdf = gpd.read_file(str(gdb_path))
+    gdf = read_parcel_layer(gdb_path)  # the copy of its files included
     t1 = time.perf_counter()
 
     if gdf.crs is None:
@@ -420,33 +420,9 @@ def _gis_inspect_split(
     gdf["longitude"] = centroids.x
     t2 = time.perf_counter()
 
-    account_col = next(
-        (
-            column
-            for column in gdf.columns
-            if column.upper()
-            in {"HCAD_NUM", "HCAD_NUM_1", "ACCT", "ACCOUNT", "ACCOUNT_NUM", "ACCT_NUM"}
-        ),
-        None,
-    )
+    account_col, parcel_col, year_column = layer_columns(gdf.columns)
     if account_col is None:
         raise ValueError(f"Could not find account column. Available: {list(gdf.columns)}")
-    parcel_col = next(
-        (
-            column
-            for column in gdf.columns
-            if column.upper() in {"PARCEL_ID", "PARCELID", "PRCL_ID", "HCAD_NUM", "HCAD_NUM_1"}
-        ),
-        None,
-    )
-    year_column = next(
-        (
-            column
-            for column in gdf.columns
-            if column.lower() in ("tax_year", "taxyear", "data_year", "year")
-        ),
-        None,
-    )
 
     updates_by_account: dict[str, tuple[float, float, str]] = {}
     invalid = skipped = 0

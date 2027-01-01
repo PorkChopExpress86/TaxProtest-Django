@@ -19,6 +19,7 @@ from django.db import connection, transaction
 
 from counties.common.copy_text import CopyTextStream, escape_copy_text
 from counties.common.import_source_digests import is_source_file
+from counties.common.map_layers import read_map_layer
 from counties.harris.models import PropertyRecord
 
 logger = logging.getLogger(__name__)
@@ -76,6 +77,36 @@ def gis_layer_files(layer: Path) -> list[Path]:
     return sorted(path for path in files if is_source_file(path))
 
 
+def layer_columns(names: Iterable[str]) -> tuple[str | None, str | None, str | None]:
+    """The account, parcel and year columns among a layer's ``names``: the first that fits each."""
+    names = list(names)
+
+    def first(*accepted: str) -> str | None:
+        return next((name for name in names if name.upper() in accepted), None)
+
+    return (
+        # HCAD renamed HCAD_NUM to HCAD_NUM_1 in its October 2026 parcel layer.
+        first("HCAD_NUM", "HCAD_NUM_1", "ACCT", "ACCOUNT", "ACCOUNT_NUM", "ACCT_NUM"),
+        first("PARCEL_ID", "PARCELID", "PRCL_ID", "HCAD_NUM", "HCAD_NUM_1"),
+        first("TAX_YEAR", "TAXYEAR", "DATA_YEAR", "YEAR"),
+    )
+
+
+def read_parcel_layer(layer: Path) -> gpd.GeoDataFrame:
+    """Read a layer's shapes and the columns that ``layer_columns`` finds.
+
+    A layer without an account column is read whole, because its refusal names every column.
+    """
+
+    def choose(names: list[str]) -> list[str]:
+        account_col, *others = layer_columns(names)
+        if account_col is None:
+            return names
+        return [account_col, *(name for name in others if name is not None)]
+
+    return read_map_layer(layer, gis_layer_files(layer), choose)
+
+
 @dataclass(frozen=True)
 class GisParcelInspection:
     coordinates: dict[str, tuple[float, float, str]] = field(repr=False)
@@ -95,7 +126,7 @@ def inspect_gis_parcels(
             "geopandas is required to process GIS data. Install with: pip install geopandas pyogrio"
         )
 
-    gdf = gpd.read_file(shapefile_path)
+    gdf = read_parcel_layer(Path(shapefile_path))
     if gdf.crs is None:
         raise ValueError("GIS coordinate reference system is missing")
     centroids = gdf.geometry.centroid
@@ -105,42 +136,16 @@ def inspect_gis_parcels(
     gdf["latitude"] = centroids.y
     gdf["longitude"] = centroids.x
 
-    account_col = next(
-        (
-            column
-            for column in gdf.columns
-            # HCAD renamed HCAD_NUM to HCAD_NUM_1 in its October 2026 parcel layer.
-            if column.upper()
-            in {"HCAD_NUM", "HCAD_NUM_1", "ACCT", "ACCOUNT", "ACCOUNT_NUM", "ACCT_NUM"}
-        ),
-        None,
-    )
+    account_col, parcel_col, year_column = layer_columns(gdf.columns)
     if account_col is None:
         raise ValueError(
             "Could not find account number column in shapefile. Available columns: "
             f"{list(gdf.columns)}"
         )
 
-    parcel_col = next(
-        (
-            column
-            for column in gdf.columns
-            if column.upper() in {"PARCEL_ID", "PARCELID", "PRCL_ID", "HCAD_NUM", "HCAD_NUM_1"}
-        ),
-        None,
-    )
-
     updates_by_account: dict[str, tuple[float, float, str]] = {}
     invalid = skipped = 0
     source_years: set[int] = set()
-    year_column = next(
-        (
-            column
-            for column in gdf.columns
-            if column.lower() in ("tax_year", "taxyear", "data_year", "year")
-        ),
-        None,
-    )
     first_positions: dict[str, int] = {}
     split_positions: dict[str, list[int]] = {}
     for position, row in enumerate(gdf.itertuples(index=False)):

@@ -74,7 +74,14 @@ IMPORTS = {
                 "Check the files",
                 ("counties.harris.etl_pipeline.source_validation:validate_harris_sources",),
             ),
-            Mark("Read the parcel layer", ("geopandas:read_file",), MAP),
+            Mark(
+                "Read the parcel layer",
+                ("counties.harris.etl_pipeline.gis_loader:read_parcel_layer",),
+                MAP,
+            ),
+            # Parts of it: the copy is made once, in the first reading.
+            Mark("Copy the parcel layer", ("counties.common.map_layers:copy_layer",), MAP),
+            Mark("Read the layer's file", ("geopandas:read_file",), MAP),
             Mark("Load the files", (f"{_EXECUTION}._execute_transform_load",), LOAD),
             Mark("Refresh readiness", (f"{_EXECUTION}._refresh_readiness_once",)),
             Mark("Build the indexes", ("counties.common.candidate_staging:DeferredIndexes.build",)),

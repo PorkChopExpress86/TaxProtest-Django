@@ -84,7 +84,12 @@ IMPORTS = {
                 "Check the parcel layer",
                 ("counties.brazoria.parcel_layer:ParcelLayerStage.inspect",),
             ),
-            Mark("Read the parcel layer", ("geopandas:read_file",), MAP),
+            Mark(
+                "Read the parcel layer", ("counties.brazoria.parcel_layer:read_parcel_layer",), MAP
+            ),
+            # Parts of it: the copy is made once, in the first reading.
+            Mark("Copy the parcel layer", ("counties.common.map_layers:copy_layer",), MAP),
+            Mark("Read the layer's file", ("geopandas:read_file",), MAP),
             Mark(
                 "Load the certified roll",
                 ("counties.brazoria.cad_refresh:CadRefreshStage.persist",),
