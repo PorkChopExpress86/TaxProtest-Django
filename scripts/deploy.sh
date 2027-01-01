@@ -36,7 +36,7 @@ SKIP_PATTERNS=(
     '^scripts/check_'
     '^scripts/run_gis_'
     # Developer and agent tooling: no container of the production stack runs it.
-    '^scripts/(dc|ci-wait|shuffled-tests|lock-requirements|mutants\.py|ticket|worktree-done|throwaway-stack)$'
+    '^scripts/(dc|ci-wait|shuffled-tests|lock-requirements|mutants\.py|compare_imports\.py|ticket|worktree-done|throwaway-stack)$'
     '^docker-compose\.dc\.yml$'
     '^Makefile$'
     '^\.pre-commit-config\.yaml$'
