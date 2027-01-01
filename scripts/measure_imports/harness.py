@@ -466,15 +466,33 @@ def _unpacked_bytes(archives: Iterable[Path]) -> int:
     return total
 
 
+def _same_disk(one: Path, other: Path) -> bool:
+    """Whether two folders share their free space.
+
+    A container's own disk and a mounted folder have different device numbers, also when both are on
+    one disk of the host. So the same size and nearly the same free space count as one disk too.
+    """
+    if one.stat().st_dev == other.stat().st_dev:
+        return True
+    usages = shutil.disk_usage(one), shutil.disk_usage(other)
+    # Other programs write between the two readings.
+    return usages[0].total == usages[1].total and abs(usages[0].free - usages[1].free) < GIB
+
+
 def _refuse_a_full_disk(needs: Sequence[tuple[Path, int, str]]) -> None:
     """Stop unless each disk has room for all that goes on it.
 
     ``needs`` are a folder on the disk, the bytes, and what they are for.
     """
-    by_disk: dict[int, list[tuple[Path, int, str]]] = {}
+    disks: list[list[tuple[Path, int, str]]] = []
     for need in needs:
-        by_disk.setdefault(need[0].stat().st_dev, []).append(need)
-    for disk in by_disk.values():
+        for disk in disks:
+            if _same_disk(disk[0][0], need[0]):
+                disk.append(need)
+                break
+        else:
+            disks.append([need])
+    for disk in disks:
         needed = sum(size for _, size, _ in disk)
         free = shutil.disk_usage(disk[0][0]).free
         what = ", ".join(f"{size / GIB:.1f} GiB for {name}" for _, size, name in disk)
@@ -552,6 +570,8 @@ def _report(result: Mapping[str, Any], peak: int) -> None:
 
 
 def _measure(chosen: CountyImport, options: argparse.Namespace, arguments: list[str]) -> int:
+    from psycopg2 import errors
+
     server = _server()
     fsync = _query(server, "SHOW fsync")[0][0]
     if fsync != "on" and not options.allow_fsync_off:
@@ -585,6 +605,7 @@ def _measure(chosen: CountyImport, options: argparse.Namespace, arguments: list[
 
     work = Path(tempfile.mkdtemp(prefix="measure-", dir=options.work_dir))
     keep = False
+    created_by_another_run = False
     try:
         address = urlparse(os.environ["DATABASE_URL"])._replace(path=f"/{name}").geturl()
         environment = {
@@ -594,7 +615,11 @@ def _measure(chosen: CountyImport, options: argparse.Namespace, arguments: list[
             # As in production. With it on, Django also keeps the text of every statement.
             "DEBUG": "0",
         }
-        _create_database(server, name, start_from=options.start_from)
+        try:
+            _create_database(server, name, start_from=options.start_from)
+        except (errors.DuplicateDatabase, errors.UniqueViolation):
+            created_by_another_run = True
+            raise Refused(f"Another run has just created the database {name}.") from None
         subprocess.run(
             [sys.executable, "manage.py", "migrate", "--verbosity", "0"],
             env=environment,
@@ -624,11 +649,13 @@ def _measure(chosen: CountyImport, options: argparse.Namespace, arguments: list[
     finally:
         shutil.rmtree(work, ignore_errors=True)
         if keep:
+            # Each value of the variable has a server of its own.
+            variable = "TAXPROTEST_DC_FSYNC=on " if fsync == "on" else ""
             print(
-                f"Kept the database {name}. Drop it with: scripts/dc python "
+                f"Kept the database {name}. Drop it with: {variable}scripts/dc python "
                 f"scripts/measure_imports/harness.py drop {name}"
             )
-        else:
+        elif not created_by_another_run:
             _drop_database(server, name)
         server.close()
 

@@ -22,6 +22,7 @@ from urllib.parse import urlparse
 from django.db import connection
 from django.db.backends.utils import CursorWrapper
 from django.test import SimpleTestCase, TransactionTestCase
+from psycopg2 import errors
 
 from counties.brazoria.tests import helpers as brazoria_files
 from counties.brazos.tests.test_bcad_archives import BcadArchiveTestCase
@@ -100,6 +101,36 @@ class GroupTests(SimpleTestCase):
     def test_an_import_without_a_load_has_no_groups(self):
         with self.assertRaisesMessage(harness.Refused, "marked as its load"):
             harness.grouped(harness.Recording(whole=9.0), load_ends_with_last_write=False)
+
+
+class DiskSpaceTests(SimpleTestCase):
+    """Two places can be one disk although their device numbers differ, as in a Linux container."""
+
+    def check(self, *, total: int = 100, free: float = 10) -> None:
+        """Ask for 6 GiB at each of two places. ``/`` has 10 of 100 GiB free."""
+        root, other = Path("/"), Path("/dev/shm")
+        self.assertNotEqual(root.stat().st_dev, other.stat().st_dev)
+        usage = namedtuple("usage", "total used free")
+        disks = {
+            root: usage(100 * harness.GIB, 0, 10 * harness.GIB),
+            other: usage(total * harness.GIB, 0, int(free * harness.GIB)),
+        }
+        needs = [(place, 6 * harness.GIB, "a part") for place in (root, other)]
+        with patch("shutil.disk_usage", disks.__getitem__), redirect_stdout(StringIO()):
+            harness._refuse_a_full_disk(needs)
+
+    def test_needs_on_one_disk_are_added_up(self):
+        # Another program can write between the two readings.
+        for free in (10, 10.5, 9.5):
+            with (
+                self.subTest(free=free),
+                self.assertRaisesRegex(harness.Refused, r"12\.0 GiB needed .* 10\.0 GiB free"),
+            ):
+                self.check(free=free)
+
+    def test_needs_on_two_disks_are_not(self):
+        self.check(total=200)
+        self.check(free=50)
 
 
 class RecordedImportTests(TransactionTestCase):
@@ -271,6 +302,7 @@ class CommandTests(TransactionTestCase):
         # CI starts the server with another password than scripts/dc does.
         self.enterContext(patch.object(harness, "DC_PASSWORD", settings["PASSWORD"]))
         # Other runs share this server.
+        self.create_database = harness._create_database
         self.create = self.enterContext(
             patch.object(harness, "_create_database", wraps=harness._create_database)
         )
@@ -336,6 +368,49 @@ class CommandTests(TransactionTestCase):
 
         self.assertEqual(self.manage_databases("drop", self.name)[0], 0)
         self.assert_nothing_left()
+
+    def test_the_printed_drop_command_goes_to_the_server_that_has_the_database(self):
+        ask = harness._query
+        for fsync, command in (
+            ("on", "Drop it with: TAXPROTEST_DC_FSYNC=on scripts/dc python scripts/"),
+            ("off", "Drop it with: scripts/dc python scripts/"),
+        ):
+
+            def query(server, sql, *parameters, fsync=fsync):
+                return [(fsync,)] if sql == "SHOW fsync" else ask(server, sql, *parameters)
+
+            with (
+                self.subTest(fsync=fsync),
+                patch.object(harness, "_query", query),
+                # Neither the migrations nor the import matter here.
+                patch("subprocess.run"),
+                patch.object(harness, "_run_import", return_value=(1, 0)),
+            ):
+                output = self.measure("--allow-fsync-off", f"--keep-database={self.name}")[1]
+                self.assertEqual(self.manage_databases("drop", self.name)[0], 0)
+                self.assertIn(f"{command}measure_imports/harness.py drop {self.name}", output)
+
+    def test_a_name_that_another_run_takes_first_stays_with_that_run(self):
+        create = self.create_database
+
+        def create_second(server, name, *, start_from):
+            create(server, name, start_from=start_from)
+            create(server, name, start_from=start_from)
+
+        def create_at_the_same_time(server, name, *, start_from):
+            create(server, name, start_from=start_from)
+            raise errors.UniqueViolation("pg_database_datname_index")
+
+        for lose in (create_second, create_at_the_same_time):
+            with self.subTest(lose.__name__):
+                self.create.side_effect = lose
+                status, output = self.measure("--allow-fsync-off", f"--keep-database={self.name}")
+
+                self.assertEqual(status, 1)
+                self.assertIn(f"Another run has just created the database {self.name}.", output)
+                self.assertIn(self.name, self.manage_databases("list")[1])
+                self.assertEqual(list((self.root / "work").iterdir()), [])
+                self.assertEqual(self.manage_databases("drop", self.name)[0], 0)
 
     def test_a_failed_import_reports_no_numbers_and_leaves_nothing(self):
         archive = self.sources / "brazoria_certified_2026.zip"
