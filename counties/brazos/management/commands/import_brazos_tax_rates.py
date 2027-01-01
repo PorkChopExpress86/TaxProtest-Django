@@ -19,6 +19,8 @@ Usage:
   python manage.py import_brazos_tax_rates [--year YYYY] [--dry-run]
 
 --year must be the year in the page's heading. It decides only when the heading names none.
+For another year the command raises ``RatesNotShown``, which a caller in Python can tell
+from a failed download.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from counties.brazos.portal import (
     BCAD_RATES_URL,
     NO_UNIT_ROWS,
     USER_AGENT,
+    RatesNotShown,
     adopted_rates_page,
     quoted,
 )
@@ -105,7 +108,7 @@ class Command(BaseCommand):
             dry_run=dry_run,
         )
         if source_year and target_year != source_year:
-            raise CommandError(
+            raise RatesNotShown(
                 f"BCAD's tax-rate page is headed {source_year}, not {target_year}. The rates "
                 f"stored for {target_year} are unchanged. Without --year, the command stores the "
                 f"page's rates for {source_year}."

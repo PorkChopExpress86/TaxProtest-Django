@@ -53,9 +53,19 @@ class Command(BaseCommand):
             "This changes no property and does not ask the geocoder.",
         )
 
+        parser.add_argument(
+            "--skip-geocoder",
+            action="store_true",
+            help="Do not ask the US Census geocoder, so that no address is sent to it. The homes "
+            "that the address points do not place then stay without a position.",
+        )
+
     def handle(self, *args, **options):
         request = AddressPointEnrichmentRequest(
-            target_year=options["year"], actor=options["actor"], origin="command"
+            target_year=options["year"],
+            actor=options["actor"],
+            origin="command",
+            ask_geocoder=not options["skip_geocoder"],
         )
         enrichment = BrazosAddressPointEnrichment(reporter=self)
         minimum = options["minimum_match_rate"]
@@ -106,15 +116,7 @@ class Command(BaseCommand):
                 **report.address_point_counts,
             },
         )
-        geocoder = report.geocoder_counts
-        self._write_counts("Geocoder coverage", geocoder)
-        if geocoder["placed_accounts"]:
-            self.stdout.write(
-                "The US Census geocoder works out a position along the street from the house "
-                "number, and ignores the unit. So the units of one building share a position: "
-                f"{geocoder['shared_position_accounts']} of the {geocoder['placed_accounts']} "
-                "properties that it can place have the same position as another one."
-            )
+        self._write_geocoder(report)
         self._write_counts(
             "Total coverage",
             {
@@ -124,6 +126,23 @@ class Command(BaseCommand):
                 **{f"living_area_{source}": count for source, count in report.living_area.items()},
             },
         )
+
+    def _write_geocoder(self, report: AddressPointEnrichmentReport) -> None:
+        if report.geocoded is None:
+            self.stdout.write(
+                "Geocoder coverage: the US Census geocoder was not asked; "
+                f"not_asked_accounts={report.not_asked_accounts}"
+            )
+            return
+        geocoder = report.geocoder_counts
+        self._write_counts("Geocoder coverage", geocoder)
+        if geocoder["placed_accounts"]:
+            self.stdout.write(
+                "The US Census geocoder works out a position along the street from the house "
+                "number, and ignores the unit. So the units of one building share a position: "
+                f"{geocoder['shared_position_accounts']} of the {geocoder['placed_accounts']} "
+                "properties that it can place have the same position as another one."
+            )
 
     def _write_accuracy(self, report: AddressPointAccuracyReport) -> None:
         self._write_counts(

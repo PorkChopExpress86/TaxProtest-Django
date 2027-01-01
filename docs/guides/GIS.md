@@ -161,7 +161,9 @@ This changes no property. The command reads every address point of the county fr
 of the Texas Geographic Information Office, which takes some minutes (193 seconds on 2026-12-29). Then it sends the addresses that
 the points do not place to the [US Census geocoder](https://geocoding.geo.census.gov/geocoder/), all in one
 request (one for each 10,000). No file is kept. If a service fails, or does not send the whole county or an
-answer for every address, the command fails and reports no measurement. It holds the
+answer for every address, the command fails and reports no measurement. With `--skip-geocoder`, also beside
+`--apply`, the geocoder is not asked and no address is sent to it. The homes that the points leave then stay
+without a position, and the line "Geocoder coverage" and the stored evidence say that it was not asked. The command holds the
 Brazos import lock while it runs, so another Brazos import cannot run at the same time.
 
 `eligible_accounts` counts the properties that own a residential improvement and have no coordinates.
@@ -258,6 +260,8 @@ that is held for review publishes only when it is applied in Django admin. First
 minimum is a share of the homes that are left, so a value that fitted the first run is refused when most homes
 kept their position. "No property that owns a residential improvement is without coordinates" and "Neither the
 county's address points nor the US Census geocoder places a property" then mean that there is nothing to add.
+With `--skip-geocoder` the second one is "The county's address points place no property, and the US Census
+geocoder was not asked", and the geocoder can then still have homes to add.
 
 A home that keeps its position is not looked up again, so a newer address point or a later change of the
 matching rules does not reach it.

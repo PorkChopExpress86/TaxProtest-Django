@@ -120,6 +120,8 @@ class RecoveredFilesTestCase(BcadArchiveTestCase):
         super().setUp()
         #: The exports that BCAD's two pages list.
         self.offered: tuple[Export, ...] = ()
+        #: Those whose parcel layer BCAD's GIS page does not list.
+        self.without_layer: tuple[Export, ...] = ()
         #: The zips that the commands downloaded, in order.
         self.downloaded: list[str] = []
         #: The home's longitude in each export's layer, read when that export was published.
@@ -134,9 +136,10 @@ class RecoveredFilesTestCase(BcadArchiveTestCase):
             site.links[BCAD_PORTAL_URL].append(
                 (f"Download {each.year} Certified Data", f"/{certified}")
             )
-            site.links[GIS_PORTAL_URL].append(
-                (f"{each.year} Certified Shapefiles Download", f"/{layer}")
-            )
+            if each not in self.without_layer:
+                site.links[GIS_PORTAL_URL].append(
+                    (f"{each.year} Certified Shapefiles Download", f"/{layer}")
+                )
             site.files[f"https://brazoscad.org/{certified}"] = each.certified
             site.files[f"https://brazoscad.org/{layer}"] = each.parcels
         site.files[BCAD_RATES_URL] = FIXTURE_HTML.encode()

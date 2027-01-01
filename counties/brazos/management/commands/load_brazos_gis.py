@@ -19,7 +19,9 @@ class Command(BaseCommand):
             "--year",
             type=int,
             help="PropertyAccount.tax_year to update. If omitted, the latest tax_year "
-            "already present in PropertyAccount is used.",
+            "already present in PropertyAccount is used. A named year is loaded from the archive "
+            "that BCAD lists for it, and otherwise BCAD's newest archive must be of the year to "
+            "update.",
         )
         parser.add_argument(
             "--force",

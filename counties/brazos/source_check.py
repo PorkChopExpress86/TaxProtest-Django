@@ -29,7 +29,8 @@ from counties.brazos.portal import (
     USER_AGENT,
     adopted_rates_page,
     certified_export_links,
-    newest_gis_archive,
+    gis_archive_link,
+    gis_archive_links,
     quoted,
     several_exports_message,
 )
@@ -91,15 +92,15 @@ def _find_warnings() -> list[str]:
     published = snapshot.tax_year
     failures: list[str] = []
     exports = _answer(failures, _certified_exports)
-    newest_gis = _answer(failures, _newest_gis_archive)
-    gis_url, gis_year = newest_gis or (None, None)
+    layers = _answer(failures, _gis_archives)
 
-    if exports and gis_year and gis_year > published and gis_year in exports:
-        if _answer(failures, lambda: _only_export(exports, gis_year)):
+    complete = {year for year in exports or () if year is not None and year in (layers or ())}
+    if exports and layers and (newer := max(complete, default=published)) > published:
+        if _answer(failures, lambda: (_only_export(exports, newer), _only_layer(layers, newer))):
             # An operator told of the published year's files too would load two years, one by one.
             return [
-                f"BCAD has posted property data for {gis_year}. The published data is for "
-                f"{published}. {_load_with(gis_year)}"
+                f"BCAD has posted property data for {newer}. The published data is for "
+                f"{published}. {_load_with(newer)}"
             ]
 
     kept = _kept_archives()
@@ -113,28 +114,35 @@ def _find_warnings() -> list[str]:
                 ),
             )
         )
-    if gis_url and gis_year == published and snapshot.outcome == SnapshotOutcome.COMPLETED:
-        others.append(
-            _answer(failures, lambda: _another(GIS_ARCHIVE, published, kept.get("gis"), gis_url))
-        )
+    has_layer = layers is not None and published in layers
+    if layers and has_layer:
+        gis_url = _answer(failures, lambda: _only_layer(layers, published))
+        if gis_url and snapshot.outcome == SnapshotOutcome.COMPLETED:
+            others.append(
+                _answer(
+                    failures, lambda: _another(GIS_ARCHIVE, published, kept.get("gis"), gis_url)
+                )
+            )
     # Kept apart: the refresh command does not depend on the rates.
     rate_failures: list[str] = []
     rate_warning = _answer(rate_failures, lambda: _other_rates(published, rate_failures))
     warnings = []
     if found := [other for other in others if other is not None]:
-        warnings.append(_another_file(published, found, gis_year, sure=not failures))
+        warnings.append(
+            _another_file(
+                published, found, no_layer=bool(layers) and not has_layer, sure=not failures
+            )
+        )
 
     newest = max((year for year in exports or () if year is not None), default=published)
-    if gis_year and newest > published and newest != gis_year:
-        missing = (
-            f"refresh_brazos_annual cannot load {newest} until its GIS archive is there too."
-            if newest > gis_year
-            else f"refresh_brazos_annual cannot load {newest}, and cannot load {gis_year} until "
-            "its certified export is there too."
-        )
+    if layers and newest > published and newest not in layers:
+        gis_year = max(layers)
+        missing = f"refresh_brazos_annual cannot load {newest} until its GIS archive is there too"
+        if gis_year > newest:
+            missing += f", and cannot load {gis_year} until its certified export is there too"
         warnings.append(
             f"BCAD has posted the {newest} certified export, but its newest GIS archive is for "
-            f"{gis_year}. The published data is for {published}. {missing}"
+            f"{gis_year}. The published data is for {published}. {missing}."
         )
     if rate_warning:
         warnings.append(rate_warning)
@@ -150,7 +158,7 @@ def _answer(failures: list[str], question: Callable[[], _T]) -> _T | None:
         return None
 
 
-def _another_file(year: int, found: list[_Another], gis_year: int | None, *, sure: bool) -> str:
+def _another_file(year: int, found: list[_Another], *, no_layer: bool, sure: bool) -> str:
     """Say which files BCAD offers for the published ``year`` that were not published.
 
     The refresh needs both files of the year, so its command is named only when nothing about them
@@ -159,10 +167,10 @@ def _another_file(year: int, found: list[_Another], gis_year: int | None, *, sur
     kinds = " and ".join(other.kind for other in found)
     posted = max(other.posted for other in found).astimezone(TEXAS)
     warning = f"BCAD has posted another {year} {kinds}, dated {posted:%Y-%m-%d}."
-    if gis_year is not None and gis_year != year:
+    if no_layer:
         return (
-            f"{warning} refresh_brazos_annual cannot load it now, because BCAD's newest GIS "
-            f"archive is for {gis_year}."
+            f"{warning} refresh_brazos_annual cannot load it now, because BCAD lists no GIS "
+            f"archive for {year}."
         )
     return f"{warning} {_load_with(year)}" if sure else warning
 
@@ -195,8 +203,8 @@ def _certified_exports() -> dict[int | None, list[str]]:
     return _read_page("certified data page", BCAD_PORTAL_URL, certified_export_links)
 
 
-def _newest_gis_archive() -> tuple[str, int]:
-    return _read_page("GIS page", GIS_PORTAL_URL, newest_gis_archive)
+def _gis_archives() -> dict[int, list[str]]:
+    return _read_page("GIS page", GIS_PORTAL_URL, gis_archive_links)
 
 
 def _read_page(name: str, url: str, read: Callable[[str, str], _T]) -> _T:
@@ -269,6 +277,14 @@ def _only_export(exports: dict[int | None, list[str]], year: int) -> str:
             else f"{BCAD_PORTAL_URL} lists no certified export for {year}"
         ),
     )
+
+
+def _only_layer(layers: dict[int, list[str]], year: int) -> str:
+    """The address of the one GIS archive for ``year``, which ``layers`` has."""
+    try:
+        return gis_archive_link(layers, year)
+    except CommandError as exc:
+        raise _not_checked("GIS page", str(exc)) from exc
 
 
 def _another(kind: str, year: int, archive: Path | None, url: str) -> _Another | None:

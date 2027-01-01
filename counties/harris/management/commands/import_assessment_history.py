@@ -21,6 +21,10 @@ from counties.harris.etl_pipeline.download import DownloadResult
 from counties.harris.etl_pipeline.extract import ZIP_READ_ERRORS
 from counties.harris.etl_pipeline.logging import ETLLogger
 from counties.harris.history_check import check_imported_history
+from counties.harris.management.commands._force_download import (
+    add_force_download_argument,
+    refuse_force_without_download,
+)
 from counties.harris.source_catalog import (
     DEFAULT_HCAD_SOURCE_CATALOG,
     REAL_ACCT_MEMBER_PATH,
@@ -56,6 +60,17 @@ class Command(BaseCommand):
         parser.add_argument("--start-year", type=int, default=current_year - 4)
         parser.add_argument("--end-year", type=int, default=current_year)
         parser.add_argument("--skip-download", action="store_true")
+        add_force_download_argument(parser)
+        parser.add_argument(
+            "--skip-years-not-offered",
+            action="store_true",
+            help=(
+                "Load the other years when HCAD does not have the real-account file of one, and "
+                "store that year as not offered. Without this option only the newest of several "
+                "years can be missing. The import still fails when HCAD has none of the years, or "
+                "when a download fails any other way."
+            ),
+        )
         parser.add_argument(
             "--skip-extract",
             action="store_true",
@@ -105,6 +120,14 @@ class Command(BaseCommand):
         if start_year > end_year:
             raise CommandError("--start-year must be less than or equal to --end-year")
 
+        refuse_force_without_download(options)
+        skip_not_offered = options["skip_years_not_offered"]
+        if skip_not_offered and options["skip_download"]:
+            raise CommandError(
+                "--skip-years-not-offered cannot be combined with --skip-download, which does not "
+                "ask HCAD for any year."
+            )
+
         with fenced_write():
             download_root = working_source_root(Path(options["download_root"]))
             extract_root = working_source_root(Path(options["extract_root"]), extracted=True)
@@ -116,6 +139,9 @@ class Command(BaseCommand):
         years = list(range(start_year, end_year + 1))
         operation.evidence["target_years"] = years
         operation.evidence["years_without_hearing_file"] = []
+        self._not_offered: list[int] = []
+        if skip_not_offered:
+            operation.evidence["years_not_offered"] = self._not_offered
         years_to_load = []
         for year in years:
             with fenced_write():
@@ -125,7 +151,9 @@ class Command(BaseCommand):
                     extract_root=extract_root,
                     skip_download=skip_download,
                     skip_extract=skip_extract,
-                    skip_if_not_posted=start_year < year == end_year,
+                    force_download=options["force_download"],
+                    skip_if_not_posted=skip_not_offered or start_year < year == end_year,
+                    newest=year == end_year,
                 )
             if not prepared:
                 continue
@@ -142,6 +170,10 @@ class Command(BaseCommand):
                 source_year=None,
                 selected_year=year,
             )
+
+        if skip_not_offered and self._not_offered == years:
+            requested = str(end_year) if start_year == end_year else f"{start_year} to {end_year}"
+            raise CommandError(f"HCAD has no Real Account Owner file for {requested}")
 
         importer = AssessmentHistoryImporter(warnings=operation.warnings)
         with fenced_write():
@@ -179,7 +211,9 @@ class Command(BaseCommand):
         extract_root: Path,
         skip_download: bool,
         skip_extract: bool,
+        force_download: bool,
         skip_if_not_posted: bool,
+        newest: bool,
     ) -> bool:
         """Put the year's files where the importer reads them, or return False to skip the year.
 
@@ -190,6 +224,8 @@ class Command(BaseCommand):
         ones.
         """
         config = ETLConfig.from_env()
+        if force_download:
+            config.download.skip_if_unchanged = False
         config.download_dir = download_root / str(year)
         config.extract_dir = extract_root / str(year)
         config.log_dir = Path(settings.HCAD_LOG_DIR) / "assessment_history" / str(year)
@@ -210,8 +246,9 @@ class Command(BaseCommand):
         if REQUIRED_SOURCE in failed:
             not_posted = failed[REQUIRED_SOURCE].not_found
             if not_posted and skip_if_not_posted:
+                self._not_offered.append(year)
                 self._operation.warnings.append(
-                    f"Real Account Owner for {year} is not posted yet; "
+                    f"Real Account Owner for {year} is not posted{' yet' if newest else ''}; "
                     f"skipped {year} and left its stored rows as they were"
                 )
                 return False

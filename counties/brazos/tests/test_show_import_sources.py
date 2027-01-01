@@ -150,7 +150,7 @@ class ShowBrazosImportSourcesTests(EnrichmentTestCase):
 
 
 class LostFilesWithOtherYearsOfferedTests(RecoveredFilesTestCase):
-    """The steps of ``docs/guides/DATABASE.md`` when BCAD's newest GIS files are of another year."""
+    """The steps of ``docs/guides/DATABASE.md`` when BCAD lists no GIS archive of the year."""
 
     PUBLISHED = FIRST
     NEXT_YEAR = Export(5, year=2027)
@@ -175,9 +175,22 @@ class LostFilesWithOtherYearsOfferedTests(RecoveredFilesTestCase):
 
     def assert_the_refresh_fails(self) -> None:
         self.offered = (self.PUBLISHED, self.NEXT_YEAR)
+        self.without_layer = (self.PUBLISHED,)
         self.assert_fails(
-            REFRESH, "--year", "2026", "--force", error="BCAD GIS portal selected source year 2027"
+            REFRESH, "--year", "2026", "--force", error="BCAD lists no GIS archive for 2026"
         )
+
+    def test_a_newer_gis_archive_beside_that_of_the_published_year(self):
+        """The refresh with ``--year`` downloads both files of the published year again (#693)."""
+        published = self.publish_export(self.PUBLISHED)
+        shutil.rmtree(self.lose_the_certified_zip(published))
+        self.offered = (self.PUBLISHED, self.NEXT_YEAR)
+
+        self.run_import(REFRESH, "--year", "2026", "--force")
+
+        self.assertEqual(set(self.downloaded[-2:]), set(self.PUBLISHED.names), self.downloaded)
+        self.assert_home(self.PUBLISHED, parcels=True)
+        self.assertNotIn("The next import stops", self.show())
 
     def test_both_zips_of_the_published_year_from_disk(self):
         published = self.publish_export(self.PUBLISHED)

@@ -31,6 +31,10 @@ class RefreshOptions:
     skip_extract: bool = False
     dry_run: bool = False
     keep_extracted: bool = False
+    #: The tax year that the caller named, if any. The GIS stage takes the archive that BCAD lists
+    #: for it, and otherwise the newest one. ``tax_year`` and ``source_year`` do not say who chose
+    #: them.
+    named_year: int | None = None
 
 
 @dataclass(frozen=True)
