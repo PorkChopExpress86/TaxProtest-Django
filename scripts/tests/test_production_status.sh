@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Behavior checks for scripts/production-status, .github/scripts/report-production and scripts/update-local.
-# Runs with Bash, jq, a real git repository in a temporary directory, and fake gh, docker, curl and sleep; it
-# never contacts GitHub, a Docker daemon or a site.
+# Behavior checks for scripts/production-status, .github/scripts/report-production, the command of
+# .github/workflows/production-status.yml and scripts/update-local. Runs with Bash, jq, a real git repository in a
+# temporary directory, and fake gh, docker, curl, sleep, ssh and ssh-keyscan; it never contacts GitHub, a Docker
+# daemon, a server or a site.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -130,6 +131,23 @@ for line in "Candidates could not be listed" "check_running_imports failed; taxp
     "show_published_data failed" "/brazos/ 500" "imports exit 1"; do
     grep -qxF "production: $line" <<<"$broken" || fail "expected '$line' in: $broken"
 done
+
+# The workflow sends the one command that the guide tells an operator to allow on the server, and no script.
+cat >"$TEST_ROOT/bin/ssh" <<'FAKE'
+#!/usr/bin/env bash
+[ "${!#}" = "$ALLOWED" ] || { echo "command refused: ${!#}" >&2; exit 1; }
+bash -c "${!#}"
+FAKE
+printf '#!/usr/bin/env bash\n' >"$TEST_ROOT/bin/ssh-keyscan"
+chmod +x "$TEST_ROOT/bin/ssh" "$TEST_ROOT/bin/ssh-keyscan"
+guide="$(grep -xF "cd '\$PROJECT_PATH' && bash .github/scripts/report-production" "$ROOT/docs/guides/DEPLOYMENT.md")" ||
+    fail "the guide does not name the command of the workflow"
+mkdir "$TEST_ROOT/home"
+sent="$(cd "$TEST_ROOT" && HOME="$TEST_ROOT/home" PROJECT_PATH="$MAIN" ALLOWED="${guide/\$PROJECT_PATH/$MAIN}" \
+    SSH_PRIVATE_KEY=key SERVER_HOST=host SERVER_PORT=22 SERVER_USER=user \
+    bash -eo pipefail <(sed '1,/^        run: |/d; s/^          //' "$ROOT/.github/workflows/production-status.yml") 2>&1)" ||
+    fail "the workflow: $sent"
+[ "$sent" = "$(report)" ] || fail "the workflow shows: $sent"
 
 # On the deployment host, also from a worktree of it: the live site itself, and no workflow.
 mkdir "$MAIN/.deploy-state"

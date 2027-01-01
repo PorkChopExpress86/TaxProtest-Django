@@ -3,8 +3,9 @@
 # and whether the pages answer. It only reads.
 #
 # scripts/production-status runs it: directly on the deployment host, and elsewhere through the workflow
-# production-status.yml, which sends it to the server. The log of that workflow is public. So every line that
-# may be shown starts with "production: ", and error text, which can name anything, is left out.
+# production-status.yml, which runs the copy in the deployed checkout on the server. The log of that workflow
+# is public. So every line that may be shown starts with "production: ", and error text, which can name
+# anything, is left out.
 #
 # The last line is "production: imports exit <code>", with the exit code of check_running_imports: 0 when no
 # import runs, 3 when one does. A report without that line is not complete.
