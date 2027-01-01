@@ -37,7 +37,7 @@ maintaining them during the load.
 
 An import of the certified roll of Brazos or Brazoria (`ANNUAL` or `CAD_RECOVERY`) builds the
 staged secondary indexes last too, although its staged tables start as a copy of the published
-rows. Brazoria does so since #721. Brazos keeps every index until #722.
+rows.
 
 Such an import has to start from the published rows: it replaces the rows of one tax year, and the
 other years and the earlier snapshots must survive. But it writes a whole year of each table, and
