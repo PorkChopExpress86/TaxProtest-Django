@@ -95,3 +95,11 @@ class BrazoriaPacsLayoutTests(SimpleTestCase):
         info_source = improvement_info_line(prop_id=PROP, year=YEAR)
         parsed_improvement = _read(IMPROVEMENT_INFO_DESCRIPTION, info_source)
         self.assertEqual(parsed_improvement["improvement_type"], "R")
+
+    def test_a_blank_or_zero_year_of_an_entity_record_is_none_for_the_history_too(self):
+        for year in ("     ", "00000"):
+            with self.subTest(year=year):
+                line = entity_info_line()
+                line = line[:12] + year + line[17:]
+                self.assertIsNone(_read(ENTITY_INFO_DESCRIPTION, line)["tax_year"])
+                self.assertIsNone(parse_entity_info_line(line)["tax_year"])
