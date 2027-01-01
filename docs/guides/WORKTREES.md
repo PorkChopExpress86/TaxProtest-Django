@@ -170,7 +170,8 @@ For ignored files you do not need, add `--discard-ignored`, which deletes them.
 Do not delete the branch by hand instead: `git branch -d` also deletes an unmerged branch once it has
 been pushed.
 
-Remove only your own worktree: another session can be using one that looks finished.
+Remove only your own worktree and branch, unless the user asks you to clean up more: another session can be
+using one that looks finished.
 
 `worktree-done` stops at Docker leftovers but does not remove them. The whole cleanup, in order:
 
