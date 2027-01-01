@@ -88,6 +88,7 @@ you do need the live stack, preview with `docker compose --dry-run`.
 - Focused tests: `scripts/dc pytest path/to/test_module.py -q`. Add `--show-capture=all` to see a
   failure's logs. For all the tests of a county or of `counties/common`, add `-n 4 --dist loadfile`:
   one at a time they can take more than 4 minutes.
+- Tests of the host scripts, in `scripts/tests/`: `scripts/dc shell-tests [test_ticket.sh ...]` runs them on Linux.
 - Guard tests read source text, so a deletion, move, or rename can break one far from the edited
   module: after such a change also run `scripts/dc guards`. It finishes in seconds.
 - To show that tests guard a check, break it one way at a time with `scripts/mutants.py`; its

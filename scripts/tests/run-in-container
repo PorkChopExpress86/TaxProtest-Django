@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# The inside of `scripts/dc shell-tests`: copy the checkout, which is mounted at /src, and run the tests that
+# are named as arguments in the copy, four at a time. Exits 1 when one fails.
+set -euo pipefail
+
+copy=/tmp/checkout
+
+# As root, because on a Linux host the user of the tests may not be able to read the checkout. The tests
+# themselves need another user: some show what a script may not do to the files of root.
+if [ "$(id -u)" -eq 0 ]; then
+  # An empty repository lists the files by the .gitignore files alone. The checkout's own .git is not there in a
+  # copy by scripts/mutants.py, and in a worktree it names a path that the container does not have.
+  git init --quiet --bare /tmp/empty.git
+  git --git-dir=/tmp/empty.git --work-tree=/src -C /src ls-files -z --others --exclude-standard >/tmp/files
+  mkdir "$copy"
+  tar --create --directory=/src --null --no-recursion --files-from=/tmp/files | tar --extract --directory="$copy"
+  chown -R tester: "$copy"
+  exec setpriv --reuid=tester --regid=tester --init-groups \
+    env HOME=/home/tester USER=tester bash "$copy/scripts/tests/run-in-container" "$@"
+fi
+
+run_test() {
+  local log runner=bash status=0 start=$SECONDS
+  case "$1" in *.mjs) runner=node ;; esac
+  log="$(mktemp)"
+  "$runner" "scripts/tests/$1" </dev/null >"$log" 2>&1 || status=$?
+  {
+    # One test's lines at a time.
+    flock 9
+    # The name first: scripts/mutants.py takes a line that starts with "FAIL: " or "ERROR " for a failed check.
+    echo "$1: exit $status, $((SECONDS - start)) seconds"
+    if [ "$status" -eq 0 ]; then
+      grep '^SKIP:' "$log" || true
+    else
+      tail -n 60 "$log"
+    fi
+  } 9>>/tmp/output.lock
+  [ "$status" -eq 0 ]
+}
+export -f run_test
+
+cd "$copy"
+printf '%s\0' "$@" | xargs -0 -n 1 -P 4 bash -c 'run_test "$1"' run_test || exit 1

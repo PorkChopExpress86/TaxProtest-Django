@@ -7,6 +7,7 @@
 #   scripts/dc check
 #   scripts/dc guards
 #   scripts/dc rust-check
+#   scripts/dc shell-tests [test_ticket.sh ...]
 #   scripts/dc image
 #   scripts/dc ruff check .
 #
@@ -16,7 +17,7 @@
 # heading) can break far from the edited file, and a change to a candidate-lifecycle file until its hash
 # is recorded again;
 # ``rust-check`` runs rustfmt, clippy, and cargo test on the host when Cargo is
-# installed; ``image`` prints the dev image's name, building it first when it is missing.
+# installed; ``shell-tests`` runs the tests of the host scripts on Linux (below); ``image`` prints the dev image's name, building it first when it is missing.
 #
 # The dev image is tagged by a hash of what the build bakes outside the ``.:/app`` bind
 # mount (the Dockerfile, the lock files requirements/runtime.txt and requirements/dev.txt, and
@@ -44,6 +45,11 @@
 # TAXPROTEST_IMPORT_SOURCES does the same for a directory of the zips that an import kept, at
 # /sources. The commands in scripts/measure_imports need it, with TAXPROTEST_DC_FSYNC=on.
 #
+# ``shell-tests`` runs the tests in scripts/tests, or the ones it names, in a container of a small image
+# of its own (scripts/tests/Dockerfile), with no Postgres and no network. They run in a copy of this checkout,
+# uncommitted changes and new files included, without what .gitignore names. It prints a line for each test, the
+# ``SKIP:`` lines of one that passed and the last 60 lines of one that failed, and exits 1 when one failed.
+#
 # Each run's container has a name of its own and is removed when the run ends, is interrupted
 # or hits a time limit. Only SIGKILL leaves it running.
 set -euo pipefail
@@ -57,6 +63,76 @@ compose_files=(
   -f "$root/docker-compose.yml" -f "$root/docker-compose.dc.yml" --project-directory "$root"
 )
 run_opts=(--rm --no-deps)
+
+# Run the command "$@", which starts the container $container, and exit with its status.
+# Docker and Compose can exit on a signal and leave the container running, so the wrapper removes it.
+# The command runs in the background because Bash handles a signal at once only while waiting;
+# <&0 keeps this script's stdin, which a background command would otherwise lose. The random
+# part of the name keeps two callers with separate pid namespaces from choosing the same one.
+remove_container() { docker rm -f "$container" >/dev/null 2>&1 || true; }
+stop() {
+  trap '' INT TERM HUP
+  kill -TERM "$client" 2>/dev/null || true
+  # The client may still be creating the container, so keep removing it until the client is gone.
+  while kill -0 "$client" 2>/dev/null; do
+    remove_container
+    sleep 0.5
+  done
+  remove_container
+  exit "$1"
+}
+run_container() {
+  local status=0
+  "$@" <&0 &
+  client=$!
+  trap 'stop 129' HUP
+  trap 'stop 130' INT
+  trap 'stop 143' TERM
+  wait "$client" || status=$?
+  remove_container
+  exit "$status"
+}
+
+# The names of the tests in scripts/tests that "$@" chooses, one on a line; all of them without a name.
+chosen_shell_tests() {
+  local known name
+  known="$(cd "$root/scripts/tests" && find . -maxdepth 1 \( -name 'test_*.sh' -o -name 'test_*.mjs' \) |
+    sed 's|^\./||' | LC_ALL=C sort)"
+  for name in "$@"; do
+    name="${name#scripts/tests/}"
+    if ! grep -qxF -e "$name" <<<"$known"; then
+      printf 'scripts/dc: scripts/tests has no test "%s". It has:\n%s\n' "$name" "$known" >&2
+      return 2
+    fi
+    printf '%s\n' "$name"
+  done
+  [ "$#" -gt 0 ] || printf '%s\n' "$known"
+}
+
+shell_tests() {
+  local tests image mounted="$root" build_output status
+  tests="$(chosen_shell_tests "$@")" || exit
+  mapfile -t tests <<<"$tests"
+  image="taxprotest-shell-tests:inputs-$(sha256sum <"$root/scripts/tests/Dockerfile" | cut -c 1-16)"
+  if command -v cygpath >/dev/null 2>&1; then
+    # Git Bash would rewrite the container's paths. Docker knows this computer's only as C:/... .
+    export MSYS_NO_PATHCONV=1
+    mounted="$(cygpath -m "$root")"
+  fi
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    echo "scripts/dc: building $image" >&2
+    # By this label scripts/deploy.sh finds the unused images to remove.
+    build_output="$(docker build --label com.docker.compose.service=taxprotest-dev -t "$image" - \
+      <"$root/scripts/tests/Dockerfile" 2>&1)" || {
+      status=$?
+      printf '%s\n' "$build_output" >&2
+      exit "$status"
+    }
+  fi
+  container="taxprotest-dc-shell-tests-run-$$-$RANDOM"
+  run_container docker run --rm --name "$container" --network none -v "$mounted:/src:ro" \
+    "$image" bash /src/scripts/tests/run-in-container "${tests[@]}"
+}
 
 # The source-text guard tests (AGENTS.md, "Running tests and quality gates").
 guard_tests=(
@@ -72,6 +148,10 @@ guard_tests=(
   taxprotest/tests/test_no_orphan_functions.py
 )
 case "${1:-}" in
+  shell-tests)
+    shift
+    shell_tests "$@"
+    ;;
   rust-check)
     if [ "$#" -eq 1 ]; then
       if ! command -v cargo >/dev/null 2>&1; then
@@ -146,7 +226,9 @@ if [ "${1:-}" = "pytest" ] || { [ "${1:-}" = "python" ] && [ "${2:-}" = "-m" ] &
   django_prefix="test_"
   worker_suffix="_gw99"
   prefix="taxprotest_"
-  suffix="_${root_hash}_$$"
+  # Always six digits or more: the slug is cut by the width of the rest, and a checkout keeps its slug when the
+  # pids gain a digit.
+  suffix="_${root_hash}_$(printf '%06d' "$$")"
   slug_budget=$((63 - ${#django_prefix} - ${#prefix} - ${#suffix} - ${#worker_suffix}))
   database="${prefix}${checkout:0:slug_budget}${suffix}"
   run_opts+=(-e "DATABASE_URL=postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@postgres:5432/$database")
@@ -180,30 +262,6 @@ project="taxprotest-dc-${postgres_hash:0:12}"
   docker compose -p "$project" "${compose_files[@]}" --progress quiet up -d --wait --no-recreate postgres >&2 9>&-
 )
 
-# Compose can exit on a signal and leave the container running, so the wrapper removes it.
-# Compose runs in the background because Bash handles a signal at once only while waiting;
-# <&0 keeps this script's stdin, which a background command would otherwise lose. The random
-# part keeps two callers with separate pid namespaces from choosing the same name.
 container="$project-run-$$-$RANDOM"
-remove_container() { docker rm -f "$container" >/dev/null 2>&1 || true; }
-stop() {
-  trap '' INT TERM HUP
-  kill -TERM "$compose" 2>/dev/null || true
-  # Compose may still be creating the container, so keep removing it until Compose is gone.
-  while kill -0 "$compose" 2>/dev/null; do
-    remove_container
-    sleep 0.5
-  done
-  remove_container
-  exit "$1"
-}
-docker compose -p "$project" "${compose_files[@]}" --progress quiet \
-  run --name "$container" "${run_opts[@]}" taxprotest-dev "$@" <&0 &
-compose=$!
-trap 'stop 129' HUP
-trap 'stop 130' INT
-trap 'stop 143' TERM
-status=0
-wait "$compose" || status=$?
-remove_container
-exit "$status"
+run_container docker compose -p "$project" "${compose_files[@]}" --progress quiet \
+  run --name "$container" "${run_opts[@]}" taxprotest-dev "$@"

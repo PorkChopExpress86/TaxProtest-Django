@@ -1,4 +1,4 @@
-"""The Dockerfile names every base image by digest, so only a commit can change one (#301)."""
+"""The Dockerfiles name every base image by digest, so only a commit can change one (#301)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,10 @@ from pathlib import Path
 
 from django.test import SimpleTestCase
 
-DOCKERFILE = Path(__file__).resolve().parents[2] / "Dockerfile"
+ROOT = Path(__file__).resolve().parents[2]
+DOCKERFILE = ROOT / "Dockerfile"
+#: The image of `scripts/dc shell-tests`.
+SHELL_TESTS_DOCKERFILE = ROOT / "scripts" / "tests" / "Dockerfile"
 # "<name>:<version>-slim-<Debian release>@sha256:<digest>"
 PINNED = re.compile(
     r"(?P<name>[\w./-]+):(?P<version>[\d.]+)-slim-(?P<debian>[a-z]+)@sha256:[0-9a-f]{64}"
@@ -41,6 +44,15 @@ class BaseImagePinTests(SimpleTestCase):
 
         self.assertTrue(external_images(dockerfile), "no FROM line found; this would prove nothing")
         self.assertEqual(unpinned_images(dockerfile), [])
+
+    def test_the_shell_tests_run_on_the_same_python_image(self):
+        images = external_images(DOCKERFILE.read_text(encoding="utf-8"))
+        python_images = [image for image in images if image.startswith("python:")]
+
+        # The tag and the digest: a change of only the digest must reach both files too.
+        self.assertEqual(
+            external_images(SHELL_TESTS_DOCKERFILE.read_text(encoding="utf-8")), python_images
+        )
 
     def test_an_image_without_a_digest_is_found(self):
         digest = "@sha256:" + "0" * 64

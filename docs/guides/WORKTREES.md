@@ -12,6 +12,7 @@ scripts/dc pytest counties/brazos/tests/test_views.py -q              # one file
 scripts/dc pytest counties/brazos/tests -q -n 4 --dist loadfile       # all tests of a county
 scripts/dc fmt     # ruff --fix, then black; it fails and lists the long lines black cannot wrap
 scripts/dc check   # ruff, black --check, mypy, makemigrations --check in one container
+scripts/dc shell-tests test_ticket.sh  # a host script's test, on Linux; without a name, all of them in under a minute
 scripts/dc guards  # the source-text guard tests, after a deletion, move, or rename (also of a Markdown file or heading), or a change to a candidate-lifecycle file
 ```
 
@@ -89,10 +90,11 @@ Run the scripts in Git Bash. They work as this guide says, with these difference
 - **`scripts/throwaway-stack`:** `answer` takes only `docker compose exec <service> <command...>`, as in the
   example under [Trying the real stack](#trying-the-real-stack). In `run`, give `docker` a path on this computer
   in the form `C:/...`. Its header says why.
-- **Shell tests:** several need `jq`. Install it with
-  `winget install -e --id jqlang.jq`, and open a new terminal. A line that starts with `SKIP:` names a case that
-  Windows cannot run.
-- **Time:** the shell tests take far longer than on Linux. Four that ran at the same time took 14 seconds
+- **Shell tests:** `scripts/dc shell-tests` runs them on Linux, as CI does, and is the fast way. It shows
+  nothing about Git Bash: what a script does there needs `bash scripts/tests/<test>` too. Several tests then
+  need `jq`. Install it with `winget install -e --id jqlang.jq`, and open a new terminal. A line that starts
+  with `SKIP:` names a case that Windows cannot run.
+- **Time:** in Git Bash the shell tests take far longer. Four that ran at the same time took 14 seconds
   (`test_shuffled_tests.sh`), 44 seconds (`test_mutants.sh`), and a little over 4 minutes each
   (`test_worktree_done.sh` and `test_ticket.sh`). On Linux none took more than 15 seconds.
   `test_throwaway_stack.sh`, on a busy computer, took 2 to 2.5 minutes, and less than 30 seconds on Linux.
