@@ -11,7 +11,9 @@ import zipfile
 from decimal import Decimal
 from io import StringIO
 
+from django.contrib.auth import get_user_model
 from django.core.management import CommandError, call_command
+from django.db import DataError
 
 from counties.brazoria.models import (
     PropertyAccount,
@@ -41,15 +43,21 @@ from counties.brazoria.tests.test_stored_roll import (
     LAND,
     SECOND,
     THIRD,
+    YEAR_MODELS,
     Edit,
     StoredRollTestCase,
     instead,
     numbered,
 )
-from counties.common.models import ImportOperation
+from counties.common.candidate_lifecycle import apply, recover
+from counties.common.import_recovery import replay_binding
+from counties.common.models import ImportCandidate, ImportOperation
 from counties.common.tax_models import PropertyJurisdictionExemption
 
 Span = tuple[int, int]
+
+#: The columns of a stored row that each import writes anew.
+OWN = ("id", "ingested_at", "created_at", "updated_at")
 
 OWNER: Span = (608, 678)
 MAILING_LINES: tuple[Span, ...] = ((693, 753), (753, 813), (813, 873))
@@ -994,3 +1002,234 @@ class RefusalTests(RollReadingTestCase):
                     inspection = self.dry_run().evidence["cad_inspection"]
                     self.assertEqual(inspection["duplicates_by_file"][LAND], 1)
                     self.assertEqual(inspection["records_by_file"][LAND], 2)
+
+
+class CountyRuleTests(RollReadingTestCase):
+    """The rules of this county take their turn among the checks that every PACS file has."""
+
+    def test_a_rule_of_the_county_takes_its_turn(self):
+        """Of two faults in rows 2 and 3, that of row 2, whichever rule it breaks."""
+        sum_too_large = {LAND_HOMESTEAD: "999999999999", LAND_OTHER: "1"}
+        hs, taxable = (298, 313), (163, 178)
+        first_count = attr_line(attribute_type="Number of Rooms", attribute_value="9999999999")
+        fireplace = attr_line(attribute_type="Fireplace", attribute_value="1")
+        faults: dict[str, list[tuple[str, str]]] = {
+            INFO: [
+                (put(info_line(PROP), sum_too_large), "Malformed numeric land_value in {}, row 2."),
+                (put(info_line(SECOND), {(17, 22): "02025"}), KEY_YEAR),
+                (
+                    put(info_line(SECOND), {TOTAL_VALUE: "x"}),
+                    "Malformed numeric total_value in {}, row 2.",
+                ),
+                (info_line(THIRD, owner="ANOTHER"), "Conflicting canonical key in {}, row 2."),
+            ],
+            ENTITIES: [
+                (
+                    put(entity_info_line(PROP), {hs: "1", taxable: "1000000000000"}),
+                    "Malformed numeric taxable_value in {}, row 2.",
+                ),
+                (entity_info_line(""), KEY_YEAR),
+                (
+                    put(entity_info_line(SECOND), {hs: "x"}),
+                    "Malformed numeric hs_amt in {}, row 2.",
+                ),
+                (
+                    entity_info_line(THIRD, entity_name="ANOTHER"),
+                    "Conflicting canonical key in {}, row 2.",
+                ),
+            ],
+            ATTRIBUTES: [
+                (first_count, "Malformed numeric attribute_value in {}, row 2."),
+                (put(fireplace, {(16, 28): ""}), KEY_YEAR),
+                (put(fireplace, {(28, 40): "7.0"}), "Malformed numeric detail_seq in {}, row 2."),
+                (
+                    put(fireplace, {(28, 40): "2147483648"}),
+                    "Malformed numeric detail_seq in {}, row 2.",
+                ),
+            ],
+        }
+        good = {
+            INFO: info_line(THIRD),
+            ENTITIES: entity_info_line(THIRD),
+            ATTRIBUTES: attr_line(THIRD, attribute_type="Fireplace", attribute_value="1"),
+        }
+        for filename, (own, *others) in faults.items():
+            for other in others:
+                for first, second in ((own, other), (other, own)):
+                    with self.subTest(filename=filename, first=first[1], second=second[1]):
+                        self.stage({filename: instead(good[filename], first[0], second[0])})
+                        self.assert_refused(first[1].format(filename))
+
+    def test_of_two_faults_of_one_row_the_first_check_is_named(self):
+        sum_too_large = {LAND_HOMESTEAD: "999999999999", LAND_OTHER: "1"}
+        large, cap = "1000000000000", (9067, 9082)
+        assessed, taxable, hs, dp = (148, 163), (163, 178), (298, 313), (328, 343)
+        good_info, good_entity = info_line(), entity_info_line()
+        for name, filename, rows, field in (
+            (
+                "no number",
+                INFO,
+                [put(good_info, sum_too_large | {cap: "x"})],
+                "circuit_breaker_cap",
+            ),
+            (
+                "a column",
+                INFO,
+                [put(good_info, sum_too_large | {cap: large})],
+                "circuit_breaker_cap",
+            ),
+            ("the key", INFO, [good_info, put(good_info, sum_too_large)], "land_value"),
+            ("an amount", ENTITIES, [put(good_entity, {dp: large, taxable: large})], "dp_amt"),
+            (
+                "the assessed value",
+                ENTITIES,
+                [put(good_entity, {assessed: large, hs: large})],
+                "assessed_value",
+            ),
+            (
+                "the key of a unit",
+                ENTITIES,
+                [good_entity, put(good_entity, {hs: "1", taxable: large})],
+                "taxable_value",
+            ),
+        ):
+            with self.subTest(name):
+                field = f"{field}_amount" if field.startswith("circuit") else field
+                self.stage({filename: instead(*rows)})
+                self.assert_refused(malformed(field, filename, len(rows)))
+
+    def test_a_number_that_is_not_stored_may_be_too_large(self):
+        large = "1000000000000"
+        rooms = (
+            attr_line(attribute_type="Number of Rooms", attribute_value=x) for x in ("5", "9" * 10)
+        )
+        unknown = attr_line(attribute_type="Solar Panels", attribute_value="1")
+        self.stage(
+            {
+                # No exemption, so the taxable value is not stored; the market value never is.
+                ENTITIES: instead(put(entity_info_line(), {(163, 178): large, (388, 403): large})),
+                ATTRIBUTES: instead(*rooms, put(unknown, {(28, 40): "2147483648"})),
+            }
+        )
+        self.assertEqual(self.dry_run().status, "completed")
+
+    def test_accounts_are_compared_after_the_rules_of_their_fields(self):
+        line, parts = info_line(owner="ONE"), (SITUS_NUMBER, SITUS_STREET, SITUS_SUFFIX)
+        plain = put(line, {SITUS_ZIP: "", MAILING_ZIP5: ""} | dict.fromkeys(parts, ""))
+        address, mailing = {SITUS_STREET: "7 ELM ST"}, dict.fromkeys(MAILING_LINES, "")
+        written = (
+            {SITUS_ZIP: "00000", MAILING_LINES[0]: "A B"},
+            {SITUS_ZIP: "0", MAILING_LINES[1]: "A  B"},
+            {MAILING_ZIP4: "1234", MAILING_LINES[0]: "A", MAILING_LINES[2]: "B"},
+            {SITUS_ZIP: "00000", MAILING_LINES[0]: "A B"},
+        )
+        rows = [put(plain, address | mailing | each) for each in written]
+        split_address = {SITUS_NUMBER: "7", SITUS_STREET: "ELM", SITUS_SUFFIX: "ST"}
+        rows.append(put(plain, mailing | split_address | {MAILING_LINES[0]: "A B"}))
+        rows.append(put(plain, mailing | address | {MAILING_LINES[0]: "A B"}))
+        rows[-1] = put(rows[-1], {LAND_HOMESTEAD: "0", LAND_OTHER: "50000"})
+        candidate = self.publish({INFO: instead(*rows, info_line(SECOND))})
+
+        stored = PropertyAccount.objects.get(prop_id=PROP)
+        self.assertEqual(
+            (stored.situs_address, stored.situs_zip, stored.mailing_zip, stored.mailing_address),
+            ("7 ELM ST", "", "", "A B"),
+        )
+        inspection = candidate.operation.evidence["cad_inspection"]
+        self.assertEqual(inspection["records_by_file"][INFO], 7)
+        self.assertEqual(inspection["duplicates_by_file"][INFO], 5)
+        self.assertEqual(candidate.evidence["cad"][INFO], 2)
+
+        with self.subTest("the sum is the same number, written differently"):
+            other = put(rows[0], {LAND_HOMESTEAD: "50000.0", LAND_OTHER: "0"})
+            self.stage({INFO: instead(rows[0], other)})
+            self.assert_refused(f"Conflicting canonical key in {INFO}, row 2.")
+
+    def test_a_field_that_is_read_and_not_stored_still_makes_two_rows(self):
+        for filename, line, span in (
+            (DETAILS, improvement_detail_line(), DETAIL_YEAR_BUILT),
+            (ENTITIES, entity_info_line(), (41, 53)),
+            (ENTITIES, entity_info_line(), (388, 403)),
+            (INFO, info_line(), INFO_ASSESSED),
+        ):
+            with self.subTest(filename=filename, span=span):
+                self.stage({filename: instead(line, put(line, {span: "5"}))})
+                self.assert_refused(f"Conflicting canonical key in {filename}, row 2.")
+
+    def test_a_nul_character_stops_the_import_only_in_a_text_that_is_stored(self):
+        wall = attr_line(attribute_type="Exterior Wall", attribute_value="R1")
+        fireplace = attr_line(attribute_type="Fireplace", attribute_value="1")
+        plumbing = attr_line(attribute_type="Plumbing", attribute_value="\0")
+        unknown = attr_line(attribute_type="Solar\0", attribute_value="1")
+        in_value = {(77, 87): "\0"}
+        for name, filename, rows, stored in (
+            ("an address", INFO, [put(info_line(), {SITUS_STREET: "A\0B"})], True),
+            ("a ZIP that is not known", INFO, [put(info_line(), {SITUS_ZIP: "7751\0"})], False),
+            ("a unit's name", ENTITIES, [put(entity_info_line(), {(63, 113): "\0"})], True),
+            ("a unit's number", ENTITIES, [put(entity_info_line(), {(41, 53): "\0"})], False),
+            ("a detail", DETAILS, [put(improvement_detail_line(), {(122, 622): "\0"})], True),
+            ("a wall", ATTRIBUTES, [put(wall, in_value)], True),
+            ("a second wall", ATTRIBUTES, [wall, put(wall, in_value)], False),
+            ("a fireplace", ATTRIBUTES, [put(fireplace, in_value)], True),
+            ("a bath count", ATTRIBUTES, [plumbing], False),
+            ("a type that is not known", ATTRIBUTES, [unknown], None),
+        ):
+            with self.subTest(name):
+                self.stage({filename: instead(*rows)})
+                if stored:
+                    with self.assertRaisesMessage(ValueError, "cannot contain NUL"):
+                        self.load()
+                elif stored is None:
+                    # Nothing stores it, but the warning that names it cannot be stored either.
+                    with self.assertRaises(DataError):
+                        self.load()
+                else:
+                    self.load()
+
+
+class RecoveryTests(RollReadingTestCase):
+    def test_an_older_roll_with_shorter_records_and_odd_rows_is_restored(self):
+        lengths = {INFO: 9082, LAND: 154, IMPROVEMENTS: 63, ENTITIES: 418}
+        edits: dict[str, Edit] = {
+            filename: lambda lines, length=length: [line[:length] for line in lines]
+            for filename, length in lengths.items()
+        }
+        fireplace = attr_line(attribute_type="Fireplace", attribute_value="1", seq=5)
+        edits[ATTRIBUTES] = lambda lines: [
+            *lines,
+            fireplace,
+            fireplace,
+            attr_line(attribute_type="Plumbing", attribute_value="2 1/2"),
+            attr_line(attribute_type="Solar Panels", attribute_value="1"),
+        ]
+        cut = edits[INFO]
+        edits[INFO] = lambda lines: row(1, {MAILING_LINES[1]: "A\r\nB"})(cut(lines))
+        first = self.publish(edits)
+        before = self.rows()
+        self.publish(assessed=310000)
+        self.assertNotEqual(self.rows(), before)
+
+        first.refresh_from_db()
+        operator = get_user_model().objects.create_superuser("recovers", password="test")
+        operation = recover(first, user=operator, reason="Restore", binding=replay_binding(first))
+        restored = ImportCandidate.objects.get(operation=operation)
+        if restored.state == "awaiting_review":
+            self._review_and_apply(restored.pk)
+        else:
+            apply(restored, user=operator, reason="Restore")
+
+        self.assertEqual(self.rows(), before)
+        self.assertEqual(operation.warnings, first.operation.warnings)
+        self.assertEqual(
+            operation.evidence["cad_inspection"], first.operation.evidence["cad_inspection"]
+        )
+
+    def rows(self) -> list[object]:
+        """Every table that a roll fills, without the rows' own numbers and times."""
+        return [
+            [
+                {name: value for name, value in row.items() if name not in OWN}
+                for row in model.objects.order_by("pk").values()
+            ]
+            for model in YEAR_MODELS
+        ]
