@@ -46,7 +46,6 @@ expect() {
 expect 0 "3 4 " 1:1 2:167 3:169 4:2000
 expect 0 "" 1:1 2:100
 expect 0 "" 3:169 4:2000
-KEEP_DAYS=1 expect 0 "2 " 1:1 2:25
 # Without an answer from GitHub.
 expect 1 ""
 

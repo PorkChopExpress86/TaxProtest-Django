@@ -8,6 +8,7 @@ scripts/tests/test_ci_result.sh runs its command.
 from __future__ import annotations
 
 import re
+import shlex
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -75,14 +76,14 @@ class StoredImageTests(SimpleTestCase):
             for source in line.split()[:-1]
         ]
         self.assertIn("requirements/dev.txt", copied)
-        [step] = [step for step in self.action["runs"]["steps"] if "INPUTS" in step.get("env", {})]
-        patterns = re.findall(r"'([^']+)'", step["env"]["INPUTS"])
+        script = (ROOT / ".github" / "scripts" / "dev-image").read_text(encoding="utf-8")
+        [inputs] = re.findall(r"^build_inputs=\(\n(.+?)^\)", script, re.MULTILINE | re.DOTALL)
+        patterns = shlex.split(inputs)
 
         # Compose names the stage and the build's folder, and .dockerignore can hide a file from it.
         for source in ["Dockerfile", ".dockerignore", *COMPOSE_FILES, *copied]:
             with self.subTest(source=source):
-                name = f"{source}/any/file" if (ROOT / source).is_dir() else source
-                self.assertTrue(any(fnmatch(name, pattern) for pattern in patterns), patterns)
+                self.assertTrue(any(fnmatch(source, pattern) for pattern in patterns), patterns)
 
     def test_the_hashed_compose_files_are_the_ones_that_ci_uses(self):
         [step] = [

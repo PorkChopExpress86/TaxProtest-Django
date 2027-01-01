@@ -333,8 +333,10 @@ command again. Do the same if the command fails after writing only one of the tw
 Each external `FROM` image in the `Dockerfile` is named by an exact version tag and a digest, such as
 `python:3.14.11-slim-trixie@sha256:...`. A rebuild uses the same Python, Rust and Debian release until
 a commit changes the line. The Debian packages installed with `apt-get` are not locked and still move
-with each uncached build. CI builds its development image once a day, and again when a file that goes into
-it changes, and keeps it in GitHub's registry as `taxprotest-dev` (`.github/scripts/dev-image`). `postgres` and `redis` in `docker-compose.yml` are not pinned: changing the
+with each uncached build. CI keeps its development image in GitHub's registry as `taxprotest-dev` and
+reuses it until the UTC day ends or a file that goes into it changes. A job that gets none from there
+builds its own (`.github/scripts/dev-image`). The stored images are public, as the repository is.
+`postgres` and `redis` in `docker-compose.yml` are not pinned: changing the
 Postgres image recreates the live database container.
 
 Dependabot opens one pull request a month that updates both images, tags and digests together. The

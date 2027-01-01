@@ -8,7 +8,7 @@ inputs:
   store:
     description: >-
       Whether to store an image that had to be built, for the jobs and runs after this one. The job then needs
-      `packages: write`. Use it in a job that others do not wait for, because the upload takes time.
+      `packages: write`. Use it in a job that ends well before the slowest one, because the upload takes time.
     default: "false"
 
 runs:
@@ -35,8 +35,5 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
-        # Every file that the build reads. A file that is missing here could give a job the image of another
-        # version of it; taxprotest/tests/test_ci_workflow.py compares this with the Dockerfile.
-        INPUTS: ${{ hashFiles('Dockerfile', '.dockerignore', 'docker-compose.yml', 'docker-compose.dc.yml', 'requirements/*.txt', 'Cargo.toml', 'Cargo.lock', 'crates/**') }}
         STORE: ${{ inputs.store == 'true' && '--store' || '' }}
-      run: .github/scripts/dev-image "$INPUTS" $STORE
+      run: .github/scripts/dev-image $STORE
