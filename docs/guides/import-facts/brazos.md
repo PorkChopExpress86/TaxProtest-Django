@@ -52,7 +52,7 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 - **Publishes:** Through a candidate, in one publication transaction. It publishes at once unless a
   supported outcome (search, comparables, reports, tax) has zero ready properties (blocked), or loses more
   than 1% of its ready properties or had none before (awaits review). A first import needs no review; one
-  over a Partial snapshot normally is. A loss of tax readiness does not hold it when no property is
+  over a Partial snapshot normally does. A loss of tax readiness does not hold it when no property is
   tax-ready any more, as when the new year's rates are not loaded.
 - **After a failure:** Published data is unchanged; the candidate of a failed load is blocked, and its
   files are not reused by the next import. Fix the cause and run again. For a candidate that awaits
@@ -115,7 +115,7 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   awaits review.
 - **Decided in:** counties/brazos/property_import.py: BrazosPropertyImport._recoverable_snapshot,
   _checked_sources; gis_refresh.py: GisRefreshStage.prepare, _find_shapefile, _load,
-  _clear_older_coordinates, inspect_gis; portal.py: newest_gis_link, choose_archive,
+  _clear_older_coordinates, inspect_gis; portal.py: gis_archive_link, choose_archive,
   select_offline_source_year; counties/common/import_coverage.py: compare_coverage
 
 ## `import_brazos_tax_rates`

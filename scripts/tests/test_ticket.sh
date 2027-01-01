@@ -463,6 +463,7 @@ new_tickets; printf '# T\n\nx {{09}}\n' >"$T/03-x.md"; expect_refused "{{09}} na
 new_tickets; printf '# T\n\nx\n' >"$T/1-x.md"; expect_refused "two files have the number 1"
 new_tickets; printf '# T\n\nx\n' >"$T/03.md"; expect_refused "is not named"
 new_tickets; printf '# First thing\n\nx\n' >"$T/03-x.md"; expect_refused "files 1 and 3 have the same title"
+new_tickets; printf '# First thing \t\n\nx\n' >"$T/03-x.md"; expect_refused "files 1 and 3 have the same title"
 new_tickets; FAKE_NO_ISSUE=692 expect_refused "#692, which blocks a file, is no issue"
 new_tickets; FAKE_KIND=pull expect_refused "#692, which blocks a file, is no issue"
 new_tickets; FAKE_ISSUE=CLOSED expect_refused "issue 707 is CLOSED"
@@ -500,6 +501,15 @@ expect_stop "started for another parent" publish 708 "$T"
 FAKE_OPEN='[{"number": 701, "title": "First thing"}, {"number": 9, "title": "Eighth"}]' \
     expect_stop "open issue 9 has the title of file 8 already" publish 707 "$T"
 if grep -q "issue create" "$LOG"; then fail "publish made an issue beside one of that title"; fi
+sed -i '1s/$/ \t/' "$T/08-eighth.md"
+FAKE_OPEN='[{"number": 9, "title": "Eighth"}]' \
+    expect_stop "open issue 9 has the title of file 8 already" publish 707 "$T"
+# The line that the message asks for counts without a line end too.
+printf '8 9' >>"$T/published"
+FAKE_OPEN='[{"number": 9, "title": "Eighth"}]' FAKE_CREATE_STOPS_AT=702 \
+    expect_stop "could not make the issue of file 2" publish 707 "$T"
+grep -qx "8 9" "$T/published" || fail "the added line was changed: $(cat "$T/published")"
+sed -i '/^8 9$/d' "$T/published"
 run publish 707 "$T" || fail "publish did not go on: $(cat "$TEST_ROOT/output")"
 [ "$(grep -c "issue create" "$LOG")" = 2 ] || fail "publish made a ticket twice: $(cat "$LOG")"
 [ "$(cat "$TEST_ROOT/body-701")" = "Text of #702 and {{ value }}." ] || fail "text 1 after a failure"

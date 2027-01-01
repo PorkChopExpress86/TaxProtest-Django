@@ -13,7 +13,7 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   calendar year; import_hcad_jur_exempt requires --tax-year.
 - When HCAD has not posted a year, the candidate imports download the CAMA zip of the year before and then
   fail validation; they never load it as the year asked for. Only import_assessment_history can skip a
-  missing last year.
+  missing year: the last one of a longer range, or any with --skip-years-not-offered.
 - With --skip-download or --skip-extract, only the property file's rows prove their year. Building or
   parcel files with no recorded download year are taken as the year asked for, with only a warning.
 - No candidate import loads tax rates, exemptions or history. Publishing property values of a new year
@@ -253,8 +253,9 @@ Run is the only subcommand that loads data.
   asks only for each year's own file and never falls back. If the last year of a longer range is not
   posted, it is skipped with a warning and its stored rows stay; a 404 for any other year, or for a
   single-year run, fails the whole import. With --skip-years-not-offered every year that is not posted is
-  skipped in that way and stored in the operation as years_not_offered; the import fails only when HCAD
-  has none of the years. Rows that name another year are skipped, and a real-account file with only such
+  skipped in that way and stored in the operation as years_not_offered. The import still fails when HCAD
+  has none of the years, or when the real-account file of a year cannot be extracted, or cannot be
+  downloaded for any reason but a 404. Rows that name another year are skipped, and a real-account file with only such
   rows fails the import.
 - **Files:** It downloads Real_acct_owner.zip and Hearing_files.zip per year under
   HCAD_DOWNLOAD_DIR/assessment_history (--download-root), not the zips that the property import uses, and

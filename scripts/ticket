@@ -234,6 +234,8 @@ read_ticket() {
     IFS= read -r line || true
     [[ "$line" =~ ^#\ +([^[:space:]].*)$ ]] || stop "$path does not start with '# <title>'"
     title[$n]="${BASH_REMATCH[1]}"
+    # publish compares it with the titles on GitHub, and a space at the end is not visible in the file.
+    title[$n]="${title[$n]%"${title[$n]##*[![:space:]]}"}"
     for other in "${numbers[@]}"; do
       [ "${title[$other]}" != "${title[$n]}" ] || stop "files $other and $n have the same title"
     done
@@ -290,6 +292,8 @@ publish() {
   if [ -f "$record" ]; then
     if grep -qx "complete" "$record"; then stop "$folder is published already; see $record"; fi
     grep -qx "parent $parent" "$record" || stop "$folder was started for another parent; see $record"
+    # A line that someone added by hand can lack its line end.
+    [ -z "$(tail -c 1 "$record")" ] || echo >>"$record"
     while read -r n url; do [ "$n" = parent ] || issue[$n]="$url"; done <"$record"
   fi
 
