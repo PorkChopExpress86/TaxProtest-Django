@@ -28,7 +28,7 @@ paths included. So is the random folder that scripts/measure_imports gives each 
 Nothing passes without a comparison. These are reported like a difference: a table that the import
 writes but that is empty on both sides (name it with ``--empty`` when the files hold no such row), a
 table or column that a database lacks, a table that this script does not know, a missing operation,
-and an import that failed on both sides. To compare two refusals, add ``--refused``.
+and a last import that failed on both sides. To compare two refusals, add ``--refused``.
 
 Exits 0 when nothing differs, 1 when something does, and 2 when it could not compare. The examples
 can show owners' names, so keep them out of the public repository.
@@ -748,16 +748,20 @@ class Record:
         return self._side.without_identifiers(text)
 
 
-def leaves(value: Any, path: str) -> Iterator[tuple[str, Any]]:
-    """Every value inside a JSON value with its path. An empty list or object is a value."""
+def leaves(value: Any, keys: tuple[str | int, ...] = ()) -> Iterator[tuple[tuple, Any]]:
+    """Every value inside a JSON value with the keys that lead to it.
+
+    The place in a list is a number, and the key of an object is a text. An empty list or object is
+    a value.
+    """
     if isinstance(value, dict) and value:
         for key, inner in value.items():
-            yield from leaves(inner, f"{path}.{key}")
+            yield from leaves(inner, (*keys, key))
     elif isinstance(value, list) and value:
         for index, inner in enumerate(value):
-            yield from leaves(inner, f"{path}.{index}")
+            yield from leaves(inner, (*keys, index))
     else:
-        yield path, value
+        yield keys, value
 
 
 def shown_json(path: str, value: Any) -> str:
@@ -799,9 +803,11 @@ def compare_json(path: str, old: str | None, new: str | None, findings: Findings
     if path in UNORDERED_EVIDENCE and isinstance(values[0], list) and isinstance(values[1], list):
         compare_entries(path, *values, findings)
         return
-    sides = [{} if value is _ABSENT else dict(leaves(value, path)) for value in values]
-    for leaf in dict.fromkeys((*sides[0], *sides[1])):
-        texts = [shown_json(leaf, side.get(leaf, _ABSENT)) for side in sides]
+    sides = [{} if value is _ABSENT else dict(leaves(value)) for value in values]
+    for keys in dict.fromkeys((*sides[0], *sides[1])):
+        # Two values can have one dotted text, so it only names them.
+        leaf = ".".join((path, *map(str, keys)))
+        texts = [shown_json(leaf, side.get(keys, _ABSENT)) for side in sides]
         if texts[0] != texts[1]:
             texts[0], texts[1] = shown(*texts)
             findings.add("values", f"{leaf}: old {texts[0]}, new {texts[1]}")
@@ -930,7 +936,7 @@ def _check_ending(
         if last and old.status in REFUSED and new.status in REFUSED:
             if not old.says_why and not new.says_why:
                 findings.add("endings", "refused without a message in old and new")
-    elif old.status == new.status and old.status in REFUSED:
+    elif last and old.status == new.status and old.status in REFUSED:
         findings.add(
             "endings",
             f"{old.status} in old and new. Add --refused when this refusal is what you compare",
