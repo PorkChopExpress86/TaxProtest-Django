@@ -48,7 +48,9 @@ import hcad_fast
 if TYPE_CHECKING:
     from hcad_fast import PacsKind, PacsRules
 
-#: Every reader of a PACS ``APPRAISAL_*.TXT`` file decodes with this. Offsets
+#: The Python reader, which only the assessment history uses, decodes an
+#: ``APPRAISAL_*.TXT`` file with this. ``hcad_fast.PacsReader``, which reads the files for
+#: the property import, has the same decoding built in: change both together. Offsets
 #: in the layouts below are byte positions: each file in the real 2026 export
 #: has one uniform byte width per line and no byte above 0x7F, so the true
 #: charset is unconfirmed. A single-byte decoding maps each byte to exactly one

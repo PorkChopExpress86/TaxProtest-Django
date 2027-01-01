@@ -1,7 +1,7 @@
 """Rows built in Python as the text that PostgreSQL ``COPY ... WITH (FORMAT text)`` reads.
 
-A parcel load stages what it takes from the layer this way, and ``copy_rows`` writes the rows of
-any table. ``replace_year`` and ``temporary_table`` are its two uses in a load of a certified roll.
+A parcel load stages what it takes from the layer this way. ``copy_rows`` writes the rows of any
+table; ``replace_year`` and ``temporary_table`` build on it.
 ``replace_year_with_text`` is for rows that a reader gives as this text already.
 """
 
@@ -219,7 +219,7 @@ def _replace_year(
 def temporary_table(
     name: str, columns: Mapping[str, str], rows: Iterable[Sequence[object]]
 ) -> Iterator[None]:
-    """A temporary table with ``rows``, for one statement that joins it.
+    """A temporary table with ``rows``, for the statements inside the ``with`` block.
 
     It is dropped here and not at the commit, because one transaction can hold several loads.
     ``columns`` gives each column's type. Numbers are ``numeric``, which rounds nothing.
