@@ -86,20 +86,20 @@ Run the scripts in Git Bash. They work as this guide says, with these difference
 - **`scripts/worktree-done`:** it does not see a program that was started outside Git Bash and works in the
   worktree, such as an editor or PowerShell. Git then deletes the files but not the folder, and the script
   says what is left and how to finish.
+- **`scripts/throwaway-stack`:** `answer` takes only `docker compose exec <service> <command...>`, as in the
+  example under [Trying the real stack](#trying-the-real-stack). In `run`, give `docker` a path on this computer
+  in the form `C:/...`. Its header says why.
 - **Shell tests:** several need `jq`. Install it with
   `winget install -e --id jqlang.jq`, and open a new terminal. A line that starts with `SKIP:` names a case that
   Windows cannot run.
 - **Time:** the shell tests take far longer than on Linux. Four that ran at the same time took 14 seconds
   (`test_shuffled_tests.sh`), 44 seconds (`test_mutants.sh`), and a little over 4 minutes each
   (`test_worktree_done.sh` and `test_ticket.sh`). On Linux none took more than 15 seconds.
+  `test_throwaway_stack.sh`, on a busy computer, took 2 to 2.5 minutes, and less than 30 seconds on Linux.
 
-These do not work in Git Bash yet:
-
-- `scripts/throwaway-stack` and its test `test_throwaway_stack.sh`
-  ([#736](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/736)).
-- `scripts/benchmark_etl_profiles.sh`, `make`, a container path such as `/app/x` given to `scripts/dc`, and the
-  tests `test_ci_wait.sh` and `test_find_passed_run.sh`
-  ([#737](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/737)).
+These do not work in Git Bash yet ([#737](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/737)):
+`scripts/benchmark_etl_profiles.sh`, `make`, a container path such as `/app/x` given to `scripts/dc`, and the
+tests `test_ci_wait.sh` and `test_find_passed_run.sh`.
 
 ## Trying the real stack
 
