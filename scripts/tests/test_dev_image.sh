@@ -118,7 +118,7 @@ git -C "$repo" add --all
 run
 [ "$pulled" = "$IMAGE" ] || fail "a file that the build does not read changes the name"
 
-# Without this, every checkout that lacks an input could share one image.
+# Without this, an input that moved would drop out of the name, and a later change to it could get an old image.
 git -C "$repo" rm -rq --cached crates
 run
 [ "$code" -ne 0 ] && [ -z "$calls" ] || fail "without the crates: exit $code after $calls"
