@@ -58,8 +58,8 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   files are not reused by the next import. Fix the cause and run again. For a candidate that awaits
   review, approve and apply it in Django admin; a blocked one cannot be approved.
 - **Decided in:** counties/brazos/property_import.py: BrazosPropertyImport._checked_sources, _load,
-  outcome_populations; cad_refresh.py: CadRefreshStage.prepare, _choose_export, _ingest_all, inspect_cad;
-  gis_refresh.py: GisRefreshStage.prepare, _find_shapefile, inspect_gis; portal.py: choose_archive,
+  outcome_populations; cad_refresh.py: CadRefreshStage.prepare, _choose_export, _ingest_all, inspect_cad,
+  _inspect_file; gis_refresh.py: GisRefreshStage.prepare, _find_shapefile, inspect_gis; portal.py: choose_archive,
   download_archive, extract_zip; source_validation.py: retain_sources; carried_positions.py:
   carry_positions; counties/common/import_coverage.py: compare_coverage; candidate_lifecycle.py: prepare,
   publish
@@ -87,7 +87,8 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   enrich_brazos_address_points --apply again.
 - **Decided in:** counties/brazos/management/commands/load_brazos_cad.py: Command.handle;
   property_import.py: BrazosPropertyImport._load, outcome_populations (deliberately_absent_gis);
-  candidate.py: BrazosCandidatePort.outcomes; cad_refresh.py: CadRefreshStage, inspect_cad; readiness.py:
+  candidate.py: BrazosCandidatePort.outcomes; cad_refresh.py: CadRefreshStage, inspect_cad, _inspect_file;
+  readiness.py:
   BrazosActiveSnapshotReadiness._projection, report_reason; counties/common/import_coverage.py:
   compare_coverage
 
@@ -114,7 +115,7 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   that awaits review, approve and apply it in Django admin; the command exits normally when its candidate
   awaits review.
 - **Decided in:** counties/brazos/property_import.py: BrazosPropertyImport._recoverable_snapshot,
-  _checked_sources; gis_refresh.py: GisRefreshStage.prepare, _find_shapefile, _load,
+  _checked_sources; gis_refresh.py: GisRefreshStage.prepare, _find_shapefile, _load, _update_accounts,
   _clear_older_coordinates, inspect_gis; portal.py: gis_archive_link, choose_archive,
   select_offline_source_year; counties/common/import_coverage.py: compare_coverage
 

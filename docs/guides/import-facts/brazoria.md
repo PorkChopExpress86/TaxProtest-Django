@@ -64,8 +64,9 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   operation in Django admin, then run again. A candidate that awaits review is approved and then applied
   in Django admin.
 - **Decided in:** counties/brazoria/property_import.py: BrazoriaPropertyImport._run_annual, _preview,
-  _publish, outcome_populations; counties/brazoria/cad_refresh.py: CadRefreshStage.prepare, _replace_year,
-  _load_entity_info, inspect_cad; counties/brazoria/parcel_layer.py: ParcelLayerStage.prepare, _load;
+  _publish, outcome_populations; counties/brazoria/cad_refresh.py: CadRefreshStage.prepare,
+  _load_entity_info, inspect_cad; counties/common/copy_text.py: replace_year, replace_year_with_text;
+  counties/brazoria/parcel_layer.py: ParcelLayerStage.prepare, _load;
   counties/brazoria/portal.py: select_certified_roll, select_offline_source_year, fetch_pcloud_file,
   extract_zip; counties/brazoria/source_validation.py: retain_sources;
   counties/common/import_source_selection.py: working_source_root; counties/common/import_coverage.py:
@@ -99,8 +100,9 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   Django admin.
 - **Decided in:** counties/brazoria/management/commands/load_brazoria_cad.py: Command.handle;
   counties/brazoria/property_import.py: BrazoriaPropertyImport._run_cad_recovery, _preview, _publish,
-  outcome_populations; counties/brazoria/cad_refresh.py: CadRefreshStage.prepare, _replace_year,
-  _load_entity_info, inspect_cad; counties/brazoria/portal.py: select_certified_roll,
+  outcome_populations; counties/brazoria/cad_refresh.py: CadRefreshStage.prepare,
+  _load_entity_info, inspect_cad; counties/common/copy_text.py: replace_year, replace_year_with_text;
+  counties/brazoria/portal.py: select_certified_roll,
   select_offline_source_year, fetch_pcloud_file, extract_zip; counties/brazoria/candidate.py:
   BrazoriaCandidatePort.outcomes; counties/common/import_coverage.py: compare_coverage;
   counties/common/candidate_lifecycle.py: prepare, publish; counties/common/import_writers.py:
