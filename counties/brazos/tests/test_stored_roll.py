@@ -7,7 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
-from django.db import DataError
+from django.db import DataError, connection
 
 from counties.brazos.cad_refresh import CadRefreshStage
 from counties.brazos.models import (
@@ -231,9 +231,9 @@ class RollUpTests(StoredRollTestCase):
         self.publish_roll(
             {
                 ENTITIES: [
-                    entity_line(PROP, "C1", assessed="900"),
                     entity_line(PROP, "G1", assessed="300"),
                     entity_line(PROP, "CAD", assessed="200"),
+                    entity_line(PROP, "C1", assessed="900"),
                     entity_line(SECOND, "C1", assessed="100.001"),
                     entity_line(SECOND, "C2", assessed="100.006"),
                     entity_line(SECOND, "CAD", assessed=""),
@@ -657,3 +657,77 @@ class StoredRowsTests(StoredRollTestCase):
 
         self.assertEqual(self.latest_operation().status, "failed")
         self.assert_nothing_stored("Interrupted (KeyboardInterrupt)")
+
+
+class StagedIndexTests(StoredRollTestCase):
+    MOMENTS = {
+        "first write": f'DELETE FROM "{PropertyAccount._meta.db_table}"',
+        "updates": "UPDATE brazos_cad_propertyaccount",
+        "positions carried": f'UPDATE "{PropertyAccount._meta.db_table}"',
+        "counts": f'SELECT COUNT(*) AS "__count" FROM "{PropertyAccount._meta.db_table}"',
+    }
+
+    def secondary_indexes(self, schema: str) -> frozenset[str]:
+        """The names of the secondary indexes of every table that an import stages."""
+        tables = [model._meta.db_table for model in (*YEAR_MODELS, BrazosPropertySnapshot)]
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+                "JOIN pg_class t ON t.oid = i.indrelid WHERE NOT i.indisunique "
+                "AND c.relnamespace = %s::regnamespace AND t.relname = ANY(%s)",
+                [schema, tables],
+            )
+            return frozenset(name for (name,) in cursor.fetchall())
+
+    def indexes_during(self, command: str) -> dict[str, set[frozenset[str]]]:
+        """The indexes that the staged tables have each time that an import does these things."""
+        found: dict[str, set[frozenset[str]]] = {}
+
+        def watch(execute, sql, params, many, context):
+            for moment, start in self.MOMENTS.items():
+                if str(sql).strip().startswith(start):
+                    with connection.cursor() as cursor:
+                        cursor.execute("SELECT current_schema()")
+                        (schema,) = cursor.fetchone()
+                    if schema != "public":
+                        found.setdefault(moment, set()).add(self.secondary_indexes(schema))
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(watch):
+            # Publication refuses staged indexes that are not those of the published tables.
+            self.publish(command)
+        return found
+
+    def test_a_load_of_the_roll_builds_the_indexes_after_its_last_write(self):
+        placed, *in_layer = HOMES
+        self.stage()
+        self.stage_layer(YEAR, [int(prop_id) for prop_id in in_layer])
+        self.publish("refresh_brazos_annual")
+        files = roll()
+        files[IMPROVEMENTS] = [f"{line[:28]}R{line[29:]}" for line in files[IMPROVEMENTS]]
+        self.stage(files)
+        PropertyAccount.objects.filter(prop_id=placed).update(
+            latitude=30, longitude=-96, coordinate_source="us-census-geocoder"
+        )
+        none, every = frozenset[str](), self.secondary_indexes("public")
+        self.assertGreater(len(every), 30)
+
+        with self.subTest("refresh_brazos_annual"):
+            self.assertEqual(
+                self.indexes_during("refresh_brazos_annual"),
+                {
+                    "first write": {none},
+                    "updates": {none},
+                    "positions carried": {none},
+                    "counts": {every},
+                },
+            )
+        with self.subTest("load_brazos_cad"):
+            self.assertEqual(
+                self.indexes_during("load_brazos_cad"),
+                {"first write": {none}, "updates": {none}, "counts": {every}},
+            )
+        with self.subTest("load_brazos_gis"):
+            found = self.indexes_during("load_brazos_gis")
+            self.assertEqual(found.pop("counts"), {every})
+            self.assertEqual(set().union(*found.values()), {every})

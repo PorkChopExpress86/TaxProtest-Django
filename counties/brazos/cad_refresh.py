@@ -10,9 +10,8 @@ Pipeline:
   3. Extract the archive to BCAD_EXTRACT_DIR/<year>/ and locate the real
      (timestamp-prefixed) APPRAISAL_*.TXT files.
   4. Parse each fixed-width .TXT file (see counties/brazos/parsers/pacs.py for the
-     verified field layout) and load it via Django ORM bulk_create, scoped to
-     (and replacing) only that tax_year's existing rows. Row volumes here
-     (well under 300k per file) don't need raw COPY.
+     verified field layout) and write its rows with COPY, scoped to (and replacing)
+     only that tax_year's existing rows.
 
 Only fields with reliable evidence from a real export are ingested — see
 counties/brazos/models.py and counties/brazos/parsers/pacs.py docstrings for exactly
@@ -51,7 +50,8 @@ from typing import Any, ClassVar, TypeVar, cast
 
 from django.conf import settings
 from django.core.management.base import CommandError
-from django.db import models
+from django.db import connection, models, transaction
+from django.utils import timezone
 
 from counties.brazos.column_limits import fits_column, limits_by_column
 from counties.brazos.models import (
@@ -96,6 +96,7 @@ from counties.brazos.stage_contract import (
 )
 from counties.brazos.stage_reporting import SilentStageReporter, StageReporter
 from counties.brazos.tax_units import whole_property_rank
+from counties.common.copy_text import copy_rows, replace_year, temporary_table
 from counties.common.import_source_selection import working_source_root
 from counties.common.models import ImportOperation
 from counties.common.tax_models import PropertyJurisdictionExemption
@@ -193,6 +194,11 @@ CAD_LOAD_ORDER: tuple[PacsFileDescription, ...] = (
     ENTITY_INFO_DESCRIPTION,
     IMPROVEMENT_DETAIL_ATTR_DESCRIPTION,
 )
+
+
+def _parsed_names(description: PacsFileDescription) -> tuple[str, ...]:
+    """The fields that each parsed row of a file has."""
+    return tuple(description.parse_fn(" " * description.minimum_length))
 
 
 class CadRefreshStage:
@@ -299,24 +305,16 @@ class CadRefreshStage:
             yield dict(record)
 
     def _load_file(self, description: PacsFileDescription, text_file: Path, tax_year: int) -> int:
-        model = self._PLAIN_LOAD_MODELS[description]
-        instances = []
-        for fields in self._iter_year_matched_records(description, text_file, tax_year):
-            fields["tax_year"] = tax_year
-            fields["source_file"] = text_file.name
-            instances.append(model(**fields))
-
         # Scoped to this tax_year (not a blind TRUNCATE) so re-running for one
         # year doesn't destroy other years' already-loaded data.
-        model.objects.filter(tax_year=tax_year).delete()
-        model.objects.bulk_create(instances, batch_size=5000)
-        logger.info(
-            "Loaded %s rows into %s (tax_year=%s)",
-            len(instances),
-            model._meta.db_table,
-            tax_year,
+        return replace_year(
+            self._PLAIN_LOAD_MODELS[description],
+            _parsed_names(description),
+            self._iter_year_matched_records(description, text_file, tax_year),
+            tax_year=tax_year,
+            source_file=text_file.name,
+            log=logger,
         )
-        return len(instances)
 
     def _load_improvement_detail(self, text_file: Path, tax_year: int) -> int:
         """Load PropertyImprovementDetail rows and roll up year_built onto
@@ -325,52 +323,57 @@ class CadRefreshStage:
         improvement typically has several detail rows). The representative
         year_built picked per (prop_id, imp_id) is the one from its highest-detail_value
         row (the dominant structural component, usually the main area).
+
+        It comes from the parsed rows: the stored ones have no year built, and their values are
+        rounded.
         """
-        instances = []
+        # The value of the most valuable row with a year, and that year. The first of equals stays.
         # Keyed by (prop_id, imp_id): imp_id alone repeats across properties.
-        rollup_best_value: dict[tuple[str, str], Decimal] = {}
-        rollup_year_built: dict[tuple[str, str], int] = {}
+        best: dict[tuple[str, str], tuple[Decimal, int]] = {}
 
-        for fields in self._iter_year_matched_records(
-            IMPROVEMENT_DETAIL_DESCRIPTION, text_file, tax_year
-        ):
-            year_built = fields.pop("year_built", None)
-            key = (fields["prop_id"], fields["imp_id"])
-            detail_value = fields.get("detail_value") or Decimal("0")
-            if year_built is not None and (
-                key not in rollup_best_value or detail_value > rollup_best_value[key]
+        def details() -> Iterator[dict[str, Any]]:
+            for fields in self._iter_year_matched_records(
+                IMPROVEMENT_DETAIL_DESCRIPTION, text_file, tax_year
             ):
-                rollup_best_value[key] = detail_value
-                rollup_year_built[key] = year_built
-            fields["tax_year"] = tax_year
-            fields["source_file"] = text_file.name
-            instances.append(PropertyImprovementDetail(**fields))
+                year_built = fields.pop("year_built")
+                detail_value = fields["detail_value"] or Decimal("0")
+                key = (fields["prop_id"], fields["imp_id"])
+                if year_built is not None and (key not in best or detail_value > best[key][0]):
+                    best[key] = (detail_value, year_built)
+                yield fields
 
-        PropertyImprovementDetail.objects.filter(tax_year=tax_year).delete()
-        PropertyImprovementDetail.objects.bulk_create(instances, batch_size=5000)
-        logger.info(
-            "Loaded %s rows into %s (tax_year=%s)",
-            len(instances),
-            PropertyImprovementDetail._meta.db_table,
-            tax_year,
-        )
-
-        if rollup_year_built:
-            improvements = [
-                improvement
-                for improvement in PropertyImprovement.objects.filter(
-                    tax_year=tax_year, imp_id__in={imp_id for _, imp_id in rollup_year_built}
+        with transaction.atomic():
+            loaded = replace_year(
+                PropertyImprovementDetail,
+                (n for n in _parsed_names(IMPROVEMENT_DETAIL_DESCRIPTION) if n != "year_built"),
+                details(),
+                tax_year=tax_year,
+                source_file=text_file.name,
+                log=logger,
+            )
+            with (
+                temporary_table(
+                    "_improvement_year",
+                    {"prop_id": "text", "imp_id": "text", "year_built": "integer"},
+                    ((*key, year_built) for key, (_, year_built) in best.items()),
+                ),
+                connection.cursor() as cursor,
+            ):
+                cursor.execute(
+                    """
+                    UPDATE brazos_cad_propertyimprovement AS improvement
+                    SET year_built = best.year_built
+                    FROM _improvement_year AS best
+                    WHERE improvement.prop_id = best.prop_id
+                      AND improvement.imp_id = best.imp_id
+                      AND improvement.tax_year = %s
+                    """,
+                    [tax_year],
                 )
-                if (improvement.prop_id, improvement.imp_id) in rollup_year_built
-            ]
-            for improvement in improvements:
-                improvement.year_built = rollup_year_built[
-                    (improvement.prop_id, improvement.imp_id)
-                ]
-            PropertyImprovement.objects.bulk_update(improvements, ["year_built"], batch_size=5000)
-            logger.info("Rolled up year_built onto %d PropertyImprovement rows", len(improvements))
-
-        return len(instances)
+                logger.info(
+                    "Rolled up year_built onto %d PropertyImprovement rows", cursor.rowcount
+                )
+        return loaded
 
     def _load_entity_info(self, text_file: Path, tax_year: int) -> int:
         """Load PropertyJurisdictionExemption rows (shared with Harris, see
@@ -398,114 +401,93 @@ class CadRefreshStage:
         only part of a property has only that part's value, so the figure comes
         from the row that covers the whole property (``whole_property_rank``).
         """
-        instances: list[PropertyJurisdictionExemption] = []
         assessed_value_by_prop: dict[str, Decimal] = {}
         rank_by_prop: dict[str, tuple[bool, int, Decimal]] = {}
-
-        for record in self._iter_year_matched_records(ENTITY_INFO_DESCRIPTION, text_file, tax_year):
-            fields = cast(EntityInfoRow, record)
-
-            prop_id = fields["prop_id"]
-            tax_unit_code = fields["tax_unit_code"]
-            tax_unit_name = fields["tax_unit_name"]
-            taxable_value = fields["taxable_value"]
-            assessed_value = fields["assessed_value"]
-
-            if assessed_value is not None:
-                rank = whole_property_rank(tax_unit_code, assessed_value)
-                if prop_id not in rank_by_prop or rank > rank_by_prop[prop_id]:
-                    rank_by_prop[prop_id] = rank
-                    assessed_value_by_prop[prop_id] = assessed_value
-
-            instances.append(
-                PropertyJurisdictionExemption(
-                    account_number=prop_id,
-                    tax_year=tax_year,
-                    county="brazos",
-                    tax_unit_code=tax_unit_code,
-                    tax_unit_name=tax_unit_name,
-                    exemption_code="",
-                    taxable_value=assessed_value,
-                    assessed_value=assessed_value,
-                    source=text_file.name,
-                )
-            )
-            # EXEMPTION_AMOUNT_FIELDS names a fixed subset of EntityInfoRow's
-            # typed fields; look each one up by its literal key here so mypy
-            # still checks it, rather than indexing `fields` with the loop's
-            # dynamic `amount_field` string.
-            exemption_amounts: dict[str, Decimal | None] = {
-                "hs_amt": fields["hs_amt"],
-                "ov65_amt": fields["ov65_amt"],
-                "dp_amt": fields["dp_amt"],
-            }
-            verified_total = sum(amount or Decimal(0) for amount in exemption_amounts.values())
-            if (
-                assessed_value is None
-                or taxable_value is None
-                or max(Decimal(0), assessed_value - verified_total) != taxable_value
-            ):
-                instances.append(
-                    PropertyJurisdictionExemption(
-                        account_number=prop_id,
-                        tax_year=tax_year,
-                        county="brazos",
-                        tax_unit_code=tax_unit_code,
-                        tax_unit_name=tax_unit_name,
-                        exemption_code="UNVERIFIED",
-                        exemption_description=(
-                            "Source net value does not reconcile with verified exemptions"
-                        ),
-                        source=text_file.name,
-                    )
-                )
-            for amount_field, exemption_code in EXEMPTION_AMOUNT_FIELDS:
-                amount = exemption_amounts.get(amount_field)
-                if not amount:
-                    continue
-                instances.append(
-                    PropertyJurisdictionExemption(
-                        account_number=prop_id,
-                        tax_year=tax_year,
-                        county="brazos",
-                        tax_unit_code=tax_unit_code,
-                        tax_unit_name=tax_unit_name,
-                        exemption_code=exemption_code,
-                        exemption_amount=amount,
-                        taxable_value=taxable_value,
-                        assessed_value=assessed_value,
-                        source=text_file.name,
-                    )
-                )
-
-        # county="brazos" is load-bearing here: this table is shared with
-        # Harris (wayfinder ticket #9) -- an unscoped delete would also wipe
-        # Harris's rows for the same tax_year.
-        PropertyJurisdictionExemption.objects.filter(tax_year=tax_year, county="brazos").delete()
-        PropertyJurisdictionExemption.objects.bulk_create(instances, batch_size=5000)
-        logger.info(
-            "Loaded %s rows into %s (tax_year=%s, county=brazos)",
-            len(instances),
-            PropertyJurisdictionExemption._meta.db_table,
-            tax_year,
+        columns = (
+            *("tax_year", "county", "source", "created_at", "updated_at"),
+            *("account_number", "tax_unit_code", "tax_unit_name"),
+            *("exemption_code", "exemption_description", "exemption_amount"),
+            *("taxable_value", "assessed_value"),
         )
+        now = timezone.now()
+        given = (tax_year, "brazos", text_file.name, now, now)
 
-        if assessed_value_by_prop:
-            accounts = list(
-                PropertyAccount.objects.filter(
-                    tax_year=tax_year, prop_id__in=assessed_value_by_prop.keys()
-                )
-            )
-            for account in accounts:
-                account.assessed_value = assessed_value_by_prop.get(account.prop_id)
-            PropertyAccount.objects.bulk_update(accounts, ["assessed_value"], batch_size=200)
+        def exemptions() -> Iterator[tuple[object, ...]]:
+            """The rows in ``columns``."""
+            for record in self._iter_year_matched_records(
+                ENTITY_INFO_DESCRIPTION, text_file, tax_year
+            ):
+                fields = cast(EntityInfoRow, record)
+                prop_id = fields["prop_id"]
+                taxable_value = fields["taxable_value"]
+                assessed_value = fields["assessed_value"]
+
+                if assessed_value is not None:
+                    rank = whole_property_rank(fields["tax_unit_code"], assessed_value)
+                    if prop_id not in rank_by_prop or rank > rank_by_prop[prop_id]:
+                        rank_by_prop[prop_id] = rank
+                        assessed_value_by_prop[prop_id] = assessed_value
+
+                unit = (*given, prop_id, fields["tax_unit_code"], fields["tax_unit_name"])
+                yield *unit, "", "", None, assessed_value, assessed_value
+                # EXEMPTION_AMOUNT_FIELDS names a fixed subset of EntityInfoRow's
+                # typed fields; look each one up by its literal key here so mypy
+                # still checks it, rather than indexing `fields` with the loop's
+                # dynamic `amount_field` string.
+                exemption_amounts: dict[str, Decimal | None] = {
+                    "hs_amt": fields["hs_amt"],
+                    "ov65_amt": fields["ov65_amt"],
+                    "dp_amt": fields["dp_amt"],
+                }
+                verified_total = sum(amount or Decimal(0) for amount in exemption_amounts.values())
+                if (
+                    assessed_value is None
+                    or taxable_value is None
+                    or max(Decimal(0), assessed_value - verified_total) != taxable_value
+                ):
+                    unexplained = "Source net value does not reconcile with verified exemptions"
+                    yield *unit, "UNVERIFIED", unexplained, None, None, None
+                for amount_field, exemption_code in EXEMPTION_AMOUNT_FIELDS:
+                    if amount := exemption_amounts.get(amount_field):
+                        yield *unit, exemption_code, "", amount, taxable_value, assessed_value
+
+        with transaction.atomic():
+            # county="brazos" is load-bearing here: this table is shared with
+            # Harris (wayfinder ticket #9) -- an unscoped delete would also wipe
+            # Harris's rows for the same tax_year.
+            PropertyJurisdictionExemption.objects.filter(
+                tax_year=tax_year, county="brazos"
+            ).delete()
+            table = PropertyJurisdictionExemption._meta.db_table
+            loaded = copy_rows(table, columns, exemptions())
             logger.info(
-                "Rolled up assessed_value onto %d PropertyAccount rows (tax_year=%s)",
-                len(accounts),
-                tax_year,
+                "Loaded %s rows into %s (tax_year=%s, county=brazos)", loaded, table, tax_year
             )
+            # An account without a value in this file keeps none: APPRAISAL_INFO.TXT gives none.
+            with (
+                temporary_table(
+                    "_whole_property",
+                    {"prop_id": "text", "assessed_value": "numeric"},
+                    assessed_value_by_prop.items(),
+                ),
+                connection.cursor() as cursor,
+            ):
+                cursor.execute(
+                    """
+                    UPDATE brazos_cad_propertyaccount AS account
+                    SET assessed_value = whole.assessed_value
+                    FROM _whole_property AS whole
+                    WHERE account.prop_id = whole.prop_id AND account.tax_year = %s
+                    """,
+                    [tax_year],
+                )
+                logger.info(
+                    "Rolled up assessed_value onto %d PropertyAccount rows (tax_year=%s)",
+                    cursor.rowcount,
+                    tax_year,
+                )
 
-        return len(instances)
+        return loaded
 
     def _load_improvement_detail_attr(self, text_file: Path, tax_year: int) -> int:
         """Load PropertyBuildingCharacteristic (wide, aggregated per
@@ -517,85 +499,68 @@ class CadRefreshStage:
         # (prop_id, imp_id) -> partial field dict. First occurrence of a
         # given field wins (see PropertyBuildingCharacteristic docstring).
         wide_fields: dict[tuple[str, str], dict[str, object]] = {}
-        extra_features: list[PropertyExtraFeature] = []
         unparseable_bathrooms = 0
 
-        for fields in self._iter_year_matched_records(
-            IMPROVEMENT_DETAIL_ATTR_DESCRIPTION, text_file, tax_year
-        ):
-            prop_id = fields["prop_id"]
-            imp_id = fields["imp_id"]
-            detail_seq = fields["detail_seq"]
-            attribute_type = fields["attribute_type"]
-            attribute_value = fields["attribute_value"]
+        def features() -> Iterator[dict[str, Any]]:
+            """The rows that are features. The others are collected or counted on the way."""
+            nonlocal unparseable_bathrooms
+            for fields in self._iter_year_matched_records(
+                IMPROVEMENT_DETAIL_ATTR_DESCRIPTION, text_file, tax_year
+            ):
+                key = (fields["prop_id"], fields["imp_id"])
+                attribute_type = fields.pop("attribute_type")
+                attribute_value = fields.pop("attribute_value")
 
-            if attribute_type == "Plumbing":
-                bathrooms, half_baths = _parse_bathrooms(attribute_value)
-                if bathrooms is None:
-                    unparseable_bathrooms += 1
+                if attribute_type == "Plumbing":
+                    bathrooms, half_baths = _parse_bathrooms(attribute_value)
+                    if bathrooms is None:
+                        unparseable_bathrooms += 1
+                        continue
+                    row = wide_fields.setdefault(key, {})
+                    row.setdefault("bathrooms", bathrooms)
+                    row.setdefault("half_baths", half_baths)
                     continue
-                key = (prop_id, imp_id)
-                row = wide_fields.setdefault(key, {})
-                row.setdefault("bathrooms", bathrooms)
-                row.setdefault("half_baths", half_baths)
-                continue
 
-            model_field = WIDE_ATTRIBUTE_FIELDS.get(attribute_type)
-            if model_field is not None:
-                key = (prop_id, imp_id)
-                row = wide_fields.setdefault(key, {})
-                if model_field not in row:
-                    value = attribute_value
-                    if model_field in ("bedrooms", "room_count"):
-                        value = _attr_int_or_none(attribute_value)
-                    if value is not None and value != "":
-                        row[model_field] = value
-                continue
+                model_field = WIDE_ATTRIBUTE_FIELDS.get(attribute_type)
+                if model_field is not None:
+                    row = wide_fields.setdefault(key, {})
+                    if model_field not in row:
+                        value = attribute_value
+                        if model_field in ("bedrooms", "room_count"):
+                            value = _attr_int_or_none(attribute_value)
+                        if value is not None and value != "":
+                            row[model_field] = value
+                    continue
 
-            extra_features.append(
-                PropertyExtraFeature(
-                    prop_id=prop_id,
-                    imp_id=imp_id,
-                    tax_year=tax_year,
-                    detail_seq=detail_seq,
-                    feature_type=attribute_type,
-                    feature_value=attribute_value,
-                    source_file=text_file.name,
-                )
-            )
+                yield {**fields, "feature_type": attribute_type, "feature_value": attribute_value}
 
-        if unparseable_bathrooms:
-            logger.warning(
-                "%s: %d 'Plumbing' values didn't match any known format and were left null",
-                IMPROVEMENT_DETAIL_ATTR_DESCRIPTION.filename,
-                unparseable_bathrooms,
-            )
-
-        characteristics = [
-            PropertyBuildingCharacteristic(
-                prop_id=prop_id,
-                imp_id=imp_id,
+        with transaction.atomic():
+            extra_features = replace_year(
+                PropertyExtraFeature,
+                (),
+                features(),
                 tax_year=tax_year,
                 source_file=text_file.name,
-                **row,
+                log=logger,
             )
-            for (prop_id, imp_id), row in wide_fields.items()
-        ]
-
-        PropertyBuildingCharacteristic.objects.filter(tax_year=tax_year).delete()
-        PropertyBuildingCharacteristic.objects.bulk_create(characteristics, batch_size=5000)
-        PropertyExtraFeature.objects.filter(tax_year=tax_year).delete()
-        PropertyExtraFeature.objects.bulk_create(extra_features, batch_size=5000)
-
-        logger.info(
-            "Loaded %s rows into %s and %s rows into %s (tax_year=%s)",
-            len(characteristics),
-            PropertyBuildingCharacteristic._meta.db_table,
-            len(extra_features),
-            PropertyExtraFeature._meta.db_table,
-            tax_year,
-        )
-        return len(characteristics) + len(extra_features)
+            if unparseable_bathrooms:
+                logger.warning(
+                    "%s: %d 'Plumbing' values didn't match any known format and were left null",
+                    IMPROVEMENT_DETAIL_ATTR_DESCRIPTION.filename,
+                    unparseable_bathrooms,
+                )
+            characteristics = replace_year(
+                PropertyBuildingCharacteristic,
+                (),
+                (
+                    {"prop_id": prop_id, "imp_id": imp_id, **row}
+                    for (prop_id, imp_id), row in wide_fields.items()
+                ),
+                tax_year=tax_year,
+                source_file=text_file.name,
+                log=logger,
+            )
+        return characteristics + extra_features
 
     def _ingest_all(self, text_files: dict[str, Path], tax_year: int) -> dict[str, int]:
         special_loaders: dict[PacsFileDescription, Callable[[Path, int], int]] = {
@@ -735,8 +700,7 @@ def _plain_check(description: PacsFileDescription, model: type[models.Model]) ->
     """For a file whose parsed fields are stored under their own names in ``model``."""
     limits = limits_by_column(model)
     del limits["tax_year"]  # Already the year of the import, by the key and year check.
-    parsed_names = description.parse_fn(" " * description.minimum_length)
-    columns = [(name, limits[name]) for name in parsed_names if name in limits]
+    columns = [(name, limits[name]) for name in _parsed_names(description) if name in limits]
 
     def check(fields: Mapping[str, Any]) -> str | None:
         for name, column_limits in columns:
