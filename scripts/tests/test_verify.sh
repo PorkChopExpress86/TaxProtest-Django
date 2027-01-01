@@ -29,6 +29,7 @@ export SHARED_IMAGE
 # is missing, then records in FAKE_STATE/up the image it runs and in FAKE_STATE/ports/<project> its
 # port. `up` fails for a port of another project, or one in FAKE_STATE/allocated. The fake server answers
 # on the port of each project, and on the ones in FAKE_STATE/answering.
+# `exec` only writes its environment variable for Git Bash and its arguments to FAKE_STATE/exec, one per line.
 mkdir -p "$TEST_ROOT/bin"
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
@@ -36,6 +37,7 @@ image="${TAXPROTEST_DEV_IMAGE:-$SHARED_IMAGE}"
 project=""
 [ "$1 ${2:-}" != "compose -p" ] || project="$FAKE_STATE/ports/$3"
 case " $* " in
+    *" exec "*) printf '%s\n' "MSYS_NO_PATHCONV=${MSYS_NO_PATHCONV:-}" "$@" >"$FAKE_STATE/exec" ;;
     " image inspect "*) grep -qxF -- "$3" "$FAKE_STATE/images" ;;
     *" build "*) echo "$image" | tee -a "$FAKE_STATE/images" >>"$FAKE_STATE/builds" ;;
     *" ps "*) [ ! -e "$project" ] || echo 0123456789abcdef ;;
@@ -125,6 +127,40 @@ verify "$third" up
 
 verify "$third" down
 unset TAXPROTEST_DEV_IMAGE
+
+# Git Bash on Windows rewrites /app/x and NAME=/tmp/x for a Windows program such as docker, unless
+# MSYS_NO_PATHCONV is set. Then it leaves Compose's own paths alone too, so verify.sh converts those with
+# cygpath. It rewrites nothing for the fake docker, which is a script: this sees the variable and the paths only.
+mkdir "$TEST_ROOT/cygpath"
+cat >"$TEST_ROOT/cygpath/cygpath" <<'FAKE'
+#!/usr/bin/env bash
+[ "$#" = 2 ] && [ "$1" = -m ] && echo "C:$2"
+FAKE
+chmod +x "$TEST_ROOT/cygpath/cygpath"
+PATH="$TEST_ROOT/cygpath:$PATH" verify "$first" exec env NAME=/tmp/x ls -d /app/scripts
+cat >"$TEST_ROOT/expected" <<EXPECTED
+MSYS_NO_PATHCONV=1
+compose
+-p
+tpverify-first-checkout
+--project-directory
+C:$first
+-f
+C:$first/docker-compose.yml
+-f
+C:$first/.claude/skills/verify/compose.verify.yml
+--profile
+devtools
+exec
+-T
+taxprotest-dev
+env
+NAME=/tmp/x
+ls
+-d
+/app/scripts
+EXPECTED
+diff "$TEST_ROOT/expected" "$FAKE_STATE/exec" || fail "exec gave docker other paths, or no MSYS_NO_PATHCONV=1"
 
 # Each checkout's instance gets a free port, and every later command finds it without being told.
 expect_url() {
