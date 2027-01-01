@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Delete the development images that .github/scripts/dev-image stored more than seven days ago.
+# A name holds its day, so no run asks for them any more.
+set -euo pipefail
+
+versions="users/$GITHUB_REPOSITORY_OWNER/packages/container/taxprotest-dev/versions"
+age="(now - (.created_at | fromdateiso8601))"
+limit=$((7 * 86400))
+
+# GitHub refuses to delete the last version of a package.
+new="$(gh api --paginate "$versions?per_page=100" --jq ".[] | select($age < $limit) | .id")"
+if [ -z "$new" ]; then
+  echo "No newer image is stored, so the old ones stay"
+  exit 0
+fi
+old="$(gh api --paginate "$versions?per_page=100" --jq ".[] | select($age >= $limit) | .id")"
+for id in $old; do
+  gh api --method DELETE "$versions/$id"
+  echo "deleted version $id"
+done
