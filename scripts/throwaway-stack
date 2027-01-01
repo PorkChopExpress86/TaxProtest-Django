@@ -27,7 +27,10 @@
 #   service. It runs in the service, which must have Python, because Python on Windows has no terminal to offer.
 set -euo pipefail
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# From Git, because Git Bash keeps the letter case in which a path was typed, and the name below depends on it.
+# In two steps, so that a failure of Git stops the script.
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && git rev-parse --show-toplevel)"
+root="$(cd "$root" && pwd -P)"
 # scripts/worktree-done finds a stack by this project name and this directory: change both together.
 # The checksum of the checkout's path keeps two checkouts of one name apart.
 slug="$(basename "$root" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-')"
@@ -87,7 +90,7 @@ check_isolation() {
 import json, os, sys
 
 project, tree = sys.argv[1], os.path.realpath(sys.argv[2])
-config = json.load(sys.stdin)
+config = json.load(sys.stdin.buffer)  # UTF-8, which an older Python on Windows does not assume
 faults = [] if config["name"] == project else ["the project is named " + config["name"]]
 for name, service in config["services"].items():
     for key in ("container_name", "ports", "network_mode"):
@@ -187,13 +190,15 @@ sys.exit(f"\nstopped after 120 seconds without output: {waiting}")
 '
 
 # For Windows: split $1, `docker compose exec <service> <command...>`, into $service and $service_command.
-# It refuses what the shell here would expand, redirect or run beside the one command, unless quotes hide it.
+# It refuses a variable, a command substitution, a redirection and a second command, unless they are quoted or
+# escaped so that the shell leaves them alone. An unquoted `~`, wildcard or `{a,b}` is expanded in the service.
 split_service_command() {
   local quote="'" newline=$'\n'
   local plain="[^$quote\"\$\`\\;&|<>()$newline]" escaped='\\.'
   local single="${quote}[^$quote]*$quote" double='"([^"$`\]|\\.)*"'
   [[ "$1" =~ ^docker\ compose\ exec\ ([[:alnum:]][[:alnum:]_.-]*)\ (($plain|$escaped|$single|$double)+)$ ]] ||
-    stop "on Windows, answer takes one command in a service: docker compose exec <service> <command...>"
+    stop "on Windows, answer takes one command in a service: docker compose exec <service> <command...>, with one \
+space between the words up to the command. Put what has any of \$ \` ; & | < > ( ) in single quotes: sh -c 'echo \$HOME'"
   service="${BASH_REMATCH[1]}" service_command="${BASH_REMATCH[2]}"
 }
 

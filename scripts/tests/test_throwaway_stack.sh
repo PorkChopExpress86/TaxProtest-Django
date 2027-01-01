@@ -173,6 +173,9 @@ if [ -n "$ON_WINDOWS" ]; then
     output_has 'not isolated: service web mounts Q:\data'
     FAKE_CONFIG="$(mounting "$(cygpath -m "$tree" | tr '[:upper:]' '[:lower:]')")" stack run true ||
         fail "the copy's own mount is refused for its letter case"
+    # Windows takes this for the same folder, so it must find the same stack.
+    "$TEST_ROOT/$(basename "$CHECKOUT" | tr '[:lower:]' '[:upper:]')/scripts/throwaway-stack" run true \
+        >"$TEST_ROOT/output" 2>&1 || fail "the checkout's stack is not found in another letter case"
     MSYS_NO_PATHCONV=1 stack run true || fail "run failed in a shell that converts no paths"
 fi
 
@@ -247,9 +250,11 @@ for command in "$ask" 'read -rp "Go on? " reply' 'docker compose exec -T worker 
     'docker compose exec worker true; docker compose down' 'docker compose exec worker true && touch x' \
     'docker compose exec worker true | cat' 'docker compose exec worker true >x' 'docker compose exec worker echo $HOME' \
     'docker compose exec worker echo "$HOME"' 'docker compose exec worker echo `id`' \
+    'docker compose exec worker echo "`id`"' 'docker compose exec worker echo (x)' 'docker compose exec  worker true' \
     "docker compose exec worker echo \"it's\"; echo \"it's\"" $'docker compose exec worker true\ntouch x' \
     'touch x; docker compose exec worker true'; do
     on_windows refused "$form" answer "$command" "Go on?=y"
+    output_has "in single quotes: sh -c 'echo \$HOME'"
 done
 [ ! -s "$DOCKER_LOG" ] || fail "answer ran something that it refuses: $(cat "$DOCKER_LOG")"
 if [ -n "$ON_WINDOWS" ]; then
