@@ -1,6 +1,5 @@
 """County-owned inspection of the exact selected Harris property inputs."""
 
-import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -15,7 +14,7 @@ from counties.harris.source_catalog import DataSource, DataSourceType, HcadSourc
 
 from .candidate import loaded_records
 from .config import ETLConfig
-from .extract import ZIP_READ_ERRORS, ExtractManager
+from .extract import ZIP_READ_ERRORS, ExtractManager, open_zip
 from .gis_loader import gis_layer_files, inspect_gis_parcels, select_preferred_gis_shapefile
 from .source_reading import HcadDataset, HcadSourceReading
 
@@ -84,7 +83,7 @@ def _check_archive_inputs(
         source["path"]: source["sha256"] for source in operation.evidence.get("sources", [])
     }
     try:
-        with zipfile.ZipFile(archive) as contents:
+        with open_zip(archive) as contents:
             for path in paths:
                 if not path.is_file():
                     continue
@@ -203,7 +202,7 @@ def validate_harris_sources(
         )
         if archive.exists():
             try:
-                with zipfile.ZipFile(archive) as contents:
+                with open_zip(archive) as contents:
                     if contents.testzip() is not None:
                         result.errors.append(f"{archive.name}: corrupt archive content")
             except ZIP_READ_ERRORS as exc:

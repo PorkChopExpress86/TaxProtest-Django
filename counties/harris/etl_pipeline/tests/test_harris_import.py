@@ -12,6 +12,7 @@ from django.test import TestCase, override_settings
 
 from counties.common.candidate_staging import switch_search_path
 from counties.common.models import ImportCandidate, ImportOperation
+from counties.common.tests.member_places import MISPLACED
 from counties.harris.etl_pipeline import (
     HarrisAcquisitionMode,
     HarrisApply,
@@ -32,6 +33,7 @@ from counties.harris.tests.damaged_archives import (
     encrypt_member,
     garble_member_name,
     mislabel_as_zstandard,
+    misplace_member,
     recompress_and_corrupt,
     use_unsupported_compression,
 )
@@ -404,6 +406,47 @@ class HarrisImportBoundaryTests(TestCase):
                         self.assertEqual(operation.status, "failed")
                         stored = [*operation.warnings, *operation.errors]
                         self.assertTrue(any(archive.name in text for text in stored), stored)
+
+    def test_a_member_that_starts_where_none_can_is_named_as_the_damage(self):
+        """Also by both checks of a zip whose files were extracted before (#738)."""
+        name = "Real_acct_owner.zip"
+        for extraction, messages in (
+            (HarrisExtractionMode.EXTRACT, [f"Invalid ZIP file: {MISPLACED}"]),
+            (
+                HarrisExtractionMode.REUSE_EXTRACTED,
+                [
+                    f"{name}: archive integrity unavailable: {MISPLACED}",
+                    f"{name}: extracted-source attribution unavailable: {MISPLACED}",
+                ],
+            ),
+        ):
+            with (
+                self.subTest(extraction),
+                tempfile.TemporaryDirectory() as root,
+                override_settings(**_runtime_settings(root)),
+            ):
+                source = _write_property_source(root, account="P700")
+                archive = Path(root) / "downloads" / name
+                archive.parent.mkdir()
+                with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as contents:
+                    contents.write(source, source.name)
+                misplace_member(archive, source.name)
+
+                result = run_harris_import(
+                    HarrisImportRequest(
+                        plan=_property_plan(),
+                        acquisition=HarrisAcquisitionMode.REUSE_DOWNLOADED,
+                        extraction=extraction,
+                        load=HarrisApply(refresh_readiness=False, validate_completeness=False),
+                    )
+                )
+
+                self.assertIs(result.status, HarrisImportStatus.FAILED)
+                operation = ImportOperation.objects.get(pk=result.operation_id)
+                self.assertEqual(operation.status, "failed")
+                stored = "\n".join([*operation.warnings, *operation.errors])
+                for message in messages:
+                    self.assertIn(message, stored)
 
     def test_candidate_preparation_retains_sources_without_early_cleanup(self):
         with (

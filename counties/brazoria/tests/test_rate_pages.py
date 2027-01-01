@@ -318,6 +318,33 @@ class RatePageTests(TestCase):
                     self.assertEqual((self.run_import().warnings, self.stored()), ([], [2026]))
                     self.assertEqual(self.rate_warnings(), [])
 
+    def test_a_link_to_a_file_with_spaces_around_its_address_is_passed_over(self):
+        """A browser ignores those spaces, so the link leads to the file (#739)."""
+        for name in ("2021-tax-rates.pdf", "2015-tax-rates.xls", "2021-tax-rates.xlsx"):
+            for address in (f"/files/{name} ", f" /files/{name}", f"  {SITE}/files/{name}  "):
+                file = link(address, "2021 Tax Rates")
+                with self.subTest(file), patch.dict(self.pages, {HOME_URL: menu(2026) + file}):
+                    TaxUnitRate.objects.all().delete()
+                    self.assertEqual((self.run_import().warnings, self.stored()), ([], [2026]))
+                    self.assertEqual(self.rate_warnings(), [])
+
+    def test_a_current_page_with_spaces_around_its_address_is_read(self):
+        # Without its menu, the historical page cannot stand in for a link that was dropped.
+        self.pages[RATES_HISTORICAL_URL] = books(2024, 2025)
+        for address in (" /2026-tax-rates/ ", "/2026-tax-rates/ ", f" {current(2026)}"):
+            home = menu() + link(address, "2026 Tax Rates")
+            with self.subTest(address), patch.dict(self.pages, {HOME_URL: home}):
+                TaxUnitRate.objects.all().delete()
+                self.assertEqual((self.run_import().warnings, self.stored()), ([], [2026]))
+                self.assertEqual(self.rate_warnings(), [])
+
+    def test_a_malformed_current_page_with_spaces_around_its_address_is_named(self):
+        address = "http://[site_url]/2027-tax-rates/"
+        self.pages[HOME_URL] = link(f" {address} ", "2027 Tax Rates") + menu(2026)
+        self.assert_newest_not_known(
+            "2024, 2025, 2026", unreadable(address, "2027 Tax Rates", HOME_URL)
+        )
+
     def test_a_malformed_link_that_is_no_current_page_does_no_harm(self):
         self.pages[HOME_URL] = menu(2026) + "".join(
             link(f"http://[site_url]/{path}", "Tax Rates")

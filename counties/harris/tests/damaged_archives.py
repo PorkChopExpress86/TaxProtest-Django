@@ -9,6 +9,8 @@ from __future__ import annotations
 import zipfile
 from pathlib import Path
 
+from counties.common.tests.member_places import place_member_at
+
 _CENTRAL_ENTRY = b"PK\x01\x02"
 _CENTRAL_NAME_OFFSET = 46
 _LOCAL_HEADER_SIZE = 30
@@ -84,6 +86,11 @@ def garble_member_name(archive: Path, member: str) -> None:
     data[central + 9] |= 0x08
     data[central + _CENTRAL_NAME_OFFSET] = 0xFF
     archive.write_bytes(data)
+
+
+def misplace_member(archive: Path, member: str) -> None:
+    """Record that a member starts at 2**63, where seeking in a file is a bare ``ValueError``."""
+    place_member_at(archive, member, 2**63)
 
 
 def add_nameless_file(archive: Path, name: str = "..") -> None:

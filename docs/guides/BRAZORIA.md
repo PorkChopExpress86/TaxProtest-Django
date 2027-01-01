@@ -110,9 +110,10 @@ and apply it in Django admin.
   whole-property rows rank the appraisal district (`CAD`) first and Brazoria County (`GBC`) second;
   partial units cover only their share. Only source-verified exemption amounts are stored.
 - **Tax rates** are published as dollars per $100 and stored as fractions. Blank, unadopted and
-  “Will not Collect” entries are not stored as zero and remove stale rates for that year. A year's rates
-  are stored only when the heading of the rate column names that year, as in “2026 TAX RATE”.
-  Otherwise the import fails and the stored rates stay. Without `--year` the import takes the newest
+  “Will not Collect” entries are not stored as zero and remove the unit's stale rate for that year. A year's
+  rates are stored only when the heading of the rate column names that year, as in “2026 TAX RATE”, and at
+  least one unit has an adopted rate. Otherwise the import fails and the stored rates stay. A row with a rate
+  and no code is skipped with a warning. Without `--year` the import takes the newest
   workbook. It stops when the historical or a current rates page could not be read or lists no
   workbook, when no menu links to a current page, or when the address of a link to a workbook or a
   current page cannot be read, because a newer workbook can be missing. With `--year` that is only a

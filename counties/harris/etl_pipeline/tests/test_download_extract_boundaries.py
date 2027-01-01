@@ -17,9 +17,15 @@ from django.test import SimpleTestCase
 from requests.adapters import BaseAdapter
 
 from counties.common.import_source_digests import PROVENANCE_FILENAME
+from counties.common.tests.member_places import (
+    MEMBERS,
+    MISPLACED,
+    good_archives,
+    misplaced_archives,
+)
 from counties.harris.etl_pipeline.config import DataSource, DownloadConfig, ETLConfig, RetryConfig
 from counties.harris.etl_pipeline.download import DownloadManager, DownloadResult
-from counties.harris.etl_pipeline.extract import ExtractManager
+from counties.harris.etl_pipeline.extract import ExtractManager, replace_extract
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
 
 
@@ -339,3 +345,52 @@ class ExtractManagerBoundaryTests(SimpleTestCase):
 
             self.assertFalse(result.success)
             self.assertTrue(provenance_path.exists())
+
+
+class MemberPlaceTests(SimpleTestCase):
+    """Zips whose directory gives a member a wrong place, or an unusual one (#738)."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.folder = self.root / "out"
+        config = _make_config(self.root)
+        config.download_dir.mkdir(exist_ok=True)
+        self.manager = ExtractManager(config)
+
+    def files(self, folder: Path) -> dict[str, bytes]:
+        return {
+            path.relative_to(folder).as_posix(): path.read_bytes()
+            for path in folder.rglob("*")
+            if path.is_file()
+        }
+
+    def test_replace_extract_refuses_a_member_that_starts_where_none_can(self):
+        for archive in misplaced_archives(self.root):
+            with archive.open("rb") as stream:
+                for source in (archive, stream, io.BytesIO(archive.read_bytes())):
+                    with self.subTest(archive.name, source=type(source).__name__):
+                        with self.assertRaises(zipfile.BadZipFile) as raised:
+                            replace_extract(source, self.folder)
+                        self.assertEqual(str(raised.exception), MISPLACED)
+                        self.assertFalse(self.folder.exists())
+
+    def test_the_extract_manager_refuses_a_member_that_starts_where_none_can(self):
+        for archive in misplaced_archives(self.manager.download_dir):
+            with self.subTest(archive.name):
+                self.assertFalse(self.manager.verify_archive(archive))
+                with self.assertRaises(zipfile.BadZipFile) as raised:
+                    self.manager._extract_zip(archive, self.folder)
+                self.assertEqual(str(raised.exception), MISPLACED)
+                self.assertFalse(self.folder.exists())
+
+    def test_a_good_zip_with_unusual_places_is_extracted(self):
+        for archive in good_archives(self.manager.download_dir):
+            with self.subTest(archive.name):
+                replace_extract(archive, self.folder)
+                self.assertEqual(self.files(self.folder), MEMBERS)
+                self.assertTrue(self.manager.verify_archive(archive))
+                extracted = self.root / archive.stem
+                self.manager._extract_zip(archive, extracted)
+                self.assertEqual(self.files(extracted), MEMBERS)

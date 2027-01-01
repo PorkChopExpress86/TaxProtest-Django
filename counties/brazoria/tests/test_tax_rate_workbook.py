@@ -18,6 +18,7 @@ from django.test import TestCase
 from counties.brazoria.portal import HOME_URL, RATES_HISTORICAL_URL
 from counties.brazoria.tests import test_cad_import as cad
 from counties.brazoria.tests.helpers import write_xlsx_bytes
+from counties.brazoria.xlsx import _column_index, read_xlsx_rows
 from counties.common.models import ImportOperation
 from counties.common.tax_models import TaxUnitRate
 
@@ -95,6 +96,13 @@ def with_huge_offset(member: str) -> bytes:
     after_name = name + len(member)
     content[after_name:after_name] = field
     return bytes(content)
+
+
+def with_rates_in(column: str) -> bytes:
+    """The good workbook with its rate column, heading and all, moved to this one."""
+    with zipfile.ZipFile(BytesIO(workbook_with())) as source:
+        sheet = source.read(SHEET)
+    return workbook_with({SHEET: sheet.replace(b'r="C', f'r="{column}'.encode())})
 
 
 def in_encoding(encoding: str) -> bytes:
@@ -300,6 +308,32 @@ class TaxRateWorkbookTests(TestCase):
                     f"Workbook {NAMES[member]} cannot be read: {error}",
                 )
 
+    # ------------------------------------------------------------------ the last column (#738)
+
+    def test_a_cell_after_the_last_column_is_refused(self):
+        for column in ("XFE", "xfe", "ZZZ", "AAAA", "ZZZZ"):
+            with self.subTest(column):
+                self.assert_unreadable(
+                    with_rates_in(column),
+                    f"Workbook worksheet has an unsupported column reference: '{column}1'",
+                )
+
+    def test_a_very_long_column_name_is_refused(self):
+        """Without the limit, reading the last one uses up the memory. So its name goes first."""
+        for column in ("ABCDEFGHIJ", "A" * 100_000):
+            reason = f"unsupported column reference: '{f'{column}1'[:20]}'$"
+            with self.subTest(length=len(column)):
+                with self.assertRaisesRegex(ValueError, reason):
+                    _column_index(f"{column}1")
+                with self.assertRaisesRegex(ValueError, reason):
+                    read_xlsx_rows(with_rates_in(column))
+
+    def test_the_last_column_is_read(self):
+        self.content = with_rates_in("XFD")
+        self.assertEqual([len(row) for row in read_xlsx_rows(self.content)], [16_384, 16_384])
+        self.run_import("--year", "2026", "--url", URL)
+        self.assertEqual(self.rates(), {"GBC": "0.001"})
+
     def test_a_workbook_that_can_be_read_is_imported(self):
         for changed in ({}, {WORKBOOK: None}, {RELATIONS: b"<"}):
             with self.subTest(changed):
@@ -357,10 +391,88 @@ class TaxRateWorkbookTests(TestCase):
             URL,
         )
 
-    def test_short_rows_without_any_rate_remove_the_rates_of_the_year(self):
-        operation = self.import_rows(["OLD", "Old District"], ["CAL"], header=HEADER)
-        self.assert_no_rate(operation, "CAL", "OLD")
-        self.assertEqual(self.rates(), {})
+    def test_a_workbook_without_any_rate_is_refused(self):
+        """Otherwise a workbook that BCAD posts too early would delete the year's rates (#710)."""
+        for rows in (
+            [["OLD", "Old District"], ["CAL"]],
+            [["OLD", "Old District", "Will not Collect"]],
+            [["OLD", "Old District", 0]],
+            [["OLD", "Old District", " "], ["CAL", "Caldwell", 0], ["GBC", "County", "n/a"]],
+        ):
+            with self.subTest(rows):
+                self.content = write_xlsx_bytes([HEADER, *rows])
+                self.assert_refused(
+                    f"BCAD's tax-rate workbook {URL} has no adopted tax rates for 2026. The rates "
+                    "stored for 2026 are unchanged.",
+                    "--year",
+                    "2026",
+                    "--url",
+                    URL,
+                )
+
+    def test_a_unit_without_a_rate_loses_only_its_own_stored_rate(self):
+        for value in (None, "", "Will not Collect", 0):
+            with self.subTest(value):
+                TaxUnitRate.objects.all().delete()
+                for code, year in (("OLD", 2026), ("GBC", 2026), ("OLD", 2025)):
+                    TaxUnitRate.objects.create(
+                        county="brazoria", tax_year=year, tax_unit_code=code, adopted_rate="0.01"
+                    )
+                operation = self.import_rows(
+                    ["OLD", "Old District", value], ["GBC", "Brazoria County", 0.1], header=HEADER
+                )
+                self.assert_no_rate(operation, "OLD")
+                self.assertEqual(self.rates(), {"GBC": "0.001"})
+                self.assertTrue(TaxUnitRate.objects.filter(tax_year=2025).exists())
+
+    def test_a_row_with_a_rate_and_no_code_is_named(self):
+        warning = (
+            "Skipped 3 source rows with a rate but no code: Old District: '0.2', no name: '0.3', "
+            "Port Freeport: 'Will not Collect'"
+        )
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run):
+                operation = self.import_rows(
+                    [None, "Old District", 0.2],
+                    [" ", None, 0.3],
+                    ["GBC", "Brazoria County", 0.1],
+                    ["", "Port Freeport", "Will not Collect"],
+                    ["", "A heading", " "],
+                    header=HEADER,
+                    dry_run=dry_run,
+                )
+                self.assertEqual(operation.warnings, [warning])
+                self.assertEqual(self.printed.getvalue().count(warning + "\n"), 1)
+                self.assertEqual(
+                    operation.evidence["rate_rows_without_code"],
+                    ["Old District: '0.2'", "no name: '0.3'", "Port Freeport: 'Will not Collect'"],
+                )
+                self.assertEqual(operation.evidence["rows_parsed"], 1)
+                self.assertEqual(operation.evidence["rows_skipped"], 0)
+                self.assertEqual(operation.status, "completed_with_warnings")
+                self.assertEqual(self.rates(), {"OLD": "0.01"} if dry_run else {"GBC": "0.001"})
+
+    def test_only_the_first_ten_rows_without_a_code_are_printed(self):
+        rows: list[list[object]] = [["", f"Unit {number}", 0.2] for number in range(12)]
+        operation = self.import_rows(*rows, ["GBC", "Brazoria County", 0.1], header=HEADER)
+        self.assertEqual(len(operation.evidence["rate_rows_without_code"]), 12)
+        [warning] = operation.warnings
+        self.assertIn("Skipped 12 source rows", warning)
+        self.assertTrue(warning.endswith("Unit 9: '0.2'"), warning)
+
+    def test_a_workbook_without_any_code_keeps_its_message_and_names_the_rows(self):
+        self.content = write_xlsx_bytes([HEADER, ["", "Old District", 0.2]])
+        self.assert_refused(
+            "No jurisdiction rows parsed; the workbook layout may have changed.",
+            "--year",
+            "2026",
+            "--url",
+            URL,
+        )
+        self.assertEqual(
+            ImportOperation.objects.latest("started_at").warnings,
+            ["Skipped 1 source rows with a rate but no code: Old District: '0.2'"],
+        )
 
     def test_a_unit_with_a_rate_in_one_of_its_rows_has_a_rate(self):
         rated = ["GBC", "Brazoria County", 0.1]
