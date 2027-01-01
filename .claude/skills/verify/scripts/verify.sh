@@ -19,6 +19,11 @@ set -euo pipefail
 
 skill_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 root="$(cd "$skill_dir/../../.." && pwd)"
+# The Windows form (C:/...), which docker needs where `exec` below turns off Git Bash's conversion.
+if command -v cygpath >/dev/null; then
+  skill_dir="$(cygpath -m "$skill_dir")"
+  root="$(cygpath -m "$root")"
+fi
 # scripts/worktree-done finds a running instance by this project name: change both together.
 slug="$(basename "$root" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-')"
 project="tpverify-${slug}"
@@ -196,7 +201,8 @@ case "${1:-}" in
     compose logs --tail "${2:-80}" taxprotest-dev
     ;;
   exec)
-    compose exec -T taxprotest-dev "${@:2}"
+    # Otherwise Git Bash on Windows rewrites a container path, also in NAME=/path, to a Windows one.
+    MSYS_NO_PATHCONV=1 compose exec -T taxprotest-dev "${@:2}"
     ;;
   down)
     compose down -v --remove-orphans
