@@ -45,9 +45,10 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   year unconfirmed.
 - **Files:** It downloads Real_acct_owner.zip, Real_building_land.zip and Parcels.zip, and keeps a local
   zip whose size and Last-Modified match HCAD's. --skip-download uses the zips on disk and fails if one is
-  missing (unless --skip-extract is given too); ETL_FORCE_DOWNLOAD=1 (environment, no option) forces a
-  download. The zip wins: an extracted folder is reused only if it was made from that same zip, unless
-  --skip-extract is given, and then files that differ from a zip on disk fail validation.
+  missing (unless --skip-extract is given too); --force-download, or ETL_FORCE_DOWNLOAD=1 in the
+  environment, downloads every file again. The zip wins: an extracted folder is reused only if it was made
+  from that same zip, unless --skip-extract is given, and then files that differ from a zip on disk fail
+  validation.
 - **Replaces:** A full run replaces all rows of PropertyRecord, BuildingDetail and ExtraFeature, whatever
   their year, so coordinates written by load_gis_data are replaced by those of this run's parcels, and a
   home missing from them has none. With --skip-property the property rows stay: only buildings, extra
@@ -93,10 +94,12 @@ Run is the only subcommand that loads data.
   not posted, the year before is downloaded and validation fails the import; run again with --year for the
   earlier year. Parcels fall back to the yearless Parcels.zip, which is accepted as unconfirmed.
 - **Files:** run downloads the zips of its scope (also with --dry-run) and keeps unchanged ones;
-  --skip-download uses the zips on disk, and only ETL_FORCE_DOWNLOAD=1 forces a download. The zip wins
-  over an extracted folder unless --skip-extract is given. The download and extract subcommands only fill
-  the base folders; plain download leaves out optional sources such as Real_jur_exempt.zip (use --source
-  or --all), and accepts the year before's file with only a warning.
+  --skip-download uses the zips on disk, and --force-download, or ETL_FORCE_DOWNLOAD=1 in the environment,
+  downloads every file again. The zip wins over an extracted folder unless --skip-extract is given. The
+  download and extract subcommands only fill the base folders; plain download leaves out optional sources
+  such as Real_jur_exempt.zip (use --source or --all), and accepts the year before's file with only a
+  warning, unless --exact-year is given with --source: it then fails when HCAD has no file of that year,
+  and removes the zip and extracted folder of that source from the disk.
 - **Replaces:** full replaces all PropertyRecord, BuildingDetail and ExtraFeature rows. building-only
   replaces all buildings and extra features and recomputes is_data_ready, and keeps properties and
   coordinates. gis-only overwrites latitude, longitude and non-blank parcel_id of residential homes found
@@ -218,7 +221,8 @@ Run is the only subcommand that loads data.
   --all-accounts is given, and otherwise loads exemptions only for accounts in PropertyRecord.
 - **Year:** --tax-year is required and has no default. The files carry no year and nothing checks them, so
   a zip of another year is stored under the year given. etl_pipeline download --source "Real Jur Exempt"
-  --year falls back to the year before with only a warning, so check the URL it prints.
+  --year falls back to the year before with only a warning, so add --exact-year, which refuses that and
+  removes the local zip and folder when HCAD has no file of that year.
 - **Files:** It never downloads. It extracts the zip into a scratch folder on each run, and reads the
   extracted folder only when there is no zip; --path names another folder and overrides both.
 - **Replaces:** Deletes and reloads all Harris rows of that tax year in TaxUnitRate and
@@ -248,14 +252,16 @@ Run is the only subcommand that loads data.
 - **Year:** --start-year and --end-year, by default the current year minus 4 through the current year; it
   asks only for each year's own file and never falls back. If the last year of a longer range is not
   posted, it is skipped with a warning and its stored rows stay; a 404 for any other year, or for a
-  single-year run, fails the whole import. Rows that name another year are skipped, and a real-account
-  file with only such rows fails the import.
+  single-year run, fails the whole import. With --skip-years-not-offered every year that is not posted is
+  skipped in that way and stored in the operation as years_not_offered; the import fails only when HCAD
+  has none of the years. Rows that name another year are skipped, and a real-account file with only such
+  rows fails the import.
 - **Files:** It downloads Real_acct_owner.zip and Hearing_files.zip per year under
   HCAD_DOWNLOAD_DIR/assessment_history (--download-root), not the zips that the property import uses, and
-  keeps unchanged ones. --skip-download uses the zips on disk; ETL_FORCE_DOWNLOAD=1 forces a download. The
-  zip wins over extracted files; --skip-extract reads the extracted files, but refuses those that differ
-  from the zip beside them. A successful run deletes its extracted files unless --keep-extracted or
-  --skip-extract is given.
+  keeps unchanged ones. --skip-download uses the zips on disk; --force-download, or ETL_FORCE_DOWNLOAD=1
+  in the environment, downloads every file again. The zip wins over extracted files; --skip-extract reads
+  the extracted files, but refuses those that differ from the zip beside them. A successful run deletes
+  its extracted files unless --keep-extracted or --skip-extract is given.
 - **Replaces:** Deletes and reloads all Harris AssessmentHistory rows of each year it loads. A year with
   stored rows whose hearing file is lost to a failed download or a bad zip is skipped and keeps its rows;
   with no stored rows it loads without hearing values. Other years, other counties, properties, rates and

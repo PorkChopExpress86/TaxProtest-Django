@@ -185,8 +185,9 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 - **Publishes:** Directly on the live rows, without a candidate or review, in one transaction per year.
 - **After a failure:** Years already finished stay changed and later years keep their old rows, so new and
   old years can show side by side. Run it again; each year is replaced whole. A normal exit does not mean
-  every year loaded: read the warnings or BrazoriaHistoricalCoverage. After a hard kill, the next import
-  is refused until the county writer is recovered in Django admin.
+  every year loaded: read the warnings, or year_outcomes in the evidence of the operation: loaded,
+  not_offered, offered_several_times or failed. After a hard kill, the next import is refused until the
+  county writer is recovered in Django admin.
 - **Decided in:** counties/brazoria/management/commands/import_brazoria_assessment_history.py:
   Command._handle, _list_archives, _source_roots, _clean_up_extractions;
   counties/brazoria/history_year.py: examine, settle, _store, _refuse, ACQUISITION_FAILURE_CATEGORIES;

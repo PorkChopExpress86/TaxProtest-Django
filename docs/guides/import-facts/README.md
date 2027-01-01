@@ -23,10 +23,11 @@ change that makes a sentence here false corrects it in the same pull request.
 | Accounts in the history | Every account in the files | Only accounts that are loaded, unless `--all-accounts` | Only accounts that are loaded, unless `--all-accounts` |
 | Transaction of the history | One for all years | One for each year | One for each year |
 
-True of all three:
+## True of all three
 
 - Rates and history go straight onto the published rows; no candidate holds them.
-- A property import whose candidate awaits review or is blocked by its comparison still exits with 0. Read its output.
+- A property import whose candidate awaits review or is blocked by its comparison still exits with 0. Read its
+  output.
 - An import starts from the files that the last usable import kept; a file that changed in the base folder
   since then wins. Usable is an import that ended without an error, or that failed only after its candidate was
   complete, such as in the publication step. One whose candidate is blocked, rejected or superseded is not. A

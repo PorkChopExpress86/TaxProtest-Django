@@ -34,9 +34,10 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   parcel layer. It refuses if a required PACS file is missing or malformed, the export is older than 2024,
   or the parcel layer has an unusable PROP_ID, no usable coordinates or more than one shapefile.
 - **Year:** --year; default is the newest year on BCAD's certified page (with --skip-download, the newest
-  on disk). A year that is not on that page is refused before any download. The parcel layer must be the
-  same year: without --skip-download only BCAD's newest layer is accepted, so the command fails, after it
-  has downloaded and checked the export, when that layer is of another year.
+  on disk). A year that is not on that page is refused before any download. The parcel layer must be of
+  the same year. With --year, the layer that BCAD lists for that year is taken; without it, BCAD's newest.
+  When that is of another year, or BCAD lists none or several for the year, the command fails after it has
+  downloaded and checked the export.
 - **Files:** Downloads both zips itself. A zip already on disk is reused, with a warning unless its size
   matches BCAD's; --force downloads again, --skip-download uses disk only (and then --force does nothing).
   It always extracts again from the zip unless --skip-extract is given; extracted files are then refused
@@ -95,12 +96,12 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 - **Needs:** The active BrazosPropertySnapshot must be Partial, that is, published by load_brazos_cad.
   Otherwise it refuses before any download, so it cannot refresh a completed snapshot.
 - **Year:** --year must be the year of the active Partial snapshot, which is also the default (the help
-  text says the latest PropertyAccount year). Without --skip-download only BCAD's newest layer is
-  accepted, and it fails if that is of another year.
+  text says the latest PropertyAccount year). With --year, the layer that BCAD lists for that year is
+  taken; without it, BCAD's newest, which is refused when it is of another year.
 - **Files:** Downloads the parcel zip itself; reuse, --force, --skip-download and --skip-extract work as
-  in refresh_brazos_annual. For an older year use --skip-download with that year's zip on disk; it must
-  hold exactly one shapefile, which BCAD's 2020 to 2024 zips do not. --dry-run still downloads and
-  extracts.
+  in refresh_brazos_annual. When BCAD lists no layer of the year, or several, use --skip-download with
+  that year's zip on disk. A zip must hold exactly one shapefile, which BCAD's 2020 to 2024 zips do not.
+  --dry-run still downloads and extracts.
 - **Replaces:** For accounts of that year that are in the layer: state_class, living_area, year_built,
   class_code and situs_state, also with an empty value, and situs_address only where it is empty.
   Coordinates are replaced by the layer's; an address-point or geocoder position stays if the layer has no
@@ -161,7 +162,8 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   review.
 - **After a failure:** Years already finished stay loaded, and the year in progress keeps its earlier
   rows. Run it again for the remaining years. A refused year does not make the command fail: it can end
-  normally with 0 years loaded, so read the warnings.
+  normally with 0 years loaded, so read the warnings, or year_outcomes in the evidence of the operation:
+  loaded, not_offered, offered_several_times or failed.
 - **Decided in:** counties/brazos/management/commands/import_brazos_assessment_history.py:
   Command._handle, _list_archives, _clean_up_extractions; history_year.py: examine, settle, _store,
   _refuse, ACQUISITION_FAILURE_CATEGORIES; portal.py: download_archive, extract_zip
@@ -174,8 +176,8 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 - **Year:** --year is required and must be the year of the published snapshot. The sources have no posted
   year to wait for: it uses the state's current address points and the current US Census geocoder.
 - **Files:** It reads the address points on every run, and asks the geocoder about the homes they do not
-  place (never with --check-accuracy). It keeps no file, so there is no download or skip option. It stops
-  if a service it asks does not answer in full.
+  place (never with --check-accuracy or --skip-geocoder, and then no address is sent). It keeps no file,
+  so there is no download or skip option. It stops if a service it asks does not answer in full.
 - **Replaces:** Only homes of that year that own a residential improvement and have no coordinates:
   latitude, longitude, coordinate_source and coordinate_source_year, and living_area where it is empty
   (taken from the loaded certified export). It never replaces an existing position. It adds an
