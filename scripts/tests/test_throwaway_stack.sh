@@ -254,7 +254,7 @@ for command in "$ask" 'read -rp "Go on? " reply' 'docker compose exec -T worker 
     "docker compose exec worker echo \"it's\"; echo \"it's\"" $'docker compose exec worker true\ntouch x' \
     'touch x; docker compose exec worker true'; do
     on_windows refused "$form" answer "$command" "Go on?=y"
-    output_has "in single quotes: sh -c 'echo \$HOME'"
+    output_has "answer \"docker compose exec worker sh -c 'echo \\\$HOME'\""
 done
 [ ! -s "$DOCKER_LOG" ] || fail "answer ran something that it refuses: $(cat "$DOCKER_LOG")"
 if [ -n "$ON_WINDOWS" ]; then
@@ -274,6 +274,11 @@ else
     status=0
     on_windows stack answer "$in_worker bash -c 'read -rp \"Go on? \" reply; exit 7'" "Go on?=y" || status=$?
     [ "$status" = 7 ] || fail "answer changed the exit code of a service to $status"
+    # What the refusal advises, and an escaped character outside quotes.
+    on_windows stack answer "$in_worker sh -c 'read -rp \"Go on? \" reply; echo \"<\$reply>\" | tr y z; echo \$0' a\\;b" \
+        "Go on?=y" || fail "answer refused quoted or escaped characters"
+    output_has "<z>"
+    output_has "a;b"
     FAKE_CONFIG='{"name": "taxprotest-django", "services": {}, '"$own}" \
         on_windows refused "the project is named taxprotest-django" answer "$in_worker true" "Go on?=y"
     two_second_limit

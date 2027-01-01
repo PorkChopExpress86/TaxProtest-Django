@@ -197,8 +197,10 @@ split_service_command() {
   local plain="[^$quote\"\$\`\\;&|<>()$newline]" escaped='\\.'
   local single="${quote}[^$quote]*$quote" double='"([^"$`\]|\\.)*"'
   [[ "$1" =~ ^docker\ compose\ exec\ ([[:alnum:]][[:alnum:]_.-]*)\ (($plain|$escaped|$single|$double)+)$ ]] ||
-    stop "on Windows, answer takes one command in a service: docker compose exec <service> <command...>, with one \
-space between the words up to the command. Put what has any of \$ \` ; & | < > ( ) in single quotes: sh -c 'echo \$HOME'"
+    stop "on Windows, answer takes one command in a service, on one line and with every quote closed: \
+docker compose exec <service> <command...>, with one space between the words up to the command. Put what has any of \
+\$ \` ; & | < > ( ) in single quotes, and the whole command in double quotes with a \\ before each \$ \` \" \\ in it: \
+answer \"docker compose exec worker sh -c 'echo \\\$HOME'\" ..."
   service="${BASH_REMATCH[1]}" service_command="${BASH_REMATCH[2]}"
 }
 
