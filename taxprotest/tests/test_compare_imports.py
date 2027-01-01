@@ -534,6 +534,65 @@ class ComparisonTests(TwoDatabases, TransactionTestCase):
             options=("--examples", "9"),
         )
 
+    def evidence(self, old: dict[str, Any], new: dict[str, Any]) -> None:
+        """Give each database one more import, with a candidate of this evidence."""
+        for database, evidence in ((self.old, old), (self.new, new)):
+            operation = self.operation(database)
+            self.candidate(database, operation, state="published", evidence=evidence)
+
+    def test_the_order_of_the_listed_positions_is_no_difference(self):
+        self.fill()
+        entries = [{"prop_id": prop_id, "coordinate_source_year": 2026} for prop_id in "1223"]
+        self.evidence({"coordinate_provenance": entries}, {"coordinate_provenance": entries[::-1]})
+
+        self.assert_same()
+
+    def test_the_listed_positions_must_be_the_same_ones_as_often(self):
+        self.fill()
+        one, two, three = ({"prop_id": prop_id, "year": 2026} for prop_id in "123")
+        self.evidence(
+            {"coordinate_provenance": [one, two, two, three, three, three]},
+            {"coordinate_provenance": [{**three, "year": 2025}, two, one, one, three]},
+        )
+
+        listed = "candidate.evidence.coordinate_provenance"
+        self.assert_differs(
+            "operation 2 (annual): 5 differences",
+            f'{listed}: missing in new: {{"prop_id": "2", "year": 2026}}\n',
+            f'{listed}: missing in new: {{"prop_id": "3", "year": 2026}} (2 times)',
+            f'{listed}: extra in new: {{"prop_id": "1", "year": 2026}}\n',
+            f'{listed}: extra in new: {{"prop_id": "3", "year": 2025}}',
+        )
+
+    def test_positions_that_only_one_version_lists_differ(self):
+        self.fill()
+        listed = "candidate.evidence.coordinate_provenance"
+        entries = [{"prop_id": "1"}]
+        for old, new, text in (
+            ({}, {"coordinate_provenance": entries}, f"{listed}.0.prop_id: old (absent), new '1'"),
+            (
+                {"coordinate_provenance": entries},
+                {"coordinate_provenance": None},
+                f"{listed}.0.prop_id: old '1', new (absent)",
+            ),
+            (
+                {"coordinate_provenance": entries},
+                {"coordinate_provenance": []},
+                f'{listed}: missing in new: {{"prop_id": "1"}}',
+            ),
+        ):
+            with self.subTest(text):
+                for database in (self.old, self.new):
+                    self.sql(database, "TRUNCATE data_importoperation CASCADE")
+                self.evidence(old, new)
+                self.assert_differs(text)
+
+    def test_every_other_list_is_compared_in_its_order(self):
+        self.fill()
+        self.evidence({"positions": ["1", "2"]}, {"positions": ["2", "1"]})
+
+        self.assert_differs("candidate.evidence.positions.0: old '1', new '2'")
+
     def test_the_random_folder_of_a_measured_import_is_no_difference(self):
         self.fill()
         for database, folder in ((self.old, "measure-x1_abcd9"), (self.new, "measure-q2zzzz_0")):
