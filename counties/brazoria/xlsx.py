@@ -27,18 +27,31 @@ DAMAGED_MEMBER = (
     ValueError,
 )
 
+#: How many columns Excel's format allows. The last one is XFD.
+MAX_COLUMNS = 16_384
+
 
 def _local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
 def _column_index(reference: str) -> int:
+    """The column of a cell, from 0. Raises ``ValueError`` after the last one that Excel allows.
+
+    A row is read up to its last cell, so a wrong name could use up the memory (#738).
+    """
     letters = re.match(r"[A-Za-z]+", reference or "")
     if not letters:
         return 0
     index = 0
-    for char in letters.group(0).upper():
+    # A fourth letter is already too much, so a long name is not worked out.
+    for char in letters.group(0).upper()[:4]:
         index = index * 26 + (ord(char) - ord("A") + 1)
+    if index > MAX_COLUMNS:
+        # Cut off, because the import stores this message.
+        raise ValueError(
+            f"Workbook worksheet has an unsupported column reference: {reference[:20]!r}"
+        )
     return index - 1
 
 

@@ -520,9 +520,9 @@ def verify_with_7z(archive: Path) -> None:
 def open_archive(archive: Path) -> Iterator[zipfile.ZipFile]:
     """Open a zip to read its members, naming it in a ``CommandError`` for the errors listed here.
 
-    An encrypted member is refused on opening the zip, and so is a zip with bytes missing before
-    its directory: ``zipfile`` then works out a negative position for a member. These errors are
-    translated on opening the zip or in the ``with`` block:
+    An encrypted member is refused on opening the zip, and so is one that does not start before the
+    zip's directory (#738) or has a negative position, which ``zipfile`` works out when bytes are
+    missing there. These errors are translated on opening the zip or in the ``with`` block:
 
     - ``BadZipFile``, and ``UnicodeDecodeError`` for a file name that cannot be decoded.
     - ``zlib.error``, ``LZMAError`` and ``ZstdError``, for corrupt DEFLATE, LZMA or Zstandard data.
@@ -535,7 +535,7 @@ def open_archive(archive: Path) -> Iterator[zipfile.ZipFile]:
     try:
         with zipfile.ZipFile(archive) as zf:
             for info in zf.infolist():
-                if info.header_offset < 0:
+                if not 0 <= info.header_offset < zf.start_dir:
                     raise zipfile.BadZipFile("some of its bytes are missing or wrong")
                 if info.flag_bits & ZIP_ENCRYPTED_FLAG:
                     raise CommandError(f"Archive is encrypted: {archive} ({info.filename})")

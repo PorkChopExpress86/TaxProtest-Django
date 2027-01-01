@@ -18,6 +18,7 @@ from django.test import TestCase
 from counties.brazoria.portal import HOME_URL, RATES_HISTORICAL_URL
 from counties.brazoria.tests import test_cad_import as cad
 from counties.brazoria.tests.helpers import write_xlsx_bytes
+from counties.brazoria.xlsx import _column_index, read_xlsx_rows
 from counties.common.models import ImportOperation
 from counties.common.tax_models import TaxUnitRate
 
@@ -95,6 +96,13 @@ def with_huge_offset(member: str) -> bytes:
     after_name = name + len(member)
     content[after_name:after_name] = field
     return bytes(content)
+
+
+def with_rates_in(column: str) -> bytes:
+    """The good workbook with its rate column, heading and all, moved to this one."""
+    with zipfile.ZipFile(BytesIO(workbook_with())) as source:
+        sheet = source.read(SHEET)
+    return workbook_with({SHEET: sheet.replace(b'r="C', f'r="{column}'.encode())})
 
 
 def in_encoding(encoding: str) -> bytes:
@@ -299,6 +307,32 @@ class TaxRateWorkbookTests(TestCase):
                     workbook_with({member: data}),
                     f"Workbook {NAMES[member]} cannot be read: {error}",
                 )
+
+    # ------------------------------------------------------------------ the last column (#738)
+
+    def test_a_cell_after_the_last_column_is_refused(self):
+        for column in ("XFE", "xfe", "ZZZ", "AAAA", "ZZZZ"):
+            with self.subTest(column):
+                self.assert_unreadable(
+                    with_rates_in(column),
+                    f"Workbook worksheet has an unsupported column reference: '{column}1'",
+                )
+
+    def test_a_very_long_column_name_is_refused(self):
+        """Without the limit, reading the last one uses up the memory. So its name goes first."""
+        for column in ("ABCDEFGHIJ", "A" * 100_000):
+            reason = f"unsupported column reference: '{f'{column}1'[:20]}'$"
+            with self.subTest(length=len(column)):
+                with self.assertRaisesRegex(ValueError, reason):
+                    _column_index(f"{column}1")
+                with self.assertRaisesRegex(ValueError, reason):
+                    read_xlsx_rows(with_rates_in(column))
+
+    def test_the_last_column_is_read(self):
+        self.content = with_rates_in("XFD")
+        self.assertEqual([len(row) for row in read_xlsx_rows(self.content)], [16_384, 16_384])
+        self.run_import("--year", "2026", "--url", URL)
+        self.assertEqual(self.rates(), {"GBC": "0.001"})
 
     def test_a_workbook_that_can_be_read_is_imported(self):
         for changed in ({}, {WORKBOOK: None}, {RELATIONS: b"<"}):

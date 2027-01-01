@@ -11,7 +11,8 @@ import os
 import shutil
 import zipfile
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
@@ -40,6 +41,20 @@ _DAMAGE_ERRORS = (
 #: What ``zipfile`` raises for an archive or member it cannot read. Catch these only around
 #: reading the archive, because a programming error must propagate (ADR-0002).
 ZIP_READ_ERRORS = (zipfile.BadZipFile, OSError, *_DAMAGE_ERRORS)
+
+
+@contextmanager
+def open_zip(archive: Path | BinaryIO) -> Iterator[zipfile.ZipFile]:
+    """Open a zip to read its members. Every Harris reader of a zip opens it with this.
+
+    Raises ``BadZipFile`` when a member starts where none can: before the file, or not before the
+    zip's directory. ``zipfile`` would open such a zip, and give a bare ``ValueError`` or
+    ``OverflowError`` on reading the member, which ``ZIP_READ_ERRORS`` leaves out (#738).
+    """
+    with zipfile.ZipFile(archive) as contents:
+        if any(not 0 <= m.header_offset < contents.start_dir for m in contents.infolist()):
+            raise zipfile.BadZipFile("some of its bytes are missing or wrong")
+        yield contents
 
 
 def _partial_folder(folder: Path) -> Path:
@@ -81,7 +96,7 @@ def replace_extract(archive: Path | BinaryIO, folder: Path) -> None:
             shutil.rmtree(stale)
     partial.mkdir(parents=True)
     try:
-        with zipfile.ZipFile(archive) as contents:
+        with open_zip(archive) as contents:
             _check_member_names(contents)
             contents.extractall(partial)
         partial.rename(folder)
@@ -138,7 +153,7 @@ class ExtractManager:
     def _validate_zip(self, archive_path: Path) -> bool:
         """Validate a ZIP archive."""
         try:
-            with zipfile.ZipFile(archive_path, "r") as zf:
+            with open_zip(archive_path) as zf:
                 # Check for bad files
                 bad_file = zf.testzip()
                 if bad_file:
@@ -231,7 +246,7 @@ class ExtractManager:
         extracted_files: list[str] = []
         total_bytes = 0
 
-        with zipfile.ZipFile(archive_path, "r") as zf:
+        with open_zip(archive_path) as zf:
             members = zf.infolist()
             total = len(members)
 
