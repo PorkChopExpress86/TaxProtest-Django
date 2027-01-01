@@ -197,10 +197,15 @@ class Command(BaseCommand):
         if not parsed and not not_adopted:
             raise CommandError("No jurisdiction rows parsed; the workbook layout may have changed.")
         if not parsed:
+            advice = "Run the import again when BCAD has posted a workbook with adopted rates."
+            if skipped or without_code:
+                advice = (
+                    "If a skipped row has a rate, the workbook layout may have changed. Otherwise "
+                    "run the import again when BCAD has posted a workbook with adopted rates."
+                )
             raise CommandError(
                 f"BCAD's tax-rate workbook {url} has no adopted tax rates for {target_year}. "
-                f"The rates stored for {target_year} are unchanged. "
-                "Run the import again when BCAD has posted a workbook with adopted rates."
+                f"The rates stored for {target_year} are unchanged. {advice}"
             )
         operation.evidence.update(
             rows_parsed=len(parsed) + len(not_adopted),

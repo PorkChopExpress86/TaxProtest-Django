@@ -397,7 +397,7 @@ class TaxRateWorkbookTests(TestCase):
             [["OLD", "Old District"], ["CAL"]],
             [["OLD", "Old District", "Will not Collect"]],
             [["OLD", "Old District", 0]],
-            [["OLD", "Old District", " "], ["CAL", "Caldwell", 0], ["GBC", "County", "n/a"]],
+            [["OLD", "Old District", " "], ["CAL", "Caldwell", 0]],
         ):
             with self.subTest(rows):
                 self.content = write_xlsx_bytes([HEADER, *rows])
@@ -405,6 +405,26 @@ class TaxRateWorkbookTests(TestCase):
                     f"BCAD's tax-rate workbook {URL} has no adopted tax rates for 2026. The rates "
                     "stored for 2026 are unchanged. Run the import again when BCAD has posted a "
                     "workbook with adopted rates.",
+                    "--year",
+                    "2026",
+                    "--url",
+                    URL,
+                )
+
+    def test_a_refused_workbook_with_a_skipped_row_is_to_be_looked_at(self):
+        """The skipped row can hold a rate that BCAD has posted, so waiting alone may not help."""
+        for row in (
+            ["GBC", "County", "$0.32 / $100"],
+            ["", "County", 0.32],
+            ["GBC", "County", "n/a"],
+        ):
+            with self.subTest(row):
+                self.content = write_xlsx_bytes([HEADER, ["OLD", "Old District"], row])
+                self.assert_refused(
+                    f"BCAD's tax-rate workbook {URL} has no adopted tax rates for 2026. The rates "
+                    "stored for 2026 are unchanged. If a skipped row has a rate, the workbook "
+                    "layout may have changed. Otherwise run the import again when BCAD has posted "
+                    "a workbook with adopted rates.",
                     "--year",
                     "2026",
                     "--url",
