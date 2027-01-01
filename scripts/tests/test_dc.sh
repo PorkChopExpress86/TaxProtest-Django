@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Focused behavior checks for scripts/dc: the development Postgres it uses instead of the
 # production stack, the pytest database name it chooses, the dev image it names for the
-# checkout's image inputs, the commands it expands, and the container it removes. Runs with
+# checkout's image inputs, the commands it expands, the container it removes, and the one it
+# starts for shell-tests. Runs with
 # Bash, git, and a fake docker executable; it never contacts a Docker daemon.
 
 set -euo pipefail
@@ -31,15 +32,20 @@ mkdir -p "$TEST_ROOT/bin"
 # and Postgres password scripts/dc exported to FAKE_LOG, and reports an image present unless
 # FAKE_NO_IMAGE is set. It reports FAKE_POSTGRES_HASH as the hash of the postgres definition,
 # and fails to start postgres when FAKE_POSTGRES_DOWN is set. A build prints a line on stdout and
-# one on stderr, and exits with FAKE_BUILD_EXIT. A run exits with FAKE_RUN_EXIT, or lasts
-# FAKE_RUN_SECONDS.
+# one on stderr, logs a Dockerfile that it reads from stdin, and exits with FAKE_BUILD_EXIT. A run
+# exits with FAKE_RUN_EXIT, or lasts FAKE_RUN_SECONDS.
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 echo "image=${TAXPROTEST_DEV_IMAGE:-} password=${POSTGRES_PASSWORD:-} $*" >>"${FAKE_LOG:-/dev/null}"
 case " $* " in
     *" config --hash postgres "*) echo "postgres ${FAKE_POSTGRES_HASH:-0123456789abcdef}"; exit ;;
     *" up "*) [ -z "${FAKE_POSTGRES_DOWN:-}" ] || { echo "postgres is unhealthy" >&2; exit 7; } ;;
-    *" build "*) echo "build step"; echo "build error" >&2; exit "${FAKE_BUILD_EXIT:-0}" ;;
+    *" build "*)
+        [ "${!#}" != - ] || sed 's/^/stdin: /' >>"${FAKE_LOG:-/dev/null}"
+        echo "build step"
+        echo "build error" >&2
+        exit "${FAKE_BUILD_EXIT:-0}"
+        ;;
 esac
 if [ "${1:-}" = "image" ] && [ "${2:-}" = "inspect" ]; then
     [ -z "${FAKE_NO_IMAGE:-}" ]
@@ -122,6 +128,8 @@ done
     fail "'$first_run' does not keep a readable checkout slug"
 [[ "$short_run" == taxprotest_short_name_* ]] ||
     fail "'$short_run' does not keep the whole short checkout slug"
+# The slug is cut by the width of the rest, so a process id that gains a digit must not change it.
+[[ "$first_run" =~ _[0-9]{6,}$ ]] || fail "the process id in '$first_run' has no fixed width"
 [ "$first_run" != "$first_rerun" ] || fail "two runs in one checkout share '$first_run'"
 [ "${first_run%_*}" = "${first_rerun%_*}" ] ||
     fail "runs in one checkout differ before the pid: '$first_run' vs '$first_rerun'"
@@ -276,23 +284,28 @@ tail -1 "$dc_log" | grep -q " rm -f $container$" || fail "'$container' was not r
 
 # An interrupted run stops at once and removes its container, even when only scripts/dc gets the
 # signal. Wait for the container to start first, however slow this machine is.
-: >"$dc_log"
-FAKE_RUN_SECONDS=60 FAKE_LOG="$dc_log" PATH="$TEST_ROOT/bin:$PATH" \
-    bash "$worktree/scripts/dc" pytest -q >/dev/null 2>&1 &
-interrupted=$!
-for _ in $(seq 300); do
-    if grep -q " run --name " "$dc_log"; then break; fi
-    sleep 0.1
+mkdir -p "$worktree/scripts/tests"
+touch "$worktree/scripts/tests/"{Dockerfile,test_one.sh}
+for command in "pytest -q" shell-tests; do
+    : >"$dc_log"
+    # shellcheck disable=SC2086
+    FAKE_RUN_SECONDS=60 FAKE_LOG="$dc_log" PATH="$TEST_ROOT/bin:$PATH" \
+        bash "$worktree/scripts/dc" $command >/dev/null 2>&1 &
+    interrupted=$!
+    for _ in $(seq 300); do
+        if grep -q " run .*--name " "$dc_log"; then break; fi
+        sleep 0.1
+    done
+    SECONDS=0
+    kill -TERM "$interrupted"
+    status=0
+    wait "$interrupted" || status=$?
+    [ "$status" -eq 143 ] || fail "'$command' stopped by SIGTERM gave $status"
+    [ "$SECONDS" -lt 30 ] || fail "an interrupted '$command' went on until its command ended"
+    container="$(sed -n 's/^.* run .*--name \([^ ]*\) .*/\1/p' "$dc_log")"
+    [ -n "$container" ] || fail "the interrupted '$command' never started its container"
+    tail -1 "$dc_log" | grep -q " rm -f $container$" || fail "an interrupted '$command' left '$container' behind"
 done
-SECONDS=0
-kill -TERM "$interrupted"
-status=0
-wait "$interrupted" || status=$?
-[ "$status" -eq 143 ] || fail "a run stopped by SIGTERM gave $status"
-[ "$SECONDS" -lt 30 ] || fail "an interrupted run went on until its command ended"
-container="$(sed -n 's/^.* run --name \([^ ]*\) .*/\1/p' "$dc_log")"
-[ -n "$container" ] || fail "the interrupted run never started its container"
-tail -1 "$dc_log" | grep -q " rm -f $container$" || fail "an interrupted run left '$container' behind"
 
 # A changed postgres definition gets a Postgres of its own; the old one is left alone.
 FAKE_POSTGRES_HASH=fedcba9876543210 run_dc "$worktree" pytest -q
@@ -307,6 +320,69 @@ grep -q " run .*-v /data/hcad:/hcad:ro .*taxprotest-dev python -$" "$dc_log" ||
 TAXPROTEST_IMPORT_SOURCES=/data/kept run_dc "$worktree" python measure.py
 grep -q " run .*-v /data/kept:/sources:ro .*taxprotest-dev python measure.py$" "$dc_log" ||
     fail "TAXPROTEST_IMPORT_SOURCES was not mounted read-only"
+
+# shell-tests starts one container of its own image, with the checkout read-only and no network.
+shell_log="$TEST_ROOT/shell.log"
+spaced="$TEST_ROOT/one/with a space"
+make_checkout "$spaced"
+mkdir -p "$spaced/scripts/tests"
+touch "$spaced/scripts/tests/"{test_one.sh,test_two.sh,test_three.mjs,windows.sh}
+echo "FROM python" >"$spaced/scripts/tests/Dockerfile"
+shell_tests() {
+    : >"$shell_log"
+    FAKE_LOG="$shell_log" PATH="$TEST_ROOT/bin:$PATH" bash "$spaced/scripts/dc" shell-tests "$@"
+}
+shell_image() { sed -n 's/^.* image inspect \([^ ]*\).*/\1/p' "$shell_log"; }
+
+(cd / && shell_tests) >/dev/null
+mounted="$spaced"
+if command -v cygpath >/dev/null; then mounted="$(cygpath -m "$spaced")"; fi
+image="$(shell_image)"
+[ -n "$image" ] || fail "shell-tests did not look for its image"
+started="$(grep " run " "$shell_log")"
+[[ "$started" == *" --network none "* ]] || fail "shell-tests gives the tests a network: $started"
+[[ "$started" == *" -v $mounted:/src:ro "* ]] || fail "shell-tests did not mount the checkout read-only: $started"
+[[ "$started" == *" $image bash /src/scripts/tests/run-in-container test_one.sh test_three.mjs test_two.sh" ]] ||
+    fail "shell-tests without a name did not run every test in its image: $started"
+if grep -qE " (compose|build) |taxprotest-django-taxprotest-dev" "$shell_log"; then
+    fail "shell-tests used Compose, the development image or a new build: $(cat "$shell_log")"
+fi
+container="$(sed -n 's/^.* run .*--name \([^ ]*\) .*/\1/p' "$shell_log")"
+# The filter that docs/guides/WORKTREES.md gives for the development runs.
+[[ "$container" =~ taxprotest-dc-.*-run- ]] || fail "unexpected shell-tests container '$container'"
+tail -1 "$shell_log" | grep -q " rm -f $container$" || fail "shell-tests left '$container' behind"
+
+shell_tests test_two.sh scripts/tests/test_three.mjs >/dev/null ||
+    fail "shell-tests refused the name of a test, or its path from the root"
+grep -q " run .* test_two.sh test_three.mjs$" "$shell_log" || fail "shell-tests did not run the named tests only"
+if grep -q " run .*test_one.sh" "$shell_log"; then fail "shell-tests ran a test that was not named"; fi
+for name in test_four.sh windows.sh "test_one.sh test_two.sh" ""; do
+    status=0
+    shell_tests test_one.sh "$name" >/dev/null 2>"$TEST_ROOT/shell.err" || status=$?
+    [ "$status" -eq 2 ] || fail "shell-tests with the unknown test '$name' exited $status"
+    grep -q "test_three.mjs" "$TEST_ROOT/shell.err" || fail "shell-tests did not list the tests it knows"
+    [ ! -s "$shell_log" ] || fail "shell-tests called docker for the unknown test '$name'"
+done
+
+status=0
+FAKE_RUN_EXIT=1 shell_tests >/dev/null || status=$?
+[ "$status" -eq 1 ] || fail "failed shell tests gave $status"
+
+# The image is built once for each state of its Dockerfile.
+FAKE_NO_IMAGE=1 shell_tests >/dev/null 2>&1
+# deploy.sh removes unused images by this label.
+grep -q " build --label com.docker.compose.service=taxprotest-dev -t $image " "$shell_log" ||
+    fail "shell-tests did not build '$image' with the label: $(cat "$shell_log")"
+grep -qx "stdin: FROM python" "$shell_log" || fail "the build of '$image' did not get its Dockerfile"
+status=0
+FAKE_NO_IMAGE=1 FAKE_BUILD_EXIT=9 shell_tests >/dev/null 2>"$TEST_ROOT/shell.err" || status=$?
+[ "$status" -eq 9 ] || fail "a failed build of the shell-tests image gave $status"
+grep -q "build step" "$TEST_ROOT/shell.err" && grep -q "build error" "$TEST_ROOT/shell.err" ||
+    fail "shell-tests hid the output of a failed build"
+if grep -q " run " "$shell_log"; then fail "shell-tests ran without its image"; fi
+echo "RUN changed" >>"$spaced/scripts/tests/Dockerfile"
+shell_tests >/dev/null
+[ "$(shell_image)" != "$image" ] || fail "a changed Dockerfile kept the shell-tests image '$image'"
 
 # Without a development Postgres nothing runs, and the failure reaches the caller.
 if FAKE_POSTGRES_DOWN=1 run_dc "$production" pytest -q 2>"$TEST_ROOT/down.err"; then

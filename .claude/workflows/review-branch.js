@@ -60,7 +60,8 @@ Rules:
   For all the tests of a county or of counties/common, add -n 4 --dist loadfile: one at a time they can
   outlast that limit.
   Host Python cannot run this project. Runs are safe in parallel. CI runs the whole suite, ruff, black and
-  mypy, so run focused tests only.
+  mypy, so run focused tests only. A test in scripts/tests runs on Linux with
+  scripts/dc shell-tests <its file name>, from your copy too.
 - ${worktree}/scripts/mutants.py breaks the code one way at a time and says which breakages the tests catch.
   Run it from there, not from your copy: it works on copies of its own. Its docstring has the format.
 - Reproduce behaviour through the URL, command or task that the user runs. A helper called on its own lacks

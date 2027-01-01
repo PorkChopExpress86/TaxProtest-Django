@@ -1,5 +1,5 @@
 # One monthly pull request for new GitHub Actions versions, one for new Python packages in the
-# locks under requirements/, and one for the base images in the Dockerfile. Merging any of them
+# locks under requirements/, and one for the base images in the two Dockerfiles. Merging any of them
 # deploys to production like any other merge; docs/guides/DEPLOYMENT.md, "Updating Python
 # packages" and "Updating the base images", says what to check first.
 version: 2
@@ -30,12 +30,13 @@ updates:
       - dependency-name: django
         update-types: ["version-update:semver-major"]
 
-  # Reads the Dockerfile only: postgres and redis in docker-compose.yml are another ecosystem.
+  # Reads the Dockerfiles only: postgres and redis in docker-compose.yml are another ecosystem.
   - package-ecosystem: docker
-    directory: /
+    directories: [/, /scripts/tests]
     schedule:
       interval: monthly
-    # One pull request for both images: the Rust one builds the wheel the Python one runs.
+    # One pull request for all of them: the Rust image builds the wheel that the Python one runs, and both
+    # files name the same Python image.
     groups:
       base-images:
         patterns: ["*"]

@@ -330,7 +330,7 @@ command again. Do the same if the command fails after writing only one of the tw
 
 ## 10. Updating the base images
 
-Each external `FROM` image in the `Dockerfile` is named by an exact version tag and a digest, such as
+Each external `FROM` image in the `Dockerfile`, and the one in `scripts/tests/Dockerfile`, is named by an exact version tag and a digest, such as
 `python:3.14.11-slim-trixie@sha256:...`. A rebuild uses the same Python, Rust and Debian release until
 a commit changes the line. The Debian packages installed with `apt-get` are not locked and still move
 with each uncached build. CI keeps its development image in GitHub's registry as `taxprotest-dev` and
@@ -339,7 +339,7 @@ builds its own (`.github/scripts/dev-image`). The stored images are public, as t
 `postgres` and `redis` in `docker-compose.yml` are not pinned: changing the
 Postgres image recreates the live database container.
 
-Dependabot opens one pull request a month that updates both images, tags and digests together. The
+Dependabot opens one pull request a month that updates the images in both files, tags and digests together. The
 maintainer merges it. **Merging an update deploys it to production** with a full rebuild and a
 restart of the site, so time it as a release.
 
@@ -347,7 +347,8 @@ restart of the site, so time it as a release.
 
 - CI must pass. It builds the production image and imports `hcad_fast` in it, and
   `test_base_image_pins.py` fails if an image has no digest, the images are not on the same Debian
-  release, or the Python tag does not name the version its digest runs.
+  release, the Python tag does not name the version its digest runs, or `scripts/tests/Dockerfile` names
+  another Python image than the `Dockerfile`.
 - Dependabot never proposes a new Python minor version or a new Debian release. Those are upgrades
   made by hand, below.
 - Dependabot may not report an image that was rebuilt with Debian security fixes under the same version
@@ -364,7 +365,8 @@ restart of the site, so time it as a release.
    ```
 
 2. Change the tag **and** the digest on the `FROM` line. Docker ignores the tag when there is a digest,
-   so a new tag alone changes nothing.
+   so a new tag alone changes nothing. For the Python image, make the same change in
+   `scripts/tests/Dockerfile`, also when only the digest changes.
 3. Check that both images still have the same Debian release and glibc. `hcad_fast` is built in the Rust
    image and runs in the Python image, and may not load if the Rust image has the newer glibc:
 
@@ -374,9 +376,11 @@ restart of the site, so time it as a release.
    done
    ```
 
-4. Run the tests with `scripts/dc`, which builds a development image from the new `Dockerfile`.
+4. Run the tests with `scripts/dc`, which builds a development image from the new `Dockerfile`, and
+   `scripts/dc shell-tests`, which builds its own from the other one.
 
-A new **Debian release** changes both `FROM` lines in one commit. A new **Python minor version** also
+A new **Debian release** changes the two external `FROM` lines of the `Dockerfile` and the one in
+`scripts/tests/Dockerfile` in one commit. A new **Python minor version** also
 changes `python_version` in `mypy.ini`, `--python-version` in `scripts/lock-requirements`, the
 `python-version` of the Rust checks in `.github/workflows/ci.yml`, and the package locks (section 9).
 
