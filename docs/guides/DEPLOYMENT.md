@@ -191,12 +191,21 @@ workflow **Production status**, which uses the same secrets to run `.github/scri
 server. You can also start that workflow from the Actions tab. Its log is public, so the script prints no error
 text, and nothing may be added to it that names an owner, an account or an address.
 
+The workflow runs the script of the deployed checkout, so a change to it counts once it is deployed. If
+`authorized_keys` on the server limits the deploy key to known commands, allow this one too, exactly as it is
+here with your `$PROJECT_PATH`, beside the commands that `deploy.yml` sends:
+
+```bash
+cd '$PROJECT_PATH' && bash .github/scripts/report-production
+```
+
 ## 7. Troubleshooting
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `Permission denied` running `docker compose` on the server | `$SERVER_USER` not in the `docker` group | `sudo usermod -aG docker $SERVER_USER` and re-login |
 | Workflow fails at `Validate SSH connectivity` | Wrong host/port/key/secret | Re-check secrets; re-test `ssh -i ~/.ssh/github_deploy -p $PORT $USER@$HOST` from a workstation |
+| `scripts/production-status` or the workflow **Production status** fails with `command refused` | The server limits the deploy key to known commands, and the one of this workflow is not among them | Allow that command ([Seeing the state of production](#seeing-the-state-of-production)) |
 | Checkout is reset during a deploy | The checkout has local commits, tracked edits, or non-linear history | Expected recovery behavior: the deployment module resets tracked Git content to the fetched target. Keep server configuration in ignored files such as `.env`. |
 | First deploy performs a full rebuild | No deployment-complete revision exists yet | Expected bootstrap behavior; successful completion creates `.deploy-state/last-complete-revision`. |
 | Deploy times out waiting for `/readiness/` | The first import into an empty database is still running ([First-time deployment](#5-first-time-deployment)), or the web process, database, or Redis did not become ready | Inspect `docker compose logs web postgres redis`. If the first import is running, let it end, then run the CI workflow on `main` by hand, as the next row says. The recorded deployment-complete revision stays as it was, so the next deploy retries safely. After a first deploy that failed there is none yet, and the next deploy is a full one again. |
