@@ -26,7 +26,7 @@
 # checkout's stale wheel and never rebuilds an image other checkouts use. The build can take a
 # few minutes, and prints its log only when it fails. Set TAXPROTEST_DEV_IMAGE to override.
 #
-# Every command runs against the development Postgres, never the main stack's: on the
+# Every command in the dev image runs against the development Postgres, never the main stack's: on the
 # deployment host that stack is production (#260). docker-compose.dc.yml gives it a
 # container, network and volume of its own, under a Compose project named by a hash of the
 # postgres definition. All checkouts with one definition share one server, which is started

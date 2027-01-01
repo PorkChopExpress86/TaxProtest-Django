@@ -339,7 +339,7 @@ builds its own (`.github/scripts/dev-image`). The stored images are public, as t
 `postgres` and `redis` in `docker-compose.yml` are not pinned: changing the
 Postgres image recreates the live database container.
 
-Dependabot opens one pull request a month that updates both images in both files, tags and digests together. The
+Dependabot opens one pull request a month that updates the images in both files, tags and digests together. The
 maintainer merges it. **Merging an update deploys it to production** with a full rebuild and a
 restart of the site, so time it as a release.
 
@@ -379,7 +379,8 @@ restart of the site, so time it as a release.
 4. Run the tests with `scripts/dc`, which builds a development image from the new `Dockerfile`, and
    `scripts/dc shell-tests`, which builds its own from the other one.
 
-A new **Debian release** changes both `FROM` lines in one commit. A new **Python minor version** also
+A new **Debian release** changes the two external `FROM` lines of the `Dockerfile` and the one in
+`scripts/tests/Dockerfile` in one commit. A new **Python minor version** also
 changes `python_version` in `mypy.ini`, `--python-version` in `scripts/lock-requirements`, the
 `python-version` of the Rust checks in `.github/workflows/ci.yml`, and the package locks (section 9).
 

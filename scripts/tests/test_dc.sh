@@ -32,15 +32,20 @@ mkdir -p "$TEST_ROOT/bin"
 # and Postgres password scripts/dc exported to FAKE_LOG, and reports an image present unless
 # FAKE_NO_IMAGE is set. It reports FAKE_POSTGRES_HASH as the hash of the postgres definition,
 # and fails to start postgres when FAKE_POSTGRES_DOWN is set. A build prints a line on stdout and
-# one on stderr, and exits with FAKE_BUILD_EXIT. A run exits with FAKE_RUN_EXIT, or lasts
-# FAKE_RUN_SECONDS.
+# one on stderr, logs a Dockerfile that it reads from stdin, and exits with FAKE_BUILD_EXIT. A run
+# exits with FAKE_RUN_EXIT, or lasts FAKE_RUN_SECONDS.
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 echo "image=${TAXPROTEST_DEV_IMAGE:-} password=${POSTGRES_PASSWORD:-} $*" >>"${FAKE_LOG:-/dev/null}"
 case " $* " in
     *" config --hash postgres "*) echo "postgres ${FAKE_POSTGRES_HASH:-0123456789abcdef}"; exit ;;
     *" up "*) [ -z "${FAKE_POSTGRES_DOWN:-}" ] || { echo "postgres is unhealthy" >&2; exit 7; } ;;
-    *" build "*) echo "build step"; echo "build error" >&2; exit "${FAKE_BUILD_EXIT:-0}" ;;
+    *" build "*)
+        [ "${!#}" != - ] || sed 's/^/stdin: /' >>"${FAKE_LOG:-/dev/null}"
+        echo "build step"
+        echo "build error" >&2
+        exit "${FAKE_BUILD_EXIT:-0}"
+        ;;
 esac
 if [ "${1:-}" = "image" ] && [ "${2:-}" = "inspect" ]; then
     [ -z "${FAKE_NO_IMAGE:-}" ]
@@ -337,7 +342,7 @@ image="$(shell_image)"
 started="$(grep " run " "$shell_log")"
 [[ "$started" == *" --network none "* ]] || fail "shell-tests gives the tests a network: $started"
 [[ "$started" == *" -v $mounted:/src:ro "* ]] || fail "shell-tests did not mount the checkout read-only: $started"
-[[ "$started" == *" $image "*" test_one.sh test_three.mjs test_two.sh" ]] ||
+[[ "$started" == *" $image bash /src/scripts/tests/run-in-container test_one.sh test_three.mjs test_two.sh" ]] ||
     fail "shell-tests without a name did not run every test in its image: $started"
 if grep -qE " (compose|build) |taxprotest-django-taxprotest-dev" "$shell_log"; then
     fail "shell-tests used Compose, the development image or a new build: $(cat "$shell_log")"
@@ -368,6 +373,7 @@ FAKE_NO_IMAGE=1 shell_tests >/dev/null 2>&1
 # deploy.sh removes unused images by this label.
 grep -q " build --label com.docker.compose.service=taxprotest-dev -t $image " "$shell_log" ||
     fail "shell-tests did not build '$image' with the label: $(cat "$shell_log")"
+grep -qx "stdin: FROM python" "$shell_log" || fail "the build of '$image' did not get its Dockerfile"
 status=0
 FAKE_NO_IMAGE=1 FAKE_BUILD_EXIT=9 shell_tests >/dev/null 2>"$TEST_ROOT/shell.err" || status=$?
 [ "$status" -eq 9 ] || fail "a failed build of the shell-tests image gave $status"

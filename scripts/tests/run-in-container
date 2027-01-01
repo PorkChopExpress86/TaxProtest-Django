@@ -33,6 +33,8 @@ run_test() {
       grep '^SKIP:' "$log" || true
     else
       tail -n 60 "$log"
+      # The next test's line starts on a line of its own.
+      [ -z "$(tail -c 1 "$log")" ] || echo
     fi
   } 9>>/tmp/output.lock
   [ "$status" -eq 0 ]
