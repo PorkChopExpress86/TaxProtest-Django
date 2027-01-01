@@ -1,0 +1,28 @@
+name: Prepare the development image
+description: >-
+  Set up Compose for the taxprotest-dev service of this checkout and build its image. The steps after it
+  run commands with `docker compose run --rm taxprotest-dev`.
+
+runs:
+  using: composite
+  steps:
+    # The dev service runs as ${UID}:${GID} over a bind mount of the checkout, and Compose requires the
+    # .env file its services name. docker-compose.dc.yml gives scripts/dc's Postgres, which does not
+    # wait for the disk: the test databases are thrown away.
+    - name: Prepare compose environment
+      shell: bash
+      run: |
+        {
+          echo "UID=$(id -u)"
+          echo "GID=$(id -g)"
+          echo "COMPOSE_FILE=docker-compose.yml:docker-compose.dc.yml"
+          echo "POSTGRES_USER=taxprotest"
+          echo "POSTGRES_PASSWORD=taxprotest"
+          echo "POSTGRES_DB=taxprotest"
+          echo "DJANGO_SECRET_KEY=ci-test-secret-key-not-for-production"
+        } >> "$GITHUB_ENV"
+        touch .env
+
+    - name: Build development image
+      shell: bash
+      run: docker compose build taxprotest-dev

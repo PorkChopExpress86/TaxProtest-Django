@@ -1,7 +1,7 @@
 name: Shuffled tests
 
 # CI runs the test files in one order, so a test that leaks state into a later one
-# passes there. This runs them in a random order. It then runs the suite once more with
+# passes there. One job runs them in a random order. A second job runs the suite with
 # the clock half a year ahead, to find a test that will start failing on some date while
 # there is still time to fix it. It is separate from CI so that neither blocks a deploy.
 on:
@@ -16,44 +16,49 @@ on:
 permissions:
   contents: read
 
+# One runner for each, because the two together outgrew one job's time. The suite grows with almost
+# every change, so the limits leave room: a run took 10 minutes in one process in December 2026.
 jobs:
   shuffled-tests:
-    name: Test suite in random file order, then with a later clock
+    name: Test suite in random file order
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
 
     env:
-      # scripts/dc's Postgres, which does not wait for the disk: the test databases are thrown away.
-      COMPOSE_FILE: docker-compose.yml:docker-compose.dc.yml
-      POSTGRES_USER: taxprotest
-      POSTGRES_PASSWORD: taxprotest
-      POSTGRES_DB: taxprotest
-      DJANGO_SECRET_KEY: ci-test-secret-key-not-for-production
       SEED: ${{ inputs.seed || github.run_id }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Prepare compose environment
-        run: |
-          echo "UID=$(id -u)" >> "$GITHUB_ENV"
-          echo "GID=$(id -g)" >> "$GITHUB_ENV"
-          touch .env
-
-      - name: Build development image
-        run: docker compose build taxprotest-dev
+      - name: Prepare the development image
+        uses: ./.github/actions/dev-image
 
       - name: Run test suite in the seed's order
         run: |
           echo "Repeat with: scripts/dc pytest -q \$(scripts/shuffled-tests $SEED)"
           files="$(scripts/shuffled-tests "$SEED")"
-          docker compose run --rm taxprotest-dev pytest -q --show-capture=all $files
+          docker compose run --rm taxprotest-dev pytest -q --show-capture=all --durations=15 $files
+
+      - name: Clean up compose stack
+        if: always()
+        run: docker compose down -v --remove-orphans
+
+  later-clock:
+    name: Test suite with a later clock
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Prepare the development image
+        uses: ./.github/actions/dev-image
 
       # The same distance every week, so a test that fails from some date on is found about half
       # a year before it. One that fails only on a single day can be missed.
       - name: Run test suite with the clock 180 days ahead
-        if: ${{ !cancelled() }}
         run: |
           echo "Repeat with: scripts/dc pytest -q --clock-ahead 180"
           docker compose run --rm taxprotest-dev \

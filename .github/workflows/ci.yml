@@ -53,8 +53,8 @@ jobs:
             echo "::notice::These files passed in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id; skipping the other jobs"
           fi
 
-  # Branch protection of main requires the next two jobs by their names. Renaming one blocks every
-  # merge until the setting has the new name.
+  # Branch protection of main requires two jobs by their names: this one and the last one, which
+  # answers for the others. Renaming one blocks every merge until the setting has the new name.
   rust-checks:
     name: Rust checks (hcad_fast)
     needs: passed-run
@@ -88,32 +88,103 @@ jobs:
       - name: Run Rust tests
         run: cargo test --workspace --locked
 
-  quality-gates:
-    name: Quality gates & test suite
+  # Each shard is a runner of its own with a part of the test files, and every shard deals out all the
+  # files that pytest finds (--shard in conftest.py). To change their number, change only this list.
+  tests:
+    name: Tests, shard ${{ strategy.job-index }} of ${{ strategy.job-total }}
     needs: passed-run
     if: ${{ !cancelled() && !needs.passed-run.outputs.id }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
-
-    env:
-      # scripts/dc's Postgres, which does not wait for the disk: the test databases are thrown away.
-      COMPOSE_FILE: docker-compose.yml:docker-compose.dc.yml
-      POSTGRES_USER: taxprotest
-      POSTGRES_PASSWORD: taxprotest
-      POSTGRES_DB: taxprotest
-      DJANGO_SECRET_KEY: ci-test-secret-key-not-for-production
+    strategy:
+      # Every failed test in one run, not only those of the first shard that fails.
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      # The dev service runs as ${UID}:${GID} over a bind mount of the checkout,
-      # and Compose requires the .env file its services name.
-      - name: Prepare compose environment
+      - name: Prepare the development image
+        uses: ./.github/actions/dev-image
+
+      # One worker per runner CPU, each with its own database. loadfile keeps a file's tests on
+      # one worker, which was faster here than spreading them.
+      # The log ends with the slowest tests and files, because the suite grows with almost every change.
+      - name: Run test suite
+        env:
+          SHARD: ${{ strategy.job-index }}/${{ strategy.job-total }}
+        run: >-
+          docker compose run --rm taxprotest-dev
+          pytest -q --show-capture=all -n 4 --dist loadfile --durations=15 --shard "$SHARD"
+
+      - name: Clean up compose stack
+        if: always()
+        run: docker compose down -v --remove-orphans
+
+  static-checks:
+    name: Static checks and images
+    needs: passed-run
+    if: ${{ !cancelled() && !needs.passed-run.outputs.id }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Prepare the development image
+        uses: ./.github/actions/dev-image
+
+      - name: Check that the package locks match their .in files
         run: |
-          echo "UID=$(id -u)" >> "$GITHUB_ENV"
-          echo "GID=$(id -g)" >> "$GITHUB_ENV"
-          touch .env
+          docker compose run --rm taxprotest-dev scripts/lock-requirements
+          if ! git diff --exit-code -- requirements/; then
+            echo "::error::A package lock is out of date. Run scripts/dc scripts/lock-requirements and commit requirements/."
+            exit 1
+          fi
+
+      # The tests run in the development image, so they pass when a package the application needs
+      # is missing from the runtime lock. This image holds its own copy of the code: no mount.
+      # The packages include hcad_fast, which the Rust image builds and the Python image must load.
+      - name: Build production image
+        run: docker build -t production-check .
+
+      - name: Check that the production image has every package the application needs
+        run: |
+          docker run --rm --entrypoint sh -e DJANGO_SECRET_KEY production-check -ec '
+            pip check
+            python manage.py check
+            python scripts/check_runtime_imports.py
+          '
+
+      - name: Lint with Ruff
+        run: docker compose run --rm taxprotest-dev ruff check .
+
+      - name: Format check with Black
+        run: docker compose run --rm taxprotest-dev black --check .
+
+      - name: Type check with Mypy
+        run: docker compose run --rm taxprotest-dev mypy taxprotest counties
+
+      - name: Check for unapplied migrations
+        run: docker compose run --rm taxprotest-dev python manage.py makemigrations --check --dry-run
+
+      - name: Clean up compose stack
+        if: always()
+        run: docker compose down -v --remove-orphans
+
+  script-tests:
+    name: Shell script tests
+    needs: passed-run
+    if: ${{ !cancelled() && !needs.passed-run.outputs.id }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
 
       - name: Validate deployment script
         run: |
@@ -162,49 +233,25 @@ jobs:
       - name: Validate branch review workflow
         run: node scripts/tests/test_review_branch.mjs
 
-      - name: Build development image
-        run: docker compose build taxprotest-dev
+      - name: Validate the last job of CI
+        run: bash scripts/tests/test_ci_result.sh
 
-      - name: Check that the package locks match their .in files
+  # Branch protection requires this job by its name, and GitHub lets a merge through when a required
+  # job was skipped. So it runs whatever happened before it, and fails unless every job it needs
+  # succeeded. Only a passed run of the same files skips it, as it skips the others.
+  quality-gates:
+    name: Quality gates & test suite
+    needs: [passed-run, tests, static-checks, script-tests]
+    if: ${{ always() && !needs.passed-run.outputs.id }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check that every job before this one succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          docker compose run --rm taxprotest-dev scripts/lock-requirements
-          if ! git diff --exit-code -- requirements/; then
-            echo "::error::A package lock is out of date. Run scripts/dc scripts/lock-requirements and commit requirements/."
-            exit 1
-          fi
-
-      # The tests run in the development image, so they pass when a package the application needs
-      # is missing from the runtime lock. This image holds its own copy of the code: no mount.
-      # The packages include hcad_fast, which the Rust image builds and the Python image must load.
-      - name: Build production image
-        run: docker build -t production-check .
-
-      - name: Check that the production image has every package the application needs
-        run: |
-          docker run --rm --entrypoint sh -e DJANGO_SECRET_KEY production-check -ec '
-            pip check
-            python manage.py check
-            python scripts/check_runtime_imports.py
-          '
-
-      - name: Lint with Ruff
-        run: docker compose run --rm taxprotest-dev ruff check .
-
-      - name: Format check with Black
-        run: docker compose run --rm taxprotest-dev black --check .
-
-      - name: Type check with Mypy
-        run: docker compose run --rm taxprotest-dev mypy taxprotest counties
-
-      - name: Check for unapplied migrations
-        run: docker compose run --rm taxprotest-dev python manage.py makemigrations --check --dry-run
-
-      # One worker per runner CPU, each with its own database. loadfile keeps a file's tests on
-      # one worker, which was faster here than spreading them.
-      # The log ends with the slowest tests, because the suite grows with almost every change.
-      - name: Run test suite
-        run: docker compose run --rm taxprotest-dev pytest -q --show-capture=all -n 4 --dist loadfile --durations=15
-
-      - name: Clean up compose stack
-        if: always()
-        run: docker compose down -v --remove-orphans
+          # The lookup may fail, and runs on main only.
+          jobs="$(jq 'del(."passed-run") | map_values(.result)' <<<"$NEEDS")"
+          echo "$jobs"
+          jq --exit-status 'length > 0 and all(.[]; . == "success")' <<<"$jobs"
