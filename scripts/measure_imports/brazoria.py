@@ -95,6 +95,7 @@ IMPORTS = {
                 ("counties.brazoria.parcel_layer:ParcelLayerStage.persist",),
                 LOAD,
             ),
+            Mark("Build the indexes", ("counties.common.candidate_staging:DeferredIndexes.build",)),
             Mark("Publish", ("counties.common.candidate_lifecycle:publish",)),
         ),
         load_ends_with_last_write=True,

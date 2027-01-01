@@ -29,6 +29,19 @@ promise, that every staged table, index, constraint and sequence carries product
 name and definition, now holds when the load ends rather than throughout it. Publication's
 definition check still refuses a candidate whose recreated indexes differ from production's.
 
-A load that starts from the published rows (a partial plan) keeps every index. It may write
+A partial Harris plan, which starts from the published rows, keeps every index. It may write
 only a fraction of a seeded table, so rebuilding every index after it could cost more than
-maintaining them during the load. Brazos staging is unchanged.
+maintaining them during the load.
+
+## Amended for Brazos and Brazoria (#707)
+
+An import of the certified roll of Brazos or Brazoria (`ANNUAL` or `CAD_RECOVERY`) builds the
+staged secondary indexes last too, although its staged tables start as a copy of the published
+rows. Brazoria does so since #721. Brazos keeps every index until #722.
+
+Such an import has to start from the published rows: it replaces the rows of one tax year, and the
+other years and the earlier snapshots must survive. But it writes a whole year of each table, and
+the accounts several times: the insert, the roll-ups and the parcel layer. So the reason above for
+keeping the indexes does not hold. The indexes are back before the counts for the evidence are
+read. A recovery of only the parcel layer (`GIS_RECOVERY`) updates one table and keeps every
+index.

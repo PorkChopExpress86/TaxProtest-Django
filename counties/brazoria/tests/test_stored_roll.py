@@ -10,9 +10,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from django.core.management import call_command
-from django.db import DataError
+from django.db import DataError, connection
 from django.test import TestCase
 
+from counties.brazoria.cad_refresh import CadRefreshStage
 from counties.brazoria.models import (
     BrazoriaPropertySnapshot,
     PropertyAccount,
@@ -34,6 +35,7 @@ from counties.brazoria.tests.helpers import (
     improvement_info_line,
     land_line,
     write_cad_archive,
+    write_parcel_zip,
 )
 from counties.common.models import ImportCandidate, ImportOperation
 from counties.common.tax_models import PropertyJurisdictionExemption
@@ -102,11 +104,9 @@ class StoredRollTestCase(TestCase):
             for name, content in members.items():
                 target.writestr(name, content)
 
-    def load(self) -> ImportOperation:
+    def load(self, command: str = "load_brazoria_cad") -> ImportOperation:
         out = StringIO()
-        call_command(
-            "load_brazoria_cad", "--year", str(YEAR), "--skip-download", stdout=out, stderr=out
-        )
+        call_command(command, "--year", str(YEAR), "--skip-download", stdout=out, stderr=out)
         return ImportOperation.objects.latest("started_at")
 
     def publish(self, edits: dict[str, Edit] | None = None, **roll) -> ImportCandidate:
@@ -263,6 +263,13 @@ class RollUpTests(StoredRollTestCase):
         with self.assertRaisesRegex(DataError, "^numeric field overflow"):
             self.load()
 
+        self.assertEqual(
+            ImportOperation.objects.get().errors,
+            [
+                "numeric field overflow\nDETAIL:  A field with precision 10, scale 2 must round to "
+                "an absolute value less than 10^8.\n"
+            ],
+        )
         self.assertEqual(ImportCandidate.objects.get().state, "blocked")
         self.assertFalse(PropertyAccount.objects.exists())
 
@@ -280,6 +287,7 @@ class ExemptionRowTests(StoredRollTestCase):
                     unit("SAL", assessed=310000, taxable=300000),
                     unit("CAD", assessed=280000, taxable=280000),
                     unit("GBC", assessed=310000, taxable=290000, ov65=20000),
+                    unit("JRC", assessed=310000, taxable=280000, hs=30000),
                     without_assessed_value(unit("M1", taxable=5, dp=10)),
                     without_assessed_value(entity_info_line(SECOND, entity_code="CAD")),
                 )
@@ -309,6 +317,9 @@ class ExemptionRowTests(StoredRollTestCase):
                 ("CAD", "", "", None, whole, whole),
                 ("GBC", "", "", None, 310000, 310000),
                 ("GBC", "OV65", "", 20000, 290000, 310000),
+                ("JRC", "", "", None, 310000, 310000),
+                # As much as the whole property is enough.
+                ("JRC", "HS", "", 30000, whole, whole),
                 ("M1", "", "", None, None, whole),
                 ("M1", "UNVERIFIED", unexplained, None, None, whole),
                 ("M1", "DP", "", 10, 5, whole),
@@ -348,6 +359,20 @@ class ExemptionRowTests(StoredRollTestCase):
             (row.taxable_value, row.assessed_value), (Decimal("100.00"), Decimal("150.00"))
         )
 
+    def test_a_load_into_the_shared_table_keeps_the_rows_of_other_counties(self):
+        """A staged table holds the rows of this county only, so an import cannot show it."""
+        other = PropertyJurisdictionExemption.objects.create(
+            county="harris", account_number=PROP, tax_year=YEAR, tax_unit_code="CAD"
+        )
+        path = self.root / ENTITIES
+        path.write_text(entity_info_line(PROP, entity_code="CAD") + "\n", encoding="utf-8")
+
+        CadRefreshStage()._load_entity_info(path, YEAR)
+
+        rows = PropertyJurisdictionExemption.objects
+        self.assertTrue(rows.filter(pk=other.pk).exists())
+        self.assertEqual(rows.filter(county="brazoria").count(), 1)
+
     def test_a_file_name_that_does_not_fit_the_source_of_its_rows_stops_the_import(self):
         timestamp = "2026-07-23_003457_"
         longest = timestamp + "x" * (64 - len(timestamp + ENTITIES))
@@ -357,8 +382,8 @@ class ExemptionRowTests(StoredRollTestCase):
             self.load()
         self.assertEqual(ImportCandidate.objects.get().state, "blocked")
         self.assertEqual(
-            [error.strip() for error in ImportOperation.objects.get().errors],
-            ["value too long for type character varying(64)"],
+            ImportOperation.objects.get().errors,
+            ["value too long for type character varying(64)\n"],
         )
         self.assertFalse(PropertyAccount.objects.exists())
 
@@ -396,6 +421,23 @@ class StoredTextTests(StoredRollTestCase):
         self.assertEqual(
             PropertyLand.objects.get(prop_id=PROP).land_use_description, "CA\xd1ON SITE"
         )
+
+    def test_a_nul_character_in_a_text_stops_the_import(self):
+        message = "A string literal cannot contain NUL (0x00) characters."
+        for filename, text in (
+            (INFO, b"TARGET OWNER"),
+            (ENTITIES, entity_info_line(PROP, entity_code="CAD").encode()[:113]),
+        ):
+            with self.subTest(filename):
+                self.stage({ENTITIES: lambda lines: [entity_info_line(PROP, entity_code="CAD")]})
+                self.replace_bytes(filename, text, text[:-1] + b"\0")
+
+                with self.assertRaisesMessage(ValueError, message):
+                    self.load()
+
+                operation = ImportOperation.objects.latest("started_at")
+                self.assertEqual(operation.errors, [message])
+                self.assertFalse(PropertyAccount.objects.exists())
 
     def test_a_blank_text_is_empty_and_a_blank_number_is_null(self):
         blank = " " * 199
@@ -645,6 +687,11 @@ class StoredRowsTests(StoredRollTestCase):
                 row.pk = None
                 row.tax_year = YEAR - 1
                 row.save()
+        earlier_facts = {"year_built": 1901}
+        PropertyImprovement.objects.filter(tax_year=YEAR - 1).update(**earlier_facts)
+        PropertyAccount.objects.filter(tax_year=YEAR - 1).update(
+            living_area=1, assessed_value=1, class_code="1", **earlier_facts
+        )
         for tax_year in (YEAR, YEAR - 1):
             PropertyJurisdictionExemption.objects.create(
                 county="harris", account_number=PROP, tax_year=tax_year, tax_unit_code="CAD"
@@ -703,3 +750,69 @@ class StoredRowsTests(StoredRollTestCase):
         self.assertEqual(operation.errors, ["Interrupted (KeyboardInterrupt)"])
         self.assertEqual(ImportCandidate.objects.get().state, "blocked")
         self.assertFalse(PropertyAccount.objects.exists())
+
+
+class StagedIndexTests(StoredRollTestCase):
+    MOMENTS = {
+        "first write": f'DELETE FROM "{PropertyAccount._meta.db_table}"',
+        "updates": "UPDATE brazoria_cad_propertyaccount",
+        "counts": f'SELECT COUNT(*) AS "__count" FROM "{PropertyAccount._meta.db_table}"',
+    }
+
+    def is_staged(self) -> bool:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT current_schema() <> 'public'")
+            return cursor.fetchone()[0]
+
+    def staged_indexes(self) -> frozenset[str]:
+        """The secondary indexes of every staged table."""
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+                "WHERE c.relnamespace = current_schema()::regnamespace AND NOT i.indisunique"
+            )
+            return frozenset(name for (name,) in cursor.fetchall())
+
+    def indexes_during(self, command: str) -> dict[str, set[frozenset[str]]]:
+        """The indexes that the staged tables have each time that an import does these things."""
+        found: dict[str, set[frozenset[str]]] = {}
+
+        def watch(execute, sql, params, many, context):
+            for moment, start in self.MOMENTS.items():
+                if str(sql).strip().startswith(start) and self.is_staged():
+                    found.setdefault(moment, set()).add(self.staged_indexes())
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(watch):
+            candidate = ImportCandidate.objects.get(operation=self.load(command))
+        # Publication refuses staged indexes that are not those of the published tables.
+        self._review_and_apply(candidate.pk)
+        return found
+
+    def test_a_load_of_the_roll_builds_the_indexes_after_its_last_write(self):
+        self.stage()
+        parcels = [{"prop_id": int(prop_id)} for prop_id in HOMES]
+        write_parcel_zip(self.downloads / "brazoria_parcels_w_owner.zip", parcels)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+                "JOIN pg_class t ON t.oid = i.indrelid WHERE NOT i.indisunique AND t.relname IN "
+                "('data_propertyjurisdictionexemption', 'brazoria_cad_brazoriapropertysnapshot', "
+                "'brazoria_cad_propertyaccount', 'brazoria_cad_propertyland', "
+                "'brazoria_cad_propertyimprovement', 'brazoria_cad_propertyimprovementdetail', "
+                "'brazoria_cad_propertybuildingcharacteristic', "
+                "'brazoria_cad_propertyextrafeature') AND c.relnamespace = 'public'::regnamespace"
+            )
+            every = frozenset(name for (name,) in cursor.fetchall())
+        self.assertGreater(len(every), 30)
+
+        for command in ("refresh_brazoria_annual", "load_brazoria_cad"):
+            with self.subTest(command):
+                self.assertEqual(
+                    self.indexes_during(command),
+                    {"first write": {frozenset()}, "updates": {frozenset()}, "counts": {every}},
+                )
+        with self.subTest("load_brazoria_gis"):
+            self.assertEqual(
+                self.indexes_during("load_brazoria_gis"), {"updates": {every}, "counts": {every}}
+            )
