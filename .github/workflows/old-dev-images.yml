@@ -1,0 +1,27 @@
+name: Delete old development images
+
+# CI stores a development image for each day and each state of its inputs (.github/scripts/dev-image).
+# Nothing asks for one of an earlier day.
+on:
+  schedule:
+    - cron: "47 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  delete:
+    name: Delete the images older than a week
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Delete the images older than a week
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/delete-old-dev-images

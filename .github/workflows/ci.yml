@@ -96,6 +96,9 @@ jobs:
     if: ${{ !cancelled() && !needs.passed-run.outputs.id }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
     strategy:
       # Every failed test in one run, not only those of the first shard that fails.
       fail-fast: false
@@ -129,6 +132,9 @@ jobs:
     if: ${{ !cancelled() && !needs.passed-run.outputs.id }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
 
     steps:
       - name: Checkout code
@@ -136,6 +142,9 @@ jobs:
 
       - name: Prepare the development image
         uses: ./.github/actions/dev-image
+        with:
+          # This job alone stores the image: it ends well before the tests, so nobody waits for the upload.
+          store: true
 
       - name: Check that the package locks match their .in files
         run: |
@@ -235,6 +244,11 @@ jobs:
 
       - name: Validate the last job of CI
         run: bash scripts/tests/test_ci_result.sh
+
+      - name: Validate the stored development images
+        run: |
+          bash scripts/tests/test_dev_image.sh
+          bash scripts/tests/test_delete_old_dev_images.sh
 
   # Branch protection requires this job by its name, and GitHub lets a merge through when a required
   # job was skipped. So it runs whatever happened before it, and fails unless every job it needs

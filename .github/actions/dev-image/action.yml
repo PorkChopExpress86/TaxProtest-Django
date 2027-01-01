@@ -1,7 +1,15 @@
 name: Prepare the development image
 description: >-
-  Set up Compose for the taxprotest-dev service of this checkout and build its image. The steps after it
-  run commands with `docker compose run --rm taxprotest-dev`.
+  Set up Compose for the taxprotest-dev service of this checkout and get its image: a stored one, or a new
+  build. The steps after it run commands with `docker compose run --rm taxprotest-dev`. The job needs the
+  permission `packages: read`.
+
+inputs:
+  store:
+    description: >-
+      Whether to store an image that had to be built, for the jobs and runs after this one. The job then needs
+      `packages: write`. Use it in a job that ends well before the slowest one, because the upload takes time.
+    default: "false"
 
 runs:
   using: composite
@@ -23,6 +31,9 @@ runs:
         } >> "$GITHUB_ENV"
         touch .env
 
-    - name: Build development image
+    - name: Get or build the development image
       shell: bash
-      run: docker compose build taxprotest-dev
+      env:
+        GH_TOKEN: ${{ github.token }}
+        STORE: ${{ inputs.store == 'true' && '--store' || '' }}
+      run: .github/scripts/dev-image $STORE

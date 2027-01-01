@@ -9,8 +9,10 @@
 #
 # A run counts only when every job except the caller's (GATE_JOB) succeeded: a run that itself
 # reused another one skipped its jobs and proves nothing. It must also be recent, because the
-# Debian packages the Dockerfile installs and the postgres image move without a commit. The
-# Dockerfile's base images and the Python packages do not: both are locked in the repository.
+# Debian packages the Dockerfile installs and the postgres image move without a commit. The run can
+# have used a development image stored earlier on its day, so its Debian packages can be a day older
+# than it. The Dockerfile's base images and the Python packages do not move: both are locked in the
+# repository.
 #
 # It never fails. On any error or slow answer it prints nothing, and CI runs in full.
 set -uo pipefail

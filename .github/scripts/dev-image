@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Get the development image for a job of GitHub Actions: a stored one from GitHub's registry, or a new build.
+# Run it in the root of a fresh checkout.
+#
+#   .github/scripts/dev-image [--store]
+#
+# With --store, a newly built image is stored for the jobs and runs after this one. The name holds the day,
+# because the Debian packages that the Dockerfile installs move without a commit: each day starts with a new
+# build. It also holds a hash of every file that the build reads, so that a branch which changes, renames or
+# deletes one of them gets an image of its own.
+#
+# The registry only saves time. When it fails or does not answer, the image is built, and only a failed build
+# fails.
+set -euo pipefail
+
+# Every file that the build reads. A missing one could give a job the image of another version of it.
+# taxprotest/tests/test_ci_workflow.py compares this with the Dockerfile.
+build_inputs=(
+  Dockerfile
+  .dockerignore
+  docker-compose.yml
+  docker-compose.dc.yml
+  "requirements/*.txt"
+  Cargo.toml
+  Cargo.lock
+  crates
+)
+# The path and the content of each, which hashFiles of GitHub Actions does not give: it leaves out the paths, and
+# a renamed file can change what is built. An input that is not there ends the script.
+inputs="$(git ls-files --stage --error-unmatch -- "${build_inputs[@]}" | sha256sum | cut -d ' ' -f 1)"
+
+image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/taxprotest-dev:$(date -u +%F)-$inputs"
+export TAXPROTEST_DEV_IMAGE="$image"
+echo "TAXPROTEST_DEV_IMAGE=$image" >>"$GITHUB_ENV"
+
+timeout 30 docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN" || true
+if timeout 90 docker pull --quiet "$image"; then
+  exit 0
+fi
+echo "Got no stored image for these inputs; building it"
+docker compose build taxprotest-dev
+if [ "${1:-}" = --store ]; then
+  timeout 180 docker push --quiet "$image" ||
+    echo "::warning::The development image was not stored, so the next jobs build it again"
+fi
