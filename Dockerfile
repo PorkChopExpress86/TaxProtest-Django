@@ -5,7 +5,7 @@
 # Stage 1: build the mandatory hcad_fast Rust PyO3 wheel (ADR-0026).
 # The wheel runs in the Python image below, so both images must be on the same Debian release
 # and glibc: trixie (13), GLIBC 2.41.
-FROM rust:1.100.1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS rust-builder
+FROM rust:1.101.0-slim-trixie@sha256:80ef3a39857119e38e07dec5b547e64e0834a0454a94786fd3b4addf82d18f97 AS rust-builder
 
 WORKDIR /build
 
