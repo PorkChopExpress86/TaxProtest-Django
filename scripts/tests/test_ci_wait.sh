@@ -15,9 +15,12 @@ fail() {
 mkdir -p "$TEST_ROOT/bin"
 # The fake gh knows one run per workflow (11 for ci.yml, 22 for deploy.yml), only for the
 # commit in FAKE_SHA. Each run is still going the first time its state is read. Deploy run 33,
-# newer than 22, is another commit's.
+# newer than 22, is another commit's. FAKE_JOBS has the jobs of a run, and FAKE_ANNOTATIONS the annotations
+# of each job by its id. For a job that is not in it, gh fails as the real one does: with the answer on stdout.
 cat >"$TEST_ROOT/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
+# The filter of the real one ends its lines as Linux does, and a jq for Windows does not.
+jq() { command jq "$@" | tr -d '\r'; }
 printf 'hint: use gh event listen\n  - indented detail\n%s' "${FAKE_ERROR:+$FAKE_ERROR$'\n'}" >&2
 case "$*" in
     "run list "*) if [ -n "${FAKE_NO_GH:-}" ]; then exit 4; fi ;;&
@@ -39,7 +42,15 @@ case "$*" in
         fi
         ;;
     "run view "*"Run smart deploy on remote"*) echo "${FAKE_STEP:-success}" ;;
-    "run view "*" --json jobs "*) echo "  a job: reported" ;;
+    "run view "*" --json jobs "*) jq -r "${!#}" <<<"$FAKE_JOBS" ;;
+    "api repos/{owner}/{repo}/check-runs/"*/annotations*)
+        job="${2#*/check-runs/}"
+        if ! command jq -e --arg job "${job%%/*}" '.[$job]' <<<"${FAKE_ANNOTATIONS:-null}" >"$FAKE_STATE/annotations"; then
+            echo '{"message":"Not Found","status":"404"}'
+            exit 1
+        fi
+        jq -r "${!#}" "$FAKE_STATE/annotations"
+        ;;
     "run view 11 --log-failed")
         while IFS= read -r line; do
             printf 'Quality gates\tRun test suite\t2026-12-26T15:53:01.7161414Z %s\n' "$line"
@@ -54,6 +65,7 @@ git init -q "$repo"
 git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m one
 FAKE_SHA="$(git -C "$repo" rev-parse HEAD)"
 export FAKE_SHA FAKE_STATE="$TEST_ROOT/state"
+export FAKE_JOBS='{"jobs": [{"databaseId": 100, "name": "a job", "conclusion": "reported"}]}'
 
 # Run ci-wait with the given arguments; sets output and status.
 ci_wait() {
@@ -104,9 +116,55 @@ FAKE_LOG="$(printf 'FAILED test_%s\n' {1..45})" FAKE_CI=failure ci_wait
 [[ "$output" == *"FAILED test_30"$'\n'*"and 15 more"* && "$output" != *test_31* ]] ||
     fail "a long list was not cut short: $output"
 
+# A cancelled run: GitHub gives the reason in an annotation of a job. These are the ones of real runs.
+reported_jobs="$FAKE_JOBS"
+FAKE_JOBS='{"jobs": [
+    {"databaseId": 101, "name": "Last job", "conclusion": "failure"},
+    {"databaseId": 102, "name": "Quality gates & test suite", "conclusion": "cancelled"}]}'
+# annotated <message>: the cancelled job has it, between two that are no reason. Nor is that of a failed job.
+annotated() {
+    FAKE_ANNOTATIONS="$(jq -n --arg message "$1" '{
+        "101": [{annotation_level: "failure", message: "Process completed with exit code 1."}],
+        "102": [{annotation_level: "warning", message: "Node.js 20 is deprecated"},
+            {annotation_level: "failure", message: $message},
+            {annotation_level: "failure", message: "The operation was canceled."}]}')"
+}
+export FAKE_ANNOTATIONS
+
+annotated "The job has exceeded the maximum execution time of 1m0s"
 FAKE_CI=cancelled ci_wait
-[ "$status" = 1 ] || fail "a cancelled run exited $status"
-[[ "$output" == *"newer push"* ]] || fail "a cancelled run was not explained: $output"
+[ "$status" = 1 ] || fail "a run that ran out of time exited $status"
+[[ "$output" == *"Quality gates & test suite: The job has exceeded the maximum execution time of 1m0s"* ]] ||
+    fail "the job that ran out of time was not named: $output"
+[[ "$output" != *"newer push"* ]] || fail "a newer push was blamed for a job that ran out of time: $output"
+
+annotated "The run was canceled by @somebody."
+FAKE_CI=cancelled ci_wait
+[ "$status" = 1 ] || fail "a run that somebody cancelled exited $status"
+[[ "$output" == *"canceled by @somebody"* ]] || fail "whoever cancelled the run was not named: $output"
+[[ "$output" != *"newer push"* ]] || fail "a newer push was blamed for what somebody cancelled: $output"
+[[ "$output" != *"Node.js"* && "$output" != *"The operation was canceled"* && "$output" != *"exit code"* ]] ||
+    fail "an annotation that is no reason was shown: $output"
+
+annotated "Canceling since a higher priority waiting request for ci-CI-refs/heads/a-branch exists"
+FAKE_CI=cancelled ci_wait
+[ "$status" = 1 ] || fail "a run that a newer push replaced exited $status"
+[[ "$output" == *"newer push"* ]] || fail "a run that a newer push replaced was not explained: $output"
+
+# Without a reason to read, none is guessed.
+reason_unknown() {
+    FAKE_CI=cancelled ci_wait
+    [ "$status" = 1 ] || fail "$1 exited $status"
+    [[ "$output" == *"not known"*"gh run view 11"* ]] || fail "$1: no way to the reason is named: $output"
+    [[ "$output" != *"newer push"* && "$output" != *"Not Found"* ]] || fail "$1: a reason was guessed: $output"
+}
+FAKE_JOBS='{"jobs": []}' reason_unknown "a cancelled run without a job"
+FAKE_ANNOTATIONS='{"102": []}' reason_unknown "a cancelled job without annotations"
+annotated "The operation was canceled."
+reason_unknown "a cancelled job without a reason"
+FAKE_ANNOTATIONS="" reason_unknown "a cancelled job whose annotations gh cannot read"
+unset FAKE_ANNOTATIONS
+FAKE_JOBS="$reported_jobs"
 
 ci_wait "$FAKE_SHA" --deploy
 [ "$status" = 0 ] || fail "a deployed commit exited $status: $output"

@@ -363,7 +363,8 @@ Run it, and `scripts/ticket`, as the last command of its call: with `; echo "exi
 background task ends as a success when CI failed.
 
 It follows the exact commit and exits non-zero unless CI passed. It names the failed tests, shell checks
-and lint, type and Rust errors; for any other failure it gives only the command that shows the log. It
+and lint, type and Rust errors; for any other failure it gives only the command that shows the log. For
+a cancelled run it gives the reason that GitHub names, such as a job that ran out of time. It
 stops at once when the commit has no run and is on no branch of origin. Except for `HEAD` it fetches from
 origin first, so it knows a merge made on GitHub and `origin/main` is up to date. Wait on the newest
 commit: a newer push to a branch other than `main` cancels the run in progress (a concurrency group
