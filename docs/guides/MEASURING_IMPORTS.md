@@ -57,7 +57,7 @@ scripts/dc python scripts/measure_imports/brazoria.py history --start-year 2022 
 - **Where the files are:** the command copies the zips to `.scratch/` in the checkout, which is on the same
   disk as the `var/` folders that a real import uses. With Docker Desktop that is a folder shared from Windows,
   whose slow reads are a large part of an import's time there. `--work-dir` puts them elsewhere, for example
-  `--work-dir //tmp` in Git Bash for the container's own disk. Compare only runs with the same place.
+  `--work-dir /tmp` for the container's own disk. Compare only runs with the same place.
 - **Disk space:** it stops before it starts when a disk lacks room for the copies, the unpacked files or the
   database, and says how much is needed and free. With Docker Desktop the database is on Docker's virtual disk,
   whose free space can be more than Windows has: check that drive yourself.
