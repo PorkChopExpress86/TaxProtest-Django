@@ -217,7 +217,9 @@ runners at once, on every branch push, so:
   guard tests, `mypy`, and `makemigrations --check`). Push the ticket branch and read its CI run
   for the directory-wide and full-suite results, then cite the run id in the report, separately from
   the local results. Run a directory locally for failures CI cannot reproduce, such as a
-  Windows-only bug.
+  Windows-only bug. A builder of
+  [several issues in one pull request](../agents/building-an-issue.md#several-issues-in-one-pull-request) does
+  not push: the CI run of the integration branch covers its branch.
 - **Integration branch:** the merger runs the full suite once per batch of merges, or
   pushes the branch and reads the CI result. It merges each ticket with
   `git merge --no-ff -m "Merge #<ticket>: ..."`: the implementer has already merged the
