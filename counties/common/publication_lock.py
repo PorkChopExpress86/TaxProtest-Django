@@ -7,6 +7,7 @@ together with the table locks it needs.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -14,9 +15,11 @@ from typing import cast
 
 from django.db import DatabaseError, OperationalError, connection, transaction
 
-# How long an exchange waits, per attempt, for shared responses and other readers.
+# How long one try of an exchange waits for shared responses and other readers.
 EXCHANGE_LOCK_TIMEOUT = "5s"
-EXCHANGE_LOCK_ATTEMPTS = 3
+# Seconds between two tries, and the seconds after which a failed try is the last one.
+EXCHANGE_LOCK_PAUSE = 5
+EXCHANGE_LOCK_LIMIT = 120
 # A two-key advisory lock, apart from the one-key county writer locks; its family key
 # spells "TPRD", for TaxProtest published read.
 _PUBLISHED_READ_LOCK = (0x54505244, 0)
@@ -76,12 +79,17 @@ def lock_for_exchange(cursor, tables: Sequence[str]) -> None:
     """Hold the publication lock and ``tables`` exclusively until the transaction ends.
 
     Waits a bounded time for shared responses and other readers to finish, and raises
-    without changing anything when they outlast every attempt.
+    without changing anything when they outlast every try.
+
+    New responses wait behind a try, and all start when it fails. The pause gives them a
+    head start, so that they can end during the next try. A try that began together with
+    them would fail as well.
     """
     cursor.execute("SHOW lock_timeout")
     previous = cursor.fetchone()[0]
     cursor.execute("SELECT set_config('lock_timeout', %s, true)", [EXCHANGE_LOCK_TIMEOUT])
-    for attempt in range(EXCHANGE_LOCK_ATTEMPTS):
+    deadline = time.monotonic() + EXCHANGE_LOCK_LIMIT
+    while True:
         try:
             with transaction.atomic():
                 cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", _PUBLISHED_READ_LOCK)
@@ -90,11 +98,12 @@ def lock_for_exchange(cursor, tables: Sequence[str]) -> None:
         except OperationalError as exc:
             if getattr(exc.__cause__, "pgcode", None) != _LOCK_NOT_AVAILABLE:
                 raise
-            if attempt + 1 == EXCHANGE_LOCK_ATTEMPTS:
+            if time.monotonic() >= deadline:
                 raise OperationalError(
                     "Publication could not lock the published tables within "
-                    f"{EXCHANGE_LOCK_ATTEMPTS} waits of {EXCHANGE_LOCK_TIMEOUT}; "
-                    "retry once shared reads finish"
+                    f"{EXCHANGE_LOCK_LIMIT} seconds; retry once shared reads finish"
                 ) from exc
+        # The failed try's savepoint is rolled back, which released every lock it took.
+        time.sleep(EXCHANGE_LOCK_PAUSE)
     # The rest of the publication transaction keeps its usual lock waits.
     cursor.execute("SELECT set_config('lock_timeout', %s, true)", [previous])

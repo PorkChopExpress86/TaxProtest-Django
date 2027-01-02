@@ -1,5 +1,8 @@
 .PHONY: help env build up dev down test lint fmt type check migrations-check ingest refresh shell logs clean
 
+# On Windows, Python is "python", and "python3" can be a Microsoft Store link that only prints a message.
+PYTHON = $(shell python3 -c "" >/dev/null 2>&1 && echo python3 || echo python)
+
 help:
 	@echo "Docker-first commands:"
 	@echo "  make env       - create .env and generate missing secrets"
@@ -18,7 +21,7 @@ help:
 	@echo "  make logs      - follow dev app logs"
 
 env:
-	python3 scripts/env_setup.py
+	$(PYTHON) scripts/env_setup.py
 
 build:
 	docker compose build
@@ -33,20 +36,20 @@ down:
 	docker compose down
 
 test:
-	scripts/dc pytest -q
+	bash scripts/dc pytest -q
 
 lint:
-	scripts/dc ruff check .
-	scripts/dc black --check .
+	bash scripts/dc ruff check .
+	bash scripts/dc black --check .
 
 fmt:
-	scripts/dc fmt
+	bash scripts/dc fmt
 
 type:
-	scripts/dc mypy taxprotest counties
+	bash scripts/dc mypy taxprotest counties
 
 migrations-check:
-	scripts/dc python manage.py makemigrations --check --dry-run
+	bash scripts/dc python manage.py makemigrations --check --dry-run
 
 check: lint type migrations-check
 
@@ -58,7 +61,7 @@ refresh:
 	docker compose run --rm refresh
 
 shell:
-	scripts/dc bash
+	bash scripts/dc bash
 
 logs:
 	docker compose logs -f taxprotest-dev

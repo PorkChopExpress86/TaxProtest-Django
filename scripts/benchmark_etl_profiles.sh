@@ -1,5 +1,23 @@
 #!/usr/bin/env bash
+# Run four stages of the Harris import, two with the legacy commands and two with etl_pipeline, and write their
+# time, CPU and memory to report.md and summary.json.
+#
+#   scripts/benchmark_etl_profiles.sh [<output folder>]
+#
+# It writes to the database of the stack in this checkout, so never run it on the deployment host: there that is
+# the live site, and load_gis_data changes the published rows at once, with no candidate to review.
 set -euo pipefail
+
+# The report at the end needs Python. On Windows, Python is "python", and "python3" can be a Microsoft Store
+# link that only prints a message.
+PYTHON=python3
+if ! python3 -c "" &>/dev/null; then
+  PYTHON=python
+  if ! python -c 'import sys; sys.exit(sys.version_info < (3,))' &>/dev/null; then
+    echo "Neither python3 nor python runs Python 3. Install Python 3, or add it to PATH." >&2
+    exit 1
+  fi
+fi
 
 OUTDIR="${1:-counties/harris/var/reports/etl-benchmarks/2026-05-02}"
 mkdir -p "$OUTDIR"
@@ -16,6 +34,8 @@ run_stage() {
   : > "$stats_file"
   : > "$log_file"
 
+  # The sampler, which is stopped when the command has ended. Its output goes nowhere, because the sleep that it
+  # leaves behind would keep a pipe of the caller open.
   (
     local started=0
     while true; do
@@ -36,7 +56,7 @@ run_stage() {
         sleep 1
       fi
     done
-  ) &
+  ) >/dev/null 2>&1 &
   local sampler_pid=$!
 
   local start_epoch
@@ -49,14 +69,17 @@ run_stage() {
   start_iso="$(date -Iseconds)"
 
   set +e
-  /usr/bin/time -p docker compose run --name "$container_name" --rm --user root web "$@" >"$log_file" 2>&1
+  { time -p docker compose run --name "$container_name" --rm --user root web "$@"; } >"$log_file" 2>&1
   exit_code=$?
   set -e
 
   end_epoch="$(date +%s)"
   end_iso="$(date -Iseconds)"
 
-  wait "$sampler_pid" || true
+  # The command can end before the sampler has seen its container, so do not leave it to the sampler to end.
+  # Without the redirection Bash reports the stopped job.
+  kill "$sampler_pid" 2>/dev/null || true
+  wait "$sampler_pid" 2>/dev/null || true
 
   {
     printf 'label=%s\n' "$label"
@@ -88,7 +111,7 @@ run_stage "modern_property_stage" "bench_modern_property" \
 run_stage "modern_gis_stage" "bench_modern_gis" \
   python manage.py etl_pipeline run --skip-download --skip-extract --gis-only
 
-python3 - "$OUTDIR" <<'PY'
+"$PYTHON" - "$OUTDIR" <<'PY'
 import json
 import math
 import re

@@ -6,6 +6,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SCRIPT="$ROOT/.github/scripts/find-passed-run"
 WORKFLOW="$ROOT/.github/workflows/ci.yml"
+# shellcheck source=scripts/tests/windows.sh
+source "$ROOT/scripts/tests/windows.sh"
+need_jq
 TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 
@@ -25,7 +28,9 @@ case "$2" in
     *) exit 1 ;;
 esac
 [ -e "$FAKE_API/$file" ] || { echo "gh: HTTP 502" >&2; exit 1; }
-exec jq -r "$4" "$FAKE_API/$file"
+# The filter of the real one ends its lines as Linux does, and a jq for Windows does not.
+set -o pipefail
+jq -r "$4" "$FAKE_API/$file" | tr -d '\r'
 FAKE
 chmod +x "$TEST_ROOT/bin/gh"
 

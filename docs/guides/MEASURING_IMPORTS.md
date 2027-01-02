@@ -2,8 +2,8 @@
 
 Use this to time a county import, or to show that a change to an import leaves every stored row as it
 was. The commands run through `scripts/dc`. [Parallel checkouts](WORKTREES.md) describes that command,
-and how to create and remove a worktree. Its part [On Windows](WORKTREES.md#on-windows) says what does
-not work in Git Bash: the container path `/hcad` of the benchmark below is such a case.
+and how to create and remove a worktree. Its part [On Windows](WORKTREES.md#on-windows) says what is
+different in Git Bash.
 
 ## Harris ETL benchmark
 
