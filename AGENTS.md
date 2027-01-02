@@ -97,7 +97,8 @@ you do need the live stack, preview with `docker compose --dry-run`.
   docstring has the format.
 - Quality gates: run `scripts/dc gates` (format, guard tests, lint, types, migrations) in the background, without
   a time limit: it can take several minutes. They passed only when its last line is
-  `scripts/dc gates: passed: ...`. For `crates/hcad_fast/`, also run `scripts/dc rust-check`.
+  `scripts/dc gates: passed: ...`. Without that line or `scripts/dc gates: FAILED: ...`, the run did not
+  finish. For `crates/hcad_fast/`, also run `scripts/dc rust-check`.
 - Full suite: push the branch and wait for its CI run with `scripts/ci-wait` rather than running the
   whole suite locally.
 
