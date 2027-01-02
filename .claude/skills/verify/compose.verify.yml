@@ -18,6 +18,10 @@ services:
       - "127.0.0.1:${VERIFY_PORT:-18020}:8000"
     environment:
       - ALLOWED_HOSTS=localhost,127.0.0.1
+      # No limit on page requests, because whoever drives this instance sends many in a minute.
+      - SEARCH_REQUESTS_PER_MINUTE=${SEARCH_REQUESTS_PER_MINUTE:-0}
+      - REPORT_REQUESTS_PER_MINUTE=${REPORT_REQUESTS_PER_MINUTE:-0}
+      - EXPORT_REQUESTS_PER_MINUTE=${EXPORT_REQUESTS_PER_MINUTE:-0}
       # Where harris-property-import.sh stages its zips. An import that the admin site queues uses
       # them too, and never the checkout's counties/harris/var/, which can hold real downloads.
       - HCAD_DOWNLOAD_DIR=/tmp/verify-harris-property/downloads

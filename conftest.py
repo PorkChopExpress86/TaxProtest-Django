@@ -10,8 +10,10 @@ from unittest.mock import patch
 
 import pytest
 import time_machine
+from django.core.cache import cache
 from django.test import override_settings
 
+from taxprotest import request_limits
 from taxprotest.celery import app
 from taxprotest.runtime_paths import COUNTY_RUNTIME_SPECS, resolve_runtime_paths
 
@@ -166,10 +168,23 @@ def _use_own_import_folders(config) -> None:
     override_settings(**folders).enable()
 
 
+def _count_requests_without_redis() -> None:
+    """Keep the counters in this process, because the tests have no Redis, and limit no page.
+
+    A test of the limits sets one. The lockout of the admin login stays on: no other test fails to
+    log in so many times.
+    """
+    override_settings(
+        CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+        REQUESTS_PER_MINUTE=dict.fromkeys(("search", "report", "export"), 0),
+    ).enable()
+
+
 def pytest_configure(config):
     # All before any test module is imported, so that they hold for what one does at import too.
     patch("socket.getaddrinfo", _look_up_local).start()
     _use_own_import_folders(config)
+    _count_requests_without_redis()
     # Postgres and file times keep the real clock.
     if days := config.getoption("--clock-ahead"):
         time_machine.travel(datetime.now(UTC) + timedelta(days=days)).start()
@@ -248,4 +263,12 @@ def run_queued_tasks_inline():
 def hash_passwords_fast():
     """Django's own hasher is slow on purpose, which cost about half a second per test user."""
     with override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"]):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def start_with_no_counted_request():
+    """Empty the cache, and forget that a test had a Redis that does not answer."""
+    cache.clear()
+    with patch.object(request_limits, "_ask_again_at", 0.0):
         yield

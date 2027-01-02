@@ -68,6 +68,10 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _env_int(name: str, default: int) -> int:
+    return int(os.environ.get(name, "").strip() or default)
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
@@ -280,6 +284,28 @@ if DATABASE_URL:
 # Celery settings (dev-friendly; override via env)
 CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", "redis://redis:6379/0")
 CELERY_RESULT_BACKEND = os.environ.get("CELERY_RESULT_BACKEND", CELERY_BROKER_URL)
+
+# Where the web workers count requests and failed logins together. Not in Celery's database, because
+# emptying the cache empties its whole database. The short timeouts are there because a page waits.
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": os.environ.get("CACHE_URL") or "redis://redis:6379/1",
+        "OPTIONS": {"socket_connect_timeout": 0.5, "socket_timeout": 0.5},
+    }
+}
+
+# On only behind a proxy that replaces X-Real-IP with the visitor's address, and where nobody can
+# reach the site around that proxy: otherwise a visitor can name any address.
+TRUST_X_REAL_IP = _env_bool("TRUST_X_REAL_IP", default=False)
+
+# The most requests that one visitor can send in a minute, for each kind of page; 0 is no limit.
+# counties/common/urls.py says which page is of which kind.
+REQUESTS_PER_MINUTE = {
+    "search": _env_int("SEARCH_REQUESTS_PER_MINUTE", 60),
+    "report": _env_int("REPORT_REQUESTS_PER_MINUTE", 30),
+    "export": _env_int("EXPORT_REQUESTS_PER_MINUTE", 5),
+}
 
 # Standardized logging across Django and Celery
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO")
