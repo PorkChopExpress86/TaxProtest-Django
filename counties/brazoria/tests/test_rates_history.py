@@ -190,7 +190,6 @@ class BrazoriaHistoryImportTests(TestCase):
             "--end-year",
             "2026",
             "--skip-download",
-            "--all-accounts",
             stdout=StringIO(),
         )
         row25 = AssessmentHistory.objects.get(county="brazoria", account_number=PROP, tax_year=2025)
@@ -228,7 +227,6 @@ class BrazoriaHistoryImportTests(TestCase):
             "--end-year",
             "2024",
             "--skip-download",
-            "--all-accounts",
             stdout=StringIO(),
         )
         coverage = BrazoriaHistoricalCoverage.objects.get(tax_year=2024)

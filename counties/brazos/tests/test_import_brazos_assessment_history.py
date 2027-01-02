@@ -31,7 +31,6 @@ from counties.brazos.models import (
     BrazosPropertySnapshot,
     HistoricalCoverageFailure,
     HistoricalCoverageStatus,
-    PropertyAccount,
     SnapshotOutcome,
 )
 from counties.brazos.parsers.pacs import ENTITY_INFO_DESCRIPTION, PacsRecord, iter_pacs_records
@@ -184,9 +183,7 @@ class ExamineTestCase(SimpleTestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
 
-    def _examine(
-        self, lines: list[str] | None = None, *, accounts: set[str] | None = None
-    ) -> GoodYear | RefusedYear:
+    def _examine(self, lines: list[str] | None = None) -> GoodYear | RefusedYear:
         """Examine the folder, with ``lines`` as its entity file unless they are ``None``."""
         if lines is not None:
             text = "".join(f"{line}\r\n" for line in lines)
@@ -199,14 +196,11 @@ class ExamineTestCase(SimpleTestCase):
             self.root,
             extracted_earlier=False,
             source_url=None,
-            accounts=accounts,
             dry_run=False,
         )
 
-    def _rollups(
-        self, lines: list[str] | None = None, *, accounts: set[str] | None = None
-    ) -> list[YearRollup]:
-        answer = self._examine(lines, accounts=accounts)
+    def _rollups(self, lines: list[str] | None = None) -> list[YearRollup]:
+        answer = self._examine(lines)
         assert isinstance(answer, GoodYear), answer
         return answer.rollups
 
@@ -295,16 +289,17 @@ class RollUpYearTests(ExamineTestCase):
             [("000000010013", Decimal("242613")), ("000000010040", Decimal("30269"))],
         )
 
-    def test_scoped_accounts_excludes_unlisted_properties(self):
+    def test_every_property_of_the_file_is_rolled_up(self):
         rollups = self._rollups(
             [
                 _entity_info_line("000000010013", "02025", "G1"),
                 _entity_info_line("000000099999", "02025", "G1"),
-            ],
-            accounts={"000000010013"},
+            ]
         )
 
-        self.assertEqual([r.account_number for r in rollups], ["000000010013"])
+        self.assertEqual(
+            [r.account_number for r in rollups], ["000000010013", "000000099999"]
+        )
 
 
 class VerifySaneOrderTests(ExamineTestCase):
@@ -399,7 +394,6 @@ class ExamineEvidenceTests(ExamineTestCase):
             self.root / "2025",
             extracted_earlier=extracted_earlier,
             source_url="https://brazoscad.org/2025.zip",
-            accounts=None,
             dry_run=dry_run,
         )
 
@@ -480,8 +474,6 @@ class ImportCommandTests(TestCase):
         self.extract_root.mkdir(parents=True)
         self.addCleanup(self._tmp.cleanup)
 
-        PropertyAccount.objects.create(prop_id="000000010013", tax_year=2025)
-
     def _settings(self):
         return self.settings(
             BCAD_DOWNLOAD_DIR=str(self.download_dir), BCAD_EXTRACT_DIR=str(self.extract_root)
@@ -546,7 +538,7 @@ class ImportCommandTests(TestCase):
         )
         self.assertEqual(years, {2024, 2025})
 
-    def test_scoped_to_property_account_by_default(self):
+    def test_loads_every_account_of_the_file(self):
         self._stage_year(
             2025,
             [
@@ -571,41 +563,6 @@ class ImportCommandTests(TestCase):
                 "2025",
                 "--skip-download",
                 "--skip-extract",
-            )
-
-        accounts = set(
-            AssessmentHistory.objects.filter(county="brazos").values_list(
-                "account_number", flat=True
-            )
-        )
-        self.assertEqual(accounts, {"000000010013"})
-
-    def test_all_accounts_flag_keeps_unmatched_properties(self):
-        self._stage_year(
-            2025,
-            [
-                REAL_2025_ROW,
-                _entity_info_line(
-                    "000000099999",
-                    "02025",
-                    "G1",
-                    assessed_raw="000000000050000",
-                    market_raw="000000000060000",
-                    appraised_raw="000000000050000",
-                ),
-            ],
-        )
-
-        with self._settings():
-            call_command(
-                "import_brazos_assessment_history",
-                "--start-year",
-                "2025",
-                "--end-year",
-                "2025",
-                "--skip-download",
-                "--skip-extract",
-                "--all-accounts",
             )
 
         accounts = set(
@@ -685,7 +642,6 @@ class ImportCommandTests(TestCase):
                 "--end-year",
                 "2025",
                 "--skip-download",
-                "--all-accounts",
                 "--dry-run",
                 *extra,
                 stdout=out,
@@ -807,7 +763,6 @@ class ImportCommandTests(TestCase):
                 "2025",
                 "--years",
                 "1",
-                "--all-accounts",
                 "--dry-run",
                 stdout=out,
             )
@@ -843,7 +798,6 @@ class ImportCommandTests(TestCase):
                 "2025",
                 "--years",
                 "1",
-                "--all-accounts",
                 "--dry-run",
                 stdout=out,
             )
@@ -1005,7 +959,6 @@ class ImportCommandTests(TestCase):
                 "2025",
                 "--skip-download",
                 "--skip-extract",
-                "--all-accounts",
             )
 
         self.assertFalse(AssessmentHistory.objects.filter(county="brazos").exists())
@@ -1024,9 +977,6 @@ class EvaluateCapStatusIntegrationTests(TestCase):
     signal, not HCAD's homestead-specific Y/N/Pending flag, so it can only
     report an honest "unknown" cap type here -- see counties/common/cap_status.py.
     """
-
-    def setUp(self):
-        PropertyAccount.objects.create(prop_id="000000010013", tax_year=2025)
 
     def test_prior_year_row_feeds_the_cap_calculation(self):
         from counties.common.analysis import assessment_history_rows
@@ -1098,7 +1048,6 @@ class MalformedHistoryValueTests(TestCase):
                 "2025",
                 "--skip-download",
                 "--skip-extract",
-                "--all-accounts",
                 stdout=StringIO(),
             )
         return ImportOperation.objects.get(county="brazos", intent="assessment_history")
@@ -1208,7 +1157,6 @@ class MalformedHistoryValueTests(TestCase):
                 "--end-year",
                 "2025",
                 "--skip-download",
-                "--all-accounts",
                 stdout=StringIO(),
             )
 
@@ -1246,7 +1194,6 @@ class EntityInfoRejectionTests(TestCase):
                 str(end_year),
                 "--skip-download",
                 "--skip-extract",
-                "--all-accounts",
                 stdout=StringIO(),
             )
         return ImportOperation.objects.get(county="brazos", intent="assessment_history")
@@ -1392,7 +1339,6 @@ class HistoryImportSequenceTestCase(TestCase):
                 "--end-year",
                 str(end_year),
                 "--skip-download",
-                "--all-accounts",
                 *flags,
                 stdout=self.output,
             )
@@ -1714,7 +1660,6 @@ class RerunOfALoadedYearTests(HistoryImportSequenceTestCase):
                 "2025",
                 "--years",
                 "2",
-                "--all-accounts",
                 stdout=out,
             )
 
@@ -2235,7 +2180,6 @@ class DryRunLeavesNothingBehindTests(HistoryImportSequenceTestCase):
                 "2025",
                 "--years",
                 "1",
-                "--all-accounts",
                 stdout=StringIO(),
             )
         self.assertFalse((self.root / "downloads" / certified_archive_name(2025)).exists())
@@ -2563,8 +2507,6 @@ class YearSavedAsCheckedTests(HistoryImportSequenceTestCase):
 
     def setUp(self):
         super().setUp()
-        for row in _rows(2025):
-            PropertyAccount.objects.create(prop_id=row[:12], tax_year=2025)
         self._stage_archive(2023, _rows(2023))
         self._run_with(2023, 2023)
         self.assertEqual(self._loaded(), {2023: 20})
@@ -2688,8 +2630,6 @@ class FailedPrintTests(HistoryImportSequenceTestCase):
         self.bcad = FakeBcad()
         self.bcad.links[BCAD_PORTAL_URL] = [("Download 2025 Certified Data", self.ADDRESS)]
         self.bcad.files[self.ADDRESS] = self._archive(2025).read_bytes()
-        for row in rows:
-            PropertyAccount.objects.create(prop_id=row[:12], tax_year=2025)
 
     def _import(self, output: StringIO, *flags: str) -> None:
         with (
@@ -2753,7 +2693,6 @@ class FailedPrintTests(HistoryImportSequenceTestCase):
                 "Loading Brazos assessment history for [2025]",
                 "== 2025 ==",
                 "Extracted into",
-                "scoped to already-ingested accounts: kept 20",
                 "1 malformed numeric values read as empty",
                 "sanity check: 19/20",
                 "rolled up 20 properties",

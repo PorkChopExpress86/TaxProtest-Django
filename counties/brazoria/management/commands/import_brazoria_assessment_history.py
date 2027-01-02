@@ -25,7 +25,7 @@ be obtained, is in ``counties/brazoria/history_year.py``.
 Usage:
     python manage.py import_brazoria_assessment_history
     python manage.py import_brazoria_assessment_history --start-year 2021 --end-year 2025
-    python manage.py import_brazoria_assessment_history --years 3 --all-accounts
+    python manage.py import_brazoria_assessment_history --years 3
 """
 
 import shutil
@@ -42,7 +42,6 @@ from counties.brazoria.history_year import RefusedYear, YearOutcome, examine, ex
 from counties.brazoria.models import (
     BrazoriaPropertySnapshot,
     HistoricalCoverageFailure,
-    PropertyAccount,
 )
 from counties.brazoria.portal import (
     DOWNLOAD_PAGE_URL,
@@ -126,13 +125,6 @@ class Command(BaseCommand):
             "its entity file did not come from the archive on disk. Extracted files are left "
             "by this command with --keep-extracted and by the certified property imports "
             "(refresh_brazoria_annual, load_brazoria_cad), or placed by hand.",
-        )
-        parser.add_argument(
-            "--all-accounts",
-            action="store_true",
-            help="Load every account in each year's export, not just accounts already "
-            "ingested as PropertyAccount rows. The export also has commercial, mineral and "
-            "personal property accounts.",
         )
         parser.add_argument(
             "--dry-run",
@@ -267,7 +259,6 @@ class Command(BaseCommand):
         skip_download: bool = options["skip_download"]
         skip_extract: bool = options["skip_extract"]
         dry_run: bool = options["dry_run"]
-        all_accounts: bool = options["all_accounts"]
 
         download_dir = roots.downloads
         extract_root = roots.already_extracted if skip_extract else roots.extract_into
@@ -329,15 +320,6 @@ class Command(BaseCommand):
         if not dry_run:
             expect_years(self._operation, years)
         self.stdout.write(f"Loading Brazoria assessment history for {years}")
-
-        accounts: set[str] | None = None
-        if not all_accounts:
-            accounts = set(PropertyAccount.objects.values_list("prop_id", flat=True))
-            if not accounts:
-                raise CommandError(
-                    "No PropertyAccount rows exist to scope the import to. Run "
-                    "load_brazoria_cad first, or pass --all-accounts."
-                )
 
         total_written = 0
         years_written = 0
@@ -440,7 +422,6 @@ class Command(BaseCommand):
                 extract_dir,
                 extracted_earlier=skip_extract,
                 source_url=source_url,
-                accounts=accounts,
                 dry_run=dry_run,
             )
             for line in answer.lines:
