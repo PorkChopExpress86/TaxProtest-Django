@@ -127,6 +127,34 @@ Run is the only subcommand that loads data.
   counties/common/import_coverage.py compare_coverage, counties/common/import_audit.py
   _reconcile_dead_operations
 
+## `run_first_load`
+
+- **Needs:** Nothing. It loads whatever Harris still lacks, and does nothing once the first load is
+  finished. What is there is read from the database: homes when one is ready for search; map data when enough
+  homes have coordinates, value and living area for a protest report; exemptions and an adopted tax rate of
+  the published year; and a history row for each of the five years up to it. The command stops, and removes
+  nothing, in three cases: a step of an earlier run was cut off; there is no published home but there are
+  other rows, or a candidate that is not published, rejected or superseded; or an import stopped without
+  giving the county writer back. Nothing starts the command by itself yet (#690).
+- **Year:** The homes import takes ETL_DATA_YEAR, then the current calendar year. Everything else takes the
+  published year, map data loaded alone included. When that year is not known, the command stops and says to
+  run import_all_data.
+- **Files:** It downloads every file, also one that is unchanged on the disk.
+- **Replaces:** Only what is missing: a full property import when no home is ready, a gis-only import when
+  only map data is missing, import_hcad_jur_exempt when exemptions or rates are missing, and
+  import_assessment_history for the missing years.
+- **Publishes:** As each of those imports does. An import that is held for review does not count as loaded,
+  and ends the command with an error.
+- **After a failure:** It names what is missing and exits with 1; the next start tries only that. A failed
+  step ends the run. A history year that HCAD does not have, and rates that are not adopted or whose file
+  HCAD does not have, are stored as not offered and do not keep the first load open. Exemptions whose file
+  HCAD does not have are missing, and the history is loaded all the same. A second start at the same time
+  waits for the first, and an import of Harris that runs is waited for. After a kill, the next start stores
+  the first load as finished if everything is there, and otherwise stops.
+- **Decided in:** counties/common/first_load.py run_first_loads, _CountyRun and _judged;
+  counties/harris/first_load.py _parts, _load_homes, _load_rates and _load_history; state:
+  counties/common/models.py FirstLoad; which counties: taxprotest/settings.py FIRST_LOAD_COUNTIES
+
 ## `check_and_import_data`
 
 - **Needs:** Nothing. It imports only when PropertyRecord or BuildingDetail is empty, or fewer than 10% of
