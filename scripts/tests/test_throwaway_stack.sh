@@ -136,7 +136,7 @@ output_has "<two words>"
 stack run "$PYTHON" -c 'import sys; print("<" + sys.argv[1] + ">")' /app/scripts || fail "run with a container path failed"
 output_has "</app/scripts>"
 
-# Every way out of the isolation stops the command before it runs.
+# Each way out that check_isolation looks for stops the command before it runs.
 not_isolated() {
     : >"$DOCKER_LOG"
     FAKE_CONFIG="$2" refused "$1" run docker compose up -d
@@ -149,16 +149,30 @@ not_isolated "service web sets container_name" \
 not_isolated "service web sets ports" '{"name": "PROJECT", "services": {"web": {"ports": [{}]}}, '"$own}"
 not_isolated "service web sets network_mode" \
     '{"name": "PROJECT", "services": {"web": {"network_mode": "host"}}, '"$own}"
+# The other containers that a service can name here can be the live ones.
+not_isolated "service web sets pid" '{"name": "PROJECT", "services": {"web": {"pid": "host"}}, '"$own}"
+not_isolated "service web sets ipc" \
+    '{"name": "PROJECT", "services": {"web": {"ipc": "container:taxprotest-web"}}, '"$own}"
+not_isolated "service web sets volumes_from" \
+    '{"name": "PROJECT", "services": {"web": {"volumes_from": ["container:taxprotest-web"]}}, '"$own}"
+not_isolated "service web sets external_links" \
+    '{"name": "PROJECT", "services": {"web": {"external_links": ["taxprotest-postgres:db"]}}, '"$own}"
 foreign=/etc named=/etc
 if [ -n "$ON_WINDOWS" ]; then foreign="$(cygpath -m /etc)" named="$(cygpath -w /etc)"; fi
 mounting() { printf '%s' '{"name": "PROJECT", "services": {"web": {"volumes": [{"type": "bind", "source": "'"$1"'"}]}}, '"$own}"; }
 not_isolated "service web mounts $named" "$(mounting "$foreign")"
 not_isolated "service web mounts " "$(mounting "TREE-of-another")"
 not_isolated "service web mounts " "$(mounting "TREE/..")"
+# Docker's own pipe on Windows, as Compose prints it, with which a container controls every other one.
+not_isolated 'service web mounts the named pipe \\.\pipe\docker_engine' '{"name": "PROJECT", "services": {"web":
+    {"volumes": [{"type": "npipe", "source": "\\\\.\\pipe\\docker_engine"}]}}, '"$own}"
 not_isolated "volumes pgdata is not its own" \
     '{"name": "PROJECT", "services": {}, "volumes": {"pgdata": {"name": "taxprotest-django_pgdata"}}, '"$own}"
 not_isolated "volumes pgdata is not its own" \
     '{"name": "PROJECT", "services": {}, "volumes": {"pgdata": {"name": "PROJECT_x", "external": true}}, '"$own}"
+# With such options, a volume of its own is a folder of the host.
+not_isolated "volume pgdata sets driver_opts" '{"name": "PROJECT", "services": {}, "volumes": {"pgdata":
+    {"name": "PROJECT_pgdata", "driver": "local", "driver_opts": {"type": "none", "o": "bind", "device": "/etc"}}}, '"$own}"
 not_isolated "network default reaches the internet" \
     '{"name": "PROJECT", "services": {}, "networks": {"default": {"name": "PROJECT_default"}}}'
 
