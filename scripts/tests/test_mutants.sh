@@ -159,6 +159,8 @@ for start in sub/start ./sub/start "timeout 60 sub/start" "bash sub/start" "env 
         fail "a mutant of the program in '$start' was not caught by the test: $output"
     [[ "$output" == *"the command starts an unchanged copy of sub/start"* ]] || fail "'$start' does not say so: $output"
 done
+mutants "$LOST" find . -maxdepth 0 -exec sub/start {} +
+[[ "$output" == *"caught    lost"* ]] || fail "a script behind -exec is not found: $output"
 # It still runs the tests when its mutant would not, and only a test that reads the file can catch one.
 mutants "$NEVER$REMARK$LIMIT" sub/start '*.py' "it's" 'a  "b"'
 [ "$status" = 1 ] || fail "a mutant of the program that no test notices exited $status: $output"
@@ -189,7 +191,7 @@ if symlink "$TEST_ROOT/tmp" "$repo/folder" "a link to a folder in the command"; 
     rm "$repo/folder"
 fi
 # Nor is one that follows a text or a module, or one that only has the name of a program on PATH.
-for command in "bash -c" "bash -ec" "true -m"; do
+for command in "bash -c" "bash -ec" "bash -ce" "true -m" "true -Bm"; do
     # shellcheck disable=SC2086
     mutants "$REMARK" $command : sub/start
     [[ "$output" == *"SURVIVED  remark"* && "$output" != *unchanged* ]] ||

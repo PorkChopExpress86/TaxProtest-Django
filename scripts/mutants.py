@@ -18,11 +18,12 @@ checkout itself never changes. The command starts in the copy's root: name files
 there. MUTANTS_JOBS (default 4) copies run at once. One more copy stays unchanged and must pass,
 because a test that fails anyway catches nothing.
 
-When a mutant changes the script that the command starts, such as scripts/dc, the command starts an
-unchanged copy beside it, so that the tests themselves still run, and a line on stderr says so. Then
-only a test that reads or runs the script at its own path can catch the mutant. This needs a script
-that begins with ``#!`` and is a word of the command, not part of the text after ``bash -c``. Any
-other script runs with the mutant in it, and can hide that a test failed.
+When a mutant changes the script that the command starts, such as scripts/dc, the command starts
+an unchanged copy beside it, so that the tests themselves still run, and a line on stderr says so.
+Then only a test that reads or runs the script at its own path can catch the mutant. This needs a
+script that begins with ``#!``, and the command must name it before any other file of the checkout
+and before any option ``-c`` or ``-m``, be it of ``bash`` or of ``ionice -c 3``. Any other script
+runs with the mutant in it, and can hide that a test failed.
 
 A mutant is caught when the command exits 1 and names a failed test, as pytest does. Any other
 failure is "unclear", and the end of its output says which it is: a mutant that stops the tests from
@@ -221,8 +222,10 @@ def directory_for_copies() -> Iterator[tuple[Path, int]]:
 def started_script(command: list[str], files: list[str]) -> int | None:
     """Where the command names the script that it starts, also behind ``timeout 9`` or ``bash``."""
     for place, word in enumerate(command):
-        # What follows is the code or the module to run, and then only its arguments.
-        if re.fullmatch(r"-[A-Za-z]*c|-m", word):
+        # What follows `bash -c` or `python -m` is the code or the module to run, and then only its
+        # arguments. Both options can be joined with others, as in `bash -ce` and `python -Bm`.
+        # `find -exec` is followed by a command, and `bash -em` by a script.
+        if re.fullmatch(r"-(?!exec)[A-Za-z]*c[A-Za-z]*|-[BEIOSsuv]*m", word):
             return None
         # The first word is looked up on PATH when it has no slash.
         if posixpath.normpath(word) in files and (place or "/" in word):
