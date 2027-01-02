@@ -929,14 +929,15 @@ it was published before, restore its dataset with a recovery import
 recovery import can no longer restore its dataset, make it count as changed:
 
 1. Save it outside the download folder, because step 2 overwrites or deletes it there. If the kept folder has no
-   GIS zip, save the GIS zip too, whichever zip you want:
+   `bcad_gis_<year>.zip`, save the one in the download folder too, whichever zip you want:
 
    ```bash
    docker compose exec -T web sh -c 'cat "$BCAD_DOWNLOAD_DIR"/<name of the zip>' > <name of the zip>
    ```
 
-2. Copy the zip of that name from the kept folder to the download folder. If the kept folder has no GIS zip,
-   delete the GIS zip in the download folder. Then run this, whichever zip you want. It publishes nothing:
+2. Copy the zip of that name from the kept folder to the download folder. If the kept folder has no
+   `bcad_gis_<year>.zip`, delete the one in the download folder. Then run this, whichever zip you want. It
+   publishes nothing:
 
    ```bash
    docker compose exec web python manage.py load_brazos_cad --skip-download --year <year> --dry-run

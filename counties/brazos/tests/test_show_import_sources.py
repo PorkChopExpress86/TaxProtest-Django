@@ -315,13 +315,17 @@ class LostFilesWithOtherYearsOfferedTests(RecoveredFilesTestCase):
             dry_run = self.make_it_count_as_changed(kept, name)
             kept = self.assert_used(FIRST, parcels, kept=dry_run, placed=name)
 
-    def test_an_unchanged_zip_that_a_recovery_cannot_bring_back(self):
-        """The recovery left the GIS zip out, and the files of the replaced dataset are gone."""
+    def recover_without_the_gis_zip(self) -> ImportOperation:
+        """Restore a roll that had no GIS zip of its year, and lose the files it replaced."""
         first = self.publish_export(FIRST, CAD)
         self.place(SECOND.certified, SECOND.parcels)
-        second = self.assert_used(SECOND, SECOND, kept=None)
+        second = self.run_import(REFRESH, KEPT, "--year", "2026")
         recovery = self.restore_and_apply(first)
         shutil.rmtree(self.downloads / ".imports" / str(second.pk))
+        return recovery
+
+    def test_an_unchanged_zip_that_a_recovery_cannot_bring_back(self):
+        recovery = self.recover_without_the_gis_zip()
         certified, layer = FIRST.names
 
         dry_run = self.make_it_count_as_changed(recovery, layer)
@@ -330,15 +334,22 @@ class LostFilesWithOtherYearsOfferedTests(RecoveredFilesTestCase):
         self.assert_used(SECOND, SECOND, kept=dry_run, placed=certified)
 
     def test_both_unchanged_zips_that_a_recovery_cannot_bring_back(self):
-        first = self.publish_export(FIRST, CAD)
-        self.place(SECOND.certified, SECOND.parcels)
-        second = self.assert_used(SECOND, SECOND, kept=None)
-        recovery = self.restore_and_apply(first)
-        shutil.rmtree(self.downloads / ".imports" / str(second.pk))
+        recovery = self.recover_without_the_gis_zip()
 
         self.make_it_count_as_changed(recovery, *FIRST.names)
 
         self.assert_used(SECOND, SECOND, kept=None)
+
+    def test_the_kept_gis_zip_is_of_an_earlier_year(self):
+        """That zip does not stand in for the one of the published year."""
+        self.publish_export(EARLIER)
+        recovery = self.recover_without_the_gis_zip()
+        kept = self.downloads / ".imports" / str(recovery.pk)
+        self.assertEqual([each.name for each in kept.glob("bcad_gis_*")], [EARLIER.names[1]])
+
+        dry_run = self.make_it_count_as_changed(recovery, FIRST.names[0])
+
+        self.assert_used(SECOND, SECOND, kept=dry_run, placed=", ".join(FIRST.names))
 
     def test_an_unchanged_zip_without_a_kept_one_stops_the_refresh(self):
         """The recovery left the replaced GIS zip out, and the restored dataset had none."""
