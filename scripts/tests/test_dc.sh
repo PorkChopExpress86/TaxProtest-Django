@@ -327,7 +327,7 @@ grep -q " run .*-v $(as_git_prints /data/kept):/sources:ro .*taxprotest-dev pyth
 # it leaves the host's paths alone too, so scripts/dc converts those with cygpath. Here cygpath is a fake, and the
 # fake docker, a script, gets its arguments as they are on Windows too.
 mkdir "$TEST_ROOT/windows"
-printf '#!/usr/bin/env bash\n[ "$#" = 2 ] && [ "$1" = -m ] && echo "W:${2#?:}"\n' >"$TEST_ROOT/windows/cygpath"
+printf '#!/usr/bin/env bash\n[ "$#" = 2 ] && [ "$1" = -am ] && echo "W:${2#?:}"\n' >"$TEST_ROOT/windows/cygpath"
 chmod +x "$TEST_ROOT/windows/cygpath"
 database="$(pytest_database "$worktree")"
 on_windows() { PATH="$TEST_ROOT/windows:$PATH" "$@"; }

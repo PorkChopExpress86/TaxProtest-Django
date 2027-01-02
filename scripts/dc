@@ -60,11 +60,12 @@ export POSTGRES_USER=taxprotest POSTGRES_PASSWORD=dc-only POSTGRES_DB=taxprotest
 export DJANGO_SECRET_KEY=dc-only-not-a-secret
 
 # In Git Bash on Windows, docker needs the container's paths as they are, which Git Bash would rewrite, and this
-# computer's in the form C:/... . native prints path $1 of this computer as docker needs it.
+# computer's in the form C:/... . native prints path $1 of this computer as docker needs it. It makes a relative one
+# absolute, because cygpath drops a leading ./ and Compose takes what is left as the name of a volume.
 native() { printf '%s\n' "$1"; }
 if command -v cygpath >/dev/null 2>&1; then
   export MSYS_NO_PATHCONV=1
-  native() { cygpath -m "$1"; }
+  native() { cygpath -am "$1"; }
 fi
 # Only for docker: the name of the test database comes from root.
 host_root="$(native "$root")"
