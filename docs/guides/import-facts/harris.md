@@ -6,7 +6,7 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 
 - Only property, building and parcel imports through run_harris_import use a candidate. load_gis_data,
   import_hcad_jur_exempt and import_assessment_history change the live rows at once, each in one
-  transaction. So does the cleanup command reconcile_property_data --apply, which deletes live properties
+  transaction, or for the history in one for each year. So does the cleanup command reconcile_property_data --apply, which deletes live properties
   that are not residential or not ready.
 - The default year differs: imports with property values use ETL_DATA_YEAR, then the current year;
   building-only and gis-only use the published source year first; load_gis_data always uses the current
@@ -252,30 +252,36 @@ Run is the only subcommand that loads data.
 - **Year:** --start-year and --end-year, by default the current year minus 4 through the current year; it
   asks only for each year's own file and never falls back. If the last year of a longer range is not
   posted, it is skipped with a warning and its stored rows stay; a 404 for any other year, or for a
-  single-year run, fails the whole import. With --skip-years-not-offered every year that is not posted is
-  skipped in that way and stored in the operation as years_not_offered. The import still fails when HCAD
-  has none of the years, or when the real-account file of a year cannot be extracted, or cannot be
-  downloaded for any reason but a 404. Rows that name another year are skipped, and a real-account file with only such
-  rows fails the import.
+  single-year run, fails that year. With --skip-years-not-offered every year that is not posted is
+  skipped in that way and stored in the operation as years_not_offered, and the command still fails when
+  HCAD has none of the years. A year whose real-account file cannot be extracted, or cannot be downloaded
+  for any reason but a 404, fails. Rows that name another year are skipped, and a real-account file with
+  only such rows fails its year.
 - **Files:** It downloads Real_acct_owner.zip and Hearing_files.zip per year under
   HCAD_DOWNLOAD_DIR/assessment_history (--download-root), not the zips that the property import uses, and
   keeps unchanged ones. --skip-download uses the zips on disk; --force-download, or ETL_FORCE_DOWNLOAD=1
   in the environment, downloads every file again. The zip wins over extracted files; --skip-extract reads
-  the extracted files, but refuses those that differ from the zip beside them. A successful run deletes
-  its extracted files unless --keep-extracted or --skip-extract is given.
+  the extracted files, but fails a year whose files differ from the zip beside them. Each year's extracted
+  files are deleted before the next year's are extracted, also when the year was skipped or failed, unless
+  --keep-extracted or --skip-extract is given. With --keep-extracted, those of an archive that could not
+  be extracted still go.
 - **Replaces:** Deletes and reloads all Harris AssessmentHistory rows of each year it loads. A year with
   stored rows whose hearing file is lost to a failed download or a bad zip is skipped and keeps its rows;
   with no stored rows it loads without hearing values. Other years, other counties, properties, rates and
   exemptions are not touched.
-- **Publishes:** Directly on the live rows, all loaded years in one transaction, with no candidate. It
-  refuses when a year brings no rows or fewer than half of the stored ones. Afterwards, if the published
+- **Publishes:** Directly on the live rows, one transaction for each year, with no candidate. It
+  refuses a year that brings no rows or fewer than half of the stored ones. Afterwards, if the published
   source year was among the loaded years, it only warns when more than 1% of the searchable homes do not
   match the published property values.
-- **After a failure:** All years keep their old rows, because one failing year stops or rolls back every
-  year. Fix the cause or narrow the year range, and run again; a failed run's downloads are not reused,
-  and after a kill the county writer needs recovery in Django admin.
+- **After a failure:** A failed year keeps its old rows and the other years are loaded. The command then
+  ends with an error that names every failed year, and its operation is failed, with the loaded years in
+  rows_by_tax_year. A database error, a disk error while rows are loaded, a lost county writer or Ctrl-C
+  ends the command at once: the years before are complete, that year and the later ones as they were. Fix
+  the cause and run again for the years that failed; a failed run's downloads are not reused, and after a
+  kill the county writer needs recovery in Django admin.
 - **Decided in:** counties/harris/management/commands/import_assessment_history.py Command.add_arguments,
-  _handle, _prepare_year_data and _require_file_from_archive; exact year: etl_pipeline/download.py
-  DownloadManager (exact_year); replaces, row years and transaction: counties/harris/assessment_history.py
-  AssessmentHistoryImporter.import_years and import_year; guard: counties/harris/replacement_guard.py
-  check_replacement; warning: counties/harris/history_check.py check_imported_history
+  _handle, _load_year, _prepare_year_data and _require_file_from_archive; what fails only its year: there
+  too, YEAR_FAILURES; exact year: etl_pipeline/download.py DownloadManager (exact_year); replaces, row
+  years and transaction: counties/harris/assessment_history.py AssessmentHistoryImporter.replace_year and
+  import_year; guard: counties/harris/replacement_guard.py check_replacement; warning:
+  counties/harris/history_check.py check_imported_history

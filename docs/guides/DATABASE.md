@@ -306,14 +306,30 @@ only from that year's own files:
   with a warning and keeps them. A year that has none loads its certified values with a warning. A
   file in a subfolder of the zip or under another spelling, such as capitals, is not read.
 - **No real-account file posted for the newest year:** the year is skipped with a warning and its
-  stored rows stay. Without `--skip-years-not-offered`, when only one year was requested, or when an
-  older year's file is missing, the import fails.
+  stored rows stay. Without `--skip-years-not-offered`, the year fails when it is the only one requested,
+  and so does an older year whose file is missing.
 - **With `--skip-years-not-offered`:** any requested year whose real-account file HCAD does not have,
   older or newest, is skipped in the same way. The operation's evidence lists all of these years as
-  `years_not_offered`. The import still fails when HCAD has none of the years.
+  `years_not_offered`. The command still fails when HCAD has none of the years.
 - **Rows of another year in a file:** they are skipped, with a warning that counts them. A
-  real-account file with no rows for its year fails the import; a hearing file with none leaves the
+  real-account file with no rows for its year fails that year; a hearing file with none leaves the
   year's certified values, with a warning.
+
+The command settles one year after the other: it downloads and unpacks the year's files, replaces its rows
+in one transaction, and removes the unpacked files. The zips stay. `--keep-extracted` keeps the unpacked
+files too.
+
+**A year that fails keeps the rows that it had, and the other years are loaded.** A year fails when its
+real-account file cannot be downloaded or unpacked or has no rows for the year, when a file lacks a column
+that the import needs, or when its files bring fewer than half of the rows that they would replace. The
+command then ends with an error that names every failed year with its reason, and its operation is `failed`,
+although the other years are live: `rows_by_tax_year` in the operation's evidence lists those. Mend the
+cause, then load only the failed year, with both options set to it. A later import does not reuse the zips
+that the failed one downloaded.
+
+An error of the database or the disk while rows are loaded, a lost county writer, or Ctrl-C ends the command
+at once. The years before it are loaded completely, and the year that was loading and the later ones are as
+they were.
 
 Where a hearing has both final values, its final market value is stored as `assessed_value`, which
 is market value for Harris, and its final appraised value as `appraised_value`. When its final market
