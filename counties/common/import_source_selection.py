@@ -443,6 +443,20 @@ class SourceSelection:
         return frozenset(self._from_base)
 
     @property
+    def removed_from_base(self) -> frozenset[str]:
+        """The files, or whole folders of extracted files, that the base root held for ``found``.
+
+        None of them is there now, and neither side supplies them.
+        """
+        if self.found is None:
+            return frozenset()
+        now, then = (
+            frozenset(map(self._unit, paths))
+            for paths in (self.base_digests, self.found.base_digests)
+        )
+        return then - now
+
+    @property
     def folder(self) -> Path | None:
         """The one folder that holds the selected files and no other source, if there is one."""
         if self.prior is None:
