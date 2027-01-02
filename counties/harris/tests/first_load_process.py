@@ -35,6 +35,8 @@ def main(folder: Path, moment: str) -> None:
     from django.core.management import execute_from_command_line
     from django.db import connection
 
+    # Before the site is served, whose downloads do not pause: the first load keeps its own pauses.
+    import counties.common.first_load  # noqa: F401
     from counties.harris.tests.hcad_imports import HcadSite
 
     site = HcadSite()

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from counties.harris.assessment_history import HEARING_MEMBER
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
 from counties.harris.tests.hcad_imports import (
     BUILDINGS,
@@ -53,6 +54,12 @@ def owners_file(year: int, accounts: Sequence[str] = FOUR_HOMES) -> bytes:
         "\tsite_addr_3\tstr_num\tstr\n"
     )
     return zipped({"real_acct.txt": header + rows})
+
+
+def hearings_file(year: int, account: str, value: int) -> bytes:
+    """The hearing file, in which ``account`` won ``value``."""
+    header = "acct\tTax_Year\tFinal_Appraised_Value\tFinal_Market_Value\n"
+    return zipped({HEARING_MEMBER.name: f"{header}{account}\t{year}\t{value}\t{value}\n"})
 
 
 def rates_file(year: int, accounts: Sequence[str] = FOUR_HOMES, *, adopted: bool = True) -> bytes:

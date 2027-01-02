@@ -8,6 +8,7 @@ from datetime import datetime
 
 from django.core.management import call_command
 from django.core.management.base import CommandError, OutputWrapper
+from django.db.models import Q
 
 from counties.common.first_load import FirstLoadCounty, Part, PartState, Step
 from counties.common.import_audit import interruption_behind
@@ -43,6 +44,9 @@ RATES_STEP = "rates"
 
 NOT_LOADED = "Not loaded yet"
 NOT_ADOPTED = "The HCAD file has no adopted rate for this year yet"
+HEARINGS_LOST = (
+    "Loaded without hearing values, because its hearing file could not be downloaded or read"
+)
 YEAR_UNKNOWN = (
     "The tax year of the published homes is not known. Import them again with import_all_data, "
     "then start this command again"
@@ -105,9 +109,11 @@ def _parts(since: datetime | None) -> list[Part]:
             f"{HISTORY}_{past}",
             f"Assessment history of {past}",
             HISTORY,
-            AssessmentHistory.objects.filter(county="harris", tax_year=past).exists(),
+            _has_history(past),
             year=past,
         )
+        if _hearings_lost(past):
+            history = replace(history, state=PartState.MISSING, reason=HEARINGS_LOST)
         if history.state is PartState.MISSING and _history_not_offered(past, since):
             history = replace(
                 history,
@@ -130,6 +136,30 @@ def _rates_import_committed(year: int, since: datetime | None) -> bool:
             evidence__committed=True,
         ).exists()
     )
+
+
+def _has_history(year: int) -> bool:
+    return AssessmentHistory.objects.filter(county="harris", tax_year=year).exists()
+
+
+def _hearings_lost(year: int) -> bool:
+    """Whether the year's rows lack hearing values because its hearing file was lost.
+
+    The import that stored them says so. A later one that loses the file too skips the year, and
+    does not name it. A year that HCAD has no hearing file for is complete.
+    """
+    lost = "evidence__years_with_lost_hearing_file"
+    newest = (
+        ImportOperation.objects.filter(
+            Q(evidence__rows_by_tax_year__has_key=str(year)) | Q(**{f"{lost}__contains": year}),
+            county="harris",
+            intent="assessment_history",
+        )
+        .order_by("-started_at")
+        .values_list(lost, flat=True)
+        .first()
+    )
+    return year in (newest or ()) and _has_history(year)
 
 
 def _history_not_offered(year: int, since: datetime | None) -> bool:
@@ -167,7 +197,15 @@ def _load_homes(missing: Sequence[Part], out: OutputWrapper) -> None:
     if disposition.ready_homes:
         out.write(disposition.ready_homes)
     if disposition.kind is ImportDispositionKind.HELD:
-        raise CommandError(disposition.notice)
+        awaits_review = ImportCandidate.objects.filter(
+            pk=disposition.candidate_id, state=CandidateState.AWAITING_REVIEW
+        ).exists()
+        raise CommandError(
+            f"{disposition.notice} Approve and apply it there first: a new start without that "
+            "prepares another one"
+            if awaits_review
+            else disposition.notice
+        )
 
 
 def _load_rates(missing: Sequence[Part], out: OutputWrapper) -> Iterable[Part]:
@@ -197,8 +235,9 @@ def _load_rates(missing: Sequence[Part], out: OutputWrapper) -> Iterable[Part]:
 
 def _load_history(missing: Sequence[Part], out: OutputWrapper) -> None:
     """Load the missing years. One that fails does not keep a later range from loading."""
+    years = [part.year for part in missing if part.year is not None]
     failures = []
-    for first, last in _ranges([part.year for part in missing if part.year is not None]):
+    for first, last in _ranges(years):
         try:
             call_command(
                 *("import_assessment_history", "--start-year", str(first)),
@@ -210,6 +249,7 @@ def _load_history(missing: Sequence[Part], out: OutputWrapper) -> None:
             if isinstance(exc, WriterConflict) or interruption_behind(exc) is not None:
                 raise
             failures.append(str(exc))
+    failures += [f"{year}: {HEARINGS_LOST}" for year in years if _hearings_lost(year)]
     if failures:
         raise CommandError("; ".join(failures))
 

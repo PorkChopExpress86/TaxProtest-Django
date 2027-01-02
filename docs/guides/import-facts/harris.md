@@ -131,29 +131,46 @@ Run is the only subcommand that loads data.
 ## `run_first_load`
 
 - **Needs:** Nothing. It loads whatever Harris still lacks, and does nothing once the first load is
-  finished. What is there is read from the database: homes when one is ready for search; map data when enough
-  homes have coordinates, value and living area for a protest report; exemptions and an adopted tax rate of
-  the published year; and a history row for each of the five years up to it. The command stops, and removes
-  nothing, in three cases: a step of an earlier run was cut off; there is no published home but there are
-  other rows, or a candidate that is not published, rejected or superseded; or an import stopped without
-  giving the county writer back. Nothing starts the command by itself yet (#690).
+  finished. What is there is read from the database: homes when one is ready for search; map data when
+  enough homes have coordinates, value and living area for a protest report; exemptions and an adopted tax
+  rate of the published year; and a history row for each of the five years up to it, unless the import that
+  stored the year's rows lost its hearing file (years_with_lost_hearing_file). The command stops, and
+  removes nothing, in three cases: a step of an earlier run was cut off; there is no published home but
+  there are other rows, or a candidate that is not published, rejected or superseded; or an import stopped
+  without giving the county writer back. Nothing starts the command by itself yet (#690).
 - **Year:** The homes import takes ETL_DATA_YEAR, then the current calendar year. Everything else takes the
   published year, map data loaded alone included. When that year is not known, the command stops and says to
   run import_all_data.
 - **Files:** It downloads every file, also one that is unchanged on the disk.
-- **Replaces:** Only what is missing: a full property import when no home is ready, a gis-only import when
-  only map data is missing, import_hcad_jur_exempt when exemptions or rates are missing, and
+- **Replaces:** It runs only the imports of the missing parts, and each replaces what it always replaces: a
+  full property import when no home is ready, a gis-only import when only map data is missing,
+  import_hcad_jur_exempt when exemptions or rates are missing, which loads both of that year again, and
   import_assessment_history for the missing years.
 - **Publishes:** As each of those imports does. An import that is held for review does not count as loaded,
-  and ends the command with an error.
+  and ends the command with an error. Approve and apply its candidate in Django admin, then start the
+  command again: a new start without that prepares another candidate. Rates that the command loads can make
+  a candidate that already waits unpublishable, as [above](#true-of-the-whole-county).
 - **After a failure:** It names what is missing and exits with 1; the next start tries only that. A failed
-  step ends the run. A history year that HCAD does not have, and rates that are not adopted or whose file
-  HCAD does not have, are stored as not offered and do not keep the first load open. Exemptions whose file
-  HCAD does not have are missing, and the history is loaded all the same. A second start at the same time
-  waits for the first, and an import of Harris that runs is waited for. After a kill, the next start stores
-  the first load as finished if everything is there, and otherwise stops.
+  step ends the run. A history year whose hearing file could not be downloaded or read loads without
+  hearing values and stays missing. The next start loads it again, and its rows stay until the file can be
+  read. A history year that HCAD does not have, and rates that are not adopted or whose file HCAD does not
+  have, are stored as not offered and do not keep the first load open. Exemptions whose file HCAD does not
+  have are missing, and the history is loaded all the same. A second start at the same time waits for the
+  first, and an import of Harris that runs is waited for. After a kill during a step, the next start stores
+  the first load as finished if everything is there, and otherwise stops. After a kill at any other moment
+  it goes on with what is missing.
+- **After a cut-off step:** When the next command is refused with 'Recovery required', recover the county
+  writer in Django admin. Then load by hand the parts that the message names as missing, in this order. For
+  homes or map data: `import_all_data`; when its candidate awaits review, approve and apply it. For
+  exemptions or rates of the published year: `etl_pipeline download --source "Real Jur Exempt" --year
+  <year> --exact-year`, then `import_hcad_jur_exempt --tax-year <year>`. For history:
+  `import_assessment_history --start-year <first> --end-year <last> --skip-years-not-offered`, for the
+  missing years among the five that end with the published one. Without that option, a year that HCAD does
+  not have stays missing. When HCAD has none of the years asked for, that command ends with an error, and
+  they count as not offered all the same. Once nothing is missing, `run_first_load` stores the first load
+  as finished.
 - **Decided in:** counties/common/first_load.py run_first_loads, _CountyRun and _judged;
-  counties/harris/first_load.py _parts, _load_homes, _load_rates and _load_history; state:
+  counties/harris/first_load.py _parts, _hearings_lost, _load_homes, _load_rates and _load_history; state:
   counties/common/models.py FirstLoad; which counties: taxprotest/settings.py FIRST_LOAD_COUNTIES
 
 ## `check_and_import_data`

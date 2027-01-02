@@ -191,9 +191,10 @@ docker compose exec web python manage.py run_first_load
 
 It loads homes with buildings and map data, then exemptions and tax rates, then five years of history. It
 skips what is there, names what is still missing, and exits with 1 until nothing is. Start it again to try
-what is missing. Once the first load is finished, the command changes nothing. When a run was killed in the
-middle of an import, the next one stops with advice and removes nothing. [What each Harris import
-does](import-facts/harris.md#run_first_load) has the details.
+what is missing. When it names a candidate that awaits review, approve and apply that one first. Once the
+first load is finished, the command changes nothing. When a run was killed during a step, its download
+included, the next one stops with advice and removes nothing, unless everything is there. [What each Harris
+import does](import-facts/harris.md#run_first_load) has the details.
 
 `import_all_data` refuses `--skip-gis` when it would load both property values and buildings, because
 loading property values replaces the rows that hold the coordinates. With `--skip-property` too, it

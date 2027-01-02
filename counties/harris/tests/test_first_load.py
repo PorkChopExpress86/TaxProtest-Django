@@ -17,7 +17,9 @@ from django.core.management.base import CommandError
 from django.db import connection
 from django.urls import reverse
 
+from counties.common.candidate_lifecycle import apply
 from counties.common.first_load import NOT_IN_DATABASE, RUNNER_LOCK, FirstLoadStopped
+from counties.common.import_review import captured_binding, review_candidate
 from counties.common.import_writers import WriterConflict, recover_writer, writer_status
 from counties.common.models import CountyWriter, FirstLoad, ImportCandidate, ImportOperation
 from counties.common.tax_models import (
@@ -26,12 +28,16 @@ from counties.common.tax_models import (
     TaxUnitRate,
 )
 from counties.harris.etl_pipeline.tests.test_import_publication import publish_baseline
+from counties.harris.management.commands.import_assessment_history import (
+    Command as HistoryCommand,
+)
 from counties.harris.models import BuildingDetail, ExtraFeature, PropertyRecord
 from counties.harris.tests.first_load_site import (
     HEARINGS,
     RATES,
     ZIP_CODE,
     everything,
+    hearings_file,
     market_value,
     owners_file,
     rates_file,
@@ -44,9 +50,12 @@ from counties.harris.tests.hcad_imports import (
     OWNERS,
     PARCELS,
     DefaultImportYearTestCase,
+    parcels_zip,
+    zipped,
 )
 
 ROOT = Path(__file__).resolve().parents[3]
+GUIDE = "docs/guides/import-facts/harris.md"
 YEARS = (2022, 2023, 2024, 2025, 2026)
 HISTORY = tuple(f"history_{year}" for year in YEARS)
 TABLES = (
@@ -265,7 +274,7 @@ class AdoptedTests(HarrisFirstLoadTestCase):
         before = self.rows(PropertyRecord, BuildingDetail)
         os.environ["ETL_DATA_YEAR"] = "2027"  # not the year of the published homes
 
-        self.stops("Map data", "awaiting_review")
+        self.stops("Map data", "awaiting_review", "Approve and apply it there")
 
         operation = self.last_operation()
         self.assertEqual((operation.intent, operation.status), ("gis-only", "awaiting_review"))
@@ -274,6 +283,28 @@ class AdoptedTests(HarrisFirstLoadTestCase):
         self.assertEqual(self.states()["map_data"], "missing")
         self.assertIsNone(FirstLoad.objects.get().finished_at)
         self.assertEqual(self.rows(PropertyRecord, BuildingDetail), before)
+
+        # Its advice.
+        candidate = ImportCandidate.objects.get(state="awaiting_review")
+        review_candidate(
+            candidate,
+            user=self.operator,
+            reason="The map data is new",
+            decision="approved",
+            expected_binding=captured_binding(candidate),
+        )
+        candidate.refresh_from_db()
+        apply(candidate, user=self.operator, reason="The map data is new")
+        self.start()
+        self.assert_loaded_except()
+        self.assertEqual(ImportCandidate.objects.filter(operation__intent="gis-only").count(), 1)
+
+    def test_a_blocked_import_does_not_ask_for_an_approval(self):
+        self.site[url(2026, PARCELS)] = parcels_zip("P900")
+
+        message = self.stops("Map data", "blocked")
+
+        self.assertNotIn("Approve", message)
 
     def test_fewer_homes_with_map_data_than_a_report_needs_do_not_count(self):
         self.publish_homes()
@@ -309,9 +340,14 @@ class NotOfferedTests(HarrisFirstLoadTestCase):
         stored = self.rows(AssessmentHistory)[AssessmentHistory]
         self.requested.clear()
 
-        self.start()
+        output = self.start()
 
         self.assert_loaded_except(history_2023="not_offered")
+        self.assertIn(
+            "None of its parts is missing, although it ended with an error: "
+            "HCAD has no Real Account Owner file for 2023",
+            output,
+        )
         kept = [row for row in self.rows(AssessmentHistory)[AssessmentHistory] if row in stored]
         self.assertEqual(kept, stored)
         asked = {year for year in YEARS if url(year, HEARINGS) in self.requested}
@@ -352,6 +388,79 @@ class NotOfferedTests(HarrisFirstLoadTestCase):
                 self.site[url(2024, OWNERS)] = owners_file(2024)
                 self.start()
                 self.assert_loaded_except()
+
+    def test_a_year_whose_hearing_file_is_lost_is_missing_until_it_has_its_hearing_values(self):
+        for name, content in (
+            ("no answer", 503),
+            ("damaged", b"no zip"),
+            ("no hearing file in it", zipped({"readme.txt": ""})),
+        ):
+            with self.subTest(name):
+                FirstLoad.objects.all().delete()
+                AssessmentHistory.objects.all().delete()
+                self.site[url(2024, HEARINGS)] = content
+
+                # The second start finds the rows of the first, and does not replace them.
+                for _ in range(2):
+                    message = self.stops("history of 2024", "without hearing values")
+                    self.assertNotIn(NOT_IN_DATABASE, message)
+                    self.assert_loaded_except(history_2024="missing")
+                    self.assertEqual(self.value_of_2024(), market_value(2024))
+
+                self.site[url(2024, HEARINGS)] = hearings_file(2024, ACCOUNT, 202_000)
+                self.requested.clear()
+                self.start()
+
+                self.assert_loaded_except()
+                self.assertEqual(self.value_of_2024(), 202_000)
+                self.assertEqual(set(self.requested), {url(2024, OWNERS), url(2024, HEARINGS)})
+
+    def value_of_2024(self) -> int:
+        return AssessmentHistory.objects.get(tax_year=2024, account_number=ACCOUNT).assessed_value
+
+    def test_a_lost_hearing_file_matters_only_while_its_rows_are_the_ones_it_was_lost_for(self):
+        """An operator repairs the year, and then another import of it loses the file again."""
+        self.site[url(2024, HEARINGS)] = 503
+        self.stops("history of 2024")
+        import_2024 = ("import_assessment_history", "--start-year", "2024", "--end-year", "2024")
+        self.site[url(2024, HEARINGS)] = hearings_file(2024, ACCOUNT, 202_000)
+        self.call(*import_2024)
+        self.site[url(2024, HEARINGS)] = b"no zip"
+        self.call(*import_2024, "--force-download")
+        self.assertIn("left its stored rows as they were", str(self.last_operation().warnings))
+        self.requested.clear()
+
+        self.start()
+
+        self.assert_loaded_except()
+        self.assertEqual((self.value_of_2024(), self.requested), (202_000, []))
+
+    def test_a_lost_hearing_file_counts_when_the_import_ended_as_the_year_was_committed(self):
+        """Then its operation does not say yet that the year is loaded."""
+        self.site[url(2024, HEARINGS)] = 503
+        record = HistoryCommand._record_loaded
+
+        def interrupted(command, loaded):
+            if 2024 in loaded:
+                raise KeyboardInterrupt
+            record(command, loaded)
+
+        with (
+            patch.object(HistoryCommand, "_record_loaded", interrupted),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.start()
+        self.assertEqual(self.history_years(), {2022, 2023, 2024})
+
+        self.stops("cut off", "Assessment history of 2024 (Loaded without hearing values")
+
+    def test_a_year_that_failed_is_not_said_to_be_loaded_without_hearing_values(self):
+        self.site[url(2024, HEARINGS)] = 503
+        self.stops("history of 2024")
+        AssessmentHistory.objects.filter(tax_year=2024).delete()
+        self.site[url(2024, OWNERS)] = 503
+
+        self.assertNotIn("without hearing values", self.stops("history of 2024"))
 
     def test_rates_that_are_not_adopted_are_noted_and_the_load_is_finished(self):
         self.site[url(2026, RATES)] = rates_file(2026, adopted=False)
@@ -539,28 +648,32 @@ class ProcessTests(HarrisFirstLoadTestCase):
 
     def test_a_kill_during_a_step_stops_the_next_run_which_removes_nothing(self):
         self.enterContext(patch("counties.common.first_load.sleep"))
-        for year in (2022,):
-            del self.site[url(year, OWNERS)]
+        del self.site[url(2022, OWNERS)]
         self.kill_at(f"at:{url(2026, OWNERS)}")
         self.assertEqual(FirstLoad.objects.get().running_step, "homes")
         before = self.rows(*TABLES)
 
-        self.stops("homes", "cut off", "Nothing was removed")
+        self.stops("homes", "cut off", "Nothing was removed", "Missing: Homes, Map data", GUIDE)
 
         self.assertEqual(self.rows(*TABLES), before)
-        # Its advice: recover the writer, load by hand, and start again.
+        # Its advice: recover the writer, load by hand with the commands that the guide names, and
+        # start again.
         operation = CountyWriter.objects.get().operation
         self.assertEqual(writer_status("harris"), f"Recovery required: {operation.pk}")
         with self.assertRaisesMessage(CommandError, "Recovery required"):
             self.call("import_all_data")
         recover_writer(operation, actor="operator", reason="killed")
         self.call("import_all_data")
-        self.call("etl_pipeline", "download", "--source", "Real Jur Exempt", "--year", "2026")
-        self.call("import_hcad_jur_exempt", "--tax-year", "2026")
         self.call(
-            *("import_assessment_history", "--start-year", "2022", "--end-year", "2026"),
-            "--skip-years-not-offered",
+            *("etl_pipeline", "download", "--source", "Real Jur Exempt"),
+            *("--year", "2026", "--exact-year"),
         )
+        self.call("import_hcad_jur_exempt", "--tax-year", "2026")
+        history = ("import_assessment_history", "--skip-years-not-offered")
+        self.call(*history, "--start-year", "2023", "--end-year", "2026")
+        self.stops("cut off", "Missing: Assessment history of 2022 (")
+        with self.assertRaisesMessage(CommandError, "HCAD has no Real Account Owner file"):
+            self.call(*history, "--start-year", "2022", "--end-year", "2022")
 
         self.start()
 
@@ -588,10 +701,7 @@ class ProcessTests(HarrisFirstLoadTestCase):
         )
         self.assertEqual(operations, 1)
 
-    def test_a_process_that_loses_its_lock_takes_it_again_and_finishes(self):
-        """The one that started meanwhile finds a step that it did not start, and stops."""
-        first = self.process(f"at:{url(2026, RATES)}")
-        self.read_until(first, "HOLDING")
+    def lose_runner_lock(self) -> None:
         with connection.cursor() as cursor:
             cursor.execute(
                 "SELECT pg_terminate_backend(pid, 10000) FROM pg_locks WHERE classid = %s "
@@ -600,6 +710,28 @@ class ProcessTests(HarrisFirstLoadTestCase):
                 RUNNER_LOCK,
             )
             self.assertEqual(cursor.fetchall(), [(True,)])
+
+    def test_a_process_that_lost_its_lock_to_another_stops_and_that_one_goes_on(self):
+        """The first one's homes import holds the county writer, so the second one waits for it."""
+        first = self.process(f"at:{url(2026, PARCELS)}")
+        self.read_until(first, "HOLDING")
+        self.lose_runner_lock()
+        second = self.process()
+        self.read_until(second, "waiting for import")
+
+        output, _ = first.communicate("\n", timeout=300)
+
+        self.assertEqual(first.returncode, 1, output)
+        self.assertIn("another one has started since", output)
+        self.finish(second)
+        self.assert_loaded_except()
+        self.assertEqual(ImportOperation.objects.filter(intent="full").count(), 1)
+
+    def test_a_process_that_loses_its_lock_takes_it_again_and_finishes(self):
+        """The one that started meanwhile finds a step that it did not start, and stops."""
+        first = self.process(f"at:{url(2026, RATES)}")
+        self.read_until(first, "HOLDING")
+        self.lose_runner_lock()
         second = self.process()
         output, _ = second.communicate(timeout=300)
         self.assertEqual(second.returncode, 1, output)
