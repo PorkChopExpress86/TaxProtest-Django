@@ -175,16 +175,21 @@ echo "mine" >"$repo/sub/unchanged-start"
 mutants "$REMARK" sub/start
 [[ "$output" == *"extra: ./sub/unchanged-start ./sub/unchanged-unchanged-start "* ]] || fail "one name for two files: $output"
 rm "$repo/sub/unchanged-start"
-# Without a mutant of the program, nothing is added. A file that only follows the program, or a text given
-# with -c, is no program.
+# Without a mutant of the program, nothing is added. A file that the program works on is no program.
 mutants "$LIMIT" sub/start
 [[ "$output" == *$'\n    arguments: \n    no test'* && "$output" != *unchanged* ]] || fail "a program was added: $output"
-for command in "sub/start code.py" "bash -c : code.py" "true code.py"; do
+for command in "sub/start code.py" "true code.py"; do
     # shellcheck disable=SC2086
     mutants "$LIMIT" $command
     [[ "$output" != *unchanged* ]] || fail "code.py counts as the program in '$command': $output"
 done
-rm -r "$repo/sub" "$repo/check.sh"
+# Nor is one that follows a text given with -c, or one that only has the name of a program on PATH.
+mutants "$REMARK" bash -c : sub/start
+[[ "$output" == *"SURVIVED  remark"* && "$output" != *unchanged* ]] || fail "an argument counts as the program: $output"
+cp "$repo/sub/start" "$repo/true"
+mutants "${REMARK/sub\/start/true}" true
+[[ "$output" == *"SURVIVED  remark"* && "$output" != *unchanged* ]] || fail "a file counts as the program on PATH: $output"
+rm -r "$repo/sub" "$repo/check.sh" "$repo/true"
 
 # A mutated file keeps its line ends, and a mutant's line breaks stand for them.
 printf 'a = 1\r\nb = 2\r\n' >"$repo/crlf.py"
