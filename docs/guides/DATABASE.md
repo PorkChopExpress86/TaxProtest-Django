@@ -721,15 +721,23 @@ newest certified export, and fails when BCAD's newest GIS archive is of another 
 **When an import or a warning says that BCAD lists more than one GIS archive for a year:** no import chooses
 between them, so each import that takes the archive of that year stops until BCAD lists one. To load one now, download it
 from BCAD, and the certified export of the same year too, because `--skip-download` takes both from disk. Put
-them in the download folder and run the refresh:
+them in the download folder:
 
 ```bash
 docker compose exec -T web sh -c 'cat > "$BCAD_DOWNLOAD_DIR"/bcad_gis_<year>.zip' < <GIS zip>
 docker compose exec -T web sh -c 'cat > "$BCAD_DOWNLOAD_DIR"/bcad_certified_<year>.zip' < <certified zip>
+```
+
+The refresh does not always take the zips that you put there. A zip that is the same as the one that already lay
+there at the last import gives way to the one in the kept folder. So first check which version of each zip it will
+take, as described in [Both Brazos zips from disk](#both-brazos-zips-from-disk). Then run the refresh:
+
+```bash
 docker compose exec web python manage.py refresh_brazos_annual --skip-download --year <year>
 ```
 
-`load_brazos_gis` and `enrich_brazos_coordinates` need only the GIS zip. The command for
+`load_brazos_gis` and `enrich_brazos_coordinates` need only the GIS zip. Put it in the download folder, and check
+it in the same way before you run the first command of the section that you follow. The command for
 `load_brazos_gis` is under [After `load_brazos_cad`](#after-load_brazos_cad), and the one for
 `enrich_brazos_coordinates` is under [The Brazos roll with earlier
 coordinates](#the-brazos-roll-with-earlier-coordinates).
