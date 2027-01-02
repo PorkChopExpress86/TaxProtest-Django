@@ -4,11 +4,16 @@ export const meta = {
   whenToUse: 'Before opening or merging a pull request, or when asked to review a branch',
   phases: [
     { title: 'Review', detail: 'one reviewer for standards, one for spec, one or more for correctness; with textOnly, one for the text, and one for spec in a first review; when code changed after all, the rest of the full review follows' },
-    { title: 'Verify', detail: 'one skeptic per reviewer that found something' },
+    { title: 'Verify', detail: 'once all reviewers have ended: one skeptic for each reviewer that found something, shared by those that name the same file' },
   ],
 }
 
 // scripts/tests/test_review_branch.mjs runs this with stubs in place of the agents.
+//
+// The skeptics start once all reviewers have ended. Reviewers with findings in the same file share one.
+// The result has one entry per reviewer, with its findings and the verdicts on them. A verdict names the ids of
+// the findings that it settles, also those of another reviewer. 'not checked' says that the skeptic left a
+// finding out.
 //
 // Arguments:
 //   worktree     full path of a worktree on the branch under review (required)
@@ -83,7 +88,7 @@ const FINDINGS = {
         type: 'object',
         properties: {
           title: { type: 'string' },
-          file: { type: 'string' },
+          file: { type: 'string', description: 'its path from the root of the worktree' },
           location: { type: 'string', description: 'symbol, test name or heading' },
           severity: { type: 'string', enum: ['blocking', 'should-fix', 'judgement'] },
           basis: { type: 'string', description: 'the quoted standard or spec line, or the reproduced failure' },
@@ -116,12 +121,13 @@ const VERDICTS = {
       items: {
         type: 'object',
         properties: {
+          ids: { type: 'array', items: { type: 'string' }, description: 'the ids of the findings that this settles' },
           title: { type: 'string' },
           verdict: { type: 'string', enum: ['confirmed', 'refuted', 'judgement-call'] },
           evidence: { type: 'string', description: 'what you ran or read that settles it' },
           best_fix: { type: 'string' },
         },
-        required: ['title', 'verdict', 'evidence', 'best_fix'],
+        required: ['ids', 'title', 'verdict', 'evidence', 'best_fix'],
       },
     },
   },
@@ -187,33 +193,78 @@ const FULL_REVIEW = [
 ]
 const TEXT_REVIEW = firstReview ? [textReviewer, specReviewer] : [textReviewer]
 
-const reviewWith = reviewers => pipeline(
-  reviewers,
-  reviewer =>
-    agent(COMMON + reviewer.brief, { label: `review:${reviewer.key}`, phase: 'Review', schema: reviewer.schema || FINDINGS })
-      .catch(error => ({ failed: error.message })),
-  async (review, { key }) => {
-    if (!review || review.failed) {
-      return { axis: key, error: `not reviewed: ${review ? review.failed : 'the reviewer returned nothing'}` }
-    }
-    if (review.codeChanged || !review.findings.length) return { axis: key, ...review, verdicts: [] }
-    const checked = await agent(
-      `${COMMON}
-Another reviewer (axis: ${key}) reported the findings below. Try to refute each one. Read the code and the
-quoted standard or spec line yourself, and settle anything about behaviour by running it in a copy of your own.
-"refuted" means the claim is false or the change did not cause it. "judgement-call" means it is true but
-reasonable people could leave it. Return one verdict per finding, with its title unchanged and the smallest
-right fix for each confirmed one. Test a fix before you give it: run a code fix, and check a new sentence
-against every state that it covers, as you checked the old one. Say in best_fix what you tested.
-${JSON.stringify(review.findings, null, 1)}`,
-      { label: `verify:${key}`, phase: 'Verify', schema: VERDICTS },
-    ).catch(() => null)
-    return { axis: key, ...review, verdicts: checked ? checked.verdicts : 'none: the skeptic failed' }
-  },
-)
+const reviewWith = reviewers => pipeline(reviewers, async ({ key, brief, schema = FINDINGS }) => {
+  const review = await agent(COMMON + brief, { label: `review:${key}`, phase: 'Review', schema })
+    .catch(error => ({ failed: error.message }))
+  if (!review || review.failed) {
+    return { axis: key, error: `not reviewed: ${review ? review.failed : 'the reviewer returned nothing'}` }
+  }
+  const findings = review.findings.map((finding, index) => ({ ...finding, id: `${key}-${index + 1}` }))
+  return { axis: key, ...review, findings, verdicts: [] }
+})
 
-if (!textOnly) return await reviewWith(FULL_REVIEW)
-const results = await reviewWith(TEXT_REVIEW)
-if (!results.some(entry => entry && entry.codeChanged)) return results
-log('Code changed after all, so the full review was started.')
-return [...results, ...(await reviewWith(FULL_REVIEW.filter(reviewer => !TEXT_REVIEW.includes(reviewer))))]
+// The files that a review names. Some reviewers write a path in the worktree or in their own copy, a line
+// number behind it, or several files in one field.
+const filesIn = ({ findings }) =>
+  findings
+    .flatMap(({ file }) => (file || '').split(','))
+    .map(path => path.trim().replaceAll('\\', '/').replace(/^(\.\/)+/, '').replace(/:\d+(-\d+)?$/, '').toLowerCase())
+    .filter(Boolean)
+// Two files also count as one when the whole path of one is the end of the other's, such as README.md and
+// docs/README.md. Then two reviewers share a skeptic without need.
+const isSameFile = (one, other) => one === other || one.endsWith(`/${other}`) || other.endsWith(`/${one}`)
+const shareAFile = (one, other) => filesIn(one).some(file => filesIn(other).some(path => isSameFile(file, path)))
+
+// Divide the reviews into sets, one for each skeptic: those that share a file, also through a third one.
+function setsForSkeptics(reviews) {
+  let sets = []
+  for (const review of reviews) {
+    const joined = sets.filter(set => set.some(other => shareAFile(other, review)))
+    sets = [...sets.filter(set => !joined.includes(set)), [...joined.flat(), review]]
+  }
+  return sets.map(set => reviews.filter(review => set.includes(review)))
+}
+
+async function verify(reviews) {
+  const findings = reviews.flatMap(review => review.findings)
+  const checked = await agent(
+    `${COMMON}
+Other reviewers reported the findings below. Each id starts with the axis of its reviewer. Try to refute each
+one. Read the code and the quoted standard or spec line yourself, and settle anything about behaviour by
+running it in a copy of your own.
+Several findings can describe one fault: check that fault once, and give one verdict with the ids of all of
+them, and the title of one. Every id belongs in a verdict.
+"refuted" means the claim is false or the change did not cause it. "judgement-call" means it is true but
+reasonable people could leave it. Give the smallest right fix for each confirmed one. Test a fix before you
+give it: run a code fix, and check a new sentence against every state that it covers, as you checked the old
+one. Say in best_fix what you tested.
+${JSON.stringify(findings, null, 1)}`,
+    { label: `verify:${reviews.map(review => review.axis).join('+')}`, phase: 'Verify', schema: VERDICTS },
+  ).catch(() => null)
+  if (!checked) return reviews.map(({ axis }) => [axis, 'none: the skeptic failed'])
+
+  for (const { ids, title } of checked.verdicts) {
+    if (!ids.length || ids.some(id => !findings.some(finding => finding.id === id))) {
+      log(`A skeptic gave a verdict that names no finding or an unknown one: ${title}`)
+    }
+  }
+  return reviews.map(review => {
+    const own = review.findings.map(({ id }) => id)
+    const given = checked.verdicts.filter(({ ids }) => ids.some(id => own.includes(id)))
+    const left = review.findings.filter(({ id }) => !given.some(({ ids }) => ids.includes(id)))
+    const missing = left.map(({ id, title }) => ({
+      ids: [id], title, verdict: 'not checked', evidence: 'the skeptic gave no verdict on it', best_fix: '',
+    }))
+    return [review.axis, [...given, ...missing]]
+  })
+}
+
+let entries = await reviewWith(textOnly ? TEXT_REVIEW : FULL_REVIEW)
+if (entries.some(entry => entry && entry.codeChanged)) {
+  log('Code changed after all, so the full review was started.')
+  entries = [...entries, ...(await reviewWith(FULL_REVIEW.filter(reviewer => !TEXT_REVIEW.includes(reviewer))))]
+}
+// Only now, because a reviewer that is still at work could find the same fault.
+const toCheck = entries.filter(entry => entry && !entry.error && !entry.codeChanged && entry.findings.length)
+const verdicts = new Map((await pipeline(setsForSkeptics(toCheck), verify)).flat())
+return entries.map(entry => (entry && verdicts.has(entry.axis) ? { ...entry, verdicts: verdicts.get(entry.axis) } : entry))
