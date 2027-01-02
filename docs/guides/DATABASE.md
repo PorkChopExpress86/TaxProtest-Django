@@ -1117,11 +1117,14 @@ Then check that both zips are the versions that you want. The refresh publishes 
 once, also an older zip. Only a zip that has not changed since the last import that kept its files gives way to
 the one in the newest kept folder: `show_import_sources --county brazoria` names that folder, and the zips of the
 download folder that win. The parcel layer can be of any month. Without its `.source.json` file, its date is that
-of the zip in the download folder.
+of the zip in the download folder, which a `cat` command above or below sets to the day on which you run it.
 
 If an unchanged zip gives way to another version and you want the one in the download folder, do what
 [Both Brazos zips from disk](#both-brazos-zips-from-disk) says about that. It holds here too, with the folder and
-the zip names of Brazoria, and `load_brazoria_cad` in place of `load_brazos_cad`.
+the zip names of Brazoria, and `load_brazoria_cad` in place of `load_brazos_cad`. If a `.source.json` file lies
+beside the zip in the download folder, save it and put it back together with the zip, and copy the kept zip with
+the `zip*` command in step 1 of [the steps above](#a-lost-file-of-a-brazoria-import). Otherwise the import does not
+know which of BCAD's files the zip is, and dates the parcel layer on the day that you put it back.
 
 If that kept folder has no `brazoria_parcels_w_owner.zip`, because a recovery import left it out, an unchanged one
 in the download folder is not taken either, and the refresh fails. Putting the same zip there again changes

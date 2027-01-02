@@ -334,7 +334,7 @@ class Command(BaseCommand):
             self.show_removed(label, selection)
 
     def show_removed(self, label: str, selection: SourceSelection | None) -> None:
-        """Name what was removed by hand. Without a ``selection`` nothing was compared."""
+        """Name what is gone since then. Without a ``selection`` nothing was compared."""
         if selection is not None and selection.removed_from_base:
             self.say(
                 f"Removed from the {label} since then, so the next import starts without: "
