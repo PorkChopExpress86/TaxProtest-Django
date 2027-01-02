@@ -99,9 +99,10 @@ Run the scripts in Git Bash. They work as this guide says, with these difference
 - **`make`:** only the `Makefile` needs it, whose targets are short forms of `scripts/dc` and `docker compose`
   commands. Install it with `winget install -e --id ezwinports.make`, and open a new terminal.
 - **Shell tests:** `scripts/dc shell-tests` runs them on Linux, as CI does, and is the fast way. It shows
-  nothing about Git Bash: what a script does there needs `bash scripts/tests/<test>` too. Several tests then
-  need `jq`. Install it with `winget install -e --id jqlang.jq`, and open a new terminal. A line that starts
-  with `SKIP:` names a case that Windows cannot run.
+  nothing about Git Bash: what a script does there needs `bash scripts/tests/<test>` too. Leave out
+  `test_deploy.sh`, because `scripts/deploy.sh` runs only on the Linux server. Several tests then need `jq`.
+  Install it with `winget install -e --id jqlang.jq`, and open a new terminal. A line that starts with `SKIP:`
+  names a case that Windows cannot run.
 - **Time:** in Git Bash the shell tests take far longer. On a busy computer `test_deploy.sh` took 17 minutes;
   `test_ci_wait.sh`, `test_ticket.sh` and `test_worktree_done.sh` a little over 4 minutes each; `test_dc.sh`,
   `test_mutants.sh`, `test_production_status.sh`, `test_setup.sh`, `test_throwaway_stack.sh` and
