@@ -457,6 +457,7 @@ class Command(BaseCommand):
         try:
             yield
         except BaseException:
+            # After an error in a dry run, ``_remove_scratch`` removes the whole scratch folder.
             if not keep and not dry_run and extract_dir.exists():
                 # Not fenced, because the error can be that the county writer was lost. Only this
                 # operation uses the folder: no later import starts from the files of a failed one.
@@ -470,7 +471,7 @@ class Command(BaseCommand):
         if keep:
             return
         if dry_run:
-            # ``_remove_scratch`` tries again at the end, and warns. It also follows an error.
+            # ``_remove_scratch`` tries again at the end, and warns.
             with suppress(OSError):
                 shutil.rmtree(extract_dir)
             return

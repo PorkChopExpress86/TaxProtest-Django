@@ -14,8 +14,9 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   candidate awaits review, or is blocked because an outcome has no ready property. Read the message or
   Django admin to know whether data was published.
 - While a candidate waits in Django admin, run no other Brazos command that changes data: both enrich
-  commands with --apply, and import_brazos_tax_rates when it adds or removes a rate, can make the
-  candidate impossible to approve or apply. It must then be imported again.
+  commands with --apply, import_brazos_tax_rates when it adds or removes a rate, and
+  import_brazos_assessment_history for the candidate's year, can make the candidate impossible to approve
+  or apply. It must then be imported again.
 - Every command here, also a dry run or a measurement, reserves the Brazos writer, so only one runs at a
   time. After a kill the next command can be refused with "Recovery required": try again first, and if it
   is refused again, recover the county writer in Django admin and run again.
@@ -143,7 +144,7 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 ## `import_brazos_assessment_history`
 
 - **Needs:** Nothing must be loaded first. It loads every account in a year's file, also those without a
-  published home, so it can run before or after a property import.
+  published home, so it can run before or after a property import, but not while a candidate waits.
 - **Year:** --start-year and --end-year; the default is 5 years (--years) ending with the newest year on
   BCAD's certified page. --skip-download requires --end-year. A year BCAD has not posted, or lists more
   than one export for, is skipped with a warning and recorded in BrazosHistoricalCoverage as unavailable,

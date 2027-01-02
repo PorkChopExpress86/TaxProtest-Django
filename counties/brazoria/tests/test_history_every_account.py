@@ -142,7 +142,7 @@ class UnpackedFilesTests(HistoryYearsTestCase):
         operation = self.load_all("--skip-extract")
         self.assertEqual(self.years_in(self.copy_of(operation)), years)
 
-    def test_files_that_an_earlier_import_unpacked_go_with_a_year_that_has_no_zip(self):
+    def test_a_year_without_a_zip_loses_its_files_in_the_import_s_copy_only(self):
         by_hand = self.extracted / "2024"
         by_hand.mkdir()
         (by_hand / "left.txt").write_text("kept by hand")

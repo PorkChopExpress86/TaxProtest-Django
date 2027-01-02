@@ -169,7 +169,7 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 ## `import_brazoria_assessment_history`
 
 - **Needs:** Nothing has to be loaded first. It loads every account in a year's file, also those without a
-  published home, so it can run before or after a property import.
+  published home, so it can run before or after a property import, but not while a candidate waits.
 - **Year:** --start-year, --end-year and --years (by default 5 years, the end year included). The default
   end year is the tax_year of the active snapshot, and only without one the newest year BCAD offers,
   although the help says the newest; with --skip-download and no active snapshot, --end-year is required.

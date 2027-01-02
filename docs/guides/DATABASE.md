@@ -524,8 +524,8 @@ docker compose exec web python manage.py import_brazos_assessment_history
 
 Command 3 loads every account of each year's file and needs no published homes, so a home that is published
 later has its older years already. If command 1 ends with a candidate that is held for review, approve and
-apply it ([Data imports](../../README.md#data-imports)) before you import the rates: a held candidate can no
-longer be approved once new rates have changed what it supports.
+apply it ([Data imports](../../README.md#data-imports)) before you run commands 2 and 3: new rates, and new
+history of its year, can make a held candidate impossible to approve or apply.
 
 Command 3 saves each year as soon as it has checked it. After a failed import, the good years before the
 error are loaded, and later years are as they were. Until the import is run again without an error, the
