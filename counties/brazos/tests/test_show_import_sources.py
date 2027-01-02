@@ -39,10 +39,13 @@ from counties.brazos.tests.test_files_after_recovery import (
     KEPT,
     PARCELS,
     REFRESH,
+    SECOND,
+    THIRD,
     Export,
     RecoveredFilesTestCase,
+    sha256,
 )
-from counties.common.models import ImportOperation
+from counties.common.models import ImportCandidate, ImportOperation
 
 
 class ShowBrazosImportSourcesTests(EnrichmentTestCase):
@@ -206,6 +209,157 @@ class LostFilesWithOtherYearsOfferedTests(RecoveredFilesTestCase):
 
         self.assert_published(operation, self.PUBLISHED)
         self.assertNotIn("The next import stops", self.show())
+
+    # ------------------------------------- which version the refresh from disk takes (#782)
+
+    def place(self, *contents: bytes) -> None:
+        """Put these zips of the published year in the download folder, the certified one first."""
+        for name, content in zip(FIRST.names, contents, strict=False):
+            (self.downloads / name).write_bytes(content)
+
+    def assert_used(
+        self, certified: Export, parcels: Export, *, kept: ImportOperation | None, placed: str = ""
+    ) -> ImportOperation:
+        """The refresh publishes these versions without a warning, and ``show`` tells them before.
+
+        ``kept`` is the import whose folder it names, and ``placed`` the zips that it says win over
+        those in there. Without ``kept`` all are from the download folder.
+        """
+        output = self.show().partition("\n\n")[0]  # The part about the download folder.
+        start = f"the folder of import {kept.pk}:" if kept else "the download folder itself"
+        self.assertIn(f"The next import starts from {start}", output)
+        self.assertEqual(
+            re.findall(r"Changed in the download folder since then, which wins: (.*)", output),
+            [placed] if placed else [],
+        )
+
+        operation = self.run_import(REFRESH, KEPT, "--year", "2026")
+
+        candidate = ImportCandidate.objects.get(operation=operation)
+        self.assertEqual((candidate.state, operation.warnings), ("published", []))
+        self.assertEqual(
+            {
+                Path(each["path"]).name: each["sha256"]
+                for each in candidate.sources
+                if each["path"].endswith(".zip")
+            },
+            {
+                FIRST.names[0]: sha256(certified.certified),
+                FIRST.names[1]: sha256(parcels.parcels),
+            },
+        )
+        home = PropertyAccount.objects.get(tax_year=2026)
+        self.assertEqual(home.assessed_value, certified.value)
+        return operation
+
+    def test_an_unchanged_zip_gives_way_to_the_kept_one(self):
+        """The newer zips that a recovery replaced are not loaded, also when put there again."""
+        first = self.publish_export(FIRST)
+        self.place(SECOND.certified, SECOND.parcels)
+        self.assert_used(SECOND, SECOND, kept=None)
+        recovery = self.restore_and_apply(first)
+
+        again = self.assert_used(FIRST, FIRST, kept=recovery)
+        self.place(SECOND.certified, SECOND.parcels)
+        self.assert_used(FIRST, FIRST, kept=again)
+
+    def test_an_unchanged_older_zip_is_loaded_again_after_a_recovery(self):
+        self.place(FIRST.certified, FIRST.parcels)
+        first = self.assert_used(FIRST, FIRST, kept=None)
+        second = self.publish_export(SECOND, REFRESH, "--force")
+        self.place(FIRST.certified, FIRST.parcels)
+        self.assert_used(SECOND, SECOND, kept=second)
+
+        recovery = self.restore_and_apply(first)
+
+        self.assert_used(FIRST, FIRST, kept=recovery)
+
+    def test_a_changed_zip_wins_over_the_kept_one(self):
+        """Each zip by itself, also an older one."""
+        second = self.publish_export(SECOND)
+        certified, parcels = FIRST.names
+        self.place(FIRST.certified)
+        mixed = self.assert_used(FIRST, SECOND, kept=second, placed=certified)
+        self.place(FIRST.certified, FIRST.parcels)
+        self.assert_used(FIRST, FIRST, kept=mixed, placed=parcels)
+        self.place(THIRD.certified, THIRD.parcels)
+        self.assert_used(THIRD, THIRD, kept=None)
+
+    def make_it_count_as_changed(self, kept: ImportOperation, *names: str) -> ImportOperation:
+        """The guide's steps for these zips of the download folder. Return the dry run."""
+        folder = self.downloads / ".imports" / str(kept.pk)
+        certified, layer = FIRST.names
+        saved = {name: (self.downloads / name).read_bytes() for name in names}
+        if not (folder / layer).exists():
+            saved[layer] = (self.downloads / layer).read_bytes()
+            (self.downloads / layer).unlink()
+        for name in names:
+            if (folder / name).exists():
+                shutil.copy(folder / name, self.downloads)
+        home = PropertyAccount.objects.values().get(tax_year=2026)
+
+        dry_run = self.run_import(CAD, KEPT, "--year", "2026", "--dry-run")
+
+        self.assertFalse(ImportCandidate.objects.filter(operation=dry_run).exists())
+        self.assertEqual(PropertyAccount.objects.values().get(tax_year=2026), home)
+        for name, content in saved.items():
+            (self.downloads / name).write_bytes(content)
+        return dry_run
+
+    def test_an_unchanged_zip_that_was_never_published(self):
+        """A dry run with the kept zip in its place makes each zip count as changed."""
+        self.place(FIRST.certified, FIRST.parcels)
+        kept = self.publish_export(SECOND, REFRESH, "--force")
+
+        for name, parcels in zip(FIRST.names, (SECOND, FIRST), strict=True):
+            dry_run = self.make_it_count_as_changed(kept, name)
+            kept = self.assert_used(FIRST, parcels, kept=dry_run, placed=name)
+
+    def recover_without_the_gis_zip(self) -> ImportOperation:
+        """Restore a roll that had no GIS zip of its year, and lose the files it replaced."""
+        first = self.publish_export(FIRST, CAD)
+        self.place(SECOND.certified, SECOND.parcels)
+        second = self.run_import(REFRESH, KEPT, "--year", "2026")
+        recovery = self.restore_and_apply(first)
+        shutil.rmtree(self.downloads / ".imports" / str(second.pk))
+        return recovery
+
+    def test_an_unchanged_zip_that_a_recovery_cannot_bring_back(self):
+        recovery = self.recover_without_the_gis_zip()
+        certified, layer = FIRST.names
+
+        dry_run = self.make_it_count_as_changed(recovery, layer)
+        mixed = self.assert_used(FIRST, SECOND, kept=dry_run, placed=layer)
+        dry_run = self.make_it_count_as_changed(mixed, certified)
+        self.assert_used(SECOND, SECOND, kept=dry_run, placed=certified)
+
+    def test_both_unchanged_zips_that_a_recovery_cannot_bring_back(self):
+        recovery = self.recover_without_the_gis_zip()
+
+        self.make_it_count_as_changed(recovery, *FIRST.names)
+
+        self.assert_used(SECOND, SECOND, kept=None)
+
+    def test_the_kept_gis_zip_is_of_an_earlier_year(self):
+        """That zip does not stand in for the one of the published year."""
+        self.publish_export(EARLIER)
+        recovery = self.recover_without_the_gis_zip()
+        kept = self.downloads / ".imports" / str(recovery.pk)
+        self.assertEqual([each.name for each in kept.glob("bcad_gis_*")], [EARLIER.names[1]])
+
+        dry_run = self.make_it_count_as_changed(recovery, FIRST.names[0])
+
+        self.assert_used(SECOND, SECOND, kept=dry_run, placed=", ".join(FIRST.names))
+
+    def test_an_unchanged_zip_without_a_kept_one_stops_the_refresh(self):
+        """The recovery left the replaced GIS zip out, and the restored dataset had none."""
+        first = self.publish_export(FIRST, CAD)
+        self.place(SECOND.certified, SECOND.parcels)
+        self.assert_used(SECOND, SECOND, kept=None)
+        self.restore_and_apply(first)
+        self.assertNotIn("Changed in the download folder", self.show())
+
+        self.assert_fails(REFRESH, KEPT, "--year", "2026", error="no BCAD GIS archive")
 
     def test_the_gis_zip_after_load_brazos_cad(self):
         published = self.publish_export(self.PUBLISHED)

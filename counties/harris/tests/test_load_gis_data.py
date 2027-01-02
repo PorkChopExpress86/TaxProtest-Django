@@ -303,7 +303,7 @@ class SkipDownloadTests(HcadSite, TransactionTestCase):
         operation = ImportOperation.objects.first()
         self.assertEqual(operation.status, "failed")
         stored = [*operation.warnings, *operation.errors]
-        self.assertIn("Invalid ZIP file: File is not a zip file", stored)
+        self.assertIn("Invalid ZIP file Parcels.zip: File is not a zip file", stored)
         self.assert_stored(OLDER)
 
         # Only the content counts: a zip at the same address loads.

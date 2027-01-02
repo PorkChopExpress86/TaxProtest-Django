@@ -909,17 +909,53 @@ For a zip in a kept folder, use the copy commands in step 1 of [the steps above]
 For one that you downloaded from BCAD's pages, use its `cat` command at the end of [When BCAD posts other
 Brazos files](#when-bcad-posts-other-brazos-files), but not yet the refresh after it.
 
-Then check that both zips are the versions that you want. If one is not, replace it with the same commands. The
-refresh publishes what lies there, usually at once, also an older zip or one that a recovery import had
-replaced. Do not rely on a warning such as `Using ..., not ..., which import ... downloaded later`: it comes
-only for some of these zips.
+Then check which version of each zip the refresh will take. This command says it in its part about the download
+folder, with the size and date of each zip:
+
+```bash
+docker compose exec web python manage.py show_import_sources --county brazos
+```
+
+- **If the next import starts from the folder of an import**, a zip of the download folder is taken only when it
+  has changed since that import, also when it is an older one. The command names such zips after
+  `Changed in the download folder since then, which wins`. Of any other zip, the refresh takes the version in
+  that kept folder. If that folder has none, because a recovery import left the zip out, the refresh fails.
+- **If the next import starts from the download folder itself**, both zips are taken from there.
+
+If a version is not the one that you want, put the right zip in the download folder with the same commands, and
+check again. Putting the zip there that already lies there changes nothing. If that is the one that you want, and
+it was published before, restore its dataset with a recovery import
+([Which source files an import uses](#which-source-files-an-import-uses)). If it was never published, or a
+recovery import can no longer restore its dataset, make it count as changed:
+
+1. Save it outside the download folder, because step 2 overwrites or deletes it there. If the kept folder has no
+   `bcad_gis_<year>.zip`, save the one in the download folder too, whichever zip you want:
+
+   ```bash
+   docker compose exec -T web sh -c 'cat "$BCAD_DOWNLOAD_DIR"/<name of the zip>' > <name of the zip>
+   ```
+
+2. Copy the zip of that name from the kept folder to the download folder. If the kept folder has no
+   `bcad_gis_<year>.zip`, delete the one in the download folder. Then run this, whichever zip you want. It
+   publishes nothing:
+
+   ```bash
+   docker compose exec web python manage.py load_brazos_cad --skip-download --year <year> --dry-run
+   ```
+
+   If you stop here, the next import starts from what the kept folder had, as before.
+3. Put each zip that you saved in the download folder again with its `cat` command, and check again.
+
+The refresh usually publishes at once. Do not rely on a warning such as `Using ..., not ..., which import ...
+downloaded later`: it comes only for some zips.
 
 ```bash
 docker compose exec web python manage.py refresh_brazos_annual --skip-download --year <year>
 ```
 
-`--skip-download` reads only the download folder and the newest kept folder, so a zip in an older kept folder
-must be copied first. If one of the two zips is missing, the command fails and changes nothing.
+`--skip-download` reads only the download folder and the kept folder that `show_import_sources` says the next
+import starts from, so a zip in another kept folder must be copied first. If one of the two zips is missing, the
+command fails and changes nothing.
 
 ##### The Brazos roll with earlier coordinates
 

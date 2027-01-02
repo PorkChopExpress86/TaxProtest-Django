@@ -529,6 +529,30 @@ class HarrisExchangeTests(Publishes, HarrisCandidateContract, TransactionTestCas
         self.candidate.refresh_from_db()
         self.assertEqual(self.candidate.state, "approved")
 
+    def test_the_rest_of_the_publication_keeps_its_usual_lock_timeout(self):
+        """Only the locks of the exchange use its short one."""
+        self.approve()
+        timeouts = []
+
+        def at_the_exchange(execute, sql, params, many, context):
+            if sql.startswith("CREATE SCHEMA"):
+                with connection.cursor() as cursor:
+                    cursor.execute("SHOW lock_timeout")
+                    timeouts.append(cursor.fetchone()[0])
+            return execute(sql, params, many, context)
+
+        with connection.cursor() as cursor:
+            cursor.execute("SET lock_timeout = '11s'")
+        try:
+            with connection.execute_wrapper(at_the_exchange):
+                self.publish()
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute("RESET lock_timeout")
+
+        self.assertEqual(timeouts, ["11s"])
+        self.assertEqual(self.candidate.state, "published")
+
     def test_an_open_reader_sees_the_new_dataset_after_publication(self):
         self.approve()
         reader = connections.create_connection("default")

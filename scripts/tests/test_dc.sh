@@ -422,6 +422,26 @@ grep -q " run .*-v $(as_git_prints /data/hcad):/hcad:ro .*taxprotest-dev python 
 TAXPROTEST_IMPORT_SOURCES=/data/kept run_dc "$worktree" python measure.py
 grep -q " run .*-v $(as_git_prints /data/kept):/sources:ro .*taxprotest-dev python measure.py$" "$dc_log" ||
     fail "TAXPROTEST_IMPORT_SOURCES was not mounted read-only"
+# Docker takes a bare name for a volume and mounts an empty one, without an error. So a relative path becomes an
+# absolute one. The folder does not have to exist.
+mounted_from() {
+    local folder="$1" path="$2" expected="$3" target source
+    (cd "$folder" && TAXPROTEST_HCAD_EXTRACT="$path" TAXPROTEST_IMPORT_SOURCES="$path" run_dc "$worktree" ls)
+    for target in hcad sources; do
+        source="$(sed -n "s|^.* run .*-v \([^ ]*\):/$target:ro .*|\1|p" "$dc_log")"
+        [[ "$source" = /* || "$source" = [A-Z]:/* ]] || fail "$path was mounted at /$target as '$source'"
+        # Without following a link (-s), because Docker does not follow one before a .. either.
+        [ "$(realpath -ms "$source")" = "$(realpath -ms "$(as_git_prints "$expected")")" ] ||
+            fail "$path in $folder was mounted at /$target as '$source'"
+    done
+}
+mkdir -p "$TEST_ROOT/data/below"
+for path in kept ./kept below/kept; do mounted_from "$TEST_ROOT/data" "$path" "$TEST_ROOT/data/$path"; done
+mounted_from "$TEST_ROOT/data/below" ../kept "$TEST_ROOT/data/kept"
+# In a folder that was entered through a link, `ls ../kept` lists the one beside the real folder.
+if symlink "$TEST_ROOT/data/below" "$TEST_ROOT/linked" "a mount from a folder behind a link"; then
+    mounted_from "$TEST_ROOT/linked" ../kept "$TEST_ROOT/data/kept"
+fi
 
 # Git Bash on Windows rewrites /app/x for a Windows program such as docker, unless MSYS_NO_PATHCONV is set. Then
 # it leaves the host's paths alone too, so scripts/dc converts those with cygpath. Here cygpath is a fake, and the

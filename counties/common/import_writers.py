@@ -4,6 +4,7 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import timedelta
 from pathlib import Path
 from time import sleep
 from uuid import UUID
@@ -44,6 +45,11 @@ LOST_SESSION_RECOVERED_WARNING = (
 
 # A database that restarts refuses sessions at first. The tries are a second apart.
 _RECONNECT_TRIES = 60
+
+# Django's clock sets ``writer_held_at``, and the clock of Postgres sets ``backend_start``. An
+# import's own session can start just before it holds the writer, so a small difference between the
+# clocks could make it look later. A start within the margin is refused.
+_CLOCK_MARGIN = timedelta(seconds=5)
 
 # Two-key advisory locks live apart from the one-key county writer locks; the first
 # key names this lock family, the second is drawn from the operation's id.
@@ -338,14 +344,25 @@ def recover_writer(operation: ImportOperation, *, actor: str, reason: str) -> No
                 )
             with connection.cursor() as cursor:
                 cursor.execute(
-                    "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = %s)",
+                    "SELECT backend_start FROM pg_stat_activity WHERE pid = %s",
                     [writer.backend_pid],
                 )
-                if cursor.fetchone()[0]:
+                session = cursor.fetchone()
+            fenced = ImportOperation.objects.select_for_update().get(pk=operation.pk)
+            if session is not None:
+                # After a restart of Postgres, another session can have the number of the dead one.
+                # It is surely another one only when it started after the import held the writer.
+                started, held_at = session[0], fenced.writer_held_at
+                evidence = {
+                    "writer_held_at": held_at and held_at.isoformat(),
+                    "backend_start": started and started.isoformat(),
+                }
+                if started is None or held_at is None or started <= held_at + _CLOCK_MARGIN:
                     raise RecoveryRejected(
                         "Unable to verify release: original database session is still present"
                     )
             evidence = {
+                **evidence,
                 "database session ended": True,
                 "backend_pid": writer.backend_pid,
                 "fenced_operation": str(operation.pk),
@@ -353,7 +370,6 @@ def recover_writer(operation: ImportOperation, *, actor: str, reason: str) -> No
             writer.operation = None
             writer.backend_pid = None
             writer.save()
-            fenced = ImportOperation.objects.select_for_update().get(pk=operation.pk)
             # A preparation's candidate and schema are retired by the next writer's
             # reconciliation, which needs its operation still unfinished.
             if (
