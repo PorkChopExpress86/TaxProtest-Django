@@ -1119,6 +1119,32 @@ the one in the newest kept folder: `show_import_sources --county brazoria` names
 download folder that win. The parcel layer can be of any month. Without its `.source.json` file, its date is that
 of the zip in the download folder.
 
+If an unchanged zip gives way to another version and you want the one in the download folder, do what
+[Both Brazos zips from disk](#both-brazos-zips-from-disk) says about that. It holds here too, with the folder and
+the zip names of Brazoria, and `load_brazoria_cad` in place of `load_brazos_cad`.
+
+If that kept folder has no `brazoria_parcels_w_owner.zip`, because a recovery import left it out, an unchanged one
+in the download folder is not taken either, and the refresh fails. Putting the same zip there again changes
+nothing. To use that zip, do one of these:
+
+- **To go back to the dataset that it was published with**, restore that dataset with a recovery import, while its
+  files are kept ([Which source files an import uses](#which-source-files-an-import-uses)). This brings its roll
+  back too, and no refresh is needed.
+- **To keep the published roll**, make the zip count as changed. Save it outside the download folder, delete it
+  there, and do a dry run, which publishes nothing:
+
+  ```bash
+  docker compose exec -T web sh -c 'cat "${BRAZORIA_DOWNLOAD_DIR:-/app/counties/brazoria/var/downloads}"/brazoria_parcels_w_owner.zip' > brazoria_parcels_w_owner.zip &&
+    docker compose exec web sh -c 'rm "${BRAZORIA_DOWNLOAD_DIR:-/app/counties/brazoria/var/downloads}"/brazoria_parcels_w_owner.zip'
+  docker compose exec web python manage.py load_brazoria_cad --skip-download --dry-run --year <year>
+  ```
+
+  Put the zip back with its `cat` command above, and check again. Until it is back, a refresh from disk fails as
+  before. The candidate of the refresh then waits for a review, as
+  [after `load_brazoria_cad`](#after-load_brazoria_cad).
+
+When both versions are right, run the refresh:
+
 ```bash
 docker compose exec web python manage.py refresh_brazoria_annual --skip-download --year <year>
 ```
@@ -1131,7 +1157,9 @@ must be copied first. If one of the two zips is missing, the command fails and c
 When `load_brazoria_cad` has published, no home has coordinates or a state code, so there are no comparables and
 reports. To load only the parcel layer, use the first of these commands. The second takes the parcel zip from
 disk, for when BCAD's page cannot be used: put it in the download folder as [above](#both-brazoria-zips-from-disk),
-if it is not there or in the newest kept folder.
+if it is not there or in the newest kept folder. An unchanged zip gives way to that folder here too, and when the
+folder has none, this command fails as the refresh does: check as [described there](#both-brazoria-zips-from-disk)
+before you run it. The first command downloads BCAD's layer, so this does not affect it.
 
 ```bash
 docker compose exec web python manage.py load_brazoria_gis --year <year>
