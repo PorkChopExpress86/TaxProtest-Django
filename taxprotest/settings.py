@@ -307,6 +307,12 @@ REQUESTS_PER_MINUTE = {
     "export": _env_int("EXPORT_REQUESTS_PER_MINUTE", 5),
 }
 
+# The admin login refuses a username from one address for LOCKOUT_MINUTES after this many failures
+# within FAILURE_MINUTES; 0 failures is no lockout.
+ADMIN_LOGIN_FAILURES = _env_int("ADMIN_LOGIN_FAILURES", 5)
+ADMIN_LOGIN_FAILURE_MINUTES = _env_int("ADMIN_LOGIN_FAILURE_MINUTES", 15)
+ADMIN_LOGIN_LOCKOUT_MINUTES = _env_int("ADMIN_LOGIN_LOCKOUT_MINUTES", 15)
+
 # Standardized logging across Django and Celery
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO")
 

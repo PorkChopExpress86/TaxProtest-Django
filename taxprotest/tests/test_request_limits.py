@@ -211,7 +211,8 @@ import django
 django.setup()
 from django.conf import settings
 print(json.dumps({name: getattr(settings, name) for name in (
-    "CACHES", "TRUST_X_REAL_IP", "REQUESTS_PER_MINUTE",
+    "CACHES", "TRUST_X_REAL_IP", "REQUESTS_PER_MINUTE", "ADMIN_LOGIN_FAILURES",
+    "ADMIN_LOGIN_FAILURE_MINUTES", "ADMIN_LOGIN_LOCKOUT_MINUTES",
 )}))
 """
 
@@ -231,11 +232,19 @@ class SettingsTests(SimpleTestCase):
         self.assertEqual(process.returncode, 0, process.stderr)
         return json.loads(process.stdout)
 
+    def login_policy(self, settings: dict) -> tuple[int, int, int]:
+        return (
+            settings["ADMIN_LOGIN_FAILURES"],
+            settings["ADMIN_LOGIN_FAILURE_MINUTES"],
+            settings["ADMIN_LOGIN_LOCKOUT_MINUTES"],
+        )
+
     def test_the_defaults_need_no_variable(self):
         settings = self.read()
 
         self.assertIs(settings["TRUST_X_REAL_IP"], False)
         self.assertEqual(settings["REQUESTS_PER_MINUTE"], {"search": 60, "report": 30, "export": 5})
+        self.assertEqual(self.login_policy(settings), (5, 15, 15))
         default = settings["CACHES"]["default"]
         self.assertEqual(default["BACKEND"], "django.core.cache.backends.redis.RedisCache")
         self.assertEqual(default["LOCATION"], "redis://redis:6379/1")
@@ -249,11 +258,15 @@ class SettingsTests(SimpleTestCase):
             SEARCH_REQUESTS_PER_MINUTE="7",
             REPORT_REQUESTS_PER_MINUTE="",
             EXPORT_REQUESTS_PER_MINUTE="0",
+            ADMIN_LOGIN_FAILURES="3",
+            ADMIN_LOGIN_FAILURE_MINUTES="4",
+            ADMIN_LOGIN_LOCKOUT_MINUTES="60",
         )
 
         self.assertIs(settings["TRUST_X_REAL_IP"], True)
         self.assertEqual(settings["CACHES"]["default"]["LOCATION"], "redis://elsewhere:6379/3")
         self.assertEqual(settings["REQUESTS_PER_MINUTE"], {"search": 7, "report": 30, "export": 0})
+        self.assertEqual(self.login_policy(settings), (3, 4, 60))
 
 
 class ComposeTests(SimpleTestCase):
