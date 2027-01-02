@@ -52,6 +52,8 @@ STOPPED_WRITER_LOOKS = 5
 RECONNECT_TRIES = 60
 
 TAX_MODELS = (AssessmentHistory, TaxUnitRate, PropertyJurisdictionExemption)
+#: A county's reason for a missing part that it knows nothing more about.
+NOT_LOADED = "Not loaded yet"
 NOT_IN_DATABASE = "The step ended without an error, but the data is not in the database"
 
 
@@ -293,6 +295,7 @@ class _CountyRun:
         try:
             self._lock.ensure()
         except FirstLoadStopped:
+            connection.close()  # what ended the lock's session can have ended this one too
             self._marked(step).update(running_step="")
             raise
 
@@ -444,7 +447,8 @@ def _judged(
 ) -> list[Part]:
     """Add to what the county found what only the stored state or the step that just ran knows.
 
-    Both can only explain a missing part, and only for the year that is published now.
+    Both can only explain a missing part, and only for the year that is published now. A reason of
+    the county's own is newer than the stored state.
     """
     stored = {
         (part["key"], part["year"]): Part(**{**part, "state": PartState(part["state"])})
@@ -461,8 +465,9 @@ def _judged(
                 part = replace(
                     part, state=report.state, reason=report.reason, tries=before.tries + 1
                 )
-            elif before.state is PartState.NOT_OFFERED or (
-                before.state is PartState.MISSING and before.tries
+            elif part.reason == NOT_LOADED and (
+                before.state is PartState.NOT_OFFERED
+                or (before.state is PartState.MISSING and before.tries)
             ):
                 part = replace(part, state=before.state, reason=before.reason)
         judged.append(part)

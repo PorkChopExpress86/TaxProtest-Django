@@ -17,6 +17,7 @@ from django.db import connection
 from django.test import TransactionTestCase, override_settings
 
 from counties.common.first_load import (
+    NOT_LOADED,
     RUNNER_LOCK,
     FirstLoadCounty,
     FirstLoadStopped,
@@ -65,7 +66,7 @@ class StandIn:
                 key.title(),
                 key,
                 LOADED if key in self.loaded else MISSING,
-                "" if key in self.loaded else "Not loaded yet",
+                "" if key in self.loaded else NOT_LOADED,
                 self.year,
                 waits=key in self.waiting,
             )
@@ -609,6 +610,7 @@ class RunnerLockTests(FirstLoadTestCase):
             if self.stand_in.looks == 2:
                 self.end_lock_session()
                 self.replacement = self.take_runner_lock()
+                end_session()  # as a restart of the database does
             return parts
 
         self.stand_in.parts = replaced_afterwards

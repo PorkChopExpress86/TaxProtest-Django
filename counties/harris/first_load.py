@@ -10,7 +10,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError, OutputWrapper
 from django.db.models import Q
 
-from counties.common.first_load import FirstLoadCounty, Part, PartState, Step
+from counties.common.first_load import NOT_LOADED, FirstLoadCounty, Part, PartState, Step
 from counties.common.import_audit import interruption_behind
 from counties.common.import_disposition import ImportDispositionKind, disposition_for
 from counties.common.import_states import CandidateState
@@ -42,7 +42,6 @@ HISTORY = "history"
 # The keys of the steps. The homes step has the name of its first part.
 RATES_STEP = "rates"
 
-NOT_LOADED = "Not loaded yet"
 NOT_ADOPTED = "The HCAD file has no adopted rate for this year yet"
 HEARINGS_LOST = (
     "Loaded without hearing values, because its hearing file could not be downloaded or read"

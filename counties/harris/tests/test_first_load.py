@@ -285,6 +285,12 @@ class AdoptedTests(HarrisFirstLoadTestCase):
         self.assertEqual(self.rows(PropertyRecord, BuildingDetail), before)
 
         # Its advice.
+        self.approve_and_apply()
+        self.start()
+        self.assert_loaded_except()
+        self.assertEqual(ImportCandidate.objects.filter(operation__intent="gis-only").count(), 1)
+
+    def approve_and_apply(self) -> None:
         candidate = ImportCandidate.objects.get(state="awaiting_review")
         review_candidate(
             candidate,
@@ -295,9 +301,35 @@ class AdoptedTests(HarrisFirstLoadTestCase):
         )
         candidate.refresh_from_db()
         apply(candidate, user=self.operator, reason="The map data is new")
+
+    def test_the_advice_for_map_data_after_a_cut_off_step_takes_the_published_year(self):
+        """Its step was cut off, and since January the clock has another year than the homes."""
+        self.assertTrue(self.run_import("property-and-building", 2026).wrote_data)
+        os.environ["ETL_DATA_YEAR"] = "2027"
+        with (
+            patch("counties.harris.first_load.run_harris_import", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.start()
+        self.stops("cut off", "Missing: Map data", "harris.md")
+
+        # The commands that the guide gives there.
+        self.call("import_all_data", "--skip-property", "--skip-building")
+        self.approve_and_apply()
+        self.call(
+            *("etl_pipeline", "download", "--source", "Real Jur Exempt"),
+            *("--year", "2026", "--exact-year"),
+        )
+        self.call("import_hcad_jur_exempt", "--tax-year", "2026")
+        self.call(
+            *("import_assessment_history", "--start-year", "2022", "--end-year", "2026"),
+            "--skip-years-not-offered",
+        )
+
         self.start()
+
         self.assert_loaded_except()
-        self.assertEqual(ImportCandidate.objects.filter(operation__intent="gis-only").count(), 1)
+        self.assertFalse([address for address in self.requested if "2027" in address])
 
     def test_a_blocked_import_does_not_ask_for_an_approval(self):
         self.site[url(2026, PARCELS)] = parcels_zip("P900")
@@ -436,7 +468,14 @@ class NotOfferedTests(HarrisFirstLoadTestCase):
         self.assertEqual((self.value_of_2024(), self.requested), (202_000, []))
 
     def test_a_lost_hearing_file_counts_when_the_import_ended_as_the_year_was_committed(self):
-        """Then its operation does not say yet that the year is loaded."""
+        """Then its operation does not say yet that the year is loaded.
+
+        The reason of an earlier try, whose property file was not there, is not true any more.
+        """
+        self.site[url(2024, OWNERS)] = 503
+        self.stops("history of 2024", "Failed to download Real Account Owner for 2024")
+        AssessmentHistory.objects.exclude(tax_year__in=(2022, 2023)).delete()
+        self.site[url(2024, OWNERS)] = owners_file(2024)
         self.site[url(2024, HEARINGS)] = 503
         record = HistoryCommand._record_loaded
 
@@ -453,6 +492,44 @@ class NotOfferedTests(HarrisFirstLoadTestCase):
         self.assertEqual(self.history_years(), {2022, 2023, 2024})
 
         self.stops("cut off", "Assessment history of 2024 (Loaded without hearing values")
+
+    def test_a_year_that_was_not_offered_and_then_lost_its_hearing_file_is_loaded_again(self):
+        rates = self.site.pop(url(2026, RATES))  # which keeps the first load open
+        del self.site[url(2024, OWNERS)]
+        self.stops("Exemptions of 2026")
+        self.assert_loaded_except(
+            exemptions="missing", tax_rates="not_offered", history_2024="not_offered"
+        )
+        # HCAD has the year now, and an operator loads it.
+        self.site[url(2024, OWNERS)] = owners_file(2024)
+        self.site[url(2024, HEARINGS)] = 503
+        self.call("import_assessment_history", "--start-year", "2024", "--end-year", "2024")
+        self.assertEqual(self.value_of_2024(), market_value(2024))
+        self.site[url(2024, HEARINGS)] = hearings_file(2024, ACCOUNT, 202_000)
+        self.site[url(2026, RATES)] = rates
+
+        self.start()
+
+        self.assert_loaded_except()
+        self.assertEqual(self.value_of_2024(), 202_000)
+
+    def test_the_way_out_when_hcad_withdraws_a_damaged_hearing_file(self):
+        """The damaged zip of the earlier import is kept, so the year is skipped every time."""
+        self.site[url(2024, HEARINGS)] = b"no zip"
+        self.stops("history of 2024")
+        del self.site[url(2024, HEARINGS)]
+        self.stops("history of 2024", "without hearing values")
+
+        # The command that the guide gives.
+        folder = self.root / "new"
+        folder.mkdir()
+        self.call(
+            *("import_assessment_history", "--start-year", "2024", "--end-year", "2024"),
+            *("--download-root", str(folder)),
+        )
+
+        self.start()
+        self.assert_loaded_except()
 
     def test_a_year_that_failed_is_not_said_to_be_loaded_without_hearing_values(self):
         self.site[url(2024, HEARINGS)] = 503
