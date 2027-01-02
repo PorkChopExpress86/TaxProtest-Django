@@ -300,13 +300,36 @@ else
     cp "$SCRIPTS/throwaway-stack" "$CHECKOUT/scripts/"
 fi
 
+# What a container can leave in the copy: links to a file, a folder and nothing, by a relative and an absolute path.
+# The absolute ones lead out of the copy, where nothing may be deleted.
+outside="$TEST_ROOT/outside"
+mkdir -p "$outside/folder"
+echo "not of the copy" | tee "$outside/file" >"$outside/folder/file"
+add_links() {
+    mkdir -p "$tree/links/folder"
+    touch "$tree/links/file" "$tree/links/folder/file" "$tree/links/gone" "$outside/gone"
+    local place target
+    for target in file folder gone; do
+        for place in "" "$outside/"; do
+            symlink "$place$target" "$tree/links/to-$target${place:+-outside}" "remove, a copy with links" || return 0
+        done
+    done
+    # Only now, because Git Bash makes no link to what does not exist.
+    rm "$tree/links/gone" "$outside/gone"
+}
+links_removed() {
+    [ ! -e "$directory" ] || fail "remove left the copy$1: $(find "$directory")"
+    [ -s "$outside/file" ] && [ -s "$outside/folder/file" ] || fail "remove followed a link$1"
+}
+
 # remove: only this project, with or without the copy
 : >"$DOCKER_LOG"
+add_links
 stack remove || fail "remove failed"
 grep -q "^compose -p $project .* down --volumes --remove-orphans --rmi local " "$DOCKER_LOG" ||
     fail "remove did not take the project down: $(cat "$DOCKER_LOG")"
 grep -q " down .* | $project-taxprotest-dev$" "$DOCKER_LOG" || fail "remove named the shared dev image"
-[ ! -e "$directory" ] || fail "remove left the copy"
+links_removed ""
 stack remove || fail "remove failed without a copy"
 
 # On Windows a create without python3 and without `mkdir -m`, and a remove that gives Docker Windows paths.
@@ -315,17 +338,31 @@ if [ -z "$ON_WINDOWS" ]; then
         "$(command -v mkdir)" >"$TEST_ROOT/windows/mkdir"
     chmod +x "$TEST_ROOT/windows/mkdir"
 fi
+# The rm of Git Bash cannot delete a link that a container made to an absolute path, nor the folders around it. A link
+# that Git Bash or Python makes on Windows is another kind, which it can delete, so rm is a fake there too.
+cat >"$TEST_ROOT/windows/rm" <<'FAKE'
+#!/usr/bin/env bash
+exec find "${!#}" -depth ! -lname '/*' -delete
+FAKE
+chmod +x "$TEST_ROOT/windows/rm"
 on_windows stack create || fail "create failed on Windows"
 output_has "$tree"
+add_links
 : >"$DOCKER_LOG"
 on_windows stack remove || fail "remove failed on Windows"
 checkout="$(windows_path "$CHECKOUT")"
 grep -qF -- " --project-directory $checkout -f $checkout/docker-compose.yml " "$DOCKER_LOG" ||
     fail "remove gave Docker no Windows paths: $(cat "$DOCKER_LOG")"
-[ ! -e "$directory" ] || fail "remove left the copy on Windows"
+links_removed " on Windows"
+if grep -q "cannot delete" "$TEST_ROOT/output"; then fail "remove reports an error although it deleted the copy"; fi
 
-# Neither name runs Python 3: says so, and creates nothing.
+# Neither name runs Python 3: remove says what is left, and create says so and creates nothing.
+on_windows stack create || fail "create failed on Windows"
+mkdir "$tree/links"
+if symlink "$outside/file" "$tree/links/to-file" "remove, a copy with links and no Python"; then links=1; else links=""; fi
 cp "$TEST_ROOT/windows/python3" "$TEST_ROOT/windows/python"
+if [ -n "$links" ]; then on_windows refused "delete it yourself: $(windows_path "$directory")" remove; fi
+stack remove || fail "remove failed"
 on_windows refused "neither python3 nor python runs Python 3" create
 [ ! -e "$directory" ] || fail "a create without Python left a copy"
 

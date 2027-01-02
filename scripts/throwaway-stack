@@ -227,7 +227,16 @@ remove() {
     POSTGRES_PASSWORD=unused DJANGO_SECRET_KEY=unused docker compose -p "$project" \
     --project-directory "$(native "$root")" -f "$(native "$root")/docker-compose.yml" --profile '*' --progress quiet \
     down --volumes --remove-orphans --rmi local
-  if [ -O "$directory" ]; then rm -rf "$directory"; fi
+  [ -O "$directory" ] || return 0
+  if [ -z "$windows" ]; then
+    rm -rf "$directory"
+  elif ! rm -rf "$directory" 2>/dev/null; then
+    # The rm of Git Bash cannot delete a link that a container made to an absolute path, such as /app/x. Python
+    # can, and like rm it deletes the link, never what it leads to. The name alone is the same path for both.
+    (find_python && cd "$(dirname "$directory")" &&
+      "$python" -I -c 'import shutil, sys; shutil.rmtree(sys.argv[1])' "$(basename "$directory")") ||
+      stop "the containers and volumes are gone, but not the copy; delete it yourself: $(native "$directory")"
+  fi
 }
 
 action="${1:-}"
