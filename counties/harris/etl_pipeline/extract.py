@@ -157,14 +157,14 @@ class ExtractManager:
                 # Check for bad files
                 bad_file = zf.testzip()
                 if bad_file:
-                    self.logger.error(f"Corrupt file in archive: {bad_file}")
+                    self.logger.error(f"Corrupt file in archive {archive_path.name}: {bad_file}")
                     return False
                 return True
         except zipfile.BadZipFile as e:
-            self.logger.error(f"Invalid ZIP file: {e}")
+            self.logger.error(f"Invalid ZIP file {archive_path.name}: {e}")
             return False
         except OSError as e:
-            self.logger.error(f"Error validating ZIP: {e}")
+            self.logger.error(f"Error validating ZIP {archive_path.name}: {e}")
             return False
         except _DAMAGE_ERRORS as e:
             self.logger.error(f"Unreadable ZIP file {archive_path.name}: {e}")

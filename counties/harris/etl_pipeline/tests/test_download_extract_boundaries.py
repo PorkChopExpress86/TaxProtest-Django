@@ -27,6 +27,7 @@ from counties.harris.etl_pipeline.config import DataSource, DownloadConfig, ETLC
 from counties.harris.etl_pipeline.download import DownloadManager, DownloadResult
 from counties.harris.etl_pipeline.extract import ExtractManager, replace_extract
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG, HcadSourceId
+from counties.harris.tests.damaged_archives import break_checksum, corrupt_member
 
 
 class _FakeAdapter(BaseAdapter):
@@ -303,6 +304,42 @@ class ExtractManagerBoundaryTests(SimpleTestCase):
             manager = ExtractManager(_make_config(Path(tmp)))
 
             self.assertFalse(manager.verify_archive(unknown))
+
+    def test_verify_archive_names_the_zip_that_it_refuses(self):
+        """In each way to fail, as an import can refuse several zips (#773)."""
+        member = "real_acct.txt"
+
+        def put_a_folder_in_its_place(archive: Path) -> None:
+            archive.unlink()
+            archive.mkdir()  # Opening it is an ``OSError``.
+
+        for damage, message in (
+            (
+                lambda archive: break_checksum(archive, member),
+                "Corrupt file in archive Real_acct_owner.zip: real_acct.txt",
+            ),
+            (
+                lambda archive: archive.write_bytes(b"<html>"),
+                "Invalid ZIP file Real_acct_owner.zip: File is not a zip file",
+            ),
+            (put_a_folder_in_its_place, "Error validating ZIP Real_acct_owner.zip: "),
+            (
+                lambda archive: corrupt_member(archive, member),
+                "Unreadable ZIP file Real_acct_owner.zip: ",
+            ),
+        ):
+            with self.subTest(message), tempfile.TemporaryDirectory() as tmp:
+                archive = Path(tmp) / "Real_acct_owner.zip"
+                with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+                    zf.writestr(member, "account\n" * 100)
+                damage(archive)
+                manager = ExtractManager(_make_config(Path(tmp)))
+
+                with patch.object(manager.logger, "error") as error:
+                    self.assertFalse(manager.verify_archive(archive))
+
+                error.assert_called_once()
+                self.assertTrue(error.call_args.args[0].startswith(message), error.call_args)
 
     def test_extract_archive_rejects_zip_path_traversal(self):
         with tempfile.TemporaryDirectory() as tmp:
