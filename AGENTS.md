@@ -30,7 +30,7 @@ protest report surface.
   the whole branch changes only text. Give the rules in the file's `COMMON` with each brief.
   When the text reviewer says that code changed, give the briefs that have not run to reviewers too.
 - Writing code: read `CODING_STANDARDS.md` first; the review checks the branch against it.
-- Building an issue: `docs/agents/building-an-issue.md`, from the claim to the deploy. Reading,
+- Building an issue, or several in one pull request: `docs/agents/building-an-issue.md`, from the claim to the deploy. Reading,
   triaging or filing one: `docs/agents/issue-tracker.md`; labels: `docs/agents/triage-labels.md`.
 - Writing an agent brief or a ticket, also under a skill that has a brief format of its own: read
   `docs/agents/writing-a-ticket.md` first.
