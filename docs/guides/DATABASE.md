@@ -193,8 +193,9 @@ It loads homes with buildings and map data, then exemptions and tax rates, then 
 skips what is there, names what is still missing, and exits with 1 until nothing is. Start it again to try
 what is missing. When it names a candidate that awaits review, approve and apply that one first. Once the
 first load is finished, the command changes nothing. When a run was killed during a step, its download
-included, the next one stops with advice and removes nothing, unless everything is there. [What each Harris
-import does](import-facts/harris.md#run_first_load) has the details.
+included, the next one removes nothing: it stores the first load as finished if everything is there, and
+otherwise stops with advice. [What each Harris import does](import-facts/harris.md#run_first_load) has the
+details.
 
 `import_all_data` refuses `--skip-gis` when it would load both property values and buildings, because
 loading property values replaces the rows that hold the coordinates. With `--skip-property` too, it
@@ -318,8 +319,8 @@ only from that year's own files:
   download fails and no earlier one can be used:** a year that already has stored rows is skipped
   with a warning and keeps them. A year that has none loads its certified values with a warning, and the
   operation's evidence lists it in `years_with_lost_hearing_file`. Until the first load is finished,
-  `run_first_load` loads such a year again. A file in a subfolder of the zip or under another spelling, such
-  as capitals, is not read.
+  `run_first_load` loads such a year again, unless a later import has loaded it. A file in a subfolder of
+  the zip or under another spelling, such as capitals, is not read.
 - **No real-account file posted for the newest year:** the year is skipped with a warning and its
   stored rows stay. Without `--skip-years-not-offered`, the year fails when it is the only one requested,
   and so does an older year whose file is missing.
