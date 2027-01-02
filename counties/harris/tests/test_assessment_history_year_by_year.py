@@ -20,7 +20,11 @@ from counties.common.import_writers import FencedWriter
 from counties.common.models import CountyWriter, ImportOperation
 from counties.common.tax_models import AssessmentHistory
 from counties.common.tests.lost_session import end_session
-from counties.harris.assessment_history import SourceYearError, iter_dict_rows
+from counties.harris.assessment_history import (
+    AssessmentHistoryImporter,
+    SourceYearError,
+    iter_dict_rows,
+)
 from counties.harris.etl_pipeline.extract import ExtractManager
 from counties.harris.tests.hcad_imports import DefaultImportYearTestCase, zipped
 from counties.harris.tests.test_assessment_history_sources import (
@@ -214,6 +218,33 @@ class FailedYearTests(YearByYearTestCase):
         self.import_and_fail(start=2022, end=2026)
 
         self.assertEqual([e["rows_by_tax_year"] for e in stored], [{"2022": 3, "2024": 3}])
+
+    def test_a_lost_hearing_file_is_stored_however_the_import_ends(self):
+        """Before the year's rows are, so that an import that is killed then has said it too."""
+        lost = "years_with_lost_hearing_file"
+        replace_year = AssessmentHistoryImporter.replace_year
+        seen = {}
+
+        def look(importer, year, folder):
+            seen[year] = ImportOperation.objects.latest("started_at").evidence.get(lost)
+            if year == 2026 and error is KeyboardInterrupt:
+                raise KeyboardInterrupt
+            return replace_year(importer, year, folder)
+
+        for error in (CommandError, KeyboardInterrupt):
+            with (
+                self.subTest(error.__name__),
+                patch.object(AssessmentHistoryImporter, "replace_year", look),
+            ):
+                self.use_new_roots()
+                self.unreachable()
+                self.site[self.url(2024, HEARING)] = 503
+                self.site[self.url(2025, HEARING)] = b"not a zip"
+
+                self.import_and_fail(start=2022, end=2026, error=error)
+
+                self.assertEqual((seen[2024], seen[2025]), ([2024], [2024, 2025]))
+                self.assertEqual(self.operation.evidence[lost], [2024, 2025])
 
     def test_every_failed_year_is_named_and_a_skipped_one_is_not(self):
         self.unreachable()

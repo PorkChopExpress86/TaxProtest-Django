@@ -315,8 +315,10 @@ only from that year's own files:
 - **Hearing file download fails any other way:** an earlier download is used, with a warning.
 - **Hearing file is damaged, its zip does not hold `arb_hearings_real.txt` at the top level, or its
   download fails and no earlier one can be used:** a year that already has stored rows is skipped
-  with a warning and keeps them. A year that has none loads its certified values with a warning. A
-  file in a subfolder of the zip or under another spelling, such as capitals, is not read.
+  with a warning and keeps them. A year that has none loads its certified values with a warning, and the
+  operation's evidence lists it in `years_with_lost_hearing_file`. Until the first load is finished,
+  `run_first_load` loads such a year again. A file in a subfolder of the zip or under another spelling, such
+  as capitals, is not read.
 - **No real-account file posted for the newest year:** the year is skipped with a warning and its
   stored rows stay. Without `--skip-years-not-offered`, the year fails when it is the only one requested,
   and so does an older year whose file is missing.

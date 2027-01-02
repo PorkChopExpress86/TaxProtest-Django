@@ -296,8 +296,9 @@ Run is the only subcommand that loads data.
   be extracted still go.
 - **Replaces:** Deletes and reloads all Harris AssessmentHistory rows of each year it loads. A year with
   stored rows whose hearing file is lost to a failed download or a bad zip is skipped and keeps its rows;
-  with no stored rows it loads without hearing values. Other years, other counties, properties, rates and
-  exemptions are not touched.
+  with no stored rows it loads without hearing values, and the operation's evidence lists it in
+  years_with_lost_hearing_file. Other years, other counties, properties, rates and exemptions are not
+  touched.
 - **Publishes:** Directly on the live rows, one transaction for each year, with no candidate. It
   refuses a year that brings no rows or fewer than half of the stored ones. Afterwards, if the published
   source year was among the loaded years, it only warns when more than 1% of the searchable homes do not

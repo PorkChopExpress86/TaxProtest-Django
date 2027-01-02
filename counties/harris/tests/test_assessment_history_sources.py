@@ -673,6 +673,9 @@ class HearingFileNotInArchiveTests(HistorySourcesTestCase):
                     self.assert_only_warning(self.LOADED)
                     # The year has a hearing archive, so it is not called a year without one.
                     self.assertEqual(self.operation.evidence["years_without_hearing_file"], [])
+                    self.assertEqual(
+                        self.operation.evidence["years_with_lost_hearing_file"], [2026]
+                    )
 
     def test_another_requested_year_still_loads_its_hearing_values(self):
         for member in self.MEMBERS:
