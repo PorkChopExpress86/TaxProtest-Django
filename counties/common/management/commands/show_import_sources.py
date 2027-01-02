@@ -20,6 +20,7 @@ from counties.common.import_source_selection import (
     CAN_BE_REJECTED,
     KeptFolder,
     RetainedCopy,
+    SourceSelection,
     choose_sources,
     copy_to_start_from,
     kept_folders,
@@ -298,6 +299,7 @@ class Command(BaseCommand):
                 f"The next import starts from the {label} itself, and needs nothing that import "
                 f"{copy.operation.pk} kept."
             )
+            self.show_removed(label, selection)
         elif selection is not None and selection.damaged is not None:
             self.say(
                 "The next import stops: the folder that it would start from is not as import "
@@ -326,11 +328,18 @@ class Command(BaseCommand):
                 )
                 return
             self.say("All its files are as that import left them.")
-            if selection.from_base:
-                self.say(
-                    f"Changed in the {label} since then, which wins: "
-                    f"{name_files(selection.from_base)}"
-                )
+            changed = selection.from_base - selection.removed_from_base
+            if changed:
+                self.say(f"Changed in the {label} since then, which wins: {name_files(changed)}")
+            self.show_removed(label, selection)
+
+    def show_removed(self, label: str, selection: SourceSelection | None) -> None:
+        """Name what is gone since then. Without a ``selection`` nothing was compared."""
+        if selection is not None and selection.removed_from_base:
+            self.say(
+                f"Removed from the {label} since then, so the next import starts without: "
+                f"{name_files(selection.removed_from_base)}"
+            )
 
     def show_unreadable(self, county: str, root: BaseRoot, exc: OSError) -> None:
         self.say(f"The next import stops: {storable(str(exc))}")

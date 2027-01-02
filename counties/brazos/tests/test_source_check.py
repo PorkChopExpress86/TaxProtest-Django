@@ -591,6 +591,36 @@ class NewerYearTests(SourceCheckTestCase):
         self.assertEqual(self.longitude(YEAR + 1), NEWER_LONGITUDE)
         self.assertEqual(self.check().warnings, [])
 
+    def end_with_a_space(self, *pages: str) -> None:
+        """Put a space after the address of each 2027 link on these pages."""
+        for page in pages:
+            self.bcad.links[page] = [
+                (text, f"{address} " if str(YEAR + 1) in text else address)
+                for text, address in self.bcad.links[page]
+            ]
+
+    def test_a_space_after_an_address_hides_no_newer_year(self):
+        self.offer(GIS, YEAR + 1, self.parcels(newer=True))
+        links = {page: list(listed) for page, listed in self.bcad.links.items()}
+        for pages in ((BCAD_PORTAL_URL,), (GIS_PORTAL_URL,), (BCAD_PORTAL_URL, GIS_PORTAL_URL)):
+            with self.subTest(pages):
+                self.bcad.links = {page: list(listed) for page, listed in links.items()}
+                self.end_with_a_space(*pages)
+
+                self.assertEqual(self.check().warnings, [NEWER_YEAR])
+
+    def test_an_import_without_a_year_loads_the_newest_one_with_a_space_after_it(self):
+        self.offer(GIS, YEAR + 1, self.parcels(newer=True))
+        self.end_with_a_space(BCAD_PORTAL_URL, GIS_PORTAL_URL)
+
+        with self.bcad.online():
+            self.run_command("refresh_brazos_annual", "--force", download=True)
+
+        self.assertEqual(BrazosPropertySnapshot.objects.get(is_active=True).tax_year, YEAR + 1)
+        self.assertEqual(
+            self.bcad.downloaded, [*self.offered[CAD, YEAR + 1], *self.offered[GIS, YEAR + 1]]
+        )
+
     def test_the_named_command_replaces_an_export_that_a_history_import_kept(self):
         years = ("--start-year", str(YEAR + 1), "--end-year", str(YEAR + 1))
         self.offer(CAD, YEAR + 1, certified_archive(YEAR + 1, OLDER_VALUE) + b"older")

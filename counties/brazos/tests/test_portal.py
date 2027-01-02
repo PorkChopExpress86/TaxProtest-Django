@@ -17,9 +17,11 @@ from django.test import SimpleTestCase
 
 from counties.brazos.portal import (
     BCAD_PORTAL_URL,
+    GIS_PORTAL_URL,
     certified_export_links,
     download_archive,
     extract_zip,
+    gis_archive_links,
     resolve_timestamped_file,
 )
 from counties.brazos.tests.damaged_archives import (
@@ -128,6 +130,47 @@ class CertifiedExportLinksTests(SimpleTestCase):
         )
 
         self.assertEqual(found, {2026: [first, second]})
+
+
+class WhitespaceAroundAnAddressTests(SimpleTestCase):
+    """A browser ignores it, so the rules of both pages do too (#795)."""
+
+    RULES = (
+        (certified_export_links, BCAD_PORTAL_URL, "Download 2027 Certified Data"),
+        (gis_archive_links, GIS_PORTAL_URL, "2027 Certified Shapefiles Download"),
+    )
+    #: As a page writes the address, and as it is absolute. ``urljoin`` leaves one of another
+    #: scheme than the page's as it is.
+    ADDRESSES = (
+        ("/2027.zip", "https://brazoscad.org/2027.zip"),
+        ("http://brazoscad.org/2027.zip", "http://brazoscad.org/2027.zip"),
+    )
+
+    @staticmethod
+    def page(text: str, *hrefs: str) -> str:
+        return "".join(f'<a href="{href}">{text}</a>' for href in hrefs)
+
+    def test_it_is_left_out_of_the_address(self):
+        """Also when the page lists the address without it too, which is one address then."""
+        for (rule, page_url, text), (written, address), space in product(
+            self.RULES, self.ADDRESSES, (" ", "\t", "\n")
+        ):
+            for spaced in (f"{space}{written}", f"{written}{space}", f"{space}{written}{space}"):
+                for hrefs in ((spaced,), (written, spaced), (spaced, written)):
+                    with self.subTest(rule.__name__, hrefs=hrefs):
+                        found = rule(self.page(text, *hrefs), page_url)
+                        self.assertEqual(found, {2027: [address]})
+
+    def test_a_malformed_address_is_named_without_it(self):
+        for rule, page_url, text in self.RULES:
+            page = self.page(text, "/2027.zip", "http://[bad/2027.zip ")
+            with self.subTest(rule.__name__), self.assertRaises(CommandError) as raised:
+                rule(page, page_url)
+            self.assertEqual(
+                str(raised.exception),
+                f'The address of the link "{text}" at {page_url} cannot be read: '
+                "http://[bad/2027.zip (Invalid IPv6 URL)",
+            )
 
 
 class DownloadArchiveTests(SimpleTestCase):
