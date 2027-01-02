@@ -245,7 +245,7 @@ def _nonzero(field: str) -> NullIf:
     return NullIf(field, Value(0, output_field=DecimalField()))
 
 
-def _report_pool_reached() -> bool:
+def report_pool_reached() -> bool:
     """Whether the report pool is large enough, reading only as many members as it needs.
 
     The SQL restates ``_facts_for_chunk`` and ``HarrisRecordFacts.in_report_pool``, so that a
@@ -275,7 +275,7 @@ class HarrisReadinessProjection:
     """Resolve the readiness of one published Harris property with bounded queries."""
 
     def dataset_facts(self) -> HarrisDatasetFacts:
-        return _dataset_facts(published_year(), _report_pool_reached())
+        return _dataset_facts(published_year(), report_pool_reached())
 
     def project(self, account_number: str) -> HarrisReadiness | None:
         row = (
