@@ -62,10 +62,12 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export POSTGRES_USER=taxprotest POSTGRES_PASSWORD=dc-only POSTGRES_DB=taxprotest
 export DJANGO_SECRET_KEY=dc-only-not-a-secret
 
-# In Git Bash on Windows, docker needs the container's paths as they are, which Git Bash would rewrite, and this
-# computer's in the form C:/... . native prints path $1 of this computer as docker needs it. It makes a relative one
-# absolute, because cygpath drops a leading ./ and Compose takes what is left as the name of a volume.
-native() { printf '%s\n' "$1"; }
+# native prints path $1 of this computer as docker needs it. It makes a relative one absolute, because docker takes a
+# bare name for a volume and mounts an empty one. -P, because docker drops a .. and the folder before it without
+# looking whether that folder is a link.
+# In Git Bash on Windows, docker needs this computer's paths in the form C:/... , and the container's as they are,
+# which Git Bash would rewrite.
+native() { case "$1" in /*) printf '%s\n' "$1" ;; *) printf '%s/%s\n' "$(pwd -P)" "$1" ;; esac; }
 if command -v cygpath >/dev/null 2>&1; then
   export MSYS_NO_PATHCONV=1
   native() { cygpath -am "$1"; }
