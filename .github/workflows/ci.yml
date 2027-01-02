@@ -210,6 +210,11 @@ jobs:
           bash -n scripts/dc
           bash scripts/tests/test_dc.sh
 
+      - name: Validate the import benchmark
+        run: |
+          bash -n scripts/benchmark_etl_profiles.sh
+          bash scripts/tests/test_benchmark_etl_profiles.sh
+
       - name: Validate verify helper
         run: |
           bash -n .claude/skills/verify/scripts/verify.sh
