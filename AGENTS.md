@@ -21,9 +21,9 @@ protest report surface.
   `docs/guides/import-facts/README.md`.
 - Timing an import, or showing that a change to one leaves every stored row as it was:
   `docs/guides/MEASURING_IMPORTS.md`.
-- Code review: use the saved workflow `review-branch` (Standards, Spec and Correctness reviewers, then
-  skeptics for what they found) on a worktree of the branch under review, per `docs/guides/WORKTREES.md`.
-  The repository owner has approved running it without asking first. The header
+- Code review: use the saved workflow `review-branch` (Standards, Spec and Correctness reviewers, then a
+  skeptic for each that found something, shared by those that name the same file) on a worktree
+  of the branch under review, per `docs/guides/WORKTREES.md`. The repository owner has approved running it without asking first. The header
   comment of `.claude/workflows/review-branch.js` lists its arguments. Where you cannot run workflows,
   give the file's standards, spec and correctness briefs to separate reviewers, or only its text brief
   to one when nothing but text changed since the last review, and its text and spec briefs to two when

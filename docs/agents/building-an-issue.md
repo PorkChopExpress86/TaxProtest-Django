@@ -6,9 +6,9 @@ it. `scripts/ticket` does the mechanical steps; its header lists them.
 1. **Claim:** `scripts/ticket claim <issue>... <topic>`, with every issue that the branch will close, once
    [Starting work on an issue](issue-tracker.md#starting-work-on-an-issue) finds nothing in the way.
 2. **Build** in the worktree it prints, by the rules below.
-3. **Review** with the workflow `review-branch`, and fix what its skeptics confirm. Review each fix
-   with `base` set to the last reviewed commit, before `main` is merged in. When a fix changes only
-   comments, docstrings or documents, add `textOnly: true`: one reviewer reads the text in place of three.
+3. **Review** with the workflow `review-branch`, and fix what its skeptics confirm. Check a finding yourself
+   when its verdict is `not checked` or its skeptic failed. Review each fix with `base` set to
+   the last reviewed commit, before `main` is merged in. When a fix changes only comments, docstrings or documents, add `textOnly: true`: one reviewer reads the text in place of three.
    Add it to the first review too when the whole branch changes nothing else: two reviewers then do it.
 4. **Push:** first put what you leave unfixed
    [where it is found again](issue-tracker.md#faults-that-a-change-leaves), because the merge closes the

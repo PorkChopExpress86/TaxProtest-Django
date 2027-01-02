@@ -175,7 +175,7 @@ async function main() {
   const skeptics = result => agents(result).filter(label => label.startsWith('verify:'))
 
   for (const [one, other] of [
-    ['docs/a.md', './docs/a.md'],
+    ['/tmp/review-1/docs/a.md', './docs/a.md'],
     ['docs/a.md', 'E:\\x\\docs\\a.md'],
     ['/tmp/review-1/docs/a.md', 'Docs/a.md:12'],
     ['docs/a.md:3-9', 'scripts/b, docs/a.md'],
@@ -195,6 +195,9 @@ async function main() {
   const chained = await findingIn(chain, two)
   same(skeptics(chained), ['verify:correctness-1', 'verify:standards+spec+correctness-2'], 'a chain of files: skeptics')
 
+  const late = { standards: ['a.md'], spec: ['b.md'], 'correctness-1': ['a.md'], 'correctness-2': ['a.md', 'b.md'] }
+  same(skeptics(await findingIn(late, two)), ['verify:standards+spec+correctness-1+correctness-2'], 'a late link: skeptics')
+
   // What one skeptic says about the findings of two axes.
   const both = { standards: ['a.md'], spec: ['a.md', 'a.md'], correctness: ['d.md'] }
   const answering = verdicts => findingIn(both, {}, label => (label.includes('+') ? { verdicts } : undefined))
@@ -206,10 +209,10 @@ async function main() {
   same(once.entry('correctness').verdicts, [verdict('correctness-1')], 'a shared verdict: correctness')
   same(once.logged, [], 'verdicts on known findings: log')
 
-  const silent = await answering([verdict('spec-1'), verdict('spec-9'), verdict()])
+  const silent = await answering([verdict('spec-1'), verdict('spec-9'), verdict(), verdict('spec-1', 'spec-9')])
   same(silent.entry('standards').verdicts.map(({ ids, verdict }) => [ids, verdict]), [[['standards-1'], 'not checked']], 'no verdict')
-  same(silent.entry('spec').verdicts.map(({ ids, verdict }) => [ids, verdict]), [[['spec-1'], 'confirmed'], [['spec-2'], 'not checked']], 'a missing verdict')
-  same(silent.logged.length, 2, 'verdicts on unknown findings: log lines')
+  same(silent.entry('spec').verdicts.map(({ ids, verdict }) => [ids, verdict]), [[['spec-1'], 'confirmed'], [['spec-1', 'spec-9'], 'confirmed'], [['spec-2'], 'not checked']], 'a missing verdict')
+  same(silent.logged.length, 3, 'verdicts on unknown findings: log lines')
   check(silent.logged.every(line => line.includes(FINDING.title)), 'the log does not name a verdict on an unknown finding')
 
   // No skeptic starts before the last reviewer has ended.

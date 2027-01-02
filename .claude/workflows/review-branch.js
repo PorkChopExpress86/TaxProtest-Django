@@ -10,6 +10,7 @@ export const meta = {
 
 // scripts/tests/test_review_branch.mjs runs this with stubs in place of the agents.
 //
+// The skeptics start once all reviewers have ended. Reviewers with findings in the same file share one.
 // The result has one entry per reviewer, with its findings and the verdicts on them. A verdict names the ids of
 // the findings that it settles, also those of another reviewer. 'not checked' says that the skeptic left a
 // finding out.
@@ -209,7 +210,8 @@ const filesIn = ({ findings }) =>
     .flatMap(({ file }) => (file || '').split(','))
     .map(path => path.trim().replaceAll('\\', '/').replace(/^(\.\/)+/, '').replace(/:\d+(-\d+)?$/, '').toLowerCase())
     .filter(Boolean)
-// Two files that share only the end of their paths count as one too. Then two reviewers share a skeptic without need.
+// Two files also count as one when the whole path of one is the end of the other's, such as README.md and
+// docs/README.md. Then two reviewers share a skeptic without need.
 const isSameFile = (one, other) => one === other || one.endsWith(`/${other}`) || other.endsWith(`/${one}`)
 const shareAFile = (one, other) => filesIn(one).some(file => filesIn(other).some(path => isSameFile(file, path)))
 
@@ -242,7 +244,9 @@ ${JSON.stringify(findings, null, 1)}`,
   if (!checked) return reviews.map(({ axis }) => [axis, 'none: the skeptic failed'])
 
   for (const { ids, title } of checked.verdicts) {
-    if (!findings.some(({ id }) => ids.includes(id))) log(`A skeptic gave a verdict on no known finding: ${title}`)
+    if (!ids.length || ids.some(id => !findings.some(finding => finding.id === id))) {
+      log(`A skeptic gave a verdict that names no finding or an unknown one: ${title}`)
+    }
   }
   return reviews.map(review => {
     const own = review.findings.map(({ id }) => id)
