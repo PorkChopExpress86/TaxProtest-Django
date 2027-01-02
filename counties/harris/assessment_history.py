@@ -31,9 +31,12 @@ def _parse_decimal(value: Any) -> Decimal | None:
     if value in (None, ""):
         return None
     try:
-        return Decimal(str(value).strip().replace(",", "").replace("$", ""))
+        number = Decimal(str(value).strip().replace(",", "").replace("$", ""))
     except (InvalidOperation, ValueError, TypeError):
         return None
+    if not number.is_finite():
+        raise SourceLayoutError(f"the value {number} is not an amount")
+    return number
 
 
 def _parse_int(value: Any) -> int | None:

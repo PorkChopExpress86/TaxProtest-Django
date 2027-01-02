@@ -329,9 +329,13 @@ other years are live: `rows_by_tax_year` in the operation's evidence lists those
 Mend the cause, then load only the failed year, with `--start-year` and `--end-year` both set to it. A year
 whose real-account file HCAD does not post fails again when it is loaded alone: the operation's warnings say
 that the file is not posted. To skip such a year, give the import of the whole range
-`--skip-years-not-offered`. A later import does not reuse the zips that the failed one downloaded. So an
-import with `--skip-download`, or one that cannot download a year's hearing file, can go back to an older zip
-and replace newer values that the failed import loaded. It warns when it does.
+`--skip-years-not-offered`.
+
+A later import does not reuse the zips that the failed one downloaded. So an import with `--skip-download`,
+or one that cannot download a year's hearing file, can replace newer values that the failed import loaded: by
+those of an older zip or, when there is no older hearing zip, by the certified values. Do not rely on a
+warning, because none comes in some of these cases. To get the newer values back, import the year again
+without `--skip-download` when HCAD's files can be downloaded.
 
 Any other error of the database, such as a lost connection, an error of the disk while rows are loaded, a
 lost county writer, or Ctrl-C ends the command at once. The years before it are loaded completely, and the

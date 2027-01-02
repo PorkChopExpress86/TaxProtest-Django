@@ -129,7 +129,18 @@ class FailedYearTests(YearByYearTestCase):
 
     def value_that_is_no_number(self) -> str:
         self.post_bad_row("ODD", "NaN")
-        return "['“NaN” value must be a decimal number.']"
+        return "the value NaN is not an amount"
+
+    def hearing_value_that_is_no_number(self) -> str:
+        self.post_real_accounts(2023)
+        columns = "acct\tTax_Year\tFinal_Appraised_Value\tFinal_Market_Value"
+        self.post(2023, HEARING, f"{columns}\nACCT1\t2023\t1\tNaN\n")
+        return "the value NaN is not an amount"
+
+    def market_value_that_is_no_number(self) -> str:
+        """ACCT1 has hearing values, which the import compares with this one."""
+        self.post(2023, REAL_ACCOUNT, "acct\tyr\tassessed_val\ttot_mkt_val\nACCT1\t2023\t1\tNaN\n")
+        return "the value NaN is not an amount"
 
     def account_with_a_nul(self) -> str:
         self.post_bad_row("O\0DD", "1")
@@ -153,12 +164,15 @@ class FailedYearTests(YearByYearTestCase):
             self.account_that_is_too_long,
             self.value_that_is_too_large,
             self.value_that_is_no_number,
+            self.market_value_that_is_no_number,
+            self.hearing_value_that_is_no_number,
             self.account_with_a_nul,
             self.cap_account_with_a_nul,
         ):
             with self.subTest(fail.__name__):
                 self.use_new_roots()
                 self.store_rows(2023)
+                self.post_hearings(2023)
                 reason = fail()
 
                 message = self.import_and_fail(start=2022, end=2026)
