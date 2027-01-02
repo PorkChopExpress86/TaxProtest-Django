@@ -285,22 +285,60 @@ class LostFilesWithOtherYearsOfferedTests(RecoveredFilesTestCase):
         self.place(THIRD.certified, THIRD.parcels)
         self.assert_used(THIRD, THIRD, kept=None)
 
+    def make_it_count_as_changed(self, kept: ImportOperation, *names: str) -> ImportOperation:
+        """The guide's steps for these zips of the download folder. Return the dry run."""
+        folder = self.downloads / ".imports" / str(kept.pk)
+        certified, layer = FIRST.names
+        saved = {name: (self.downloads / name).read_bytes() for name in names}
+        if not (folder / layer).exists():
+            saved[layer] = (self.downloads / layer).read_bytes()
+            (self.downloads / layer).unlink()
+        for name in names:
+            if (folder / name).exists():
+                shutil.copy(folder / name, self.downloads)
+        home = PropertyAccount.objects.values().get(tax_year=2026)
+
+        dry_run = self.run_import(CAD, KEPT, "--year", "2026", "--dry-run")
+
+        self.assertFalse(ImportCandidate.objects.filter(operation=dry_run).exists())
+        self.assertEqual(PropertyAccount.objects.values().get(tax_year=2026), home)
+        for name, content in saved.items():
+            (self.downloads / name).write_bytes(content)
+        return dry_run
+
     def test_an_unchanged_zip_that_was_never_published(self):
         """A dry run with the kept zip in its place makes each zip count as changed."""
         self.place(FIRST.certified, FIRST.parcels)
         kept = self.publish_export(SECOND, REFRESH, "--force")
 
         for name, parcels in zip(FIRST.names, (SECOND, FIRST), strict=True):
-            placed = self.downloads / name
-            wanted = placed.read_bytes()
-            shutil.copy(self.downloads / ".imports" / str(kept.pk) / name, placed)
-            home = PropertyAccount.objects.values().get(tax_year=2026)
-            kept = self.run_import(REFRESH, KEPT, "--year", "2026", "--dry-run")
-            self.assertFalse(ImportCandidate.objects.filter(operation=kept).exists())
-            self.assertEqual(PropertyAccount.objects.values().get(tax_year=2026), home)
-            placed.write_bytes(wanted)
+            dry_run = self.make_it_count_as_changed(kept, name)
+            kept = self.assert_used(FIRST, parcels, kept=dry_run, placed=name)
 
-            kept = self.assert_used(FIRST, parcels, kept=kept, placed=name)
+    def test_an_unchanged_zip_that_a_recovery_cannot_bring_back(self):
+        """The recovery left the GIS zip out, and the files of the replaced dataset are gone."""
+        first = self.publish_export(FIRST, CAD)
+        self.place(SECOND.certified, SECOND.parcels)
+        second = self.assert_used(SECOND, SECOND, kept=None)
+        recovery = self.restore_and_apply(first)
+        shutil.rmtree(self.downloads / ".imports" / str(second.pk))
+        certified, layer = FIRST.names
+
+        dry_run = self.make_it_count_as_changed(recovery, layer)
+        mixed = self.assert_used(FIRST, SECOND, kept=dry_run, placed=layer)
+        dry_run = self.make_it_count_as_changed(mixed, certified)
+        self.assert_used(SECOND, SECOND, kept=dry_run, placed=certified)
+
+    def test_both_unchanged_zips_that_a_recovery_cannot_bring_back(self):
+        first = self.publish_export(FIRST, CAD)
+        self.place(SECOND.certified, SECOND.parcels)
+        second = self.assert_used(SECOND, SECOND, kept=None)
+        recovery = self.restore_and_apply(first)
+        shutil.rmtree(self.downloads / ".imports" / str(second.pk))
+
+        self.make_it_count_as_changed(recovery, *FIRST.names)
+
+        self.assert_used(SECOND, SECOND, kept=None)
 
     def test_an_unchanged_zip_without_a_kept_one_stops_the_refresh(self):
         """The recovery left the replaced GIS zip out, and the restored dataset had none."""

@@ -928,16 +928,22 @@ it was published before, restore its dataset with a recovery import
 ([Which source files an import uses](#which-source-files-an-import-uses)). If it was never published, or a
 recovery import can no longer restore its dataset, make it count as changed:
 
-1. Save it outside the download folder, because step 2 overwrites it there:
+1. Save it outside the download folder, because step 2 overwrites or deletes it there. If the kept folder has no
+   GIS zip, save the GIS zip too, whichever zip you want:
 
    ```bash
    docker compose exec -T web sh -c 'cat "$BCAD_DOWNLOAD_DIR"/<name of the zip>' > <name of the zip>
    ```
 
-2. Copy the zip of that name from the kept folder to the download folder, and run the refresh below with
-   `--dry-run` added, which publishes nothing. If you stop here, the next import starts from the version of the
-   kept folder, as before.
-3. Put your zip in the download folder again with its `cat` command, and check again.
+2. Copy the zip of that name from the kept folder to the download folder. If the kept folder has no GIS zip,
+   delete the GIS zip in the download folder. Then run this, whichever zip you want. It publishes nothing:
+
+   ```bash
+   docker compose exec web python manage.py load_brazos_cad --skip-download --year <year> --dry-run
+   ```
+
+   If you stop here, the next import starts from what the kept folder had, as before.
+3. Put each zip that you saved in the download folder again with its `cat` command, and check again.
 
 The refresh usually publishes at once. Do not rely on a warning such as `Using ..., not ..., which import ...
 downloaded later`: it comes only for some zips.
