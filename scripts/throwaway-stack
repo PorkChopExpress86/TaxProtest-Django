@@ -82,7 +82,8 @@ enter() {
 }
 
 # Asked before each command, because the copy's files can be edited, and a service that
-# docker-compose.yml gains later is not in the overlay.
+# docker-compose.yml gains later is not in the overlay. It looks for the settings below, which are not every way
+# out: it does not look for `privileged` or `devices`, for example.
 check_isolation() {
   local config
   config="$(docker compose --profile '*' config --format json)" || stop "Compose cannot read the copy"
@@ -93,12 +94,15 @@ project, tree = sys.argv[1], os.path.realpath(sys.argv[2])
 config = json.load(sys.stdin.buffer)  # UTF-8, which an older Python on Windows does not assume
 faults = [] if config["name"] == project else ["the project is named " + config["name"]]
 for name, service in config["services"].items():
-    for key in ("container_name", "ports", "network_mode"):
+    for key in ("container_name", "ports", "network_mode", "pid", "ipc", "volumes_from", "external_links"):
         if service.get(key):
             faults.append(f"service {name} sets {key}")
     if "build" in service and service.get("image"):
         faults.append(f"service {name} builds an image named " + service["image"])
     for volume in service.get("volumes") or []:
+        if volume["type"] == "npipe":  # first, because realpath would open the pipe and can fail
+            faults.append(f"service {name} mounts the named pipe " + volume["source"])
+            continue
         source = os.path.realpath(volume.get("source") or tree)
         if volume["type"] == "bind" and not (source + os.sep).startswith(tree + os.sep):
             faults.append(f"service {name} mounts {source}")
@@ -108,6 +112,8 @@ for kind in ("networks", "volumes"):
             faults.append(f"{kind} {name} is not its own")
         if kind == "networks" and not item.get("internal"):
             faults.append(f"network {name} reaches the internet")
+        if kind == "volumes" and item.get("driver_opts"):
+            faults.append(f"volume {name} sets driver_opts")
 if faults:
     sys.exit("not isolated: " + "; ".join(faults))
 ' "$project" "$(native "$tree")" <<<"$config" || stop "nothing was run"
@@ -221,7 +227,16 @@ remove() {
     POSTGRES_PASSWORD=unused DJANGO_SECRET_KEY=unused docker compose -p "$project" \
     --project-directory "$(native "$root")" -f "$(native "$root")/docker-compose.yml" --profile '*' --progress quiet \
     down --volumes --remove-orphans --rmi local
-  if [ -O "$directory" ]; then rm -rf "$directory"; fi
+  [ -O "$directory" ] || return 0
+  if [ -z "$windows" ]; then
+    rm -rf "$directory"
+  elif ! rm -rf "$directory" 2>/dev/null; then
+    # The rm of Git Bash cannot delete a link that a container made to an absolute path, such as /app/x. Python
+    # can, and like rm it deletes the link, never what it leads to. The name alone is the same path for both.
+    (find_python && cd "$(dirname "$directory")" &&
+      "$python" -I -c 'import shutil, sys; shutil.rmtree(sys.argv[1])' "$(basename "$directory")") ||
+      stop "the containers and volumes are gone, but not the copy; delete it yourself: $(native "$directory")"
+  fi
 }
 
 action="${1:-}"

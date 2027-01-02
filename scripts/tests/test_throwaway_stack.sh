@@ -136,7 +136,7 @@ output_has "<two words>"
 stack run "$PYTHON" -c 'import sys; print("<" + sys.argv[1] + ">")' /app/scripts || fail "run with a container path failed"
 output_has "</app/scripts>"
 
-# Every way out of the isolation stops the command before it runs.
+# Each way out that check_isolation looks for stops the command before it runs.
 not_isolated() {
     : >"$DOCKER_LOG"
     FAKE_CONFIG="$2" refused "$1" run docker compose up -d
@@ -149,16 +149,30 @@ not_isolated "service web sets container_name" \
 not_isolated "service web sets ports" '{"name": "PROJECT", "services": {"web": {"ports": [{}]}}, '"$own}"
 not_isolated "service web sets network_mode" \
     '{"name": "PROJECT", "services": {"web": {"network_mode": "host"}}, '"$own}"
+# The other containers that a service can name here can be the live ones.
+not_isolated "service web sets pid" '{"name": "PROJECT", "services": {"web": {"pid": "host"}}, '"$own}"
+not_isolated "service web sets ipc" \
+    '{"name": "PROJECT", "services": {"web": {"ipc": "container:taxprotest-web"}}, '"$own}"
+not_isolated "service web sets volumes_from" \
+    '{"name": "PROJECT", "services": {"web": {"volumes_from": ["container:taxprotest-web"]}}, '"$own}"
+not_isolated "service web sets external_links" \
+    '{"name": "PROJECT", "services": {"web": {"external_links": ["taxprotest-postgres:db"]}}, '"$own}"
 foreign=/etc named=/etc
 if [ -n "$ON_WINDOWS" ]; then foreign="$(cygpath -m /etc)" named="$(cygpath -w /etc)"; fi
 mounting() { printf '%s' '{"name": "PROJECT", "services": {"web": {"volumes": [{"type": "bind", "source": "'"$1"'"}]}}, '"$own}"; }
 not_isolated "service web mounts $named" "$(mounting "$foreign")"
 not_isolated "service web mounts " "$(mounting "TREE-of-another")"
 not_isolated "service web mounts " "$(mounting "TREE/..")"
+# Docker's own pipe on Windows, as Compose prints it, with which a container controls every other one.
+not_isolated 'service web mounts the named pipe \\.\pipe\docker_engine' '{"name": "PROJECT", "services": {"web":
+    {"volumes": [{"type": "npipe", "source": "\\\\.\\pipe\\docker_engine"}]}}, '"$own}"
 not_isolated "volumes pgdata is not its own" \
     '{"name": "PROJECT", "services": {}, "volumes": {"pgdata": {"name": "taxprotest-django_pgdata"}}, '"$own}"
 not_isolated "volumes pgdata is not its own" \
     '{"name": "PROJECT", "services": {}, "volumes": {"pgdata": {"name": "PROJECT_x", "external": true}}, '"$own}"
+# With such options, a volume of its own is a folder of the host.
+not_isolated "volume pgdata sets driver_opts" '{"name": "PROJECT", "services": {}, "volumes": {"pgdata":
+    {"name": "PROJECT_pgdata", "driver": "local", "driver_opts": {"type": "none", "o": "bind", "device": "/etc"}}}, '"$own}"
 not_isolated "network default reaches the internet" \
     '{"name": "PROJECT", "services": {}, "networks": {"default": {"name": "PROJECT_default"}}}'
 
@@ -286,13 +300,36 @@ else
     cp "$SCRIPTS/throwaway-stack" "$CHECKOUT/scripts/"
 fi
 
+# What a container can leave in the copy: links to a file, a folder and nothing, by a relative and an absolute path.
+# The absolute ones lead out of the copy, where nothing may be deleted.
+outside="$TEST_ROOT/outside"
+mkdir -p "$outside/folder"
+echo "not of the copy" | tee "$outside/file" >"$outside/folder/file"
+add_links() {
+    mkdir -p "$tree/links/folder"
+    touch "$tree/links/file" "$tree/links/folder/file" "$tree/links/gone" "$outside/gone"
+    local place target
+    for target in file folder gone; do
+        for place in "" "$outside/"; do
+            symlink "$place$target" "$tree/links/to-$target${place:+-outside}" "remove, a copy with links" || return 0
+        done
+    done
+    # Only now, because Git Bash makes no link to what does not exist.
+    rm "$tree/links/gone" "$outside/gone"
+}
+links_removed() {
+    [ ! -e "$directory" ] || fail "remove left the copy$1: $(find "$directory")"
+    [ -s "$outside/file" ] && [ -s "$outside/folder/file" ] || fail "remove followed a link$1"
+}
+
 # remove: only this project, with or without the copy
 : >"$DOCKER_LOG"
+add_links
 stack remove || fail "remove failed"
 grep -q "^compose -p $project .* down --volumes --remove-orphans --rmi local " "$DOCKER_LOG" ||
     fail "remove did not take the project down: $(cat "$DOCKER_LOG")"
 grep -q " down .* | $project-taxprotest-dev$" "$DOCKER_LOG" || fail "remove named the shared dev image"
-[ ! -e "$directory" ] || fail "remove left the copy"
+links_removed ""
 stack remove || fail "remove failed without a copy"
 
 # On Windows a create without python3 and without `mkdir -m`, and a remove that gives Docker Windows paths.
@@ -301,17 +338,31 @@ if [ -z "$ON_WINDOWS" ]; then
         "$(command -v mkdir)" >"$TEST_ROOT/windows/mkdir"
     chmod +x "$TEST_ROOT/windows/mkdir"
 fi
+# The rm of Git Bash cannot delete a link that a container made to an absolute path, nor the folders around it. A link
+# that Git Bash or Python makes on Windows is another kind, which it can delete, so rm is a fake there too.
+cat >"$TEST_ROOT/windows/rm" <<'FAKE'
+#!/usr/bin/env bash
+exec find "${!#}" -depth ! -lname '/*' -delete
+FAKE
+chmod +x "$TEST_ROOT/windows/rm"
 on_windows stack create || fail "create failed on Windows"
 output_has "$tree"
+add_links
 : >"$DOCKER_LOG"
 on_windows stack remove || fail "remove failed on Windows"
 checkout="$(windows_path "$CHECKOUT")"
 grep -qF -- " --project-directory $checkout -f $checkout/docker-compose.yml " "$DOCKER_LOG" ||
     fail "remove gave Docker no Windows paths: $(cat "$DOCKER_LOG")"
-[ ! -e "$directory" ] || fail "remove left the copy on Windows"
+links_removed " on Windows"
+if grep -q "cannot delete" "$TEST_ROOT/output"; then fail "remove reports an error although it deleted the copy"; fi
 
-# Neither name runs Python 3: says so, and creates nothing.
+# Neither name runs Python 3: remove says what is left, and create says so and creates nothing.
+on_windows stack create || fail "create failed on Windows"
+mkdir "$tree/links"
+if symlink "$outside/file" "$tree/links/to-file" "remove, a copy with links and no Python"; then links=1; else links=""; fi
 cp "$TEST_ROOT/windows/python3" "$TEST_ROOT/windows/python"
+if [ -n "$links" ]; then on_windows refused "delete it yourself: $(windows_path "$directory")" remove; fi
+stack remove || fail "remove failed"
 on_windows refused "neither python3 nor python runs Python 3" create
 [ ! -e "$directory" ] || fail "a create without Python left a copy"
 
