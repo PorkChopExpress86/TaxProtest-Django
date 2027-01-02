@@ -3,7 +3,7 @@
 ``harris.py``, ``brazos.py`` and ``brazoria.py`` beside this file each own their county's imports
 (ADR-0017): which files to copy, which command to run, and which functions of the county mark the
 groups. This file names no county and holds what they share. How to run them, and what the numbers
-mean, is in docs/guides/WORKTREES.md, "Measuring an import".
+mean, is in docs/guides/MEASURING_IMPORTS.md, "Measuring an import".
 
 One run, in this process:
 
@@ -665,7 +665,7 @@ def _measure(chosen: CountyImport, options: argparse.Namespace, arguments: list[
 
 def _parser(imports: Mapping[str, CountyImport]) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Measure an import of this county. See docs/guides/WORKTREES.md."
+        description="Measure an import of this county. See docs/guides/MEASURING_IMPORTS.md."
     )
     commands = parser.add_subparsers(dest="chosen", required=True)
     for name, each in imports.items():

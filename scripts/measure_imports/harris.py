@@ -1,4 +1,7 @@
-"""Measure the imports of Harris County. See docs/guides/WORKTREES.md, "Measuring an import"."""
+"""Measure the imports of Harris County.
+
+See docs/guides/MEASURING_IMPORTS.md, "Measuring an import".
+"""
 
 from __future__ import annotations
 
