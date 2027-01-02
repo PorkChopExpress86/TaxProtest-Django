@@ -73,7 +73,7 @@ class RemovedFolderTests(EnrichmentTestCase):
         )
 
     def test_the_zip_that_a_history_import_recorded_stays_without_the_extracted_folder(self):
-        history = self.import_history("--all-accounts")
+        history = self.import_history()
 
         self.assert_kept_after_a_newer_import(history, downloads=True, extracted=False)
 
