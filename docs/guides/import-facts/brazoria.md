@@ -13,7 +13,7 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   ready homes, still exits normally and leaves published data unchanged, so read its output. A source that
   is missing or fails a check ends the command with an error. A candidate that awaits review cannot be
   applied if the published property data changes first, or if a rates or history import changes which
-  homes are ready for tax.
+  homes are ready for tax or the recorded reason why one is not.
 - "On disk" for the property and history commands means the Brazoria downloads and extracted folders
   together with the copy kept by the last import that may be reused; a file that changed in the base
   folder since then wins. Which earlier import that is: [the overview](README.md#true-of-all-three). If
@@ -169,7 +169,8 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 ## `import_brazoria_assessment_history`
 
 - **Needs:** Nothing has to be loaded first. It loads every account in a year's file, also those without a
-  published home, so it can run before or after a property import, but not while a candidate waits.
+  published home, so it can run before or after a property import. Do not run it while a
+  candidate waits: new history of the candidate's year can make it impossible to approve or apply.
 - **Year:** --start-year, --end-year and --years (by default 5 years, the end year included). The default
   end year is the tax_year of the active snapshot, and only without one the newest year BCAD offers,
   although the help says the newest; with --skip-download and no active snapshot, --end-year is required.

@@ -144,7 +144,8 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 ## `import_brazos_assessment_history`
 
 - **Needs:** Nothing must be loaded first. It loads every account in a year's file, also those without a
-  published home, so it can run before or after a property import, but not while a candidate waits.
+  published home, so it can run before or after a property import. Do not run it while a
+  candidate waits: new history of the candidate's year can make it impossible to approve or apply.
 - **Year:** --start-year and --end-year; the default is 5 years (--years) ending with the newest year on
   BCAD's certified page. --skip-download requires --end-year. A year BCAD has not posted, or lists more
   than one export for, is skipped with a warning and recorded in BrazosHistoricalCoverage as unavailable,
