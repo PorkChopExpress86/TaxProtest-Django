@@ -73,8 +73,8 @@ REQUIRED_SOURCE = HcadSourceId.REAL_ACCOUNT_OWNER
 #: What is wrong with the files of one year, which then keeps its rows while the other years load.
 #: The last three are a row that cannot be stored, such as an account listed twice, a value that is
 #: too large, or NaN. Any other error ends the import, such as a lost database session, a disk error
-#: or a lost county writer. A disk error while a file is downloaded or extracted fails only the year,
-#: because it arrives here as a failed download or extraction, a ``CommandError``.
+#: or a lost county writer. A disk error while a file is downloaded or extracted fails only
+#: its year, because it arrives here as a failed download or extraction, a ``CommandError``.
 YEAR_FAILURES = (
     CommandError,
     MissingRealAccountFile,
@@ -269,7 +269,7 @@ class Command(BaseCommand):
             return importer.replace_year(year, year_root)
 
     def _record_loaded(self, loaded: dict[int, LoadedYear]) -> None:
-        """Store every year loaded so far, so an import that fails or is killed later still says so."""
+        """Store every year loaded so far, so an import that fails or is killed later says so."""
         self._operation.evidence.update(
             records_loaded=sum(year.rows for year in loaded.values()),
             years_processed=len(loaded),
