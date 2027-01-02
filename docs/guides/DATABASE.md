@@ -925,7 +925,19 @@ docker compose exec web python manage.py show_import_sources --county brazos
 If a version is not the one that you want, put the right zip in the download folder with the same commands, and
 check again. Putting the zip there that already lies there changes nothing. If that is the one that you want, and
 it was published before, restore its dataset with a recovery import
-([Which source files an import uses](#which-source-files-an-import-uses)).
+([Which source files an import uses](#which-source-files-an-import-uses)). If it was never published, make it
+count as changed:
+
+1. Save it outside the download folder, because step 2 overwrites it there:
+
+   ```bash
+   docker compose exec -T web sh -c 'cat "$BCAD_DOWNLOAD_DIR"/<name of the zip>' > <name of the zip>
+   ```
+
+2. Copy the zip of that name from the kept folder to the download folder, and run the refresh below with
+   `--dry-run` added, which publishes nothing. If you stop here, the next import starts from the version of the
+   kept folder, as before.
+3. Put your zip in the download folder again with its `cat` command, and check again.
 
 The refresh usually publishes at once. Do not rely on a warning such as `Using ..., not ..., which import ...
 downloaded later`: it comes only for some zips.

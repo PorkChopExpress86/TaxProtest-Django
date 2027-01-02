@@ -285,6 +285,23 @@ class LostFilesWithOtherYearsOfferedTests(RecoveredFilesTestCase):
         self.place(THIRD.certified, THIRD.parcels)
         self.assert_used(THIRD, THIRD, kept=None)
 
+    def test_an_unchanged_zip_that_was_never_published(self):
+        """A dry run with the kept zip in its place makes each zip count as changed."""
+        self.place(FIRST.certified, FIRST.parcels)
+        kept = self.publish_export(SECOND, REFRESH, "--force")
+
+        for name, parcels in zip(FIRST.names, (SECOND, FIRST), strict=True):
+            placed = self.downloads / name
+            wanted = placed.read_bytes()
+            shutil.copy(self.downloads / ".imports" / str(kept.pk) / name, placed)
+            home = PropertyAccount.objects.values().get(tax_year=2026)
+            kept = self.run_import(REFRESH, KEPT, "--year", "2026", "--dry-run")
+            self.assertFalse(ImportCandidate.objects.filter(operation=kept).exists())
+            self.assertEqual(PropertyAccount.objects.values().get(tax_year=2026), home)
+            placed.write_bytes(wanted)
+
+            kept = self.assert_used(FIRST, parcels, kept=kept, placed=name)
+
     def test_an_unchanged_zip_without_a_kept_one_stops_the_refresh(self):
         """The recovery left the replaced GIS zip out, and the restored dataset had none."""
         first = self.publish_export(FIRST, CAD)
