@@ -189,21 +189,21 @@ class AdminLoginTests(TestCase):
         """Otherwise every worker could check one more password after the fifth."""
         together = [LoginAttempt("203.0.113.7", "keeper") for _ in range(6)]
 
-        self.assertEqual([attempt.is_refused() for attempt in together], [False] * 5 + [True])
+        self.assertEqual([attempt.begin() for attempt in together], [True] * 5 + [False])
         # Each of them still fails after the lockout that the first one began.
         for attempt in together[:5]:
             attempt.failed()
-        self.assertTrue(LoginAttempt("203.0.113.7", "keeper").is_refused())
+        self.assertFalse(LoginAttempt("203.0.113.7", "keeper").begin())
 
     def test_a_login_that_was_on_its_way_when_the_lockout_began_ends_it(self):
         *wrong, right = [LoginAttempt("203.0.113.7", "keeper") for _ in range(5)]
-        self.assertEqual([attempt.is_refused() for attempt in (*wrong, right)], [False] * 5)
+        self.assertEqual([attempt.begin() for attempt in (*wrong, right)], [True] * 5)
         for attempt in wrong:
             attempt.failed()
 
         right.succeeded()
 
-        self.assertFalse(LoginAttempt("203.0.113.7", "keeper").is_refused())
+        self.assertTrue(LoginAttempt("203.0.113.7", "keeper").begin())
 
     @override_settings(ADMIN_LOGIN_LOCKOUT_MINUTES=1)
     def test_a_lockout_shorter_than_the_time_of_the_failures_ends_on_time(self):

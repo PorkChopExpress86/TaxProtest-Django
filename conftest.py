@@ -172,11 +172,15 @@ def _count_requests_without_redis() -> None:
     """Keep the counters in this process, because the tests have no Redis, and limit no page.
 
     A test of the limits sets one. The lockout of the admin login stays on: no other test fails to
-    log in so many times.
+    log in so many times. Its policy is the default one, whatever the checkout's ``.env`` says.
     """
     override_settings(
         CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
         REQUESTS_PER_MINUTE=dict.fromkeys(("search", "report", "export"), 0),
+        TRUST_X_REAL_IP=False,
+        ADMIN_LOGIN_FAILURES=5,
+        ADMIN_LOGIN_FAILURE_MINUTES=15,
+        ADMIN_LOGIN_LOCKOUT_MINUTES=15,
     ).enable()
 
 

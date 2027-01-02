@@ -36,6 +36,16 @@ DEAD_REDIS = {
     }
 }
 LIVE_CACHE = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+VARIABLES = (
+    "CACHE_URL",
+    "TRUST_X_REAL_IP",
+    "SEARCH_REQUESTS_PER_MINUTE",
+    "REPORT_REQUESTS_PER_MINUTE",
+    "EXPORT_REQUESTS_PER_MINUTE",
+    "ADMIN_LOGIN_FAILURES",
+    "ADMIN_LOGIN_FAILURE_MINUTES",
+    "ADMIN_LOGIN_LOCKOUT_MINUTES",
+)
 
 
 def ask(real_ip: str | None = None, remote: str = PROXY, **headers: str):
@@ -224,7 +234,13 @@ class SettingsTests(SimpleTestCase):
         process = subprocess.run(
             [sys.executable, "-c", PRINT_SETTINGS],
             cwd=ROOT,
-            env={**os.environ, "DJANGO_SETTINGS_MODULE": "taxprotest.settings", **environment},
+            env={
+                **os.environ,
+                "DJANGO_SETTINGS_MODULE": "taxprotest.settings",
+                # Blank is the default, and the checkout's .env does not replace it.
+                **dict.fromkeys(VARIABLES, ""),
+                **environment,
+            },
             capture_output=True,
             text=True,
             timeout=120,
@@ -288,3 +304,9 @@ class ComposeTests(SimpleTestCase):
         """Its port is open on 127.0.0.1 only. In the base file anybody can send the header."""
         self.assertEqual(self.web(PRODUCTION_COMPOSE)["TRUST_X_REAL_IP"], "${TRUST_X_REAL_IP:-1}")
         self.assertNotIn("TRUST_X_REAL_IP", self.web(COMPOSE))
+        # Read as text, because the loader drops the tag. Without it, Compose adds the open port of
+        # the base file.
+        self.assertIn(
+            '    ports: !override\n      - "127.0.0.1:8020:8000"\n    env_file:\n',
+            PRODUCTION_COMPOSE.read_text(encoding="utf-8"),
+        )

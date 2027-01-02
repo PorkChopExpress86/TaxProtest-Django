@@ -37,19 +37,19 @@ class LoginAttempt:
         ]
         self._taken: str | None = None
 
-    def is_refused(self) -> bool:
-        """Take a place, and say whether the password must not be checked."""
+    def begin(self) -> bool:
+        """Take a place, and say whether the password may be checked."""
         minutes = settings.ADMIN_LOGIN_FAILURE_MINUTES
         self._taken = next(
             (place for place in self._places if cache.add(place, 1, timeout=minutes * 60)), None
         )
         if self._taken is None:
-            return True
+            return False
         # Read after a place was taken: failed() sets it before it frees the places.
         if cache.get(self._lock):
             self.withdraw()
-            return True
-        return False
+            return False
+        return True
 
     def failed(self) -> None:
         """Keep the place, and begin the lockout when it was the last one."""
@@ -92,7 +92,7 @@ class AdminLoginForm(AdminAuthenticationForm):
             return super().clean()
 
         attempt = LoginAttempt(client_address(self.request), username)
-        if ask_cache(attempt.is_refused, otherwise=False):
+        if not ask_cache(attempt.begin, otherwise=True):
             raise ValidationError(self.error_messages["locked"], code="locked")
         try:
             cleaned_data = super().clean()

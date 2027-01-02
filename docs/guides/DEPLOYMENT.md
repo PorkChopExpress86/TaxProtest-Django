@@ -272,8 +272,8 @@ proxy_set_header X-Forwarded-Host $host;
 ```
 
 `X-Real-IP` must be the visitor's address, and the proxy must replace what a visitor sent there. The
-[request limits](#request-limits-and-the-admin-login-lockout) count by it. Without it every visitor counts as
-one, because all requests reach `web` from the address of the proxy.
+[request limits](#request-limits-and-the-admin-login-lockout) count by it when `TRUST_X_REAL_IP=1`. Without
+both, every visitor counts as one, because all requests reach `web` from the address of the proxy.
 
 ### Request limits and the admin login lockout
 
@@ -315,7 +315,8 @@ has the warning `Redis does not answer`. Each worker then tries Redis again afte
 
 To check on the server that visitors are told apart, look at the counters of the last two minutes. Each line
 ends with an address and the number of the minute. More than one visitor but only the proxy's private address
-means that `X-Real-IP` does not arrive:
+means that `TRUST_X_REAL_IP` is not on in `web` (`docker compose exec web printenv TRUST_X_REAL_IP` prints what
+it has), or that `X-Real-IP` does not arrive or holds more than an address:
 
 ```bash
 docker compose exec redis redis-cli -n 1 --scan --pattern '*requests:*'

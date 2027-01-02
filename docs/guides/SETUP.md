@@ -510,7 +510,10 @@ forever.
 See [Reverse Proxy & Domain Configuration](DEPLOYMENT.md#8-reverse-proxy--domain-configuration) for the
 headers that the proxy must send, and
 [Request limits and the admin login lockout](DEPLOYMENT.md#request-limits-and-the-admin-login-lockout) for how
-many requests one visitor can send and when the admin login refuses a username.
+many requests one visitor can send and when the admin login refuses a username. Behind a proxy all visitors
+count as one until `TRUST_X_REAL_IP=1` is set. `docker-compose.prod.yml` sets it. With `docker-compose.yml`
+alone, add it to `.env` only when nobody can reach port 8020 around the proxy: that file opens the port on every
+network interface.
 
 ### Nginx Configuration Example
 
