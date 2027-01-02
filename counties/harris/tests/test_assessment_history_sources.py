@@ -332,8 +332,8 @@ class SkipExtractTests(HistorySourcesTestCase):
 
     def assert_refused(self, source_name: str, source_id: HcadSourceId, **years: int) -> str:
         """Import with ``--skip-extract``, expect a refusal, and return its message."""
-        rows = AssessmentHistory.objects.filter(county="harris")
-        rows.update(assessed_value=Decimal("1"))
+        AssessmentHistory.objects.update(assessed_value=Decimal("1"))
+        rows = AssessmentHistory.objects.filter(county="harris", tax_year=2026)
         loaded = rows.count()
 
         with self.assertRaises(CommandError) as refused:
@@ -394,7 +394,7 @@ class SkipExtractTests(HistorySourcesTestCase):
 
         self.assert_refused("Hearing Files", HEARING)
 
-    def test_one_mismatched_year_refuses_every_year(self):
+    def test_one_mismatched_year_is_refused_and_the_others_load(self):
         for year in (2025, 2026):
             self.write_real_accounts(year, OLDER)
         self.run_import("--keep-extracted", start=2025)
@@ -402,7 +402,8 @@ class SkipExtractTests(HistorySourcesTestCase):
 
         self.assert_refused("Real Account Owner", REAL_ACCOUNT, start=2025)
 
-        self.assertEqual(self.values(2025), {"ACCT1": Decimal("1"), "ACCT2": Decimal("1")})
+        self.assertEqual(self.values(2025), certified(OLDER))
+        self.assertEqual(self.values(2026), {"ACCT1": Decimal("1"), "ACCT2": Decimal("1")})
 
     def test_files_that_match_their_archives_load(self):
         self.extract_older()

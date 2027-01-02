@@ -35,9 +35,16 @@ from counties.harris.tests.test_assessment_history_sources import (
 )
 
 #: Two accounts' certified values, and the final hearing values, by the year they belong to.
-CERTIFIED = {2024: (400, 440), 2025: (450, 490), 2026: (500, 550), 2027: (600, 660)}
+CERTIFIED = {
+    2022: (300, 330),
+    2023: (350, 385),
+    2024: (400, 440),
+    2025: (450, 490),
+    2026: (500, 550),
+    2027: (600, 660),
+}
 #: ACCT1's hearing value. ``HEARONLY`` has the same one and is in no real-account file.
-HEARD = {2024: 70, 2025: 90, 2026: 95, 2027: 97}
+HEARD = {2022: 50, 2023: 60, 2024: 70, 2025: 90, 2026: 95, 2027: 97}
 
 
 def certified(year: int) -> dict[str, Decimal]:
@@ -381,13 +388,16 @@ class UnpostedRealAccountFileTests(HcadSiteTestCase):
             {source["selected_year"] for source in operation.evidence["sources"]}, {2026}
         )
 
-    def test_an_earlier_year_that_is_not_posted_fails_the_import(self):
+    def test_an_earlier_year_that_is_not_posted_fails_and_the_others_load(self):
         self.post_real_accounts(2024, 2026)
-        self.store_row(2024)
+        self.store_row(2025)
 
         self.assert_import_fails(2025, start=2024)
 
-        self.assertEqual(self.values(2024), {"STORED": Decimal("1")})
+        self.assertEqual(self.values(2025), {"STORED": Decimal("1")})
+        for year in (2024, 2026):
+            self.assertEqual(self.values(year), certified(year))
+        self.assertEqual(self.operation.warnings, ["Real Account Owner for 2025 is not posted"])
 
     def test_a_single_requested_year_that_is_not_posted_fails_the_import(self):
         self.post_real_accounts(2025)
@@ -397,13 +407,13 @@ class UnpostedRealAccountFileTests(HcadSiteTestCase):
         self.assertEqual(self.loaded_years(), set())
         self.assertEqual(self.operation.warnings, ["Real Account Owner for 2026 is not posted"])
 
-    def test_a_newest_year_that_fails_any_other_way_fails_the_import(self):
+    def test_a_newest_year_that_fails_any_other_way_is_not_skipped_as_unposted(self):
         self.post_real_accounts(2025)
         self.site[self.url(2026, REAL_ACCOUNT)] = 503
 
         self.assert_import_fails(2026, start=2025)
 
-        self.assertEqual(self.loaded_years(), set())
+        self.assertEqual(self.loaded_years(), {2025})
         self.assertFalse([text for text in self.operation.warnings if "not posted" in text])
 
 
@@ -470,12 +480,12 @@ class RowsOfAnotherYearTests(HcadSiteTestCase):
         self.post_hearings(2026)
 
         with self.assertRaisesMessage(
-            SourceYearError, "real_acct.txt for 2026 has no rows for 2026, only for 2025"
+            CommandError, "real_acct.txt for 2026 has no rows for 2026, only for 2025"
         ):
             self.download_and_import(start=2025)
 
         self.assertEqual(self.operation.status, "failed")
-        self.assertEqual(self.loaded_years(), set())
+        self.assertEqual(self.loaded_years(), {2025})
 
     def test_the_real_account_rows_of_another_year_are_skipped_and_counted(self):
         self.post(2026, REAL_ACCOUNT, real_accounts(2024, 2026, 2025))
