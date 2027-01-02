@@ -122,12 +122,13 @@ class FirstLoad(models.Model):
     # A first load is unfinished until this is set. Afterwards nothing touches the county.
     finished_at = models.DateTimeField(null=True)
     # A list, because its order is the order of loading. Each part has its state, the reason in
-    # plain words, the number of tries and the time of the next one.
+    # plain words, the number of tries and the time of the next one, which is empty until #697.
     parts = models.JSONField(default=list)
     # Set just before a step starts, and cleared when it ends by itself. A mark that is still there
     # while no process runs the step shows that the step was cut off.
     running_step = models.CharField(max_length=32, blank=True)
     # How many times in a row a step was cut off, and which one. Kept when the county is cleared.
+    # Written from #696 and #697 on. Until then both keep their defaults, also after a cut-off.
     cut_off_step = models.CharField(max_length=32, blank=True)
     cut_offs = models.PositiveIntegerField(default=0)
 
