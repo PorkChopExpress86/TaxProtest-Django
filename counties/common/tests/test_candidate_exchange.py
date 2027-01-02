@@ -2,6 +2,8 @@
 
 import threading
 import time
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from unittest.mock import patch
 from uuid import uuid4
@@ -95,6 +97,62 @@ def cutover_steps():
         connection.execute_wrapper(logged_lock),
     ):
         yield steps
+
+
+@contextmanager
+def exchange_waits(*, timeout: str, pause: float, limit: float) -> Iterator[None]:
+    """Shorten the waits of an exchange: of each try, between two tries, and of them all."""
+    with (
+        patch.object(publication_lock, "EXCHANGE_LOCK_TIMEOUT", timeout),
+        patch.object(publication_lock, "EXCHANGE_LOCK_PAUSE", pause),
+        patch.object(publication_lock, "EXCHANGE_LOCK_LIMIT", limit),
+    ):
+        yield
+
+
+@contextmanager
+def exchange_tries(
+    begins: Callable[[int], None], failed: Callable[[int], None] = lambda number: None
+) -> Iterator[list[int]]:
+    """Number this session's tries for the publication lock, and call ``begins`` before each
+    one waits and ``failed`` after the lock was not free in time."""
+    tries: list[int] = []
+
+    def numbered(execute, sql, params, many, context):
+        if not sql.startswith("SELECT pg_advisory_xact_lock"):
+            return execute(sql, params, many, context)
+        number = len(tries) + 1
+        begins(number)
+        tries.append(number)
+        try:
+            return execute(sql, params, many, context)
+        except DatabaseError:
+            failed(number)
+            raise
+
+    with connection.execute_wrapper(numbered):
+        yield tries
+
+
+@consistent_published_read
+def harris_page(request, reading: Callable[[], object]) -> HttpResponse:
+    reading()
+    for model in HARRIS_TABLES:
+        model.objects.count()
+    accounts = PropertyRecord.objects.order_by("account_number")
+    return HttpResponse(",".join(accounts.values_list("account_number", flat=True)))
+
+
+def answer(reading: Callable[[], object] = lambda: None) -> str:
+    """Answer one shared response in a session of its own, which reads every Harris table.
+
+    ``reading`` runs while the response holds the publication lock. Returns its accounts.
+    """
+    close_old_connections()
+    try:
+        return harris_page(RequestFactory().get("/"), reading).content.decode()
+    finally:
+        connection.close()
 
 
 @contextmanager
@@ -267,7 +325,7 @@ class HarrisExchangeTests(Publishes, HarrisCandidateContract, TransactionTestCas
                 cursor.execute("BEGIN")
                 cursor.execute("SELECT count(*) FROM data_propertyrecord")
             with (
-                patch.object(publication_lock, "EXCHANGE_LOCK_TIMEOUT", "200ms"),
+                exchange_waits(timeout="200ms", pause=0.05, limit=0.5),
                 self.assertRaisesMessage(DatabaseError, "could not lock the published tables"),
             ):
                 self.publish()
@@ -290,8 +348,7 @@ class HarrisExchangeTests(Publishes, HarrisCandidateContract, TransactionTestCas
                 cursor.execute("BEGIN")
                 cursor.execute("SELECT count(*) FROM data_propertyrecord")
             with (
-                patch.object(publication_lock, "EXCHANGE_LOCK_TIMEOUT", "100ms"),
-                patch.object(publication_lock, "EXCHANGE_LOCK_ATTEMPTS", 1),
+                exchange_waits(timeout="100ms", pause=0, limit=0),
                 self.assertRaisesMessage(DatabaseError, "could not lock the published tables"),
             ):
                 run_harris_import(harris_request(self.root))
@@ -302,6 +359,175 @@ class HarrisExchangeTests(Publishes, HarrisCandidateContract, TransactionTestCas
         self.assertEqual(held.state, "prepared")
         applied = apply(held, user=self.reviewer, reason="Apply after shared reads finished")
         self.assertEqual(applied.status, "published")
+
+    def test_publication_waits_for_a_shared_response_that_outlasts_three_tries(self):
+        self.approve()
+        reading, finish = threading.Event(), threading.Event()
+
+        def read_until_told():
+            reading.set()
+            finish.wait(30)
+
+        def begins(number):
+            if number == 4:
+                finish.set()
+
+        with (
+            exchange_waits(timeout="200ms", pause=0.05, limit=30),
+            ThreadPoolExecutor() as sessions,
+        ):
+            response = sessions.submit(answer, read_until_told)
+            try:
+                self.assertTrue(reading.wait(10))
+                with exchange_tries(begins) as tries:
+                    self.publish()
+            finally:
+                finish.set()
+
+        self.assertGreater(len(tries), 3)
+        self.assertEqual(response.result(), "PUBLISHED")
+        self.assertEqual(self.candidate.state, "published")
+
+    def test_publication_gets_its_turn_between_shared_responses_that_overlap(self):
+        """Three sessions ask for page after page, and each page outlasts a try a little.
+
+        The pages that wait behind a failed try start together when it ends. Without a pause
+        the next try starts with them and fails too, and so on.
+        """
+        self.approve()
+        reading = threading.Semaphore(0)
+        first_try_failed, stop = threading.Event(), threading.Event()
+
+        def visit(first_page: Callable[[], object]):
+            def read():
+                reading.release()
+                first_page()
+
+            answer(read)
+            while not stop.is_set():
+                answer(lambda: stop.wait(0.65))
+
+        def outlast_the_first_try():
+            first_try_failed.wait(10)
+            stop.wait(0.15)
+
+        def begins(number):
+            """Start the first try just after the last two sessions have taken the lock."""
+            if number == 1:
+                visits.append(sessions.submit(visit, lambda: stop.wait(0.4)))
+                visits.extend(sessions.submit(visit, outlast_the_first_try) for _ in range(2))
+                for _ in range(3):
+                    self.assertTrue(reading.acquire(timeout=10))
+
+        def failed(number):
+            first_try_failed.set()
+
+        visits: list = []
+        with (
+            exchange_waits(timeout="500ms", pause=0.5, limit=30),
+            ThreadPoolExecutor() as sessions,
+        ):
+            try:
+                with exchange_tries(begins, failed) as tries:
+                    self.publish()
+            finally:
+                stop.set()
+
+        for visited in visits:
+            visited.result()
+        self.assertGreater(len(tries), 1)
+        self.assertEqual(self.candidate.state, "published")
+
+    def test_a_response_held_back_by_a_failed_try_is_answered_before_the_next(self):
+        """The failed try held the publication lock and two of the three tables."""
+        self.approve()
+        reader = connections.create_connection("default")
+        responses: list = []
+
+        def response_waits() -> bool:
+            with reader.cursor() as cursor:
+                cursor.execute(
+                    "SELECT EXISTS (SELECT FROM pg_locks JOIN pg_database d ON d.oid = database "
+                    "WHERE datname = current_database() AND locktype = 'advisory' "
+                    "AND mode = 'ShareLock' AND NOT granted)"
+                )
+                return cursor.fetchone()[0]
+
+        def ask_during_the_first_try(execute, sql, params, many, context):
+            if sql.startswith("LOCK TABLE") and not responses:
+                responses.append(sessions.submit(answer))
+                deadline = time.monotonic() + 10
+                while not response_waits():
+                    self.assertLess(time.monotonic(), deadline, "The response did not wait")
+            return execute(sql, params, many, context)
+
+        def begins(number):
+            if number == 2:
+                self.assertTrue(
+                    responses[0].done(), "The next try began before the response was answered"
+                )
+
+        def pause(seconds):
+            """Last until the response is answered, and free the table for the next try."""
+            responses[0].result(timeout=10)
+            with reader.cursor() as cursor:
+                cursor.execute("ROLLBACK")
+
+        try:
+            with reader.cursor() as cursor:
+                cursor.execute("BEGIN")
+                cursor.execute("SELECT count(*) FROM data_extrafeature")
+            with (
+                ThreadPoolExecutor() as sessions,
+                exchange_waits(timeout="200ms", pause=0.5, limit=30),
+                patch("time.sleep", pause),
+                connection.execute_wrapper(ask_during_the_first_try),
+                exchange_tries(begins) as tries,
+            ):
+                self.publish()
+        finally:
+            reader.close()
+
+        self.assertEqual(tries, [1, 2])
+        self.assertEqual(responses[0].result(), "PUBLISHED")
+        self.assertEqual(self.candidate.state, "published")
+
+    def test_publication_gives_up_after_about_two_minutes(self):
+        """With the waits that production uses, on a clock that only these waits move."""
+        self.approve()
+        clock = 0.0
+        timeouts, pauses = set(), set()
+
+        def never_free(execute, sql, params, many, context):
+            nonlocal clock
+            if not sql.startswith("SELECT pg_advisory_xact_lock"):
+                return execute(sql, params, many, context)
+            self.assertLess(clock, 300, "Publication does not give up")
+            with connection.cursor() as cursor:
+                cursor.execute("SHOW lock_timeout")
+                timeouts.add(cursor.fetchone()[0])
+            clock += 5
+            return execute("DO $$ BEGIN RAISE lock_not_available; END $$", None, many, context)
+
+        def pause(seconds):
+            nonlocal clock
+            pauses.add(seconds)
+            clock += seconds
+
+        with (
+            patch("time.monotonic", lambda: clock),
+            patch("time.sleep", pause),
+            connection.execute_wrapper(never_free),
+            self.assertRaisesMessage(
+                DatabaseError, "could not lock the published tables within 120 seconds"
+            ),
+        ):
+            self.publish()
+
+        self.assertEqual((timeouts, pauses), ({"5s"}, {5}))
+        self.assertTrue(110 <= clock <= 130, clock)
+        self.candidate.refresh_from_db()
+        self.assertEqual(self.candidate.state, "approved")
 
     def test_an_open_reader_sees_the_new_dataset_after_publication(self):
         self.approve()
