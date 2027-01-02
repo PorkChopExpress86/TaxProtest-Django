@@ -20,7 +20,7 @@ change that makes a sentence here false corrects it in the same pull request.
 | Rows that a property import replaces | All rows, whatever their year, but not the exemptions | The rows of its tax year, with its exemptions | The rows of its tax year, with its exemptions |
 | Year of the tax rates | `--tax-year` is required, and nothing checks it | The year in the page's heading | Newest workbook |
 | Rates that the source no longer lists | Deleted | Kept; one listed only as 0 is deleted | Deleted |
-| Accounts in the history | Every account in the files | Only accounts that are loaded, unless `--all-accounts` | Only accounts that are loaded, unless `--all-accounts` |
+| Accounts in the history | Every account in the files | Every account in the files | Every account in the files |
 | Transaction of the history | One for each year | One for each year | One for each year |
 
 ## True of all three

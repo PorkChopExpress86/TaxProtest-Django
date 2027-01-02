@@ -40,7 +40,7 @@ class YearOutcomeTests(TestCase):
         self.bcad.offer_roll()
 
     def run_history(self, first: int, last: int, *flags: str) -> ImportOperation:
-        years = ("--start-year", str(first), "--end-year", str(last), "--all-accounts")
+        years = ("--start-year", str(first), "--end-year", str(last))
         with patch("counties.brazoria.portal.requests.get", side_effect=self.bcad.get):
             call_command(HISTORY, *years, *flags, stdout=StringIO())
         return ImportOperation.objects.latest("started_at")

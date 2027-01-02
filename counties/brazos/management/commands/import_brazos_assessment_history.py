@@ -18,7 +18,8 @@ way it already does for Harris.
 
 Each year is settled at the end of its turn, before the next one is read. An error that ends the
 import therefore leaves the years before it settled, and the site can show new and old years side
-by side until the import is run again.
+by side until the import is run again. The files unpacked for a year go before the next year is
+unpacked. Every account in a year's file is loaded, whether or not its home is published.
 
 What is read from a year's file, and what happens to a year whose source is refused or could not
 be obtained, is in ``counties/brazos/history_year.py``.
@@ -26,12 +27,12 @@ be obtained, is in ``counties/brazos/history_year.py``.
 Usage:
     python manage.py import_brazos_assessment_history
     python manage.py import_brazos_assessment_history --start-year 2021 --end-year 2025
-    python manage.py import_brazos_assessment_history --years 3 --all-accounts
+    python manage.py import_brazos_assessment_history --years 3
 """
 
 import shutil
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
@@ -41,7 +42,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from counties.brazos.history_year import RefusedYear, YearOutcome, examine, expect_years, settle
-from counties.brazos.models import HistoricalCoverageFailure, PropertyAccount
+from counties.brazos.models import HistoricalCoverageFailure
 from counties.brazos.portal import (
     BCAD_PORTAL_URL,
     CERTIFIED_PAGE,
@@ -124,13 +125,6 @@ class Command(BaseCommand):
             "its entity file did not come from the archive on disk. Extracted files are left "
             "by this command with --keep-extracted and by the certified property imports "
             "(refresh_brazos_annual, load_brazos_cad), or placed by hand.",
-        )
-        parser.add_argument(
-            "--all-accounts",
-            action="store_true",
-            help="Load every account in each year's export, not just accounts already "
-            "ingested as PropertyAccount rows (the export covers ~1.6M accounts "
-            "including commercial and personal property).",
         )
         parser.add_argument(
             "--dry-run",
@@ -267,7 +261,8 @@ class Command(BaseCommand):
         skip_download: bool = options["skip_download"]
         skip_extract: bool = options["skip_extract"]
         dry_run: bool = options["dry_run"]
-        all_accounts: bool = options["all_accounts"]
+        # With --skip-extract the files are another import's, or were placed by hand.
+        keep_extracted: bool = options["keep_extracted"] or skip_extract
 
         download_dir = roots.downloads
         extract_root = roots.already_extracted if skip_extract else roots.extract_into
@@ -327,15 +322,6 @@ class Command(BaseCommand):
             expect_years(self._operation, years)
         self.stdout.write(f"Loading Brazos assessment history for {years}")
 
-        accounts: set[str] | None = None
-        if not all_accounts:
-            accounts = set(PropertyAccount.objects.values_list("prop_id", flat=True))
-            if not accounts:
-                raise CommandError(
-                    "No PropertyAccount rows exist to scope the import to. Run "
-                    "load_brazos_cad first, or pass --all-accounts."
-                )
-
         total_written = 0
         years_written = 0
 
@@ -343,109 +329,111 @@ class Command(BaseCommand):
             self.stdout.write(f"\n== {year} ==")
             archive = download_dir / certified_archive_name(year)
             extract_dir = extract_root / str(year)
-            source_url: str | None = None
+            with self._unpacked(extract_dir, keep=keep_extracted, dry_run=dry_run):
+                source_url: str | None = None
 
-            if not skip_download:
-                url = archives.get(year)
-                if url is None:
+                if not skip_download:
+                    url = archives.get(year)
+                    if url is None:
+                        refused = RefusedYear(
+                            year,
+                            HistoricalCoverageFailure.SOURCE_UNAVAILABLE,
+                            f"  source unavailable for {year}; continuing",
+                            outcome=(
+                                YearOutcome.OFFERED_SEVERAL_TIMES
+                                if year in self._clashing_exports
+                                else YearOutcome.NOT_OFFERED
+                            ),
+                        )
+                        settle(self._operation, refused, dry_run=dry_run)
+                        if year in self._clashing_exports:
+                            message = several_exports_message(year, self._clashing_exports[year])
+                            self.stdout.write(self.style.WARNING(f"  {message}"))
+                        self.stdout.write(self.style.WARNING(refused.message))
+                        continue
+                    try:
+                        with fenced_write():
+                            source_url = (
+                                self._download(url, archive, force=force, dry_run=dry_run) or None
+                            )
+                    except (CommandError, OSError, requests.RequestException) as exc:
+                        refused = RefusedYear(
+                            year,
+                            HistoricalCoverageFailure.SOURCE_DOWNLOAD_FAILED,
+                            f"  source download failed for {year}: {exc}; continuing",
+                        )
+                        self._refuse(refused, dry_run=dry_run)
+                        continue
+                elif not archive.exists() and not dry_run:
                     refused = RefusedYear(
                         year,
                         HistoricalCoverageFailure.SOURCE_UNAVAILABLE,
                         f"  source unavailable for {year}; continuing",
-                        outcome=(
-                            YearOutcome.OFFERED_SEVERAL_TIMES
-                            if year in self._clashing_exports
-                            else YearOutcome.NOT_OFFERED
-                        ),
                     )
-                    settle(self._operation, refused, dry_run=dry_run)
-                    if year in self._clashing_exports:
-                        message = several_exports_message(year, self._clashing_exports[year])
-                        self.stdout.write(self.style.WARNING(f"  {message}"))
-                    self.stdout.write(self.style.WARNING(refused.message))
+                    self._refuse(refused, dry_run=dry_run)
                     continue
-                try:
-                    with fenced_write():
-                        source_url = (
-                            self._download(url, archive, force=force, dry_run=dry_run) or None
+                if dry_run and not archive.exists():
+                    # A dry run downloads nothing, so it cannot check a year it lacks.
+                    message = f"cannot verify {year}: archive not downloaded"
+                    self._operation.warnings.append(message)
+                    self.stdout.write(self.style.WARNING(f"  {message}"))
+                    continue
+
+                if skip_extract and not extract_dir.is_dir():
+                    # Never extracted, so no source was read and none was refused (#254).
+                    refused = RefusedYear(
+                        year,
+                        HistoricalCoverageFailure.SOURCE_UNAVAILABLE,
+                        f"  no extracted files found for {year}; continuing",
+                    )
+                    self._refuse(refused, dry_run=dry_run)
+                    continue
+
+                newer_version = warn_of_newer_version(archive)
+                if newer_version is not None:
+                    self.stdout.write(self.style.WARNING(f"  {newer_version}"))
+
+                if not skip_extract:
+                    try:
+                        with fenced_write():
+                            # Real even in a dry run: extract_dir is then in its scratch
+                            # folder, never in the base root or a retained copy.
+                            self._extract(archive, extract_dir, dry_run=False)
+                    except (CommandError, OSError) as exc:
+                        refused = RefusedYear(
+                            year,
+                            HistoricalCoverageFailure.SOURCE_EXTRACT_FAILED,
+                            f"  source extraction failed for {year}: {exc}; continuing",
                         )
-                except (CommandError, OSError, requests.RequestException) as exc:
-                    refused = RefusedYear(
-                        year,
-                        HistoricalCoverageFailure.SOURCE_DOWNLOAD_FAILED,
-                        f"  source download failed for {year}: {exc}; continuing",
-                    )
-                    self._refuse(refused, dry_run=dry_run)
-                    continue
-            elif not archive.exists() and not dry_run:
-                refused = RefusedYear(
+                        self._refuse(refused, dry_run=dry_run)
+                        if options["keep_extracted"]:
+                            # Kept, it would tell a later --skip-extract import that this year
+                            # was extracted without an entity file, which rejects a loaded year
+                            # (#254). Otherwise ``_unpacked`` removes it.
+                            self._remove_extraction(extract_dir, "Failed-extraction cleanup failed")
+                        continue
+
+                answer = examine(
+                    self._operation,
                     year,
-                    HistoricalCoverageFailure.SOURCE_UNAVAILABLE,
-                    f"  source unavailable for {year}; continuing",
+                    archive,
+                    extract_dir,
+                    extracted_earlier=skip_extract,
+                    source_url=source_url,
+                    dry_run=dry_run,
                 )
-                self._refuse(refused, dry_run=dry_run)
-                continue
-            if dry_run and not archive.exists():
-                # A dry run downloads nothing, so it cannot check a year it lacks.
-                message = f"cannot verify {year}: archive not downloaded"
-                self._operation.warnings.append(message)
-                self.stdout.write(self.style.WARNING(f"  {message}"))
-                continue
-
-            if skip_extract and not extract_dir.is_dir():
-                # Never extracted, so no source was read and none was refused (#254).
-                refused = RefusedYear(
-                    year,
-                    HistoricalCoverageFailure.SOURCE_UNAVAILABLE,
-                    f"  no extracted files found for {year}; continuing",
-                )
-                self._refuse(refused, dry_run=dry_run)
-                continue
-
-            newer_version = warn_of_newer_version(archive)
-            if newer_version is not None:
-                self.stdout.write(self.style.WARNING(f"  {newer_version}"))
-
-            if not skip_extract:
-                try:
-                    with fenced_write():
-                        # Real even in a dry run: extract_dir is then in its scratch
-                        # folder, never in the base root or a retained copy.
-                        self._extract(archive, extract_dir, dry_run=False)
-                except (CommandError, OSError) as exc:
-                    refused = RefusedYear(
-                        year,
-                        HistoricalCoverageFailure.SOURCE_EXTRACT_FAILED,
-                        f"  source extraction failed for {year}: {exc}; continuing",
+                for line in answer.lines:
+                    self.stdout.write(
+                        self.style.WARNING(line.text) if line.is_warning else line.text
                     )
-                    self._refuse(refused, dry_run=dry_run)
-                    if options["keep_extracted"]:
-                        # Kept, it would tell a later --skip-extract import that this year
-                        # was extracted without an entity file, which rejects a loaded year
-                        # (#254). Otherwise the final cleanup removes it.
-                        self._remove_extraction(extract_dir, "Failed-extraction cleanup failed")
+                if isinstance(answer, RefusedYear):
+                    self._refuse(answer, dry_run=dry_run)
                     continue
-
-            answer = examine(
-                self._operation,
-                year,
-                archive,
-                extract_dir,
-                extracted_earlier=skip_extract,
-                source_url=source_url,
-                accounts=accounts,
-                dry_run=dry_run,
-            )
-            for line in answer.lines:
-                self.stdout.write(self.style.WARNING(line.text) if line.is_warning else line.text)
-            if isinstance(answer, RefusedYear):
-                self._refuse(answer, dry_run=dry_run)
-                continue
-            settle(self._operation, answer, dry_run=dry_run)
-            total_written += len(answer.rollups)
-            years_written += 1
-            # Let its rows go before the next year's are read.
-            del answer
+                settle(self._operation, answer, dry_run=dry_run)
+                total_written += len(answer.rollups)
+                years_written += 1
+                # Let its rows go before the next year's are read.
+                del answer
 
         if dry_run:
             self.stdout.write(self.style.WARNING("\n[dry-run] nothing written"))
@@ -460,25 +448,43 @@ class Command(BaseCommand):
             )
         )
 
-        if not skip_extract and not options["keep_extracted"]:
-            self._clean_up_extractions(years, extract_root)
+    @contextmanager
+    def _unpacked(self, extract_dir: Path, *, keep: bool, dry_run: bool) -> Iterator[None]:
+        """Remove the year's unpacked files as its turn ends, also when it ends with an error.
 
-    def _clean_up_extractions(self, years: list[int], extract_root: Path) -> None:
-        results = [
-            self._remove_extraction(extract_root / str(year), "Post-commit cleanup failed")
-            for year in years
-        ]
-        if all(results):
-            self.stdout.write(self.style.SUCCESS("Cleaned up uncompressed extracted files."))
+        Five years at once can fill a disk, so they go before the next year is unpacked.
+        """
+        try:
+            yield
+        except BaseException:
+            # After an error in a dry run, ``_remove_scratch`` removes the whole scratch folder.
+            if not keep and not dry_run and extract_dir.exists():
+                # Not fenced, because the error can be that the county writer was lost. Only this
+                # operation uses the folder: no later import starts from the files of a failed one.
+                try:
+                    shutil.rmtree(extract_dir)
+                except OSError as exc:
+                    self._operation.warnings.append(
+                        f"Failed-import cleanup failed for {extract_dir}: {exc}"
+                    )
+            raise
+        if keep:
+            return
+        if dry_run:
+            # ``_remove_scratch`` tries again at the end, and warns.
+            with suppress(OSError):
+                shutil.rmtree(extract_dir)
+            return
+        self._remove_extraction(extract_dir, "Post-commit cleanup failed")
 
-    def _remove_extraction(self, year_extract_dir: Path, warning_prefix: str) -> bool:
+    def _remove_extraction(self, year_extract_dir: Path, warning_prefix: str) -> None:
         """Remove one year's extracted files, warning instead of failing if they stay."""
         if not year_extract_dir.exists():
-            return True
+            return
         try:
             with fenced_write():
                 shutil.rmtree(year_extract_dir)
         except OSError as exc:
             self._warn(f"{warning_prefix} for {year_extract_dir}: {exc}")
-            return False
-        return True
+            return
+        self.stdout.write("  Cleaned up uncompressed extracted files.")

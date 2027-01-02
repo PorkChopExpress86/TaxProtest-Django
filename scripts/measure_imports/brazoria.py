@@ -139,6 +139,7 @@ IMPORTS = {
         ),
         load_ends_with_last_write=False,
         database_ratio=0.25,
+        # An older command loads only published homes without it, and an empty database has none.
         options_if_known=("--all-accounts",),
     ),
 }

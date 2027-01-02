@@ -67,7 +67,6 @@ class SpecializedImportTests(TransactionTestCase):
                     end_year=2026,
                     skip_download=True,
                     skip_extract=True,
-                    all_accounts=True,
                 )
             self.assertTrue(
                 AssessmentHistory.objects.filter(county="brazos", tax_year=2025).exists()
