@@ -345,6 +345,25 @@ class RatePageTests(TestCase):
             "2024, 2025, 2026", unreadable(address, "2027 Tax Rates", HOME_URL)
         )
 
+    def test_a_workbook_with_spaces_around_its_address_is_found(self):
+        """On either rates page, whether the home page works or not (#772)."""
+        for url in (current(2026), RATES_HISTORICAL_URL):
+            for address in ("/files/2027-rates.xlsx ", f"  {SITE}/files/2027-rates.xlsx  "):
+                page = self.pages[url] + link(address, "2027 Tax Rates")
+                for home in (menu(2026), DOWN, menu()):
+                    changes = {url: page, HOME_URL: home}
+                    with self.subTest(changes), patch.dict(self.pages, changes):
+                        TaxUnitRate.objects.all().delete()
+                        operation = self.run_import()
+                        self.assertEqual((self.stored(), operation.warnings), ([2027], []))
+                        self.assertEqual(
+                            self.rate_warnings(),
+                            [
+                                "BCAD has posted the 2027 tax-rate workbook. The published data is "
+                                "for 2026. Run import_brazoria_tax_rates --year 2027."
+                            ],
+                        )
+
     def test_a_malformed_link_that_is_no_current_page_does_no_harm(self):
         self.pages[HOME_URL] = menu(2026) + "".join(
             link(f"http://[site_url]/{path}", "Tax Rates")

@@ -411,7 +411,7 @@ class HarrisImportBoundaryTests(TestCase):
         """Also by both checks of a zip whose files were extracted before (#738)."""
         name = "Real_acct_owner.zip"
         for extraction, messages in (
-            (HarrisExtractionMode.EXTRACT, [f"Invalid ZIP file: {MISPLACED}"]),
+            (HarrisExtractionMode.EXTRACT, [f"Invalid ZIP file {name}: {MISPLACED}"]),
             (
                 HarrisExtractionMode.REUSE_EXTRACTED,
                 [

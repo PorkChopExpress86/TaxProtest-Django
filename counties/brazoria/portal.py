@@ -316,7 +316,7 @@ def rate_workbook_links(page: str, page_url: str) -> tuple[dict[int, list[str]],
     links: dict[int, list[str]] = {}
     malformed: list[str] = []
     for anchor in BeautifulSoup(page, "lxml").find_all("a", href=True):
-        href = str(anchor["href"])
+        href = str(anchor["href"]).strip()  # As a browser does (#772).
         lower = href.lower()
         if not lower.endswith((".xlsx", ".xls")):
             continue
