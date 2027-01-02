@@ -880,7 +880,7 @@ class BrazoriaImportTests(RealImportMixin, TransactionTestCase):
             self.load(
                 "import_brazoria_assessment_history",
                 *("--start-year", str(YEAR), "--end-year", str(YEAR)),
-                *("--all-accounts", "--skip-download"),
+                "--skip-download",
             )
 
         self.assertEqual(self.run_twice(load, "brazoria", "history"), 0, self.output)

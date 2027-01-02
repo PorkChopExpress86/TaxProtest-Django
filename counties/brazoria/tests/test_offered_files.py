@@ -457,7 +457,7 @@ class OfferedFileTests(TestCase):
         self.assertEqual(self.file_warnings(operation), [])
 
     def test_a_dry_run_of_the_history_import_never_downloads(self):
-        years = ("--start-year", str(YEAR), "--end-year", str(YEAR), "--all-accounts", "--dry-run")
+        years = ("--start-year", str(YEAR), "--end-year", str(YEAR), "--dry-run")
         history = "import_brazoria_assessment_history"
 
         operation = self.run_import(*years, command=history)
@@ -479,7 +479,7 @@ class OfferedFileTests(TestCase):
         self.publish()  # The dry run left the files of the published import as they were.
 
     def test_a_download_with_other_contents_is_not_taken_for_the_offered_file(self):
-        years = ("--start-year", str(YEAR), "--end-year", str(YEAR), "--all-accounts")
+        years = ("--start-year", str(YEAR), "--end-year", str(YEAR))
         history = "import_brazoria_assessment_history"
         wrong = b"<html>Try later</html>"
         self.bcad.bodies[ROLL] = wrong

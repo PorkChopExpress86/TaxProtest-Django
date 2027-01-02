@@ -201,8 +201,6 @@ class _EntityInfoRollup:
     truncated: int
     #: Where the file's first rejected row or line is, if it has one.
     first_rejected_line: int | None
-    #: Rows left out because their property is not one of the accounts in scope.
-    skipped_unscoped: int
 
     @property
     def rejection_category(self) -> HistoricalCoverageFailure | None:
@@ -225,14 +223,14 @@ def examine(
     *,
     extracted_earlier: bool,
     source_url: str | None,
-    accounts: set[str] | None,
     dry_run: bool,
 ) -> GoodYear | RefusedYear:
     """Read the year's entity file under ``extract_dir``, and judge it.
 
     ``extracted_earlier`` says that another import extracted the files, so the entity file must
     be traced to ``archive`` first. ``source_url`` is where ``archive`` is known to come from.
-    ``accounts`` limits the rows to these properties, and ``None`` takes every one.
+    Every account in the file gets a row, whether or not its home is published, so that a home
+    published later has its older years already.
 
     ``operation`` records the sources once the file is traced, before its rows are read, and
     then what was counted in them, for a refused year too. A dry run records nothing, because
@@ -269,7 +267,7 @@ def examine(
                 target_year=tax_year,
                 source_url=source_url,
             )
-        rollup = _roll_up(entity_info_path, tax_year, accounts)
+        rollup = _roll_up(entity_info_path, tax_year)
     except (OSError, UnicodeError) as exc:
         return RefusedYear(
             tax_year,
@@ -287,13 +285,6 @@ def examine(
         operation.evidence.setdefault("malformed_values_by_year", {})[str(tax_year)] = malformed
 
     lines = []
-    if accounts is not None:
-        lines.append(
-            Line(
-                f"  scoped to already-ingested accounts: kept {len(rollups):,}, "
-                f"skipped {rollup.skipped_unscoped:,} not in PropertyAccount"
-            )
-        )
     if malformed:
         lines.append(Line(f"  {malformed:,} malformed numeric values read as empty", True))
     if rollup.rejection_category is not None:
@@ -320,13 +311,12 @@ def examine(
     return GoodYear(tax_year, rollups, tuple(lines))
 
 
-def _roll_up(entity_info_path: Path, tax_year: int, accounts: set[str] | None) -> _EntityInfoRollup:
+def _roll_up(entity_info_path: Path, tax_year: int) -> _EntityInfoRollup:
     kept: dict[str, YearRollup] = {}
     kept_ranks: dict[str, tuple[bool, int, Decimal]] = {}
     mismatched = 0
     truncated = 0
     first_rejected_line = None
-    skipped_unscoped = 0
     limits = limits_by_column(AssessmentHistory)
 
     for record in iter_pacs_records(entity_info_path):
@@ -344,9 +334,6 @@ def _roll_up(entity_info_path: Path, tax_year: int, accounts: set[str] | None) -
 
         prop_id = fields["prop_id"]
         if not prop_id:
-            continue
-        if accounts is not None and prop_id not in accounts:
-            skipped_unscoped += 1
             continue
         assessed_value = _storable(fields["assessed_value"], limits["assessed_value"])
         rank = whole_property_rank(fields["tax_unit_code"], assessed_value)
@@ -368,7 +355,6 @@ def _roll_up(entity_info_path: Path, tax_year: int, accounts: set[str] | None) -
         year_mismatch=mismatched,
         truncated=truncated,
         first_rejected_line=first_rejected_line,
-        skipped_unscoped=skipped_unscoped,
     )
 
 

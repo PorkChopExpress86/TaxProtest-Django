@@ -13,7 +13,7 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   ready homes, still exits normally and leaves published data unchanged, so read its output. A source that
   is missing or fails a check ends the command with an error. A candidate that awaits review cannot be
   applied if the published property data changes first, or if a rates or history import changes which
-  homes are ready for tax.
+  homes are ready for tax or the recorded reason why one is not.
 - "On disk" for the property and history commands means the Brazoria downloads and extracted folders
   together with the copy kept by the last import that may be reused; a file that changed in the base
   folder since then wins. Which earlier import that is: [the overview](README.md#true-of-all-three). If
@@ -168,9 +168,9 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 
 ## `import_brazoria_assessment_history`
 
-- **Needs:** PropertyAccount must have rows of any year, because only those accounts are loaded; without
-  any it refuses unless --all-accounts is given. Properties that are not in PropertyAccount yet are
-  skipped, so run it after the property import is published.
+- **Needs:** Nothing has to be loaded first. It loads every account in a year's file, also those without a
+  published home, so it can run before or after a property import. Do not run it while a
+  candidate waits: new history of the candidate's year can make it impossible to approve or apply.
 - **Year:** --start-year, --end-year and --years (by default 5 years, the end year included). The default
   end year is the tax_year of the active snapshot, and only without one the newest year BCAD offers,
   although the help says the newest; with --skip-download and no active snapshot, --end-year is required.
@@ -180,8 +180,10 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 - **Files:** Downloads each year's certified roll by itself. A zip on disk is reused, with a warning if
   BCAD offers another; --force downloads again and --skip-download uses zips on disk. Zips are always
   extracted again; only --skip-extract reads existing extracted folders, and their entity file must match
-  the zip on disk, which must be there. Extracted folders are removed after success unless
-  --keep-extracted or --skip-extract is given. --dry-run downloads no zip and checks only those on disk.
+  the zip on disk, which must be there. A year's extracted folder is removed before the next year is
+  extracted, also when the year was refused or the command fails. --keep-extracted keeps it unless the
+  extraction failed, and --skip-extract removes nothing. --dry-run downloads no zip and checks only those
+  on disk.
 - **Replaces:** For each good year, all AssessmentHistory rows of that tax_year and county="brazoria" are
   replaced, and its BrazoriaHistoricalCoverage row becomes available. A year whose extracted files were
   refused (entity file missing, unreadable or failing a check) loses its rows and becomes unavailable. A
@@ -194,7 +196,7 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   not_offered, offered_several_times or failed. After a hard kill, the next import is refused until the
   county writer is recovered in Django admin.
 - **Decided in:** counties/brazoria/management/commands/import_brazoria_assessment_history.py:
-  Command._handle, _list_archives, _source_roots, _clean_up_extractions;
+  Command._handle, _list_archives, _source_roots, _unpacked;
   counties/brazoria/history_year.py: examine, settle, _store, _refuse, ACQUISITION_FAILURE_CATEGORIES;
   counties/brazoria/portal.py: fetch_pcloud_file, extract_zip; counties/brazoria/source_validation.py:
   came_from_archive; counties/common/import_writers.py: county_writer, recover_writer

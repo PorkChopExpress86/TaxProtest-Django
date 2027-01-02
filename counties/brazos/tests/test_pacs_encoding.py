@@ -70,7 +70,6 @@ class PacsEncodingTests(TestCase):
                 self._write(tmp).parent,
                 extracted_earlier=False,
                 source_url=None,
-                accounts=None,
                 dry_run=True,
             )
 

@@ -563,12 +563,10 @@ docker compose exec web python manage.py import_brazos_tax_rates
 docker compose exec web python manage.py import_brazos_assessment_history
 ```
 
-Command 3 loads history only for the homes that are published when it runs, and fails with "No
-PropertyAccount rows exist to scope the import to" when there are none, as after a first import that failed
-or was blocked. If command 1 ends with a candidate that is held for review, approve and apply it
-([Data imports](../../README.md#data-imports)) first, so that the history covers its homes. Import the rates
-after that too:
-a held candidate can no longer be approved once new rates have changed what it supports.
+Command 3 loads every account of each year's file and needs no published homes, so a home that is published
+later has its older years already. If command 1 ends with a candidate that is held for review, approve and
+apply it ([Data imports](../../README.md#data-imports)) before you run commands 2 and 3: new rates, and new
+history of its year, can make a held candidate impossible to approve or apply.
 
 Command 3 saves each year as soon as it has checked it. After a failed import, the good years before the
 error are loaded, and later years are as they were. Until the import is run again without an error, the
@@ -576,6 +574,9 @@ site can show new and old years side by side. Running the same command again is 
 replace its earlier ones. The Import operation in Django admin stores under `year_outcomes` in its evidence
 whether each year was `loaded`, `not_offered` by BCAD, `offered_several_times` or `failed`. A dry run stores
 none. The Brazoria history import does the same.
+
+Both remove the files that they unpacked for a year before they unpack the next one. The zips stay.
+`--keep-extracted` keeps the unpacked files too, which for Brazoria take several gigabytes a year.
 
 BCAD can publish a rate of 0 for a unit that has not adopted its rate yet. `import_brazos_tax_rates` then
 stores no rate for that unit, removes the one stored for the same year, and names the unit in a warning:
@@ -1088,8 +1089,7 @@ published year. The first two points of the list for Harris above, about recover
      --start-year <first year> --end-year <last year>
    ```
 
-   Add `--all-accounts` if the years were loaded with it: without it, they lose the history of every property
-   that is not loaded. A year that cannot be downloaded keeps the history that it has, with a warning such as
+   A year that cannot be downloaded keeps the history that it has, with a warning such as
    `History <year>: source_unavailable (kept the earlier load)`.
 
 **If the refresh is refused**, the published data is as it was. It is refused when BCAD's page, one of its folders
