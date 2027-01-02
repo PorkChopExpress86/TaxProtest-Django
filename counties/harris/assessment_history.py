@@ -9,7 +9,7 @@ from typing import Any, NamedTuple
 from django.db import transaction
 
 from counties.common.tax_models import AssessmentHistory
-from counties.harris.etl_pipeline.header_keyed_reader import iter_dict_rows
+from counties.harris.etl_pipeline.header_keyed_reader import SourceLayoutError, iter_dict_rows
 from counties.harris.replacement_guard import check_replacement
 from counties.harris.source_catalog import (
     DEFAULT_HCAD_SOURCE_CATALOG,
@@ -186,6 +186,8 @@ class AssessmentHistoryImporter:
                 if row_year != year:
                     skipped[row_year] += 1
                     continue
+            if "\0" in account_number or "\0" in (row.get("Cap_acct") or ""):
+                raise SourceLayoutError(f"{path.name} for {year} holds a NUL character")
             yield account_number, row
 
     def _load_hearing_values(self, path: Path, year: int) -> dict[str, HearingValues]:

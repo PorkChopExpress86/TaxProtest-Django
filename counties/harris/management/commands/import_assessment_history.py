@@ -17,7 +17,9 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
+from django.db import DataError, IntegrityError
 
 from counties.common.import_audit import audited_operation, record_history_check, record_sources
 from counties.common.import_source_digests import file_digest
@@ -69,10 +71,10 @@ HISTORY_SOURCES = {
 REQUIRED_SOURCE = HcadSourceId.REAL_ACCOUNT_OWNER
 
 #: What is wrong with the files of one year, which then keeps its rows while the other years load.
-#: Any other error ends the import, because the next year would meet it too or it is a fault of the
-#: program: one of the database or of the disk, or a lost county writer. A disk error while a file
-#: is downloaded or extracted fails only the year, because it arrives here as a failed download or
-#: extraction, a ``CommandError``.
+#: The last three are a row that cannot be stored, such as an account listed twice, a value that is
+#: too large, or NaN. Any other error ends the import, such as a lost database session, a disk error
+#: or a lost county writer. A disk error while a file is downloaded or extracted fails only the year,
+#: because it arrives here as a failed download or extraction, a ``CommandError``.
 YEAR_FAILURES = (
     CommandError,
     MissingRealAccountFile,
@@ -80,6 +82,9 @@ YEAR_FAILURES = (
     SourceYearError,
     ReplacementShrinkError,
     csv.Error,
+    DataError,
+    IntegrityError,
+    ValidationError,
 )
 
 
@@ -97,10 +102,10 @@ class Command(BaseCommand):
             "--skip-years-not-offered",
             action="store_true",
             help=(
-                "Load the other years when HCAD does not have the real-account file of one, and "
-                "store that year as not offered. Without this option only the newest of several "
-                "years can be missing. The import still fails when HCAD has none of the years, or "
-                "when a download fails any other way."
+                "Skip each year whose real-account file HCAD does not have, and store it as not "
+                "offered, instead of failing it. Without this option only the newest of several "
+                "years is skipped. The command still fails when HCAD has none of the years, or "
+                "when a year fails for another reason."
             ),
         )
         parser.add_argument(
@@ -264,7 +269,7 @@ class Command(BaseCommand):
             return importer.replace_year(year, year_root)
 
     def _record_loaded(self, loaded: dict[int, LoadedYear]) -> None:
-        """Record every year loaded so far, so an import that fails later still says so."""
+        """Store every year loaded so far, so an import that fails or is killed later still says so."""
         self._operation.evidence.update(
             records_loaded=sum(year.rows for year in loaded.values()),
             years_processed=len(loaded),
@@ -274,6 +279,7 @@ class Command(BaseCommand):
             ),
             rows_by_tax_year={year: counts.rows for year, counts in loaded.items()},
         )
+        self._operation.save(update_fields=["evidence"])
 
     @staticmethod
     def _remove_unpacked(folder: Path) -> None:

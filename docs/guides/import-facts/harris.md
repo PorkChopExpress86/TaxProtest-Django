@@ -5,9 +5,10 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 ## True of the whole county
 
 - Only property, building and parcel imports through run_harris_import use a candidate. load_gis_data,
-  import_hcad_jur_exempt and import_assessment_history change the live rows at once, each in one
-  transaction, or for the history in one for each year. So does the cleanup command reconcile_property_data --apply, which deletes live properties
-  that are not residential or not ready.
+  import_hcad_jur_exempt and import_assessment_history change the live rows at once: the first two each in
+  one transaction, the history in one for each year. The cleanup command reconcile_property_data --apply
+  also changes them at once, in one transaction: it deletes live properties that are not residential or not
+  ready.
 - The default year differs: imports with property values use ETL_DATA_YEAR, then the current year;
   building-only and gis-only use the published source year first; load_gis_data always uses the current
   calendar year; import_hcad_jur_exempt requires --tax-year.
@@ -275,10 +276,12 @@ Run is the only subcommand that loads data.
   match the published property values.
 - **After a failure:** A failed year keeps its old rows and the other years are loaded. The command then
   ends with an error that names every failed year, and its operation is failed, with the loaded years in
-  rows_by_tax_year. A database error, a disk error while rows are loaded, a lost county writer or Ctrl-C
-  ends the command at once: the years before are complete, that year and the later ones as they were. Fix
-  the cause and run again for the years that failed; a failed run's downloads are not reused, and after a
-  kill the county writer needs recovery in Django admin.
+  rows_by_tax_year. A row that cannot be stored, such as an account listed twice or a value that is too
+  large, fails only its year. Any other database error, a disk error while rows are loaded, a lost county
+  writer or Ctrl-C ends the command at once: the years before are complete, that year and the later ones as
+  they were. Fix the cause and run again for the years that failed. A year that is not posted fails again,
+  unless an import of a range that has posted years skips it with --skip-years-not-offered. A failed run's
+  downloads are not reused, and after a kill the county writer needs recovery in Django admin.
 - **Decided in:** counties/harris/management/commands/import_assessment_history.py Command.add_arguments,
   _handle, _load_year, _prepare_year_data and _require_file_from_archive; what fails only its year: there
   too, YEAR_FAILURES; exact year: etl_pipeline/download.py DownloadManager (exact_year); replaces, row

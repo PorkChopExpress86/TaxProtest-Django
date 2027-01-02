@@ -17,7 +17,7 @@ from django.core.management import CommandError
 from django.db import DatabaseError, Error, connection
 
 from counties.common.import_writers import FencedWriter
-from counties.common.models import CountyWriter
+from counties.common.models import CountyWriter, ImportOperation
 from counties.common.tax_models import AssessmentHistory
 from counties.common.tests.lost_session import end_session
 from counties.harris.assessment_history import SourceYearError, iter_dict_rows
@@ -111,6 +111,34 @@ class FailedYearTests(YearByYearTestCase):
         self.post(2023, REAL_ACCOUNT, f"acct\tyr\tassessed_val\n{'9' * 200_000}\n")
         return "field larger than field limit"
 
+    def post_bad_row(self, account: str, value: str, cap_account: str = "N") -> None:
+        row = f"{account}\t2023\t{value}\t{cap_account}\n"
+        self.post(2023, REAL_ACCOUNT, f"acct\tyr\tassessed_val\tCap_acct\nGOOD\t2023\t1\tN\n{row}")
+
+    def account_listed_twice(self) -> str:
+        self.post_bad_row("GOOD", "1")
+        return "duplicate key value violates unique constraint"
+
+    def account_that_is_too_long(self) -> str:
+        self.post_bad_row("9" * 30, "1")
+        return "value too long for type character varying"
+
+    def value_that_is_too_large(self) -> str:
+        self.post_bad_row("ODD", "9" * 17)
+        return "numeric field overflow"
+
+    def value_that_is_no_number(self) -> str:
+        self.post_bad_row("ODD", "NaN")
+        return "['“NaN” value must be a decimal number.']"
+
+    def account_with_a_nul(self) -> str:
+        self.post_bad_row("O\0DD", "1")
+        return "real_acct.txt for 2023 holds a NUL character"
+
+    def cap_account_with_a_nul(self) -> str:
+        self.post_bad_row("ODD", "1", "\0")
+        return "real_acct.txt for 2023 holds a NUL character"
+
     def test_the_other_years_load_and_the_command_names_the_failed_one(self):
         for fail in (
             self.unreachable,
@@ -121,6 +149,12 @@ class FailedYearTests(YearByYearTestCase):
             self.far_fewer_rows,
             self.renamed_column,
             self.text_that_is_no_table,
+            self.account_listed_twice,
+            self.account_that_is_too_long,
+            self.value_that_is_too_large,
+            self.value_that_is_no_number,
+            self.account_with_a_nul,
+            self.cap_account_with_a_nul,
         ):
             with self.subTest(fail.__name__):
                 self.use_new_roots()
@@ -152,6 +186,20 @@ class FailedYearTests(YearByYearTestCase):
         # Only of the years that loaded: the file of 2023 held rows of 2027 alone.
         self.assertEqual(evidence["observed_source_years"], list(self.OTHERS))
         self.assertEqual(evidence["target_years"], [2022, 2023, 2024, 2025, 2026])
+
+    def test_a_loaded_year_is_stored_before_the_next_one_is_downloaded(self):
+        """A killed import stores nothing more, so the operation must already say what is live."""
+        stored = []
+
+        def look(url: str) -> None:
+            if url == self.url(2025, REAL_ACCOUNT):
+                stored.append(ImportOperation.objects.latest("started_at").evidence)
+
+        self.during_request = look
+        self.unreachable()
+        self.import_and_fail(start=2022, end=2026)
+
+        self.assertEqual([e["rows_by_tax_year"] for e in stored], [{"2022": 3, "2024": 3}])
 
     def test_every_failed_year_is_named_and_a_skipped_one_is_not(self):
         self.unreachable()
