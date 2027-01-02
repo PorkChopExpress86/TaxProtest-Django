@@ -9,6 +9,8 @@ set -euo pipefail
 
 SCRIPT_DIRECTORY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE_SCRIPT="$(cd "$SCRIPT_DIRECTORY/.." && pwd)/dc"
+# shellcheck source=scripts/tests/windows.sh
+source "$SCRIPT_DIRECTORY/windows.sh"
 TEST_ROOT="$(mktemp -d)"
 readonly POSTGRES_NAME_LIMIT=63
 readonly DJANGO_TEST_PREFIX="test_"
@@ -28,7 +30,7 @@ fail() {
 }
 
 mkdir -p "$TEST_ROOT/bin"
-# The fake docker prints the pytest database name, logs every call with the image
+# The fake docker prints the pytest database name, logs every call with the image, MSYS_NO_PATHCONV
 # and Postgres password scripts/dc exported to FAKE_LOG, and reports an image present unless
 # FAKE_NO_IMAGE is set. It reports FAKE_POSTGRES_HASH as the hash of the postgres definition,
 # and fails to start postgres when FAKE_POSTGRES_DOWN is set. A build prints a line on stdout and
@@ -36,7 +38,7 @@ mkdir -p "$TEST_ROOT/bin"
 # exits with FAKE_RUN_EXIT, or lasts FAKE_RUN_SECONDS.
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
-echo "image=${TAXPROTEST_DEV_IMAGE:-} password=${POSTGRES_PASSWORD:-} $*" >>"${FAKE_LOG:-/dev/null}"
+echo "image=${TAXPROTEST_DEV_IMAGE:-} no_pathconv=${MSYS_NO_PATHCONV:-} password=${POSTGRES_PASSWORD:-} $*" >>"${FAKE_LOG:-/dev/null}"
 case " $* " in
     *" config --hash postgres "*) echo "postgres ${FAKE_POSTGRES_HASH:-0123456789abcdef}"; exit ;;
     *" up "*) [ -z "${FAKE_POSTGRES_DOWN:-}" ] || { echo "postgres is unhealthy" >&2; exit 7; } ;;
@@ -243,7 +245,7 @@ for checkout in "$production" "$worktree"; do
         if grep " compose " "$dc_log" | grep -qv " compose -p taxprotest-dc"; then
             fail "$where ran Compose outside the development project: $(cat "$dc_log")"
         fi
-        if grep " compose " "$dc_log" | grep -qv " -f $checkout/docker-compose.dc.yml "; then
+        if grep " compose " "$dc_log" | grep -qv " -f $(as_git_prints "$checkout")/docker-compose.dc.yml "; then
             fail "$where left out the overlay that renames the postgres container"
         fi
         if grep " compose " "$dc_log" | grep -qv " password=dc-only "; then
@@ -314,12 +316,32 @@ if grep -q " $project " "$dc_log"; then fail "a changed postgres definition touc
 
 # Extracted HCAD sources are mounted only when asked for, and read-only.
 TAXPROTEST_HCAD_EXTRACT=/data/hcad run_dc "$worktree" python -
-grep -q " run .*-v /data/hcad:/hcad:ro .*taxprotest-dev python -$" "$dc_log" ||
+grep -q " run .*-v $(as_git_prints /data/hcad):/hcad:ro .*taxprotest-dev python -$" "$dc_log" ||
     fail "TAXPROTEST_HCAD_EXTRACT was not mounted read-only"
 # The files that an import kept are mounted the same way.
 TAXPROTEST_IMPORT_SOURCES=/data/kept run_dc "$worktree" python measure.py
-grep -q " run .*-v /data/kept:/sources:ro .*taxprotest-dev python measure.py$" "$dc_log" ||
+grep -q " run .*-v $(as_git_prints /data/kept):/sources:ro .*taxprotest-dev python measure.py$" "$dc_log" ||
     fail "TAXPROTEST_IMPORT_SOURCES was not mounted read-only"
+
+# Git Bash on Windows rewrites /app/x for a Windows program such as docker, unless MSYS_NO_PATHCONV is set. Then
+# it leaves the host's paths alone too, so scripts/dc converts those with cygpath. Here cygpath is a fake, and the
+# fake docker, a script, gets its arguments as they are on Windows too.
+mkdir "$TEST_ROOT/windows"
+printf '#!/usr/bin/env bash\n[ "$#" = 2 ] && [ "$1" = -m ] && echo "W:${2#?:}"\n' >"$TEST_ROOT/windows/cygpath"
+chmod +x "$TEST_ROOT/windows/cygpath"
+database="$(pytest_database "$worktree")"
+on_windows() { PATH="$TEST_ROOT/windows:$PATH" "$@"; }
+TAXPROTEST_HCAD_EXTRACT=/data/hcad TAXPROTEST_IMPORT_SOURCES=C:/kept on_windows run_dc "$worktree" ls /app/x NAME=/tmp/x
+files="-f W:$worktree/docker-compose.yml -f W:$worktree/docker-compose.dc.yml --project-directory W:$worktree"
+if grep " compose " "$dc_log" | grep -qvF " no_pathconv=1 "; then fail "Git Bash would rewrite docker's arguments"; fi
+if grep " compose " "$dc_log" | grep -qvF " $files "; then
+    fail "docker did not get cygpath's paths of the checkout: $(cat "$dc_log")"
+fi
+grep -qE " run .* -v W:/data/hcad:/hcad:ro -v W:/kept:/sources:ro taxprotest-dev ls /app/x NAME=/tmp/x$" "$dc_log" ||
+    fail "docker did not get cygpath's paths of the mounts, or another command: $(cat "$dc_log")"
+on_windows pytest_database "$worktree" >"$TEST_ROOT/windows.out"
+[ "$(sed 's/_[^_]*$//' "$TEST_ROOT/windows.out")" = "${database%_*}" ] ||
+    fail "the form of the host's paths changed the test database: $(cat "$TEST_ROOT/windows.out")"
 
 # shell-tests starts one container of its own image, with the checkout read-only and no network.
 shell_log="$TEST_ROOT/shell.log"
@@ -335,8 +357,7 @@ shell_tests() {
 shell_image() { sed -n 's/^.* image inspect \([^ ]*\).*/\1/p' "$shell_log"; }
 
 (cd / && shell_tests) >/dev/null
-mounted="$spaced"
-if command -v cygpath >/dev/null; then mounted="$(cygpath -m "$spaced")"; fi
+mounted="$(as_git_prints "$spaced")"
 image="$(shell_image)"
 [ -n "$image" ] || fail "shell-tests did not look for its image"
 started="$(grep " run " "$shell_log")"

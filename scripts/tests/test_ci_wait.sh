@@ -4,6 +4,9 @@
 set -euo pipefail
 
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/ci-wait"
+# shellcheck source=scripts/tests/windows.sh
+source "${SCRIPT%/*}/tests/windows.sh"
+need_jq
 TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 
