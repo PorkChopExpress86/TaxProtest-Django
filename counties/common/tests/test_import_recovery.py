@@ -3,6 +3,7 @@
 import tempfile
 import zipfile
 from dataclasses import replace
+from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from threading import Event, Thread
@@ -14,8 +15,15 @@ from django.db import connection, connections, transaction
 from django.test import TransactionTestCase
 from django.urls import reverse
 
-from counties.common.import_writers import FencedWriter, WriterConflict
-from counties.common.models import CountyWriter, ImportOperation
+from counties.common.county_registry import registration_for
+from counties.common.import_writers import (
+    FencedWriter,
+    RecoveryRejected,
+    WriterConflict,
+    recover_writer,
+    writer_status,
+)
+from counties.common.models import CountyWriter, ImportAuditEntry, ImportOperation
 from counties.harris.etl_pipeline import (
     HarrisAcquisitionMode,
     HarrisApply,
@@ -32,6 +40,8 @@ from counties.harris.etl_pipeline.tests.test_harris_import import (
     _write_property_source,
 )
 from counties.harris.source_catalog import DEFAULT_HCAD_SOURCE_CATALOG
+
+STILL_PRESENT = "original database session is still present"
 
 
 class ImportRecoveryTests(TransactionTestCase):
@@ -319,3 +329,119 @@ class ImportRecoveryTests(TransactionTestCase):
         self.assertEqual(self.client.post(url, {"reason": "Timeout elapsed"}).status_code, 403)
         detail = self.client.get(reverse("admin:data_importoperation_change", args=[operation.pk]))
         self.assertContains(detail, "Recovery required")
+
+
+class ReusedProcessNumberTests(TransactionTestCase):
+    """After a restart of Postgres, another session can have the number of the dead one (#694)."""
+
+    def setUp(self):
+        self.session = connections.create_connection("default")
+        self.addCleanup(self.session.close)
+        with self.session.cursor() as cursor:
+            cursor.execute(
+                "SELECT pid, backend_start FROM pg_stat_activity WHERE pid = pg_backend_pid()"
+            )
+            self.pid, self.started = cursor.fetchone()
+        self.client.force_login(get_user_model().objects.create_superuser("recovery"))
+
+    def stopped_import(self, *, writer_held_at: datetime | None) -> ImportOperation:
+        """An import that stopped, and whose process number the other session has now."""
+        operation = ImportOperation.objects.create(
+            county="harris", intent="property-only", writer_held_at=writer_held_at
+        )
+        CountyWriter.objects.create(county="harris", operation=operation, backend_pid=self.pid)
+        return operation
+
+    def recover_in_admin(self, operation: ImportOperation):
+        return self.client.post(
+            reverse("admin:data_importoperation_recover_writer", args=[operation.pk]),
+            {"reason": "The database restarted"},
+            follow=True,
+        )
+
+    def assert_refused(self, operation: ImportOperation, explanation: str) -> dict:
+        """The admin action refuses, and the county stays reserved. Returns the evidence."""
+        self.assertContains(self.recover_in_admin(operation), explanation)
+        self.assertIn(str(operation.pk), writer_status("harris"))
+        entry = ImportAuditEntry.objects.get(operation=operation, kind="writer_recovery")
+        self.assertEqual(entry.result, "rejected")
+        self.assertIn(explanation, entry.evidence["explanation"])
+        self.assertNotIn("database session ended", entry.evidence)
+        return entry.evidence
+
+    def test_a_session_that_started_after_the_import_held_the_writer_is_another_one(self):
+        held = self.started - timedelta(minutes=1)
+        operation = self.stopped_import(writer_held_at=held)
+
+        response = self.recover_in_admin(operation)
+
+        self.assertContains(response, "Writer reservation safely released")
+        self.assertContains(response, held.isoformat())
+        self.assertContains(response, self.started.isoformat())
+        self.assertEqual(writer_status("harris"), "Available")
+        entry = ImportAuditEntry.objects.get(operation=operation, kind="writer_recovery")
+        self.assertEqual(
+            (entry.result, entry.evidence),
+            (
+                "released",
+                {
+                    "database session ended": True,
+                    "backend_pid": self.pid,
+                    "fenced_operation": str(operation.pk),
+                    "writer_held_at": held.isoformat(),
+                    "backend_start": self.started.isoformat(),
+                },
+            ),
+        )
+
+    def test_a_session_that_started_before_the_import_held_the_writer_can_be_the_same(self):
+        held = self.started + timedelta(minutes=1)
+
+        evidence = self.assert_refused(self.stopped_import(writer_held_at=held), STILL_PRESENT)
+
+        self.assertEqual(evidence["writer_held_at"], held.isoformat())
+        self.assertEqual(evidence["backend_start"], self.started.isoformat())
+
+    def test_a_start_that_a_small_clock_difference_can_explain_refuses(self):
+        held = self.started - timedelta(seconds=2)
+
+        self.assert_refused(self.stopped_import(writer_held_at=held), STILL_PRESENT)
+
+    def test_an_import_without_a_time_for_its_writer_refuses(self):
+        evidence = self.assert_refused(self.stopped_import(writer_held_at=None), STILL_PRESENT)
+
+        self.assertIsNone(evidence["writer_held_at"])
+
+    def test_the_time_is_read_again_and_not_taken_from_the_operation_passed_in(self):
+        """An import that does not get the lock takes its time back."""
+        operation = self.stopped_import(writer_held_at=self.started - timedelta(minutes=1))
+        ImportOperation.objects.update(writer_held_at=None)
+
+        with self.assertRaisesMessage(RecoveryRejected, STILL_PRESENT):
+            recover_writer(operation, actor="operator", reason="The database restarted")
+
+    def test_a_session_whose_start_is_not_visible_refuses(self):
+        def without_the_right_to_see_it(execute, sql, params, many, context):
+            if "pg_stat_activity" not in sql:
+                return execute(sql, params, many, context)
+            with connection.cursor() as cursor:
+                # A role that every Postgres has. It sees the number of a session, not its start.
+                cursor.execute("SET LOCAL ROLE pg_signal_backend")
+                result = execute(sql, params, many, context)
+                cursor.execute("RESET ROLE")
+            return result
+
+        operation = self.stopped_import(writer_held_at=self.started - timedelta(minutes=1))
+        with connection.execute_wrapper(without_the_right_to_see_it):
+            evidence = self.assert_refused(operation, STILL_PRESENT)
+
+        self.assertIsNone(evidence["backend_start"])
+
+    def test_a_session_that_holds_the_lock_of_the_county_refuses_whatever_its_start(self):
+        operation = self.stopped_import(writer_held_at=self.started - timedelta(minutes=1))
+        with self.session.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_advisory_lock(%s)", [registration_for("harris").writer_lock_key]
+            )
+
+        self.assert_refused(operation, "writer session still owns the lock")
