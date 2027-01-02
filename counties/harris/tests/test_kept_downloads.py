@@ -577,7 +577,7 @@ class FailedPublicationTests(AdminDecisions, DefaultImportYearTestCase):
                 cursor.execute("SELECT count(*) FROM data_propertyrecord")
             with (
                 patch.object(publication_lock, "EXCHANGE_LOCK_TIMEOUT", "100ms"),
-                patch.object(publication_lock, "EXCHANGE_LOCK_ATTEMPTS", 1),
+                patch.object(publication_lock, "EXCHANGE_LOCK_LIMIT", 0),
             ):
                 yield
         finally:
