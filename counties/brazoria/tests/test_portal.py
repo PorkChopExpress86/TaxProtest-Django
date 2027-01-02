@@ -264,6 +264,30 @@ class PortalTests(SimpleTestCase):
         self.assertEqual(len(links[2025]), 1)
         self.assertTrue(links[2025][0].endswith(".xlsx"))
 
+    def test_rate_workbook_links_ignores_spaces_around_an_address(self):
+        """As a browser does (#772)."""
+        rates_url = "http://brazoriacad.org/historical-tax-rates/"
+        for name in ("2027-rates.xlsx", "2027-rates.xls"):
+            address = f"https://brazoriacad.org/files/{name}"
+            for href in (f"{address} ", f" {address}", f"\n {address}\t "):
+                with self.subTest(href):
+                    page = f'<a href="{href}">Tax Rates</a>'
+                    self.assertEqual(
+                        rate_workbook_links(page, rates_url), ({2027: [address]}, [])
+                    )
+
+    def test_rate_workbook_links_names_a_malformed_address_with_spaces_around_it(self):
+        address = "http://[site_url]/files/2027-rates.xlsx"
+        links, malformed = rate_workbook_links(f'<a href=" {address} ">2027</a>', PAGE_URL)
+        self.assertEqual(links, {})
+        self.assertEqual(
+            malformed,
+            [
+                f'The address of the link "2027" at {PAGE_URL} cannot be read: {address} '
+                "('site_url' does not appear to be an IPv4 or IPv6 address)"
+            ],
+        )
+
     def test_preferred_certified_rolls_prefers_all_property_variant(self):
         all_roll = PCloudFile("2026_BRAZORIA_COUNTY_CERTIFIED_ALL.zip", 1, 1, "", "", "C")
         real = PCloudFile("2026_BRAZORIA_COUNTY_CERTIFIED.zip", 2, 1, "", "", "C")
