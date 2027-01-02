@@ -6,6 +6,7 @@
 #   scripts/dc fmt
 #   scripts/dc check
 #   scripts/dc guards
+#   scripts/dc gates
 #   scripts/dc rust-check
 #   scripts/dc shell-tests [test_ticket.sh ...]
 #   scripts/dc image
@@ -15,7 +16,9 @@
 # runs ruff, black --check, mypy, and makemigrations --check --dry-run in one container; ``guards``
 # runs the source-text guard tests, which a deletion, move, or rename (also of a Markdown file or
 # heading) can break far from the edited file, and a change to a candidate-lifecycle file until its hash
-# is recorded again;
+# is recorded again; ``gates`` runs these three, in the order fmt, guards, check, each also after one
+# that failed. Only its last line says whether they passed: without "scripts/dc gates: passed" or
+# "scripts/dc gates: FAILED" the run did not finish;
 # ``rust-check`` runs rustfmt, clippy, and cargo test on the host when Cargo is
 # installed; ``shell-tests`` runs the tests of the host scripts on Linux (below); ``image`` prints the dev image's name, building it first when it is missing.
 #
@@ -34,8 +37,8 @@
 # one to the runs using it. The credentials are fixed here, so a run never gets the ones in .env.
 #
 # This checkout's own source is mounted at /app. Each pytest run (``pytest`` or ``python -m
-# pytest``) gets its own database name, so concurrent runs never collide and no stale test
-# database is reused. Other commands use the development database, which starts empty:
+# pytest``), and the guard tests in ``gates``, gets its own database name, so concurrent runs never
+# collide and no stale test database is reused. Other commands use the development database, which starts empty:
 # ``scripts/dc python manage.py migrate`` creates its tables.
 #
 # The development Postgres runs with fsync off, which suits throwaway test databases. Set
@@ -140,6 +143,54 @@ shell_tests() {
     "$image" bash /src/scripts/tests/run-in-container "${tests[@]}"
 }
 
+# Print the DATABASE_URL of this run's own test database, as NAME=value.
+test_database() {
+  local checkout root_hash django_prefix worker_suffix prefix suffix slug_budget
+  # PostgreSQL truncates identifiers past 63 bytes and Django refuses such a name,
+  # counting the ``test_`` prefix it adds and the ``_gw<n>`` that each pytest-xdist worker
+  # (``pytest -n``) appends. Keep a readable, truncated checkout slug;
+  # a hash of the full checkout path keeps two checkouts whose slugs truncate alike
+  # apart, and the pid keeps concurrent runs in one checkout apart.
+  checkout="$(basename "$root" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n' '_')"
+  root_hash="$(printf '%08x' "$(printf '%s' "$root" | cksum | cut -d ' ' -f 1)")"
+  django_prefix="test_"
+  worker_suffix="_gw99"
+  prefix="taxprotest_"
+  # Always six digits or more: the slug is cut by the width of the rest, and a checkout keeps its slug when the
+  # pids gain a digit.
+  suffix="_${root_hash}_$(printf '%06d' "$$")"
+  slug_budget=$((63 - ${#django_prefix} - ${#prefix} - ${#suffix} - ${#worker_suffix}))
+  printf 'DATABASE_URL=postgresql://%s:%s@postgres:5432/%s\n' \
+    "$POSTGRES_USER" "$POSTGRES_PASSWORD" "${prefix}${checkout:0:slug_budget}${suffix}"
+}
+
+# Black wraps most long lines, so E501 must not stop it. The last command lists the rest.
+fmt_commands='ruff check --fix --extend-ignore E501 .; black .; ruff check --quiet --output-format concise --select E501 .'
+check_commands='status=0; ruff check . || status=1; black --check . || status=1; mypy taxprotest counties || status=1; python manage.py makemigrations --check --dry-run || status=1; exit "$status"'
+# What ``gates`` runs in the container: $1 is fmt_commands, $2 check_commands, $3 the DATABASE_URL of the
+# guard tests, and the rest are their files. Docker carries stdout and stderr in two pipes, which can
+# arrive out of order, so both go to one: the result must be the last line. fmt has a shell of its
+# own, because sh ignores -e in a function or a subshell before ||.
+gates_script='
+exec 2>&1
+fmt=$1 check=$2 database=$3
+shift 3
+failed=
+gate() {
+  name=$1
+  shift
+  echo "scripts/dc gates: running $name"
+  "$@" || failed="$failed${failed:+, }$name"
+}
+gate fmt sh -ec "$fmt"
+gate guards env "$database" pytest -q "$@"
+gate check sh -c "$check"
+if [ -n "$failed" ]; then
+  echo "scripts/dc gates: FAILED: $failed"
+  exit 1
+fi
+echo "scripts/dc gates: passed: fmt, guards, check"
+'
 # The source-text guard tests (AGENTS.md, "Running tests and quality gates").
 guard_tests=(
   counties/harris/tests/test_import_state_vocabulary.py
@@ -173,18 +224,22 @@ case "${1:-}" in
     ;;
   check)
     if [ "$#" -eq 1 ]; then
-      set -- sh -c 'status=0; ruff check . || status=1; black --check . || status=1; mypy taxprotest counties || status=1; python manage.py makemigrations --check --dry-run || status=1; exit "$status"'
+      set -- sh -c "$check_commands"
     fi
     ;;
   fmt)
     if [ "$#" -eq 1 ]; then
-      # Black wraps most long lines, so E501 must not stop it. The last command lists the rest.
-      set -- sh -ec 'ruff check --fix --extend-ignore E501 .; black .; ruff check --quiet --output-format concise --select E501 .'
+      set -- sh -ec "$fmt_commands"
     fi
     ;;
   guards)
     if [ "$#" -eq 1 ]; then
       set -- pytest -q "${guard_tests[@]}"
+    fi
+    ;;
+  gates)
+    if [ "$#" -eq 1 ]; then
+      set -- sh -c "$gates_script" gates "$fmt_commands" "$check_commands" "$(test_database)" "${guard_tests[@]}"
     fi
     ;;
 esac
@@ -222,22 +277,7 @@ if [ "${1:-}" = "image" ] && [ "$#" -eq 1 ]; then
 fi
 
 if [ "${1:-}" = "pytest" ] || { [ "${1:-}" = "python" ] && [ "${2:-}" = "-m" ] && [ "${3:-}" = "pytest" ]; }; then
-  # PostgreSQL truncates identifiers past 63 bytes and Django refuses such a name,
-  # counting the ``test_`` prefix it adds and the ``_gw<n>`` that each pytest-xdist worker
-  # (``pytest -n``) appends. Keep a readable, truncated checkout slug;
-  # a hash of the full checkout path keeps two checkouts whose slugs truncate alike
-  # apart, and the pid keeps concurrent runs in one checkout apart.
-  checkout="$(basename "$root" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n' '_')"
-  root_hash="$(printf '%08x' "$(printf '%s' "$root" | cksum | cut -d ' ' -f 1)")"
-  django_prefix="test_"
-  worker_suffix="_gw99"
-  prefix="taxprotest_"
-  # Always six digits or more: the slug is cut by the width of the rest, and a checkout keeps its slug when the
-  # pids gain a digit.
-  suffix="_${root_hash}_$(printf '%06d' "$$")"
-  slug_budget=$((63 - ${#django_prefix} - ${#prefix} - ${#suffix} - ${#worker_suffix}))
-  database="${prefix}${checkout:0:slug_budget}${suffix}"
-  run_opts+=(-e "DATABASE_URL=postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@postgres:5432/$database")
+  run_opts+=(-e "$(test_database)")
 fi
 
 if [ -n "${TAXPROTEST_HCAD_EXTRACT:-}" ]; then

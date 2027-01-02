@@ -44,8 +44,7 @@ it. `scripts/ticket` does the mechanical steps; its header lists them.
   leave the run out, say so there, with the reason.
 - When the change alters what an import command needs, reuses, replaces or publishes, correct
   [its facts](../guides/import-facts/README.md) on the same branch.
-- Finish with the focused tests, `scripts/dc guards`, `scripts/dc fmt` and `scripts/dc check`. Read
-  their results, then commit.
+- Finish with the focused tests and `scripts/dc gates`. Read their results, then commit.
 - Stop and report when the issue needs a decision that its text does not make, when its text is wrong
   in a way that changes what to build, or when it would delete or rewrite live data in a way that it
   does not spell out.
