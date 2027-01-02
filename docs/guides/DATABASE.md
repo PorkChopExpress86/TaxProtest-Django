@@ -494,15 +494,17 @@ until no import runs, and move all of it, including every `.imports/` in it. The
 `Retained source unavailable: <file>; prepare fresh evidence`, or load older files from that folder,
 sometimes without a warning. If it happened, point the link at the folder where it is to stay, and run
 a full import that downloads: for Harris `etl_pipeline run --year <published year>`, for Brazos
-`refresh_brazos_annual --year <published year> --force`. Until it has published, do not use
-`--skip-download`, except where the steps for Brazos say so. What [Old import files](#old-import-files) says
-about the full import holds here too. For Brazos, follow [A lost file of a Brazos
-import](#a-lost-file-of-a-brazos-import) without deleting a folder. The zips for its step 1 are in the
+`refresh_brazos_annual --year <published year> --force`, for Brazoria
+`refresh_brazoria_annual --year <published year> --force`. Until it has published, do not use
+`--skip-download`, except where the steps for Brazos or Brazoria say so. What [Old import
+files](#old-import-files) says about the full import holds here too. For Brazos, follow [A lost file of a
+Brazos import](#a-lost-file-of-a-brazos-import), and for Brazoria [A lost file of a Brazoria
+import](#a-lost-file-of-a-brazoria-import), without deleting a folder. The zips for step 1 there are in the
 `.imports/` of the download folder that was in use before the link was changed: copy them to the one that is in
 use now.
 
 The full import does not load the assessment history. Load its years again as well, without
-`--skip-download`, and for Brazos with `--force`.
+`--skip-download`, and for Brazos and Brazoria with `--force`.
 
 ---
 
@@ -803,8 +805,7 @@ docker compose exec web python manage.py cleanup_import_sources --county harris 
 
 **When an import stops** with `Retained source files changed or are unavailable: <operation id>`, run
 `show_import_sources` for its county and do the step that it names. A missing extracted file is in its
-zip, usually the one in the same import's copy of the download folder. The steps for a lost file in this
-section are for Harris and Brazos. There are none for Brazoria yet.
+zip, usually the one in the same import's copy of the download folder.
 
 The command does not check a folder outside the county's own, given with `--download-root` or
 `--extract-root`, and says so. For such a folder, put the files back that the error names. If nobody
@@ -848,7 +849,8 @@ folder:
   years that the import loaded. If the folder is not under `assessment_history/`, give the same
   `--download-root` and `--extract-root` as before.
 
-For a Brazos import, follow [the steps for a lost file](#a-lost-file-of-a-brazos-import).
+For a Brazos import, follow [A lost file of a Brazos import](#a-lost-file-of-a-brazos-import), and for a
+Brazoria import [A lost file of a Brazoria import](#a-lost-file-of-a-brazoria-import).
 
 #### A lost file of a Brazos import
 
@@ -962,6 +964,111 @@ command of [the roll with earlier coordinates](#the-brazos-roll-with-earlier-coo
 
 Then place all the homes that the parcel layer leaves out again:
 [GIS.md](GIS.md#properties-that-bcads-parcel-layer-leaves-out). `load_brazos_cad` removed their positions.
+
+#### A lost file of a Brazoria import
+
+If no file is lost and only the parcel data is missing, go to [After `load_brazoria_cad`](#after-load_brazoria_cad).
+
+Do this when `show_import_sources`, or the text above, says to run a full import. Delete the folder in step 2
+only if the step that you follow says so. If the folder is gone, skip step 1 too. Below, `<year>` is the
+published year. The first two points of the list for Harris above, about recovery imports, hold here too.
+
+1. Copy the zips of the folder that are not lost or changed to the download folder. Leave out a zip of which a
+   newer version is in the download folder, or in a newer folder that supplies its files to a later import.
+   `show_import_sources` lists the zips of each folder, but not the `.source.json` file that lies beside a
+   downloaded zip and says which of BCAD's files it is. The `*` in these commands copies that file too:
+
+   ```bash
+   docker compose exec web sh -c 'cp -p <folder>/brazoria_certified_<year>.zip* "${BRAZORIA_DOWNLOAD_DIR:-/app/counties/brazoria/var/downloads}"/'
+   docker compose exec web sh -c 'cp -p <folder>/brazoria_parcels_w_owner.zip* "${BRAZORIA_DOWNLOAD_DIR:-/app/counties/brazoria/var/downloads}"/'
+   ```
+
+   Keep the path after `:-`. Compose does not set this variable, and without the path an unset one makes the
+   target `/`. For a roll of another year, which a history import downloaded, use the first command with that
+   year.
+
+2. Delete the folder, if the step says so:
+
+   ```bash
+   docker compose exec web rm -r <folder>
+   ```
+
+   Then run the full import. It downloads the roll and the parcel layer that BCAD offers now. Until it has
+   published, an import without `--force` can load an older roll.
+
+   ```bash
+   docker compose exec web python manage.py refresh_brazoria_annual --year <year> --force
+   ```
+
+   Its Warnings column in Django admin can say `Retained sources of <operation id> are unavailable; copied the
+   base root`, which is expected. If its candidate is held for review, approve and apply it in Django admin.
+   Unlike Brazos, Brazoria has no homes to place by their address afterwards.
+3. Once it has published, and if the folder also had certified zips of other years, which a history import
+   downloaded, load these years again:
+
+   ```bash
+   docker compose exec web python manage.py import_brazoria_assessment_history --force \
+     --start-year <first year> --end-year <last year>
+   ```
+
+   Add `--all-accounts` if the years were loaded with it: without it, they lose the history of every property
+   that is not loaded. A year that cannot be downloaded keeps the history that it has, with a warning such as
+   `History <year>: source_unavailable (kept the earlier load)`.
+
+**If the refresh is refused**, the published data is as it was. It stops with one of these messages when BCAD's
+page cannot be read, or does not list exactly one roll of the year and one current parcel layer:
+
+- `Failed to fetch BCAD page ...`
+- `BCAD portal has no full certified roll for <year> (offered: ...)`
+- `BCAD lists more than one full certified roll for <year>: ...`
+- `No parcel layer link found at ...` or `No parcel layer .zip found at ...`
+- `BCAD lists more than one current parcel layer: ...`
+
+If you can get both zips, [load them from disk](#both-brazoria-zips-from-disk). If not, wait until BCAD lists
+them again. Do **not** run `load_brazoria_cad`: the homes would then have no coordinates until a parcel layer is
+loaded. Whichever you do, do step 3 afterwards too.
+
+##### Both Brazoria zips from disk
+
+Put the certified zip of the published year and a parcel layer in the download folder, if they are not there yet.
+For a zip in a kept folder, use the copy commands in step 1 of [the steps
+above](#a-lost-file-of-a-brazoria-import). For one that you downloaded from [BCAD's
+page](https://brazoriacad.org/public-gis-and-property-data-downloads/), use:
+
+```bash
+docker compose exec -T web sh -c 'cat > "${BRAZORIA_DOWNLOAD_DIR:-/app/counties/brazoria/var/downloads}"/brazoria_certified_<year>.zip' < <certified zip>
+docker compose exec -T web sh -c 'cat > "${BRAZORIA_DOWNLOAD_DIR:-/app/counties/brazoria/var/downloads}"/brazoria_parcels_w_owner.zip' < <parcel zip>
+```
+
+Then check that both zips are the versions that you want. The refresh publishes what lies there, usually at
+once, also an older zip. The parcel layer can be of any month. Without its `.source.json` file, its date is that
+of the zip in the download folder.
+
+```bash
+docker compose exec web python manage.py refresh_brazoria_annual --skip-download --year <year>
+```
+
+`--skip-download` reads only the download folder and the newest kept folder, so a zip in an older kept folder
+must be copied first. If one of the two zips is missing, the command fails and changes nothing.
+
+##### After `load_brazoria_cad`
+
+When `load_brazoria_cad` has published, no home has coordinates or a state code, so there are no comparables and
+reports. To load only the parcel layer, use the first of these commands. The second takes the parcel zip from
+disk, for when BCAD's page cannot be used: put it in the download folder as [above](#both-brazoria-zips-from-disk),
+if it is not there or in the newest kept folder.
+
+```bash
+docker compose exec web python manage.py load_brazoria_gis --year <year>
+docker compose exec web python manage.py load_brazoria_gis --skip-download --year <year>
+```
+
+Each ends with a candidate that is `awaiting_review`, with the reasons `comparable: eligible comparison baseline
+unavailable` and `report: eligible comparison baseline unavailable`: approve and apply it in Django admin.
+
+If a file that `load_brazoria_cad` kept is lost, neither command can help: the approval needs the published roll
+too, and is refused with `Retained source unavailable: <file>; prepare fresh evidence`. Follow [the steps for a
+lost file](#a-lost-file-of-a-brazoria-import) instead. Their refresh ends with the same two reasons.
 
 ---
 
