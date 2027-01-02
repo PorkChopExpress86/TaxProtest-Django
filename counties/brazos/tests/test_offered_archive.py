@@ -94,7 +94,7 @@ class OfferedArchiveTestCase(BcadArchiveTestCase):
         """Run an import that may download, publishing the candidate of a property import."""
         with self.bcad.online():
             if command == HISTORY:
-                return self.import_history("--all-accounts", *flags, download=True)
+                return self.import_history(*flags, download=True)
             return self.publish(command, *flags, download=True).operation
 
     def loaded(self, command: str) -> tuple[float | None, ...]:
@@ -298,7 +298,7 @@ class SizeNotGivenTests(OfferedArchiveTestCase):
         }
         self.bcad.links[BCAD_PORTAL_URL] = [(name, address) for name, (address, _) in files.items()]
         self.bcad.files = dict(files.values())
-        years = ("--start-year", "2025", "--end-year", "2026", "--all-accounts")
+        years = ("--start-year", "2025", "--end-year", "2026")
         with self.bcad.online():
             self.run_command(HISTORY, *years, download=True)
         for answer in self.ANSWERS:

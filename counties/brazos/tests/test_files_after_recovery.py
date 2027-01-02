@@ -241,7 +241,6 @@ class RecoveredFilesTestCase(BcadArchiveTestCase):
             str(year),
             "--end-year",
             str(year),
-            "--all-accounts",
             *flags,
         )
         self.assertEqual((operation.status, operation.warnings), ("completed", []))

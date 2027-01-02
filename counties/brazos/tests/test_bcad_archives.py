@@ -798,7 +798,7 @@ class ForcedDownloadTests(EnrichmentTestCase):
         self.newer_certified = (self.downloads / certified_archive_name(YEAR)).read_bytes()
         self.stage_cad(JULY, assessed=OLDER_VALUE)
         with self.portal(CAD_LINK, self.newer_certified):
-            self.import_history("--all-accounts", "--force", download=True)
+            self.import_history("--force", download=True)
         self.assertEqual(self.history(), [Decimal(NEWER_VALUE)])
         self.stage_gis(NEWER_PARCELS, newer=True)
         self.newer_parcels = self.gis_archive.read_bytes()
@@ -823,7 +823,7 @@ class ForcedDownloadTests(EnrichmentTestCase):
                 self.subTest(download=download),
                 self.portal(CAD_LINK, self.newer_certified) as bcad,
             ):
-                operation = self.import_history("--all-accounts", download=download)
+                operation = self.import_history(download=download)
 
                 self.assertEqual(self.history(), [Decimal(NEWER_VALUE)])
                 self.assertEqual((operation.status, operation.warnings), ("completed", []))
@@ -837,7 +837,7 @@ class ForcedDownloadTests(EnrichmentTestCase):
             "counties.brazos.history_year.iter_pacs_records", side_effect=AssertionError
         ) as read_records:
             with self.assertRaises(AssertionError):
-                self.import_history("--all-accounts", "--dry-run")
+                self.import_history("--dry-run")
 
         self.assertTrue(
             str(read_records.call_args.args[0]).endswith(
@@ -949,11 +949,9 @@ class ForcedDownloadTests(EnrichmentTestCase):
 
     def test_files_extracted_from_a_lost_download_never_load_beside_the_older_zip(self):
         with self.portal(CAD_LINK, self.newer_certified):
-            history = self.import_history(
-                "--all-accounts", "--force", "--keep-extracted", download=True
-            )
+            history = self.import_history("--force", "--keep-extracted", download=True)
         shutil.rmtree(self.downloads / ".imports" / str(history.pk))
-        operation = self.import_history("--all-accounts", "--skip-extract")
+        operation = self.import_history("--skip-extract")
         self.assertIn(
             f"History {YEAR}: source_unavailable (kept the earlier load)", operation.warnings
         )
@@ -1052,7 +1050,7 @@ class RejectedCandidateArchiveTests(BcadArchiveTestCase):
     def reject_with_a_copy_kept(self) -> ImportCandidate:
         candidate = self.load("--force", served=self.rejected_zip).candidate
         self.assertEqual(candidate.state, "awaiting_review")
-        self.kept_by = self.import_history("--all-accounts")
+        self.kept_by = self.import_history()
         self._review(candidate, "rejected")
         candidate.refresh_from_db()
         self.assertEqual(candidate.state, "rejected")

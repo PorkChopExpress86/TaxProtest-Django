@@ -28,7 +28,7 @@ class YearOutcomeTests(BcadArchiveTestCase):
         return address
 
     def run_history(self, first: int, last: int, *flags: str) -> ImportOperation:
-        years = ("--start-year", str(first), "--end-year", str(last), "--all-accounts")
+        years = ("--start-year", str(first), "--end-year", str(last))
         with self.bcad.online():
             self.run_command(HISTORY, *years, *flags, download=True)
         return ImportOperation.objects.latest("started_at")

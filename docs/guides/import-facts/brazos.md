@@ -5,9 +5,8 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 ## True of the whole county
 
 - The property imports load neither tax rates nor assessment history. For a new year,
-  import_brazos_tax_rates and import_brazos_assessment_history must be run too, the history after the
-  property import is published; the Brazos Celery schedule only checks BCAD for new sources and cleans up
-  old files.
+  import_brazos_tax_rates and import_brazos_assessment_history must be run too; the Brazos Celery schedule
+  only checks BCAD for new sources and cleans up old files.
 - Nothing refuses an older year: load_brazos_cad --year with an earlier year (2024 or later) makes that
   year the active snapshot at once if at most 1% of the searchable properties are lost. Rows of other
   years stay in the tables, but the site shows only the active snapshot's year.
@@ -15,8 +14,9 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   candidate awaits review, or is blocked because an outcome has no ready property. Read the message or
   Django admin to know whether data was published.
 - While a candidate waits in Django admin, run no other Brazos command that changes data: both enrich
-  commands with --apply, and import_brazos_tax_rates when it adds or removes a rate, can make the
-  candidate impossible to approve or apply. It must then be imported again.
+  commands with --apply, import_brazos_tax_rates when it adds or removes a rate, and
+  import_brazos_assessment_history for the candidate's year, can make the candidate impossible to approve
+  or apply. It must then be imported again.
 - Every command here, also a dry run or a measurement, reserves the Brazos writer, so only one runs at a
   time. After a kill the next command can be refused with "Recovery required": try again first, and if it
   is refused again, recover the county writer in Django admin and run again.
@@ -24,9 +24,9 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   folders. It starts from the last reusable import's copy plus files changed in the base folder. Which
   earlier import that is: [the overview](README.md#true-of-all-three). An enrich_brazos_coordinates run
   that was rejected only for its match rate counts too.
-- import_brazos_assessment_history removes the extracted folders of its years when it ends, unless
-  --keep-extracted or --skip-extract is given. A later property import with --skip-extract can then find
-  no files, because it starts from that copy; run it without --skip-extract.
+- import_brazos_assessment_history removes the extracted folder of each of its years from its own copy,
+  unless --keep-extracted or --skip-extract is given. A later property import with --skip-extract can then
+  find no files, because it starts from that copy; run it without --skip-extract.
 
 ## `refresh_brazos_annual`
 
@@ -143,9 +143,9 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 
 ## `import_brazos_assessment_history`
 
-- **Needs:** PropertyAccount rows (of any year), because only those accounts are loaded; without any it
-  refuses unless --all-accounts is given. Run it after the property import of a new year is published, or
-  accounts new in that year are left out.
+- **Needs:** Nothing must be loaded first. It loads every account in a year's file, also those without a
+  published home, so it can run before or after a property import. Do not run it while a
+  candidate waits: new history of the candidate's year can make it impossible to approve or apply.
 - **Year:** --start-year and --end-year; the default is 5 years (--years) ending with the newest year on
   BCAD's certified page. --skip-download requires --end-year. A year BCAD has not posted, or lists more
   than one export for, is skipped with a warning and recorded in BrazosHistoricalCoverage as unavailable,
@@ -154,11 +154,12 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
 - **Files:** Downloads each year's certified zip itself, the same file name as the CAD import. A zip on
   disk is reused unless --force is given; --skip-download uses disk only. It extracts again from the zip
   unless --skip-extract is given; extracted files that are not from the zip on disk are not loaded.
-  --dry-run downloads no zip and checks only years already on disk.
-- **Replaces:** For each good year, all AssessmentHistory rows of county brazos and that year, so a run
-  without --all-accounts drops the extra accounts of an earlier --all-accounts run. A year whose file was
-  read and refused loses its rows; a year whose source could not be obtained keeps them. It also writes
-  BrazosHistoricalCoverage. PropertyAccount is not changed.
+  It removes a year's extracted folder before it extracts the next year, also when the year was refused
+  or the command fails. --keep-extracted keeps it unless the extraction failed, and --skip-extract
+  removes nothing. --dry-run downloads no zip and checks only years already on disk.
+- **Replaces:** For each good year, all AssessmentHistory rows of county brazos and that year. A year whose
+  file was read and refused loses its rows; a year whose source could not be obtained keeps them. It also
+  writes BrazosHistoricalCoverage. PropertyAccount is not changed.
 - **Publishes:** Directly on the live rows, one transaction for each year. There is no candidate and no
   review.
 - **After a failure:** Years already finished stay loaded, and the year in progress keeps its earlier
@@ -166,7 +167,7 @@ Read from the code on 2026-12-31. [The overview](README.md) says how to use and 
   normally with 0 years loaded, so read the warnings, or year_outcomes in the evidence of the operation:
   loaded, not_offered, offered_several_times or failed.
 - **Decided in:** counties/brazos/management/commands/import_brazos_assessment_history.py:
-  Command._handle, _list_archives, _clean_up_extractions; history_year.py: examine, settle, _store,
+  Command._handle, _list_archives, _unpacked; history_year.py: examine, settle, _store,
   _refuse, ACQUISITION_FAILURE_CATEGORIES; portal.py: download_archive, extract_zip
 
 ## `enrich_brazos_address_points`

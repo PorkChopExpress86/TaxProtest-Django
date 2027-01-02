@@ -41,7 +41,7 @@ class HistoryYearTests(TestCase):
         self.printed = StringIO()
         call_command(
             "import_brazoria_assessment_history",
-            *("--start-year", str(first), "--end-year", str(last), "--all-accounts", *flags),
+            *("--start-year", str(first), "--end-year", str(last), *flags),
             stdout=self.printed,
         )
         return ImportOperation.objects.latest("started_at")
