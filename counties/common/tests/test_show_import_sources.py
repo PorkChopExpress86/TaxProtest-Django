@@ -52,6 +52,7 @@ UUID = r"[0-9a-f-]{36}"
 STARTS_FROM_A_FOLDER = re.compile(rf"The next import starts from the folder of import ({UUID})")
 STARTS_FROM_THE_BASE_ROOT = "The next import starts from the download folder itself"
 STOPS = "The next import stops"
+REMOVED = "Removed from the download folder since then, so the next import starts without"
 FULL_IMPORT = "run a full import that downloads"
 STEP = re.compile(
     r"(?:If nobody (?:has that version any more|can put that folder back|can)|To load newer ones): "
@@ -245,9 +246,34 @@ class NextImportTests(ShowImportSourcesTestCase):
 
         output = self.assert_the_next_import_starts_from(prior)
 
-        self.assertIn(
-            "Changed in the download folder since then, which wins: a.zip, c.zip\n", output
-        )
+        self.assertIn("Changed in the download folder since then, which wins: a.zip\n", output)
+        self.assertIn(f"{REMOVED}: c.zip\n", output)
+
+    def test_files_only_removed_from_the_download_folder_since(self):
+        names = [f"{number}.zip" for number in range(1, 7)]
+        self.use_new_root(**dict.fromkeys(("a.zip", *names), "old"))
+        prior = self.run_import({"a.zip": "new"})
+        self.write(self.root, dict.fromkeys(names))
+
+        output = self.assert_the_next_import_starts_from(prior)
+
+        self.assertNotIn("Changed in the", output)
+        self.assertIn(f"{REMOVED}: 1.zip, 2.zip, 3.zip, 4.zip, 5.zip and 1 more\n", output)
+        following = self.copy_of(ImportOperation.objects.latest("started_at"))
+        self.assertEqual([path.name for path in following.iterdir()], ["a.zip"])
+
+    def test_every_file_removed_from_the_download_folder_since(self):
+        """The import before kept both files, and the next one still starts without them."""
+        self.use_new_root(**{"a.zip": "old", "b.zip": "old"})
+        prior = self.run_import()
+        self.write(self.root, {"a.zip": None, "b.zip": None})
+
+        output = self.assert_the_next_import_starts_from(None)
+
+        self.assertIn(f"needs nothing that import {prior.pk} kept", output)
+        self.assertIn(f"{REMOVED}: a.zip, b.zip\n", output)
+        following = self.copy_of(ImportOperation.objects.latest("started_at"))
+        self.assertEqual(list(following.iterdir()), [])
 
     def test_a_download_folder_that_replaced_every_file(self):
         self.use_new_root(**{"a.zip": "old"})
@@ -277,6 +303,41 @@ class NextImportTests(ShowImportSourcesTestCase):
                 reused = operation.evidence.get("reused_from")
                 self.assertEqual(reused, None if extracted else {str(self.root): str(prior.pk)})
                 self.assertEqual(STARTS_FROM_A_FOLDER.search(output) is None, extracted, output)
+
+    def test_without_reading_the_files_nothing_is_said_to_be_removed(self):
+        self.use_new_root()
+        prior = self.run_import()
+        shutil.rmtree(self.copy_of(prior))
+
+        output = self.show("--no-hash")
+
+        self.assertIn(f"needs nothing that import {prior.pk} kept", output)
+        self.assertNotIn("Removed from", output)
+
+    def test_a_folder_of_extracted_files_is_removed_when_none_of_its_files_is_left(self):
+        files = {f"{folder}/{name}.txt": "old" for folder in "xyz" for name in ("one", "two")}
+        self.use_new_root(**files)
+        none = self.temp / "none"
+        register(fake_county_registration(source_roots=lambda: (none, self.root)))
+        prior = self.run_import(extracted=True)
+        self.write(self.root, {"x/one.txt": None, "y/one.txt": None, "y/two.txt": None})
+
+        output = self.show()
+
+        self.assertEqual(STARTS_FROM_A_FOLDER.findall(output), [str(prior.pk)])
+        self.assertIn(
+            "Changed in the folder of extracted files since then, which wins: x\n", output
+        )
+        self.assertIn(
+            "Removed from the folder of extracted files since then, so the next import starts "
+            "without: y\n",
+            output,
+        )
+        following = self.copy_of(self.run_import(extracted=True))
+        self.assertEqual(
+            [str(path.relative_to(following)) for path in sorted(following.rglob("*.txt"))],
+            ["x/two.txt", "z/one.txt", "z/two.txt"],
+        )
 
     def test_a_folder_named_by_another_path(self):
         link = self.temp / "link"

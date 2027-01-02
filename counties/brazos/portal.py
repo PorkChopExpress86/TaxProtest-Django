@@ -132,7 +132,7 @@ def certified_export_links(page: str, page_url: str) -> dict[int | None, list[st
     for anchor in BeautifulSoup(page, "lxml").find_all("a", href=True):
         # str(): bs4 types an attribute value as possibly a list (the
         # multi-valued-attribute case, e.g. `class`), which href never is.
-        href = str(anchor["href"])
+        href = str(anchor["href"]).strip()  # As a browser does (#795).
         if not ZIP_RE.search(href):
             continue
         text = anchor.get_text(" ", strip=True)
@@ -167,7 +167,7 @@ def gis_archive_links(page: str, page_url: str) -> dict[int, list[str]]:
     """
     archives: dict[int, list[str]] = {}
     for anchor in BeautifulSoup(page, "lxml").find_all("a", href=True):
-        href = str(anchor["href"])
+        href = str(anchor["href"]).strip()  # As a browser does (#795).
         text = anchor.get_text(" ", strip=True)
         if not ZIP_RE.search(href) or not CERTIFIED_LINK_RE.search(text):
             continue
