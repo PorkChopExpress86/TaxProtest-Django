@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import connection
+from django.db import OperationalError, connection
 from django.test import TransactionTestCase, override_settings
 
 from counties.common.first_load import (
@@ -33,7 +33,7 @@ from counties.common.tax_models import (
     PropertyJurisdictionExemption,
     TaxUnitRate,
 )
-from counties.common.tests.lost_session import end_session
+from counties.common.tests.lost_session import allow_connections, end_session
 from counties.common.tests.test_blocked_candidate_atomicity import WorkerSession
 from counties.harris.models import PropertyRecord
 
@@ -588,6 +588,46 @@ class RunnerLockTests(FirstLoadTestCase):
 
         self.assertEqual(self.stand_in.ran, ["homes", "rates", "history"])
         self.assertIsNotNone(self.stored().finished_at)
+
+    def test_a_session_lost_as_the_runner_looks_what_its_step_left_does_not_end_the_run(self):
+        def ends():
+            end_session()
+            FirstLoad.objects.count()
+
+        def ended_before():
+            end_session()
+            with self.assertRaises(OperationalError):
+                FirstLoad.objects.count()
+            FirstLoad.objects.count()
+
+        def ends_with_a_database_that_restarts():
+            self.end_lock_session()
+            allow_connections(False)
+            ends()
+
+        self.addCleanup(allow_connections, True)
+        self.during_sleep = lambda: allow_connections(True)
+        for lose in (ends, ended_before, ends_with_a_database_that_restarts):
+            with self.subTest(lose.__name__):
+                FirstLoad.objects.all().delete()
+                self.stand_in = StandIn()
+                self.counties = [self.stand_in]
+                real = self.stand_in.parts
+
+                def lost_while_reading(since, real=real, lose=lose):
+                    parts = real(since)
+                    FirstLoad.objects.count()  # as a real county reads from the database
+                    if self.stand_in.looks == 2:
+                        lose()
+                    return parts
+
+                self.stand_in.parts = lost_while_reading
+
+                self.start()
+
+                self.assertEqual(self.stand_in.ran, ["homes", "rates", "history"])
+                self.assertEqual(self.stored().running_step, "")
+                self.assertIsNotNone(self.stored().finished_at)
 
     def test_a_runner_stops_when_another_one_has_the_lock_that_it_lost(self):
         def is_replaced():

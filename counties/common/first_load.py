@@ -19,7 +19,7 @@ from time import sleep
 
 from django.conf import settings
 from django.core.management.base import CommandError, OutputWrapper
-from django.db import Error, OperationalError, connection
+from django.db import Error, InterfaceError, OperationalError, connection
 from django.db.models import QuerySet
 from django.utils import timezone
 from django.utils.module_loading import import_string
@@ -402,8 +402,14 @@ class _CountyRun:
             self._store_end(step, parts)
             return
         self._ended.add(step.key)
+        try:
+            found = self._county.parts(load.started_at)
+        except (OperationalError, InterfaceError):  # a lost session, which is no cut-off step
+            connection.close()
+            self._ensure_after(step)
+            found = self._county.parts(load.started_at)
         parts = _judged(
-            self._county.parts(load.started_at),
+            found,
             load,
             tried={part.key for part in tried},
             explained=explained or (),
