@@ -20,6 +20,7 @@ from time import sleep
 from django.conf import settings
 from django.core.management.base import CommandError, OutputWrapper
 from django.db import Error, OperationalError, connection
+from django.db.models import QuerySet
 from django.utils import timezone
 from django.utils.module_loading import import_string
 
@@ -146,7 +147,6 @@ class _RunnerLock:
         self._session = connection.copy()
 
     def wait(self) -> None:
-        self._connect()
         waiting = False
         while not self._take():
             if not waiting:
@@ -161,11 +161,10 @@ class _RunnerLock:
         """
         if self.still_held():
             return True
-        self._connect()
         if not self._take():
             raise FirstLoadStopped(
                 "This first load lost its database session, and another one has started since. "
-                "This one stops; the other goes on."
+                "This one stops. If the other one stops too, start the command again."
             )
         # What ended this session, such as a restart of the database, can have ended that one too.
         connection.close()
@@ -189,6 +188,9 @@ class _RunnerLock:
             return False
 
     def _take(self) -> bool:
+        # There is none at first, and a restart of the database ends it, also during a long wait.
+        if not self._session.is_usable():
+            self._connect()
         # A wait inside ``pg_advisory_lock`` would be an open query, as in ``migrate_in_turn``.
         with self._session.cursor() as cursor:
             cursor.execute("SELECT pg_try_advisory_lock(%s, %s)", RUNNER_LOCK)
@@ -236,6 +238,9 @@ class _CountyRun:
     def _advance(self) -> bool:
         """Read the state afresh and do the next thing. True when the first load is finished."""
         self._lock.ensure()
+        # Asked before anything is read: what has the writer now can be about to load a part, or be
+        # the step of a runner that lost its lock and then stores that the step ended.
+        conflict = _writer_conflict(self._county.slug)
         load = FirstLoad.objects.filter(county=self._county.slug).first()
         if load is not None and load.finished_at is not None:
             self._out.write(
@@ -249,7 +254,7 @@ class _CountyRun:
             if not _missing(parts):
                 self._store_finish(load, parts)
                 return True
-            if self._waits_for_writer(load):
+            if self._waits_for_writer(conflict, load, parts):
                 return False
             if load is None:
                 load = self._begin(parts)
@@ -276,10 +281,23 @@ class _CountyRun:
         When the lock was lost, another runner can have found every part and finished. It changes
         nothing else while a step is marked, so a mark that is still there is this runner's.
         """
-        self._lock.ensure()
-        marked = FirstLoad.objects.filter(county=self._county.slug, running_step=step.key)
-        if not marked.update(running_step="", parts=[asdict(part) for part in parts]):
+        self._ensure_after(step)
+        if not self._marked(step).update(running_step="", parts=[asdict(part) for part in parts]):
             raise _LockTakenAgain
+
+    def _ensure_after(self, step: Step) -> None:
+        """Check the lock once a step has ended by itself.
+
+        A runner that has to stop here clears its mark first, or the step would count as cut off.
+        """
+        try:
+            self._lock.ensure()
+        except FirstLoadStopped:
+            self._marked(step).update(running_step="")
+            raise
+
+    def _marked(self, step: Step) -> QuerySet[FirstLoad]:
+        return FirstLoad.objects.filter(county=self._county.slug, running_step=step.key)
 
     def _store_finish(self, load: FirstLoad | None, parts: Sequence[Part]) -> None:
         load = load or self._new_load()
@@ -317,13 +335,14 @@ class _CountyRun:
         self._write_parts(state, parts)
         return load
 
-    def _waits_for_writer(self, load: FirstLoad | None) -> bool:
+    def _waits_for_writer(
+        self, conflict: WriterConflict | None, load: FirstLoad | None, parts: Sequence[Part]
+    ) -> bool:
         """Wait a moment while another import of the county runs, and say so once.
 
         Raises ``FirstLoadStopped`` when a step of this first load was cut off, or when another
         import stopped without giving the county back.
         """
-        conflict = _writer_conflict(self._county.slug)
         if conflict is not None and not conflict.uncertain:
             if self._awaited != conflict.operation_id:
                 self._awaited = conflict.operation_id
@@ -336,7 +355,9 @@ class _CountyRun:
             raise FirstLoadStopped(
                 f"{self._title}: the {self._step(load.running_step).name} was cut off. Nothing was "
                 "removed and nothing was loaded, because this command cannot start a county over "
-                "yet. Load what is missing with the county's own commands. When they are refused "
+                f"yet. {_described(_missing(parts))}. Load what is missing with the county's own "
+                "commands, as the section on this command in "
+                f"docs/guides/import-facts/{self._county.slug}.md says. When they are refused "
                 "with 'Recovery required', recover the county writer in Django admin first. Once "
                 "nothing is missing, this command stores the first load as finished."
             )
@@ -372,7 +393,7 @@ class _CountyRun:
             failure = storable(str(exc)) or type(exc).__name__
         # The step can have lost the session. The next query then opens a new one.
         connection.close()
-        self._lock.ensure()  # which waits for a database that restarts
+        self._ensure_after(step)  # which waits for a database that restarts
         if refused:
             # Another import came first. That is no try, and the next turn waits for it.
             self._store_end(step, parts)
@@ -391,7 +412,9 @@ class _CountyRun:
         if _missing(parts):
             self._write_parts(f"{step.name} ended", parts)
         if not left and failure:
-            self._out.write(f"  Its data is there, although it ended with an error: {failure}")
+            self._out.write(
+                f"  None of its parts is missing, although it ended with an error: {failure}"
+            )
         if unexplained:
             raise FirstLoadStopped(
                 f"{self._title}: the {step.name} failed. {_described(left)}. "
@@ -438,7 +461,9 @@ def _judged(
                 part = replace(
                     part, state=report.state, reason=report.reason, tries=before.tries + 1
                 )
-            elif before.state is PartState.NOT_OFFERED or before.tries:
+            elif before.state is PartState.NOT_OFFERED or (
+                before.state is PartState.MISSING and before.tries
+            ):
                 part = replace(part, state=before.state, reason=before.reason)
         judged.append(part)
     return judged

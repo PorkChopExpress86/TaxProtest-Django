@@ -354,7 +354,10 @@ class EndedStepTests(FirstLoadTestCase):
 
         self.assertEqual(self.stand_in.ran, ["homes", "rates", "history"])
         self.assertIsNotNone(self.stored().finished_at)
-        self.assertIn("The last check failed", output)
+        self.assertIn(
+            "None of its parts is missing, although it ended with an error: The last check failed",
+            output,
+        )
 
     def test_what_is_not_offered_is_stored_and_does_not_keep_the_load_open(self):
         self.report("rates", NOT_OFFERED, "Not adopted yet")
@@ -397,6 +400,22 @@ class EndedStepTests(FirstLoadTestCase):
 
         self.assertEqual(self.stand_in.ran, ["rates", "history"])
 
+    def test_a_part_that_failed_once_and_was_loaded_is_loaded_again_when_its_data_is_gone(self):
+        self.fail_with(CommandError("no"), "history")
+        self.fail_with(CommandError("no"))
+        self.stops()
+        del self.stand_in.instead["rates"]
+        self.stops()
+        self.assertEqual(self.states()["rates"], "loaded")
+        self.stand_in.loaded.remove("rates")
+        self.stand_in.instead.clear()
+        self.stand_in.ran.clear()
+
+        self.start()
+
+        self.assertEqual(self.stand_in.ran, ["rates", "history"])
+        self.assertIsNotNone(self.stored().finished_at)
+
     def test_a_part_that_waits_for_another_is_not_tried(self):
         self.stand_in.waiting = {"rates", "history"}
 
@@ -416,8 +435,10 @@ class EndedStepTests(FirstLoadTestCase):
                 self.stand_in.instead.clear()
                 self.stand_in.ran.clear()
 
-                self.stops("rates step", "cut off", "Nothing was removed")
+                message = self.stops("rates step", "cut off", "Nothing was removed")
 
+                self.assertIn("Missing: Rates, History (Not loaded yet)", message)
+                self.assertIn("docs/guides/import-facts/harris.md", message)
                 self.assertEqual(self.stand_in.ran, [])
                 self.assertEqual(FirstLoad.objects.values().get(), before)
                 FirstLoad.objects.all().delete()
@@ -497,6 +518,25 @@ class RunnerLockTests(FirstLoadTestCase):
         self.assertEqual((self.sleeps, output.count(self.WAITING)), (3, 1))
         self.assertEqual((self.stand_in.looks, self.stand_in.ran), (0, []))
 
+    def test_a_restart_of_the_database_does_not_end_the_wait(self):
+        """It ends every other session: the one that waits and the one that has the lock."""
+        self.take_runner_lock()
+
+        def restarts():
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND pid <> pg_backend_pid()"
+                )
+                self.assertEqual(cursor.fetchall(), [(True,), (True,)])
+
+        self.during_sleep = restarts
+
+        self.start()
+
+        self.assertEqual(self.sleeps, 1)
+        self.assertEqual(self.stand_in.ran, ["homes", "rates", "history"])
+
     def test_the_lock_is_held_during_a_step_and_free_afterwards(self):
         def is_taken():
             with self.assertRaises(AssertionError):
@@ -551,16 +591,41 @@ class RunnerLockTests(FirstLoadTestCase):
     def test_a_runner_stops_when_another_one_has_the_lock_that_it_lost(self):
         def is_replaced():
             self.end_lock_session()
-            self.take_runner_lock()
+            self.replacement = self.take_runner_lock()
             self.stand_in.loaded.add("homes")
 
         self.stand_in.instead["homes"] = is_replaced
 
+        self.stops("another one has started", "start the command again")
+
+        self.assertEqual(self.stand_in.ran, ["homes"])
+        self.assert_the_next_run_goes_on()
+
+    def test_a_runner_that_loses_its_lock_as_it_looks_what_its_step_left_stops_too(self):
+        real = self.stand_in.parts
+
+        def replaced_afterwards(since):
+            parts = real(since)
+            if self.stand_in.looks == 2:
+                self.end_lock_session()
+                self.replacement = self.take_runner_lock()
+            return parts
+
+        self.stand_in.parts = replaced_afterwards
+
         self.stops("another one has started")
 
         self.assertEqual(self.stand_in.ran, ["homes"])
-        # The mark stays: the other runner decides what it means.
-        self.assertEqual(self.stored().running_step, "homes")
+        self.assert_the_next_run_goes_on()
+
+    def assert_the_next_run_goes_on(self) -> None:
+        """Its step ended by itself, so the next runner does not take it for a cut-off one."""
+        self.assertEqual(self.stored().running_step, "")
+        self.replacement.terminate()
+        self.stand_in.instead.clear()
+        self.stand_in.ran.clear()
+        self.start()
+        self.assertEqual(self.stand_in.ran, ["rates", "history"])
 
     def test_a_finish_that_another_runner_stored_meanwhile_stays(self):
         """It ran while this one had lost its lock, and found no part missing."""
@@ -660,6 +725,41 @@ class CountyWriterTests(FirstLoadTestCase):
         self.start()
 
         self.assertIsNotNone(self.stored().finished_at)
+
+    def test_homes_of_an_import_that_ends_while_the_parts_are_read_are_not_loaded_again(self):
+        self.writer()
+        real = self.stand_in.parts
+
+        def published_just_afterwards(since):
+            parts = real(since)
+            if self.stand_in.looks == 1:
+                self.stand_in.loaded.add("homes")
+                self.release()
+            return parts
+
+        self.stand_in.parts = published_just_afterwards
+        self.during_sleep = lambda: None
+
+        self.start()
+
+        self.assertEqual(self.stand_in.ran, ["rates", "history"])
+        self.assertEqual(self.stored().origin, "adopted")
+
+    def test_a_step_that_ends_while_its_writer_is_looked_at_was_not_cut_off(self):
+        """The step is of a runner that lost its lock. Its writer reads as stopped for a moment."""
+        self.writer(stopped=True)
+        FirstLoad.objects.create(county="harris", origin="began_from_empty", running_step="homes")
+
+        def it_ends():
+            self.stand_in.loaded.add("homes")
+            self.release()
+            FirstLoad.objects.update(running_step="")
+
+        self.during_sleep = it_ends
+
+        self.start()
+
+        self.assertEqual(self.stand_in.ran, ["rates", "history"])
 
     def test_a_writer_of_a_stopped_import_ends_the_run_and_stores_nothing(self):
         operation, _ = self.writer(stopped=True)
