@@ -219,7 +219,7 @@ def directory_for_copies() -> Iterator[tuple[Path, int]]:
 
 
 def started_script(command: list[str], files: list[str]) -> int | None:
-    """Where the command names the script that it starts, also behind ``timeout 250`` or ``bash``."""
+    """Where the command names the script that it starts, also behind ``timeout 9`` or ``bash``."""
     for place, word in enumerate(command):
         # What follows is the code or the module to run, and then only its arguments.
         if re.fullmatch(r"-[A-Za-z]*c|-m", word):
