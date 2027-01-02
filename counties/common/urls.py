@@ -9,6 +9,7 @@ from django.urls import path
 from counties.common import views
 from counties.common.contracts import CountyAdapter
 from counties.common.views import consistent_published_read, refuse_null_characters
+from taxprotest.request_limits import limit_requests
 
 #: (view function, path suffix, URL-name suffix). ``<str:key>`` is the county's
 #: own property identifier — an HCAD account number, a BCAD prop_id, and so on.
@@ -20,6 +21,17 @@ _ROUTES = (
     (views.protest_analysis_export, "protest/<str:key>/export/", "protest_analysis_export"),
     (views.protest_analysis_pdf, "protest/<str:key>/pdf/", "protest_analysis_pdf"),
 )
+
+#: The kind of each page, by its URL-name suffix: a visitor has one limit for each kind, for all
+#: counties together. The report's files cost what the report does, so they count with it.
+_LIMIT_KINDS = {
+    "index": "search",
+    "export_csv": "export",
+    "similar_properties": "report",
+    "protest_analysis": "report",
+    "protest_analysis_export": "report",
+    "protest_analysis_pdf": "report",
+}
 
 
 def county_urlpatterns(adapter: CountyAdapter) -> list:
@@ -33,8 +45,9 @@ def county_urlpatterns(adapter: CountyAdapter) -> list:
     for view, suffix, name in _ROUTES:
         if name == "export_csv" and not adapter.profile.supports_search_export:
             continue
-        # The refusal is the outer one: it answers before the publication lock is taken.
+        # The refusals are the outer ones: they answer before the publication lock is taken.
         served = refuse_null_characters(consistent_published_read(view))
+        served = limit_requests(_LIMIT_KINDS[name])(served)
         patterns.append(
             path(
                 suffix,

@@ -251,6 +251,9 @@ ENABLE_SECURE_PROXY_SSL_HEADER=1
 FORCE_SECURE_COOKIES=1
 ```
 
+`docker-compose.prod.yml` also sets `TRUST_X_REAL_IP=1`, unless `.env` has another value: see
+[Request limits and the admin login lockout](#request-limits-and-the-admin-login-lockout).
+
 ### Logs
 In production, web, worker and beat log to the host's systemd journal, so their logs outlive the
 container. `docker compose logs web` shows the current container's; for earlier ones:
@@ -266,6 +269,57 @@ proxy_set_header X-Real-IP $remote_addr;
 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 proxy_set_header X-Forwarded-Proto $scheme;
 proxy_set_header X-Forwarded-Host $host;
+```
+
+`X-Real-IP` must be the visitor's address, and the proxy must replace what a visitor sent there. The
+[request limits](#request-limits-and-the-admin-login-lockout) count by it when `TRUST_X_REAL_IP=1`. Without
+both, every visitor counts as one, because all requests reach `web` from the address of the proxy.
+
+### Request limits and the admin login lockout
+
+One visitor can send this many requests in a minute, counted over all three counties. What comes after that
+gets the status 429 with `Retry-After` until the next minute of the clock. `/healthz/`, `/readiness/`, the
+About page, static files and Django admin have no such limit.
+
+| Variable in `.env` | Default | Pages |
+|---|---|---|
+| `SEARCH_REQUESTS_PER_MINUTE` | 60 | Property search |
+| `REPORT_REQUESTS_PER_MINUTE` | 30 | Comparables, the protest report, and its CSV and PDF files, all together |
+| `EXPORT_REQUESTS_PER_MINUTE` | 5 | CSV export of the search results |
+
+The admin login refuses a username from one address after failed attempts, also with the right password. It
+says the same whether or not the username exists. A successful login clears the failures before it.
+
+| Variable in `.env` | Default | Meaning |
+|---|---|---|
+| `ADMIN_LOGIN_FAILURES` | 5 | This many failed attempts start a lockout |
+| `ADMIN_LOGIN_FAILURE_MINUTES` | 15 | They count when they are within this time |
+| `ADMIN_LOGIN_LOCKOUT_MINUTES` | 15 | How long the lockout lasts after the last of them |
+
+None of these needs to be in `.env`. `0` for a number of requests or failures switches that limit off. After a
+change, run `docker compose up -d web`, which recreates `web`. To end every lockout at once:
+
+```bash
+docker compose exec web python manage.py shell -c "from django.core.cache import cache; cache.clear()"
+```
+
+**Who a visitor is.** With `TRUST_X_REAL_IP=1`, which is the default of `docker-compose.prod.yml` only, the
+address in `X-Real-IP`; an IPv6 address counts for its whole /64 network. Without it, or when the header holds
+no address, the address of the connection. Keep it off where somebody can reach port 8000 or 8020 without
+passing the proxy, because they could name any address. `X-Forwarded-For` is never used.
+
+**Where it is counted.** All workers of `web` count together in Redis, at `CACHE_URL`. Compose sets that to
+database 1 of the `redis` service, because Celery's queue is in database 0 and emptying the cache empties its
+whole database. When Redis does not answer, requests and logins go through without a limit, and the log of `web`
+has the warning `Redis does not answer`. Each worker then tries Redis again after 30 seconds.
+
+To check on the server that visitors are told apart, look at the counters of the last two minutes. Each line
+ends with an address and the number of the minute. More than one visitor but only the proxy's private address
+means that `TRUST_X_REAL_IP` is not on in `web` (`docker compose exec web printenv TRUST_X_REAL_IP` prints what
+it has), or that `X-Real-IP` does not arrive or holds more than an address:
+
+```bash
+docker compose exec redis redis-cli -n 1 --scan --pattern '*requests:*'
 ```
 
 ---

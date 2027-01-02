@@ -50,6 +50,12 @@ and its own redis, neither with a published port, and fixed throwaway credential
 This instance does not run `scripts/entrypoint.sh`. For what the containers do as they start, or a guide's
 `docker compose` commands, use `scripts/throwaway-stack` instead; its header has the commands.
 
+- The request limits of the public pages are off here. To see them, give `up` `SEARCH_REQUESTS_PER_MINUTE`,
+  `REPORT_REQUESTS_PER_MINUTE` or `EXPORT_REQUESTS_PER_MINUTE`, as in
+  `REPORT_REQUESTS_PER_MINUTE=30 .claude/skills/verify/scripts/verify.sh up`. It passes on none of the other
+  variables in
+  [`docs/guides/DEPLOYMENT.md`](../../../docs/guides/DEPLOYMENT.md#request-limits-and-the-admin-login-lockout).
+  The lockout of the admin login is on.
 - Several checkouts (worktrees) can each run one instance at the same time. `up` takes the first free
   port from 18020, and the other commands find it. The recipes write 18020: use the address that `up`
   or `url` prints. To choose the port yourself, set `VERIFY_PORT` for `up`.

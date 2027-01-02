@@ -50,7 +50,7 @@ imports the Harris data before the app answers; follow it with `docker compose l
 Services:
 - web (Django)
 - postgres (PostgreSQL)
-- redis (Redis broker)
+- redis (Redis: the broker, and the counters of the request limits)
 - worker (Celery worker)
 - beat (Celery Beat scheduler)
 

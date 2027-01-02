@@ -19,7 +19,10 @@ plus each county's ``export/``, ``protest/<key>/export/``, and
 from django.contrib import admin
 from django.urls import include, path
 
+from .admin_login import AdminLoginForm
 from .views import about, healthz, readiness
+
+admin.site.login_form = AdminLoginForm
 
 urlpatterns = [
     path("admin/", admin.site.urls),
