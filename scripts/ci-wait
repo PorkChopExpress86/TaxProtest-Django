@@ -10,7 +10,8 @@
 # branch, keeps a newer push's run or a superseded one from being read as this commit's.
 #
 # It stops at once when the commit has no run and is on no branch of origin. For a failed run it names
-# the failed tests, shell checks and lint, type and Rust errors.
+# the failed tests, shell checks and lint, type and Rust errors. For a cancelled run it gives the reason
+# that GitHub names, such as a job that ran out of time.
 #
 # CI_WAIT_FIND_SECONDS (default 180) bounds the wait for a run to appear and
 # CI_WAIT_RUN_SECONDS (default 2700) the wait for it to finish.
@@ -116,6 +117,29 @@ show_failures() {
   echo "  The whole log: gh run view $1 --log-failed"
 }
 
+# Print why run $1 was cancelled. GitHub says it in an annotation of each cancelled job, whose id is also
+# that of its check run. When gh api fails it still prints GitHub's answer, so that output is not used.
+show_cancel_reasons() {
+  local id name found reason reasons=""
+  while IFS=$'\t' read -r id name; do
+    found="$(quiet_gh api "repos/{owner}/{repo}/check-runs/$id/annotations?per_page=100" --jq '.[] |
+      select(.annotation_level == "failure" and .message != "The operation was canceled.") | .message' \
+      </dev/null)" || continue
+    while IFS= read -r reason; do
+      [ -z "$reason" ] || reasons+="  $name: $reason"$'\n'
+    done <<<"$found"
+  done < <(quiet_gh run view "$1" --json jobs \
+    --jq '.jobs[] | select(.conclusion == "cancelled") | "\(.databaseId)\t\(.name)"')
+  if [ -z "$reasons" ]; then
+    echo "  The reason is not known here; look at: gh run view $1"
+    return
+  fi
+  printf '%s' "$reasons"
+  if [[ "$reasons" == *"higher priority waiting request"* ]]; then
+    echo "  A newer push to the branch cancels the run in progress; wait on the newer commit."
+  fi
+}
+
 # Wait for workflow $1's run and report it; sets run_id. Returns 1 unless it succeeded.
 wait_for() {
   local conclusion
@@ -131,9 +155,7 @@ wait_for() {
   }
   echo "$1: run $run_id for ${sha:0:12}: $conclusion"
   quiet_gh run view "$run_id" --json jobs --jq '.jobs[] | "  \(.name): \(.conclusion)"' || true
-  if [ "$conclusion" = cancelled ]; then
-    echo "  A newer push to the branch cancels the run in progress; wait on the newer commit."
-  fi
+  if [ "$conclusion" = cancelled ]; then show_cancel_reasons "$run_id"; fi
   if [ "$conclusion" = failure ]; then show_failures "$run_id"; fi
   [ "$conclusion" = success ]
 }

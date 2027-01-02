@@ -59,8 +59,19 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export POSTGRES_USER=taxprotest POSTGRES_PASSWORD=dc-only POSTGRES_DB=taxprotest
 export DJANGO_SECRET_KEY=dc-only-not-a-secret
 
+# In Git Bash on Windows, docker needs the container's paths as they are, which Git Bash would rewrite, and this
+# computer's in the form C:/... . native prints path $1 of this computer as docker needs it. It makes a relative one
+# absolute, because cygpath drops a leading ./ and Compose takes what is left as the name of a volume.
+native() { printf '%s\n' "$1"; }
+if command -v cygpath >/dev/null 2>&1; then
+  export MSYS_NO_PATHCONV=1
+  native() { cygpath -am "$1"; }
+fi
+# Only for docker: the name of the test database comes from root.
+host_root="$(native "$root")"
+
 compose_files=(
-  -f "$root/docker-compose.yml" -f "$root/docker-compose.dc.yml" --project-directory "$root"
+  -f "$host_root/docker-compose.yml" -f "$host_root/docker-compose.dc.yml" --project-directory "$host_root"
 )
 run_opts=(--rm --no-deps)
 
@@ -110,15 +121,10 @@ chosen_shell_tests() {
 }
 
 shell_tests() {
-  local tests image mounted="$root" build_output status
+  local tests image build_output status
   tests="$(chosen_shell_tests "$@")" || exit
   mapfile -t tests <<<"$tests"
   image="taxprotest-shell-tests:inputs-$(sha256sum <"$root/scripts/tests/Dockerfile" | cut -c 1-16)"
-  if command -v cygpath >/dev/null 2>&1; then
-    # Git Bash would rewrite the container's paths. Docker knows this computer's only as C:/... .
-    export MSYS_NO_PATHCONV=1
-    mounted="$(cygpath -m "$root")"
-  fi
   if ! docker image inspect "$image" >/dev/null 2>&1; then
     echo "scripts/dc: building $image" >&2
     # By this label scripts/deploy.sh finds the unused images to remove.
@@ -130,7 +136,7 @@ shell_tests() {
     }
   fi
   container="taxprotest-dc-shell-tests-run-$$-$RANDOM"
-  run_container docker run --rm --name "$container" --network none -v "$mounted:/src:ro" \
+  run_container docker run --rm --name "$container" --network none -v "$host_root:/src:ro" \
     "$image" bash /src/scripts/tests/run-in-container "${tests[@]}"
 }
 
@@ -235,10 +241,12 @@ if [ "${1:-}" = "pytest" ] || { [ "${1:-}" = "python" ] && [ "${2:-}" = "-m" ] &
 fi
 
 if [ -n "${TAXPROTEST_HCAD_EXTRACT:-}" ]; then
-  run_opts+=(-v "$TAXPROTEST_HCAD_EXTRACT:/hcad:ro")
+  extract="$(native "$TAXPROTEST_HCAD_EXTRACT")"
+  run_opts+=(-v "$extract:/hcad:ro")
 fi
 if [ -n "${TAXPROTEST_IMPORT_SOURCES:-}" ]; then
-  run_opts+=(-v "$TAXPROTEST_IMPORT_SOURCES:/sources:ro")
+  sources="$(native "$TAXPROTEST_IMPORT_SOURCES")"
+  run_opts+=(-v "$sources:/sources:ro")
 fi
 
 postgres_hash="$(
