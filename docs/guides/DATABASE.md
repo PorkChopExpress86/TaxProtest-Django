@@ -1015,17 +1015,20 @@ published year. The first two points of the list for Harris above, about recover
    that is not loaded. A year that cannot be downloaded keeps the history that it has, with a warning such as
    `History <year>: source_unavailable (kept the earlier load)`.
 
-**If the refresh is refused**, the published data is as it was. It stops with one of these messages when BCAD's
-page cannot be read, or does not list exactly one roll of the year and one current parcel layer:
+**If the refresh is refused**, the published data is as it was. It is refused when BCAD's page, one of its folders
+or a zip cannot be read or downloaded, or when BCAD does not list exactly one roll of the year and one current
+parcel layer. For example:
 
-- `Failed to fetch BCAD page ...`
+- `Failed to fetch BCAD page ...` or `Failed to read BCAD pCloud folder ...`
+- `Failed to get download URL for ...` or `Failed to download ...`
+- `No full certified roll .zip found at ...`
 - `BCAD portal has no full certified roll for <year> (offered: ...)`
 - `BCAD lists more than one full certified roll for <year>: ...`
 - `No parcel layer link found at ...` or `No parcel layer .zip found at ...`
 - `BCAD lists more than one current parcel layer: ...`
 
-If you can get both zips, [load them from disk](#both-brazoria-zips-from-disk). If not, wait until BCAD lists
-them again. Do **not** run `load_brazoria_cad`: the homes would then have no coordinates until a parcel layer is
+In these cases, if you can get both zips, [load them from disk](#both-brazoria-zips-from-disk). If not, wait until
+BCAD offers both again, and run the refresh again. Do **not** run `load_brazoria_cad`: the homes would then have no coordinates until a parcel layer is
 loaded. Whichever you do, do step 3 afterwards too.
 
 ##### Both Brazoria zips from disk
@@ -1041,7 +1044,9 @@ docker compose exec -T web sh -c 'cat > "${BRAZORIA_DOWNLOAD_DIR:-/app/counties/
 ```
 
 Then check that both zips are the versions that you want. The refresh publishes what lies there, usually at
-once, also an older zip. The parcel layer can be of any month. Without its `.source.json` file, its date is that
+once, also an older zip. Only a zip that has not changed since the last import that kept its files gives way to
+the one in the newest kept folder: `show_import_sources --county brazoria` names that folder, and the zips of the
+download folder that win. The parcel layer can be of any month. Without its `.source.json` file, its date is that
 of the zip in the download folder.
 
 ```bash
@@ -1064,11 +1069,12 @@ docker compose exec web python manage.py load_brazoria_gis --skip-download --yea
 ```
 
 Each ends with a candidate that is `awaiting_review`, with the reasons `comparable: eligible comparison baseline
-unavailable` and `report: eligible comparison baseline unavailable`: approve and apply it in Django admin.
+unavailable` and `report: eligible comparison baseline unavailable`, and also `tax: eligible comparison baseline
+unavailable` when the tax rates of that year are loaded: approve and apply it in Django admin.
 
 If a file that `load_brazoria_cad` kept is lost, neither command can help: the approval needs the published roll
 too, and is refused with `Retained source unavailable: <file>; prepare fresh evidence`. Follow [the steps for a
-lost file](#a-lost-file-of-a-brazoria-import) instead. Their refresh ends with the same two reasons.
+lost file](#a-lost-file-of-a-brazoria-import) instead. Their refresh ends with the same reasons.
 
 ---
 
