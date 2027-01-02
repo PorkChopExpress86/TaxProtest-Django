@@ -297,9 +297,7 @@ class RollUpYearTests(ExamineTestCase):
             ]
         )
 
-        self.assertEqual(
-            [r.account_number for r in rollups], ["000000010013", "000000099999"]
-        )
+        self.assertEqual([r.account_number for r in rollups], ["000000010013", "000000099999"])
 
 
 class VerifySaneOrderTests(ExamineTestCase):
@@ -1494,7 +1492,7 @@ class RerunOfALoadedYearTests(HistoryImportSequenceTestCase):
                 "-- refusing to trust this year's field layout. Confirm APPRAISAL_ENTITY_INFO.TXT "
                 "for this year matches the offsets documented in parsers/pacs.py's "
                 "ENTITY_INFO_LAYOUT before retrying; continuing",
-                "",
+                "  Cleaned up uncompressed extracted files.",
             ],
         )
         self.assertEqual(

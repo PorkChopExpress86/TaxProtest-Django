@@ -26,6 +26,9 @@ from django.test import SimpleTestCase, TransactionTestCase
 from psycopg2 import errors
 
 from counties.brazoria.tests import helpers as brazoria_files
+from counties.brazos.management.commands.import_brazos_assessment_history import (
+    Command as BrazosHistory,
+)
 from counties.brazos.tests.test_bcad_archives import BcadArchiveTestCase
 from counties.common import candidate_lifecycle
 from counties.common.candidate_staging import staged_candidate_schema
@@ -234,6 +237,22 @@ class RecordedImportTests(TransactionTestCase):
         self.stage_brazoria()
         result = self.record("brazoria", "history", "--start-year=2026", "--end-year=2026")
         self.assertEqual(result["operation"]["rows"], {"2026": 1})
+
+    def test_a_history_command_that_still_has_the_option_gets_it(self):
+        """A command from before #728 refuses an empty database without ``--all-accounts``."""
+        add_arguments = BrazosHistory.add_arguments
+
+        def with_the_option(command, parser):
+            add_arguments(command, parser)
+            parser.add_argument("--all-accounts", action="store_true")
+
+        self.stage_brazos()
+        with (
+            patch.object(BrazosHistory, "add_arguments", with_the_option),
+            redirect_stdout(StringIO()) as printed,
+        ):
+            self.record("brazos", "history", "--start-year=2026", "--end-year=2026")
+        self.assertIn("--end-year=2026 --all-accounts\n", printed.getvalue())
 
     def test_harris_property(self):
         accounts = hcad_imports.FOUR_HOMES

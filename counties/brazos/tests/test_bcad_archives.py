@@ -949,9 +949,7 @@ class ForcedDownloadTests(EnrichmentTestCase):
 
     def test_files_extracted_from_a_lost_download_never_load_beside_the_older_zip(self):
         with self.portal(CAD_LINK, self.newer_certified):
-            history = self.import_history(
-                "--force", "--keep-extracted", download=True
-            )
+            history = self.import_history("--force", "--keep-extracted", download=True)
         shutil.rmtree(self.downloads / ".imports" / str(history.pk))
         operation = self.import_history("--skip-extract")
         self.assertIn(

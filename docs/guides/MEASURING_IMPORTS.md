@@ -47,8 +47,8 @@ scripts/dc python scripts/measure_imports/brazoria.py history --start-year 2022 
 
 - **Files:** `--help` after the import's name says which zips it needs. Harris's history needs a folder for each
   year, such as `2025/Real_acct_owner.zip` and `2025/Hearing_files.zip`. A year without a hearing zip loads its
-  certified values. The Brazos and Brazoria history imports load every account, because an empty database has no
-  published homes.
+  certified values. The Brazos and Brazoria history imports load every account. A version from before #728
+  does so only with `--all-accounts`, which the command adds for it.
 - **Harris exemptions** load only the accounts of published homes, as in production, so they start from a
   database that a property import filled: run that one with `--keep-database <database>` first. Or pass
   `--all-accounts`.

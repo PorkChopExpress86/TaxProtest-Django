@@ -101,9 +101,7 @@ class CertifiedPageTestCase(BcadArchiveTestCase):
         return content
 
     def load_history(self, *flags: str) -> ImportOperation:
-        self.run_command(
-            "import_brazos_assessment_history", "--force", *flags, download=True
-        )
+        self.run_command("import_brazos_assessment_history", "--force", *flags, download=True)
         return self.latest_operation()
 
     @staticmethod
