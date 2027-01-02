@@ -20,7 +20,7 @@ def _open_text(filepath: Path) -> tuple[Iterator[list[str]], TextIO]:
 
 
 class SourceLayoutError(ValueError):
-    """An HCAD file lacks a column its reader cannot run without."""
+    """An HCAD file lacks a column its reader needs, or holds a value that cannot be stored."""
 
 
 def iter_dict_rows(path: Path, required: Iterable[str]) -> Iterator[dict[str, str]]:

@@ -306,14 +306,40 @@ only from that year's own files:
   with a warning and keeps them. A year that has none loads its certified values with a warning. A
   file in a subfolder of the zip or under another spelling, such as capitals, is not read.
 - **No real-account file posted for the newest year:** the year is skipped with a warning and its
-  stored rows stay. Without `--skip-years-not-offered`, when only one year was requested, or when an
-  older year's file is missing, the import fails.
+  stored rows stay. Without `--skip-years-not-offered`, the year fails when it is the only one requested,
+  and so does an older year whose file is missing.
 - **With `--skip-years-not-offered`:** any requested year whose real-account file HCAD does not have,
   older or newest, is skipped in the same way. The operation's evidence lists all of these years as
-  `years_not_offered`. The import still fails when HCAD has none of the years.
+  `years_not_offered`. The command still fails when HCAD has none of the years.
 - **Rows of another year in a file:** they are skipped, with a warning that counts them. A
-  real-account file with no rows for its year fails the import; a hearing file with none leaves the
+  real-account file with no rows for its year fails that year; a hearing file with none leaves the
   year's certified values, with a warning.
+
+The command settles one year after the other: it downloads and unpacks the year's files, replaces its rows
+in one transaction, and removes the unpacked files. The zips stay. `--keep-extracted` keeps the unpacked
+files too.
+
+**A year that fails keeps the rows that it had, and the other years are loaded.** A year fails when its
+real-account file cannot be downloaded or unpacked or has no rows for the year, when a file lacks a column
+that the import needs or holds a row that cannot be stored, such as an account listed twice or a value that
+is too large, or when its files bring fewer than half of the rows that they would replace. The command then
+ends with an error that names every failed year with its reason, and its operation is `failed`, although the
+other years are live: `rows_by_tax_year` in the operation's evidence lists those.
+
+Mend the cause, then load only the failed year, with `--start-year` and `--end-year` both set to it. A year
+whose real-account file HCAD does not post fails again when it is loaded alone: the operation's warnings say
+that the file is not posted. To skip such a year, give the import of the whole range
+`--skip-years-not-offered`.
+
+A later import does not reuse the zips that the failed one downloaded. So an import with `--skip-download`,
+or one that cannot download a year's hearing file, can replace newer values that the failed import loaded: by
+those of an older zip or, when there is no older hearing zip, by the certified values. Do not rely on a
+warning, because none comes in some of these cases. To get the newer values back, import the year again
+without `--skip-download` when HCAD's files can be downloaded.
+
+Any other error of the database, such as a lost connection, an error of the disk while rows are loaded, a
+lost county writer, or Ctrl-C ends the command at once. The years before it are loaded completely, and the
+year that was loading and the later ones are as they were.
 
 Where a hearing has both final values, its final market value is stored as `assessed_value`, which
 is market value for Harris, and its final appraised value as `appraised_value`. When its final market
@@ -778,7 +804,7 @@ superseded candidate still go after 90 days, also from a folder that itself stay
   keeps**, under an import that the command calls `tax_rates`. It is the evidence of the rates, so leave
   it, also when that import was killed.
 - **A folder of the Harris history import**, under `assessment_history/.imports/`. The next history
-  import starts from the newest one.
+  import starts from the newest one whose import did not fail.
 
 **Deleting folders can free far less than `du` says.** On a file system that can share the data of
 copied files, such as XFS, a copy can take almost no space of its own, and `du` counts it in full.

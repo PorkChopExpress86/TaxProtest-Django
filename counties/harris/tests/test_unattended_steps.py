@@ -273,7 +273,7 @@ class YearsNotOfferedTests(HcadSiteTestCase):
                 )
                 self.assertEqual(self.loaded_years(), {2025})
 
-    def test_any_other_failure_still_fails_the_command_and_loads_nothing(self):
+    def test_any_other_failure_still_fails_the_command_and_leaves_the_year(self):
         def damage(year: int) -> None:
             self.site[self.url(year, REAL_ACCOUNT)] = b"not a zip"
 
@@ -291,11 +291,12 @@ class YearsNotOfferedTests(HcadSiteTestCase):
                 self.post_real_accounts(2026)
                 fail(2025)
 
-                with self.assertRaises((CommandError, RuntimeError)):
+                with self.assertRaisesMessage(CommandError, "history of 2025 was not loaded"):
                     self.download_and_import(self.SKIP, start=2024)
 
                 self.assertEqual(self.operation.status, "failed")
-                self.assertEqual(self.loaded_years(), {2025})
+                self.assertEqual(self.operation.evidence["years_not_offered"], [2024])
+                self.assertEqual(self.values(2026), certified(2026))
                 self.assertEqual(self.values(2025), {"STORED": Decimal("1")})
 
     def test_a_missing_hearing_file_keeps_its_own_rule(self):
