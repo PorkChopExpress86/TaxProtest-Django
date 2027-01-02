@@ -70,9 +70,9 @@ REQUIRED_SOURCE = HcadSourceId.REAL_ACCOUNT_OWNER
 
 #: What is wrong with the files of one year, which then keeps its rows while the other years load.
 #: Any other error ends the import, because the next year would meet it too or it is a fault of the
-#: program: one of the database or of the disk, or a lost county writer. A disk error while a file is
-#: downloaded or extracted is an exception to that: it reaches the import as a failed download or
-#: extraction, so as a ``CommandError``.
+#: program: one of the database or of the disk, or a lost county writer. A disk error while a file
+#: is downloaded or extracted fails only the year, because it arrives here as a failed download or
+#: extraction, a ``CommandError``.
 YEAR_FAILURES = (
     CommandError,
     MissingRealAccountFile,
