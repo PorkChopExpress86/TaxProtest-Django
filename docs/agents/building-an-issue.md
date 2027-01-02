@@ -90,7 +90,8 @@ finish the others. For each issue that you leave out:
   it. A commit that never reaches `main` keeps `worktree-done` from removing the branch.
 - Leave out its `Closes` line, comment on the issue why, and remove its assignee. When its text needs a decision
   or a correction first, replace `ready-for-agent` with `needs-triage`. `claim` takes it again once it has
-  `ready-for-agent` and the branches that name it are gone.
+  `ready-for-agent`, the branches that name it are gone, and each issue that blocks it is closed or claimed
+  with it.
 
 ## Several builds at once
 
