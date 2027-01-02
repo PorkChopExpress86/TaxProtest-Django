@@ -518,7 +518,7 @@ class NotOfferedTests(HarrisFirstLoadTestCase):
         self.site[url(2024, HEARINGS)] = b"no zip"
         self.stops("history of 2024")
         del self.site[url(2024, HEARINGS)]
-        self.stops("history of 2024", "without hearing values")
+        self.stops("history of 2024", "without hearing values", "withdrawn", GUIDE)
 
         # The command that the guide gives.
         folder = self.root / "new"

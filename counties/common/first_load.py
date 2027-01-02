@@ -115,7 +115,9 @@ class FirstLoadCounty:
     has_published_homes: Callable[[], bool]
     #: Every part in the order of loading, judged by the database. Only an import that started at
     #: or after the given time can show that the source does not offer something; an earlier one can
-    #: have asked before the source had it. With ``None`` no import can.
+    #: have asked before the source had it. With ``None`` no import can. A missing part that the
+    #: county knows nothing more about has the reason ``NOT_LOADED``: only then does a stored "not
+    #: offered", or the reason of an earlier try, stay.
     parts: Callable[[datetime | None], list[Part]]
 
 

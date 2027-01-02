@@ -44,7 +44,8 @@ RATES_STEP = "rates"
 
 NOT_ADOPTED = "The HCAD file has no adopted rate for this year yet"
 HEARINGS_LOST = (
-    "Loaded without hearing values, because its hearing file could not be downloaded or read"
+    "Loaded without hearing values, because its hearing file could not be downloaded or read; if "
+    "HCAD has withdrawn that file, see run_first_load in docs/guides/import-facts/harris.md"
 )
 YEAR_UNKNOWN = (
     "The tax year of the published homes is not known. Import them again with import_all_data, "

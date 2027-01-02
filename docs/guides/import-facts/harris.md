@@ -134,10 +134,10 @@ Run is the only subcommand that loads data.
   finished. What is there is read from the database: homes when one is ready for search; map data when
   enough homes have coordinates, value and living area for a protest report; exemptions and an adopted tax
   rate of the published year; and a history row for each of the five years up to it, unless the import that
-  stored the year's rows lost its hearing file (years_with_lost_hearing_file). The command stops, and
-  removes nothing, in three cases: a step of an earlier run was cut off; there is no published home but
-  there are other rows, or a candidate that is not published, rejected or superseded; or an import stopped
-  without giving the county writer back. Nothing starts the command by itself yet (#690).
+  stored the year's rows lost its hearing file (years_with_lost_hearing_file). While something is missing,
+  the command stops, and removes nothing, in three cases: a step of an earlier run was cut off; there is no
+  published home but there are other rows, or a candidate that is not published, rejected or superseded; or
+  an import stopped without giving the county writer back. Nothing starts the command by itself yet (#690).
 - **Year:** The homes import takes ETL_DATA_YEAR, then the current calendar year. Everything else takes the
   published year, map data loaded alone included. When that year is not known, the command stops and says to
   run import_all_data.
