@@ -8,12 +8,17 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from django.conf import settings
+from django.core.management.base import CommandError
 
 
 def ensure_download_dir() -> str:
     download_dir = Path(settings.HCAD_DOWNLOAD_DIR)
     download_dir.mkdir(parents=True, exist_ok=True)
     return os.fspath(download_dir)
+
+
+class HcadFileNotOffered(CommandError):
+    """HCAD answered that it does not have the file of the year."""
 
 
 class DownloadInProgress(RuntimeError):

@@ -281,6 +281,10 @@ if DATABASE_URL:
         }
     }
 
+# The counties that ``run_first_load`` loads, in this order: dotted names of the steps that each one
+# owns. ``counties.common`` may not import a county, so it finds them here.
+FIRST_LOAD_COUNTIES = ("counties.harris.first_load.FIRST_LOAD",)
+
 # Celery settings (dev-friendly; override via env)
 CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", "redis://redis:6379/0")
 CELERY_RESULT_BACKEND = os.environ.get("CELERY_RESULT_BACKEND", CELERY_BROKER_URL)

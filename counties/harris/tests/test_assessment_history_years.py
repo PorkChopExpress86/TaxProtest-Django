@@ -137,6 +137,7 @@ class UnpostedHearingFileTests(HcadSiteTestCase):
                 self.assertEqual(self.loaded_years(), set(range(start, 2027)))
                 self.assertEqual((operation.status, operation.warnings), ("completed", []))
                 self.assertEqual(operation.evidence["years_without_hearing_file"], [2026])
+                self.assertEqual(operation.evidence["years_with_lost_hearing_file"], [])
                 self.assertIn("No hearing file for 2026", self.output)
                 self.assertNotIn("No hearing file for 2025", self.output)
         self.assertEqual(self.values(2025), heard(2025))
@@ -149,6 +150,7 @@ class UnpostedHearingFileTests(HcadSiteTestCase):
 
         self.assertEqual(self.values(), certified(2026))
         self.assertEqual(operation.evidence["years_without_hearing_file"], [])
+        self.assertEqual(operation.evidence["years_with_lost_hearing_file"], [2026])
         self.assertNotIn("No hearing file", self.output)
         self.assertEqual(operation.status, "completed_with_warnings")
         self.assertIn(
@@ -220,6 +222,8 @@ class LostHearingFileTests(HcadSiteTestCase):
         self.assertEqual(self.values(2026), heard(2026))
         self.assertEqual(operation.status, "completed_with_warnings")
         self.assertIn(self.SKIPPED, operation.warnings)
+        # The stored rows of 2025 keep their hearing values.
+        self.assertEqual(operation.evidence["years_with_lost_hearing_file"], [])
         self.assertEqual(operation.evidence["rows_by_tax_year"], {"2024": 3, "2026": 3})
         self.assertEqual(operation.evidence["years_processed"], 2)
         self.assertEqual(

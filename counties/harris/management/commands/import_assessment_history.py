@@ -173,6 +173,7 @@ class Command(BaseCommand):
         years = list(range(start_year, end_year + 1))
         operation.evidence["target_years"] = years
         operation.evidence["years_without_hearing_file"] = []
+        operation.evidence["years_with_lost_hearing_file"] = []
         self._not_offered: list[int] = []
         if skip_not_offered:
             operation.evidence["years_not_offered"] = self._not_offered
@@ -399,6 +400,9 @@ class Command(BaseCommand):
             )
             if stored:
                 return False
+            # Stored before the year's rows: an import killed just after those must have said it.
+            self._operation.evidence["years_with_lost_hearing_file"].append(year)
+            self._operation.save(update_fields=["evidence"])
 
         for source_id, result in failed.items():
             label, member_path = HISTORY_SOURCES[source_id]

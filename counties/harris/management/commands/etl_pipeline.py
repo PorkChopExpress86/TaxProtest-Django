@@ -35,7 +35,12 @@ from counties.harris.etl_pipeline import (
     run_harris_import,
 )
 from counties.harris.etl_pipeline.download import DownloadResult
-from counties.harris.hcad_files import DownloadInProgress, ensure_download_dir, sole_download
+from counties.harris.hcad_files import (
+    DownloadInProgress,
+    HcadFileNotOffered,
+    ensure_download_dir,
+    sole_download,
+)
 from counties.harris.management.commands._force_download import (
     acquisition_mode,
     add_force_download_argument,
@@ -296,23 +301,23 @@ class Command(BaseCommand):
 
         if exact_year and failed:
             (result,) = results
-            raise CommandError(self._exact_year_failure(config, manager, result, data_year))
+            raise self._exact_year_failure(config, manager, result, data_year)
         if failed > 0:
             raise CommandError(f"{failed} download(s) failed")
 
     @staticmethod
     def _exact_year_failure(
         config: ETLConfig, manager: DownloadManager, result: DownloadResult, data_year: int
-    ) -> str:
+    ) -> CommandError:
         """Say why the year's file was not downloaded; when HCAD has none, remove local files."""
         wanted = f"{result.source.name} for {data_year}"
         if not result.not_found:
-            return (
+            return CommandError(
                 f"{wanted} could not be downloaded. Any files of it on the disk were there before."
             )
         manager.cleanup([result.source])
         ExtractManager(config).cleanup([result.source])
-        return (
+        return HcadFileNotOffered(
             f"HCAD does not have {wanted}. {result.source.filename} and the folder extracted from "
             "it are removed if they were on the disk, because nothing shows that they are that "
             "year's."

@@ -107,3 +107,34 @@ class ImportCandidate(models.Model):
 
     def __str__(self):
         return f"{self.get_county_display()} {self.state}: {self.id}"
+
+
+class FirstLoad(models.Model):
+    """How far the first load of one county is (ADR-0030).
+
+    ``counties.common.first_load`` writes it, and has the vocabulary of ``origin`` and ``parts``.
+    """
+
+    county = models.CharField(max_length=16, choices=COUNTY_CHOICES, primary_key=True)
+    # Whether the county had published homes when its first load began.
+    origin = models.CharField(max_length=16)
+    started_at = models.DateTimeField(auto_now_add=True)
+    # A first load is unfinished until this is set. Afterwards nothing touches the county.
+    finished_at = models.DateTimeField(null=True)
+    # A list, because its order is the order of loading. Each part has its state, the reason in
+    # plain words, the number of tries and the time of the next one, which is empty until #697.
+    parts = models.JSONField(default=list)
+    # Set just before a step starts, and cleared when it ends by itself. A mark that is still there
+    # while no process runs the step shows that the step was cut off.
+    running_step = models.CharField(max_length=32, blank=True)
+    # How many times in a row a step was cut off, and which one. Kept when the county is cleared.
+    # Written from #696 and #697 on. Until then both keep their defaults, also after a cut-off.
+    cut_off_step = models.CharField(max_length=32, blank=True)
+    cut_offs = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        app_label = "data"
+        default_permissions = ()
+
+    def __str__(self):
+        return f"{self.get_county_display()} first load"

@@ -42,7 +42,9 @@ SHARED_MODULES = (
     COMMON / "county_registry.py",
     COMMON / "admin.py",
     COMMON / "benchmarking.py",
+    COMMON / "first_load.py",
     COMMON / "management" / "commands" / "cleanup_import_sources.py",
+    COMMON / "management" / "commands" / "run_first_load.py",
     COMMON / "management" / "commands" / "show_import_sources.py",
 )
 

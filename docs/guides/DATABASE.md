@@ -183,7 +183,21 @@ The first import into an empty database has no homes to lose, so it needs no rev
 itself, so do not run command 1 for it. Wait until it has ended before you run `validate_data`, which checks
 published rows only and until then fails with "PropertyRecord table is empty". If that first import failed, see [Import Issues](SETUP.md#import-issues).
 
-The command refuses `--skip-gis` when it would load both property values and buildings, because
+To load everything that Harris still lacks with one command, run `run_first_load`:
+
+```bash
+docker compose exec web python manage.py run_first_load
+```
+
+It loads homes with buildings and map data, then exemptions and tax rates, then five years of history. It
+skips what is there, names what is still missing, and exits with 1 until nothing is. Start it again to try
+what is missing. When it names a candidate that awaits review, approve and apply that one first. Once the
+first load is finished, the command changes nothing. When a run was killed during a step, its download
+included, the next one removes nothing: it stores the first load as finished if everything is there, and
+otherwise stops with advice. [What each Harris import does](import-facts/harris.md#run_first_load) has the
+details.
+
+`import_all_data` refuses `--skip-gis` when it would load both property values and buildings, because
 loading property values replaces the rows that hold the coordinates. With `--skip-property` too, it
 loads only buildings and keeps the published values and coordinates.
 
@@ -303,8 +317,10 @@ only from that year's own files:
 - **Hearing file download fails any other way:** an earlier download is used, with a warning.
 - **Hearing file is damaged, its zip does not hold `arb_hearings_real.txt` at the top level, or its
   download fails and no earlier one can be used:** a year that already has stored rows is skipped
-  with a warning and keeps them. A year that has none loads its certified values with a warning. A
-  file in a subfolder of the zip or under another spelling, such as capitals, is not read.
+  with a warning and keeps them. A year that has none loads its certified values with a warning, and the
+  operation's evidence lists it in `years_with_lost_hearing_file`. Until the first load is finished,
+  `run_first_load` loads such a year again, unless a later import has loaded it. A file in a subfolder of
+  the zip or under another spelling, such as capitals, is not read.
 - **No real-account file posted for the newest year:** the year is skipped with a warning and its
   stored rows stay. Without `--skip-years-not-offered`, the year fails when it is the only one requested,
   and so does an older year whose file is missing.
