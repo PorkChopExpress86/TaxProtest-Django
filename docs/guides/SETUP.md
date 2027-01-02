@@ -192,6 +192,9 @@ CELERY_RESULT_BACKEND = os.environ.get("CELERY_RESULT_BACKEND", CELERY_BROKER_UR
 
 The schedule timezone (`America/Chicago`) is set in `taxprotest/celery.py`.
 
+**Cache:** `CACHE_URL`, by default `redis://redis:6379/1`. `web` counts requests and failed admin logins there:
+see [Request limits and the admin login lockout](DEPLOYMENT.md#request-limits-and-the-admin-login-lockout).
+
 **Static Files:**
 ```python
 STATIC_URL = '/static/'
@@ -314,7 +317,8 @@ turn. A beat that runs without Compose keeps the file in `taxprotest/var/`, unle
 
 **redis** - Message broker
 - Host port: 127.0.0.1:6379
-- Used by: Celery for task queuing
+- Used by: Celery for task queuing (database 0), and `web` to count requests and failed admin logins
+  (database 1)
 
 **worker** - Celery worker
 - Processes: Background tasks
@@ -504,7 +508,12 @@ Let the proxy redirect HTTP to HTTPS, as the Nginx example below does, and send 
 forever.
 
 See [Reverse Proxy & Domain Configuration](DEPLOYMENT.md#8-reverse-proxy--domain-configuration) for the
-headers that the proxy must send.
+headers that the proxy must send, and
+[Request limits and the admin login lockout](DEPLOYMENT.md#request-limits-and-the-admin-login-lockout) for how
+many requests one visitor can send and when the admin login refuses a username. Behind a proxy all visitors
+count as one until `TRUST_X_REAL_IP=1` is set. `docker-compose.prod.yml` sets it. With `docker-compose.yml`
+alone, add it to `.env` only when nobody can reach port 8020 around the proxy: that file opens the port on every
+network interface.
 
 ### Nginx Configuration Example
 

@@ -13,6 +13,8 @@ import os
 import sys
 from pathlib import Path
 
+import django
+
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ("counties", "taxprotest")
 # Used by name only, so no import statement leads here: BeautifulSoup and geopandas pick lxml
@@ -69,7 +71,8 @@ def main(root: Path = ROOT) -> int:
 
 
 if __name__ == "__main__":
-    # Some Django modules read the settings when they are imported.
+    # Some Django modules read the settings or the models when they are imported.
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "taxprotest.settings")
     sys.path.insert(0, str(ROOT))
+    django.setup()
     raise SystemExit(main())
