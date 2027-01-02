@@ -67,7 +67,8 @@ steps. It also goes before what a skill says, such as `implement-spec`.
    without asking. Claim the others, then assign and comment that one by hand with the same branch, as in
    [Starting work on an issue](issue-tracker.md#starting-work-on-an-issue). Leave its label.
 2. **Group** the issues as the user says. Otherwise put two issues in one group when they change the same files
-   or one blocks the other. Each group gets one builder, which builds its issues in order, in
+   or one blocks the other. A small issue, such as one that only adds a `.out-of-scope/` file, can join any
+   group. Each group gets one builder, which builds its issues in order, in
    [a worktree](../guides/WORKTREES.md#creating-a-worktree) and branch made from the integration branch. Run at
    most three builders at a time, and start a further group once one is merged.
 3. **Build** by the rules above, with separate commits for each issue, so that one can be reverted alone. Before
@@ -77,15 +78,19 @@ steps. It also goes before what a skill says, such as `implement-spec`.
    [Which tests to run](../guides/WORKTREES.md#which-tests-to-run), and run the focused tests after each. When a
    merge conflicts, abort it: the group's builder merges the integration branch in again and resolves it there.
    Do not push a group's branch: CI runs on the integration branch.
-5. **Review** the integration branch once all groups are in, with every issue in `issues` and one entry in
-   `correctness` for each group. Give each fix a commit of its own that names its issue.
+5. **Review** the integration branch once all groups are in, with every issue that the branch closes in
+   `issues` and one entry in `correctness` for each group. Give each fix a commit of its own that names its issue.
 6. **Open one pull request**, with the evidence grouped by issue. After the deploy, run `scripts/worktree-done`
    for each group too.
 
-When an issue gets stuck, leave it out, with the issues of the set that it blocks, and finish the others.
-Revert its commits on the branch that has them: a commit that never reaches `main` keeps `worktree-done` from
-removing the branch. Leave out its `Closes` line, comment on the issue why, remove its assignee, and tell the
-user. `claim` takes it again once the integration branch is gone.
+When an issue gets stuck, tell the user at once, leave it out with the issues of the set that it blocks, and
+finish the others. For each issue that you leave out:
+
+- Revert its commits on the branch that has them, and merge a group's branch even when nothing else is left on
+  it. A commit that never reaches `main` keeps `worktree-done` from removing the branch.
+- Leave out its `Closes` line, comment on the issue why, and remove its assignee. When its text needs a decision
+  or a correction first, replace `ready-for-agent` with `needs-triage`. `claim` takes it again once it has
+  `ready-for-agent` and the branches that name it are gone.
 
 ## Several builds at once
 
