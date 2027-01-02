@@ -272,9 +272,7 @@ class PortalTests(SimpleTestCase):
             for href in (f"{address} ", f" {address}", f"\n {address}\t "):
                 with self.subTest(href):
                     page = f'<a href="{href}">Tax Rates</a>'
-                    self.assertEqual(
-                        rate_workbook_links(page, rates_url), ({2027: [address]}, [])
-                    )
+                    self.assertEqual(rate_workbook_links(page, rates_url), ({2027: [address]}, []))
 
     def test_rate_workbook_links_names_a_malformed_address_with_spaces_around_it(self):
         address = "http://[site_url]/files/2027-rates.xlsx"
