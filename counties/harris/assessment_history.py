@@ -2,16 +2,14 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from django.db import transaction
-from django.db.models import Count
 
 from counties.common.tax_models import AssessmentHistory
-from counties.harris.etl_pipeline.header_keyed_reader import iter_dict_rows
+from counties.harris.etl_pipeline.header_keyed_reader import SourceLayoutError, iter_dict_rows
 from counties.harris.replacement_guard import check_replacement
 from counties.harris.source_catalog import (
     DEFAULT_HCAD_SOURCE_CATALOG,
@@ -33,9 +31,12 @@ def _parse_decimal(value: Any) -> Decimal | None:
     if value in (None, ""):
         return None
     try:
-        return Decimal(str(value).strip().replace(",", "").replace("$", ""))
+        number = Decimal(str(value).strip().replace(",", "").replace("$", ""))
     except (InvalidOperation, ValueError, TypeError):
         return None
+    if not number.is_finite():
+        raise SourceLayoutError(f"the value {number} is not an amount")
+    return number
 
 
 def _parse_int(value: Any) -> int | None:
@@ -80,12 +81,16 @@ def _hearing_is_current(
     return hearing.market <= (assessed if market is None else market)
 
 
-@dataclass
-class HistoryImportCounts:
-    years_processed: int = 0
-    records_loaded: int = 0
-    tax_year_counts: dict[int, int] = field(default_factory=dict)
-    source_years: set[int] = field(default_factory=set)
+class LoadedYear(NamedTuple):
+    """What replaced one year's rows."""
+
+    rows: int
+    #: The years that the rows of its files named, also those of the rows that were skipped.
+    source_years: set[int]
+
+
+class MissingRealAccountFile(FileNotFoundError):
+    """There is no real-account file for a year, such as when its zip does not hold one."""
 
 
 class SourceYearError(RuntimeError):
@@ -98,47 +103,37 @@ class AssessmentHistoryImporter:
     A row that carries another year than the one being loaded is never loaded; a row that
     carries no year belongs to the year being loaded. ``warnings`` receives a message for each
     file whose rows are partly skipped and each hearing file with no rows for its year. The
-    caller's own list keeps them when a later year fails the import.
+    caller's own list keeps them when the year, or a later one, fails.
     """
 
     def __init__(self, *, batch_size: int = 5000, warnings: list[str] | None = None):
         self.batch_size = batch_size
         self.warnings = [] if warnings is None else warnings
-        self.counts = HistoryImportCounts()
+        self._source_years: set[int] = set()
 
-    def import_years(self, years: list[int], extract_root: Path) -> HistoryImportCounts:
-        """Replace each given year's rows, all of the years or none; other years stay unchanged."""
-        counts = self.counts = HistoryImportCounts()
+    def replace_year(self, year: int, year_root: Path) -> LoadedYear:
+        """Replace the year's rows with those of its files, or raise and leave them as they were."""
+        self._source_years = set()
 
         with transaction.atomic():
             # county="harris": this importer reads HCAD snapshots only. AssessmentHistory
             # is now a shared table (see wayfinder ticket #9) — an unscoped delete here
-            # would also wipe Brazos's rows for the same tax years.
-            existing = AssessmentHistory.objects.filter(tax_year__in=years, county="harris")
-            replacing = dict(existing.order_by().values_list("tax_year").annotate(rows=Count("id")))
+            # would also wipe Brazos's rows for the same tax year.
+            existing = AssessmentHistory.objects.filter(tax_year=year, county="harris")
+            replacing = existing.count()
             existing.delete()
+            rows = self.import_year(year, year_root)
+            # Raising here rolls the delete back along with the partial load.
+            check_replacement(f"Harris AssessmentHistory {year}", replacing=replacing, staged=rows)
 
-            for year in years:
-                year_root = extract_root / str(year)
-                loaded = self.import_year(year, year_root)
-                # Raising here rolls the delete back along with the partial load.
-                check_replacement(
-                    f"Harris AssessmentHistory {year}",
-                    replacing=replacing.get(year, 0),
-                    staged=loaded,
-                )
-                counts.tax_year_counts[year] = loaded
-                counts.records_loaded += loaded
-                counts.years_processed += 1
-
-        return counts
+        return LoadedYear(rows, self._source_years)
 
     def import_year(self, year: int, year_root: Path) -> int:
         real_acct_path = year_root / REAL_ACCT_MEMBER_PATH
         hearing_path = year_root / HEARING_MEMBER
 
         if not real_acct_path.exists():
-            raise FileNotFoundError(f"Missing real account file for {year}: {real_acct_path}")
+            raise MissingRealAccountFile(f"Missing real account file for {year}: {real_acct_path}")
 
         hearing_values = self._load_hearing_values(hearing_path, year)
         skipped: Counter[int] = Counter()
@@ -190,10 +185,12 @@ class AssessmentHistoryImporter:
                 continue
             row_year = _parse_int(row.get(year_column))
             if row_year:
-                self.counts.source_years.add(row_year)
+                self._source_years.add(row_year)
                 if row_year != year:
                     skipped[row_year] += 1
                     continue
+            if "\0" in account_number or "\0" in (row.get("Cap_acct") or ""):
+                raise SourceLayoutError(f"{path.name} for {year} holds a NUL character")
             yield account_number, row
 
     def _load_hearing_values(self, path: Path, year: int) -> dict[str, HearingValues]:
