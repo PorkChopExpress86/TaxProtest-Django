@@ -96,8 +96,8 @@ class FailedYearTests(YearByYearTestCase):
         return "Missing real account file for 2023"
 
     def rows_of_another_year(self) -> str:
-        self.post(2023, REAL_ACCOUNT, real_accounts(2022))
-        return "real_acct.txt for 2023 has no rows for 2023, only for 2022"
+        self.post(2023, REAL_ACCOUNT, real_accounts(2027))
+        return "real_acct.txt for 2023 has no rows for 2023, only for 2027"
 
     def far_fewer_rows(self) -> str:
         self.post(2023, REAL_ACCOUNT, real_accounts(2023))
@@ -149,7 +149,7 @@ class FailedYearTests(YearByYearTestCase):
         self.assertEqual(evidence["rows_by_tax_year"], {str(year): 3 for year in self.OTHERS})
         self.assertEqual((evidence["records_loaded"], evidence["years_processed"]), (12, 4))
         self.assertIs(evidence["committed"], True)
-        # Only of the years that loaded: the file of 2023 held rows of 2022 alone.
+        # Only of the years that loaded: the file of 2023 held rows of 2027 alone.
         self.assertEqual(evidence["observed_source_years"], list(self.OTHERS))
         self.assertEqual(evidence["target_years"], [2022, 2023, 2024, 2025, 2026])
 

@@ -235,6 +235,10 @@ class LostHearingFileTests(HcadSiteTestCase):
         self.assertEqual(list(AssessmentHistory.objects.values()), stored)
         self.assertEqual(operation.status, "completed_with_warnings")
         self.assertIn(self.SKIPPED, operation.warnings)
+        self.assertEqual(
+            {name: operation.evidence[name] for name in ("records_loaded", "rows_by_tax_year")},
+            {"records_loaded": 0, "rows_by_tax_year": {}},
+        )
 
     def test_rows_of_another_year_or_county_do_not_make_a_year_stored(self):
         self.lose_the_downloaded_zip()
