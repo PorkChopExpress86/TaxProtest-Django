@@ -18,6 +18,10 @@ checkout itself never changes. The command starts in the copy's root: name files
 there. MUTANTS_JOBS (default 4) copies run at once. One more copy stays unchanged and must pass,
 because a test that fails anyway catches nothing.
 
+When a mutant changes the script that the command starts, such as scripts/dc, the command starts an
+unchanged copy beside it, so that the tests themselves still run. Then only a test that reads or runs
+the script at its own path can catch the mutant.
+
 A mutant is caught when the command exits 1 and names a failed test, as pytest does. Any other
 failure is "unclear", and the end of its output says which it is: a mutant that stops the tests from
 starting shows nothing about them, so rewrite it; a shell test that ``set -e`` ended did catch it.
@@ -31,6 +35,7 @@ copies: see "No container left behind" in docs/guides/WORKTREES.md.
 """
 
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -211,11 +216,41 @@ def directory_for_copies() -> Iterator[tuple[Path, int]]:
             mark.unlink()
 
 
-def copy_checkout(files: list[str], directory: Path, mutant: dict[str, str] | None) -> Path:
+def started_script(command: list[str], files: list[str]) -> int | None:
+    """Where the command names the script that it starts, also behind ``timeout 250`` or ``bash``."""
+    for place, word in enumerate(command):
+        # What follows is the code or the module to run, and then only its arguments.
+        if word in ("-c", "-m"):
+            return None
+        # The first word is looked up on PATH when it has no slash.
+        if posixpath.normpath(word) in files and (place or "/" in word):
+            # A first file without this line is what the command works on, as in `grep x code.py`.
+            starts = (ROOT / word).read_bytes().startswith(b"#!")
+            return place if starts else None
+    return None
+
+
+def unchanged_name(script: str, files: list[str]) -> str:
+    """A name for a copy of the script in its folder, which no file of the checkout has."""
+    folder, name = posixpath.split(script)
+    while posixpath.normpath(path := posixpath.join(folder, name := f"unchanged-{name}")) in files:
+        pass
+    return path
+
+
+def copy_checkout(
+    files: list[str],
+    directory: Path,
+    mutant: dict[str, str] | None,
+    beside: dict[str, str],
+) -> Path:
+    """Copy the files, and the keys of ``beside`` also to its values. Then apply the mutant."""
     for name in files:
         target = directory / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / name, target, follow_symlinks=False)
+    for name, other in beside.items():
+        shutil.copy2(ROOT / name, directory / other)
     if mutant:
         path = directory / mutant["file"]
         changed, _ = mutated(path.read_bytes().decode("utf-8"), mutant)
@@ -341,6 +376,19 @@ def main() -> int:
     if any(names_root.search(word) for word in command):
         stop(f"the command names {ROOT}, but it runs in a copy: use paths from the root")
     mutants = read_mutants(sys.argv[1], files)
+    beside = {}
+    place = started_script(command, files)
+    if place is not None:
+        script = posixpath.normpath(command[place])
+        if any(mutant["file"] == script for mutant in mutants.values()):
+            # As it is written in the command, where a "./" can be needed.
+            other = unchanged_name(command[place], files)
+            beside = {script: other}
+            command = [*command[:place], other, *command[place + 1 :]]
+            message = (
+                f"a mutant changes {script}, so the command starts an unchanged copy of {script}"
+            )
+            print(f"scripts/mutants.py: {message}", file=sys.stderr, flush=True)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     jobs = int(os.environ.get("MUTANTS_JOBS", "4"))
 
@@ -350,9 +398,9 @@ def main() -> int:
     ):
         try:
             # All made before the first run starts, so an edit during the run is in none of them.
-            unchanged_copy = copy_checkout(files, copies / "unchanged", None)
+            unchanged_copy = copy_checkout(files, copies / "unchanged", None, beside)
             mutant_copies = {
-                name: copy_checkout(files, copies / f"mutant-{number}", mutant)
+                name: copy_checkout(files, copies / f"mutant-{number}", mutant, beside)
                 for number, (name, mutant) in enumerate(mutants.items())
             }
             unchanged = pool.submit(run, command, unchanged_copy, held)

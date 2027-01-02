@@ -130,6 +130,62 @@ mutants "$MODE" ./run-tests '*.py' '{a,b}' "it's" '$HOME' 'a  "b"'
 [[ "$output" == *$'\n    arguments: *.py {a,b} it\'s $HOME a  "b"\n'* ]] || fail "changed arguments: $output"
 rm "$repo/run-tests"
 
+# A mutant of the program that starts the tests breaks only what they test, not their own run: an unchanged copy
+# of the program starts them. This one works on the folder above its own, as scripts/dc does.
+mkdir "$repo/sub"
+cat >"$repo/sub/start" <<'FAKE'
+#!/usr/bin/env bash
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+echo "arguments: $*"
+[ -z "$(find . -name 'unchanged*')" ] || echo "extra: $(find . -name 'unchanged*' | sort | tr '\n' ' ')"
+status=0
+bash check.sh || status=$?
+# a remark
+exit "$status"
+FAKE
+chmod +x "$repo/sub/start"
+cat >"$repo/check.sh" <<'FAKE'
+grep -q '^exit "$status"$' sub/start || { echo "FAIL: the exit code is lost"; exit 1; }
+grep -q '^limit = 5$' code.py || { echo "FAILED tests::limit"; exit 1; }
+FAKE
+LOST=$'[lost]\nfile = "sub/start"\nold = \'exit "$status"\'\nnew = "exit 0"\n'
+NEVER=$'[never]\nfile = "sub/start"\nold = "bash check.sh"\nnew = "exit 9"\n'
+REMARK=$'[remark]\nfile = "sub/start"\nold = "a remark"\nnew = "another"\n'
+for start in sub/start ./sub/start "timeout 60 sub/start" "bash sub/start" "env A=b ./sub/start"; do
+    # shellcheck disable=SC2086
+    mutants "$LOST" $start '*.py' "it's" 'a  "b"'
+    [ "$status" = 0 ] || fail "a mutant of the program in '$start' exited $status: $output"
+    [[ "$output" == *"caught    lost"*"FAIL: the exit code is lost"*"1 of 1 mutants caught"* ]] ||
+        fail "a mutant of the program in '$start' was not caught by the test: $output"
+    [[ "$output" == *"the command starts an unchanged copy of sub/start"* ]] || fail "'$start' does not say so: $output"
+done
+# It still runs the tests when its mutant would not, and only a test that reads the file can catch one.
+mutants "$NEVER$REMARK$LIMIT" sub/start '*.py' "it's" 'a  "b"'
+[ "$status" = 1 ] || fail "a mutant of the program that no test notices exited $status: $output"
+[[ "$output" == *"SURVIVED  never"*"SURVIVED  remark"*"caught    limit"*"1 of 3 mutants caught"* ]] ||
+    fail "the mutants of a program are not told apart: $output"
+# The copy without a mutant starts the same way, and the arguments arrive as they are.
+sed -i 's/^status=0$/echo "no test"; exit 7/' "$repo/sub/start"
+mutants "$REMARK" sub/start '*.py' "it's" 'a  "b"'
+[ "$status" = 2 ] || fail "a program that fails without a mutant exited $status: $output"
+[[ "$output" == *$'\n    arguments: *.py it\'s a  "b"\n    extra: ./sub/unchanged-start \n'* ]] ||
+    fail "the copy without a mutant is not started like the others: $output"
+# A file of the checkout is never written over.
+echo "mine" >"$repo/sub/unchanged-start"
+mutants "$REMARK" sub/start
+[[ "$output" == *"extra: ./sub/unchanged-start ./sub/unchanged-unchanged-start "* ]] || fail "one name for two files: $output"
+rm "$repo/sub/unchanged-start"
+# Without a mutant of the program, nothing is added. A file that only follows the program, or a text given
+# with -c, is no program.
+mutants "$LIMIT" sub/start
+[[ "$output" == *$'\n    arguments: \n    no test'* && "$output" != *unchanged* ]] || fail "a program was added: $output"
+for command in "sub/start code.py" "bash -c : code.py" "true code.py"; do
+    # shellcheck disable=SC2086
+    mutants "$LIMIT" $command
+    [[ "$output" != *unchanged* ]] || fail "code.py counts as the program in '$command': $output"
+done
+rm -r "$repo/sub" "$repo/check.sh"
+
 # A mutated file keeps its line ends, and a mutant's line breaks stand for them.
 printf 'a = 1\r\nb = 2\r\n' >"$repo/crlf.py"
 printf 'a = 1\nb = 2\n' >"$repo/lf.py"
