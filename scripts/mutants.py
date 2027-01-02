@@ -19,8 +19,10 @@ there. MUTANTS_JOBS (default 4) copies run at once. One more copy stays unchange
 because a test that fails anyway catches nothing.
 
 When a mutant changes the script that the command starts, such as scripts/dc, the command starts an
-unchanged copy beside it, so that the tests themselves still run. Then only a test that reads or runs
-the script at its own path can catch the mutant.
+unchanged copy beside it, so that the tests themselves still run, and a line on stderr says so. Then
+only a test that reads or runs the script at its own path can catch the mutant. This needs a script
+that begins with ``#!`` and is a word of the command, not part of the text after ``bash -c``. Any
+other script runs with the mutant in it, and can hide that a test failed.
 
 A mutant is caught when the command exits 1 and names a failed test, as pytest does. Any other
 failure is "unclear", and the end of its output says which it is: a mutant that stops the tests from
@@ -220,13 +222,14 @@ def started_script(command: list[str], files: list[str]) -> int | None:
     """Where the command names the script that it starts, also behind ``timeout 250`` or ``bash``."""
     for place, word in enumerate(command):
         # What follows is the code or the module to run, and then only its arguments.
-        if word in ("-c", "-m"):
+        if re.fullmatch(r"-[A-Za-z]*c|-m", word):
             return None
         # The first word is looked up on PATH when it has no slash.
         if posixpath.normpath(word) in files and (place or "/" in word):
-            # A first file without this line is what the command works on, as in `grep x code.py`.
-            starts = (ROOT / word).read_bytes().startswith(b"#!")
-            return place if starts else None
+            # A first file without this line is taken for what the command works on, as in
+            # `grep x code.py`. A link can lead to a folder, or nowhere.
+            path = ROOT / word
+            return place if path.is_file() and path.read_bytes().startswith(b"#!") else None
     return None
 
 
@@ -244,7 +247,7 @@ def copy_checkout(
     mutant: dict[str, str] | None,
     beside: dict[str, str],
 ) -> Path:
-    """Copy the files, and the keys of ``beside`` also to its values. Then apply the mutant."""
+    """Copy the files, and the keys of ``beside`` also to its values, and apply the mutant."""
     for name in files:
         target = directory / name
         target.parent.mkdir(parents=True, exist_ok=True)

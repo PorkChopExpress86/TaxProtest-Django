@@ -172,7 +172,7 @@ mutants "$REMARK" sub/start '*.py' "it's" 'a  "b"'
     fail "the copy without a mutant is not started like the others: $output"
 # A file of the checkout is never written over.
 echo "mine" >"$repo/sub/unchanged-start"
-mutants "$REMARK" sub/start
+mutants "$REMARK" ./sub/start
 [[ "$output" == *"extra: ./sub/unchanged-start ./sub/unchanged-unchanged-start "* ]] || fail "one name for two files: $output"
 rm "$repo/sub/unchanged-start"
 # Without a mutant of the program, nothing is added. A file that the program works on is no program.
@@ -183,9 +183,18 @@ for command in "sub/start code.py" "true code.py"; do
     mutants "$LIMIT" $command
     [[ "$output" != *unchanged* ]] || fail "code.py counts as the program in '$command': $output"
 done
-# Nor is one that follows a text given with -c, or one that only has the name of a program on PATH.
-mutants "$REMARK" bash -c : sub/start
-[[ "$output" == *"SURVIVED  remark"* && "$output" != *unchanged* ]] || fail "an argument counts as the program: $output"
+if symlink "$TEST_ROOT/tmp" "$repo/folder" "a link to a folder in the command"; then
+    mutants "$LIMIT" true folder
+    [[ "$output" == *"SURVIVED  limit"* ]] || fail "a link to a folder stops the run: $output"
+    rm "$repo/folder"
+fi
+# Nor is one that follows a text or a module, or one that only has the name of a program on PATH.
+for command in "bash -c" "bash -ec" "true -m"; do
+    # shellcheck disable=SC2086
+    mutants "$REMARK" $command : sub/start
+    [[ "$output" == *"SURVIVED  remark"* && "$output" != *unchanged* ]] ||
+        fail "an argument of '$command' counts as the program: $output"
+done
 cp "$repo/sub/start" "$repo/true"
 mutants "${REMARK/sub\/start/true}" true
 [[ "$output" == *"SURVIVED  remark"* && "$output" != *unchanged* ]] || fail "a file counts as the program on PATH: $output"
