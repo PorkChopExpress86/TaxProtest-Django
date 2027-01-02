@@ -100,8 +100,8 @@ Run the scripts in Git Bash. They work as this guide says, with these difference
   need `jq`. Install it with `winget install -e --id jqlang.jq`, and open a new terminal. A line that starts
   with `SKIP:` names a case that Windows cannot run.
 - **Time:** in Git Bash the shell tests take far longer. Four that ran at the same time took 14 seconds
-  (`test_shuffled_tests.sh`), 44 seconds (`test_mutants.sh`), and a little over 4 minutes each
-  (`test_worktree_done.sh` and `test_ticket.sh`). On Linux none took more than 15 seconds.
+  (`test_shuffled_tests.sh`), about a minute (`test_mutants.sh`), and a little over 4 minutes each
+  (`test_worktree_done.sh` and `test_ticket.sh`). On Linux none took more than 20 seconds.
   `test_throwaway_stack.sh`, on a busy computer, took 2 to 2.5 minutes, and less than 30 seconds on Linux.
 
 These do not work in Git Bash yet ([#737](https://github.com/PorkChopExpress86/TaxProtest-Django/issues/737)):

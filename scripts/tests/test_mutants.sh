@@ -238,6 +238,35 @@ rm "$TEST_ROOT/copying"
 wait "$run" || fail "a run that made its copies was disturbed: $(cat "$TEST_ROOT/copying.out")"
 [ -z "$(ls -A "$TMPDIR")" ] || fail "copies were left behind: $(ls "$TMPDIR")"
 
+# A run keeps its mark while it removes its own copies, in case it is ended meanwhile. This file makes that wait.
+mkdir "$TEST_ROOT/removal"
+cat >"$TEST_ROOT/removal/sitecustomize.py" <<'FAKE'
+import os, tempfile, time
+cleanup = tempfile.TemporaryDirectory.cleanup
+def slow(self):
+    open(os.environ["REMOVAL_WAITS"] + ".reached", "w").close()
+    while os.path.exists(os.environ["REMOVAL_WAITS"]):
+        time.sleep(0.1)
+    cleanup(self)
+tempfile.TemporaryDirectory.cleanup = slow
+FAKE
+touch "$TEST_ROOT/removing"
+REMOVAL_WAITS="$(as_git_prints "$TEST_ROOT/removing")" PYTHONPATH="$(as_git_prints "$TEST_ROOT/removal")" \
+    start_run ending
+rm "$TEST_ROOT/ending"
+wait_until "a run removes its copies" test -e "$TEST_ROOT/removing.reached"
+next_run "beside a run that removes its copies"
+kept "a run that removes its copies"
+rm "$TEST_ROOT/removing"
+wait "$run" || fail "a run that removed its copies was disturbed: $(cat "$TEST_ROOT/ending.out")"
+[ -z "$(ls -A "$TMPDIR")" ] || fail "copies were left behind: $(ls "$TMPDIR")"
+
+# A mark alone is left when a run ends between the two removals. There are no copies to report.
+touch "$TMPDIR/mutants-gone.mark"
+next_run "beside a mark without a directory"
+[ -z "$(ls -A "$TMPDIR")" ] || fail "a mark without a directory was left: $(ls "$TMPDIR")"
+[[ "$output" != *"copies of a run that was ended"* ]] || fail "reported copies that were not there: $output"
+
 # Without a mark it can be another program's directory.
 mkdir "$TMPDIR/mutants-notes"
 touch "$TMPDIR/mutants-notes/mine"
