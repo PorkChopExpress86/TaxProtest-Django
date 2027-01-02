@@ -138,6 +138,7 @@ NOT_COMPARED: dict[str, str] = {
     CANDIDATES: "compared with its operation",
     AUDIT_ENTRIES: "compared with its operation",
     "data_countywriter": "the lock of a running import",
+    "data_firstload": "how far a first load is, which no import writes",
     **dict.fromkeys(
         (
             "auth_group",
