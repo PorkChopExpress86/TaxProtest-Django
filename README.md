@@ -221,6 +221,7 @@ These run against a development Postgres of their own, never the running stack's
 - `docs/guides/BRAZORIA.md` — Brazoria County sources, commands, runtime config and limitations
 - `docs/guides/GIS.md` — GIS data handling and location features
 - `docs/guides/SIMILARITY.md` — similarity scoring algorithm and pure-math curves
+- `docs/guides/MEASURING_IMPORTS.md` — timing an import and comparing two versions of one
 - `docs/hcad_docs/HCAD_DATA_REFERENCE.md` — HCAD data archives, codebooks, and definitions
 
 ## AI workflows & Skills

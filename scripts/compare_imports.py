@@ -4,8 +4,8 @@
     scripts/dc python scripts/compare_imports.py brazoria property compare_old compare_new
 
 Each version of the code first runs the same import, on the same source files, in a database of its
-own. docs/guides/WORKTREES.md, "Comparing two versions of an import", has the commands for that. The
-arguments are the county, what was imported (``property``, ``history`` or, for Harris,
+own. docs/guides/MEASURING_IMPORTS.md, "Comparing two versions of an import", has the commands for
+that. The arguments are the county, what was imported (``property``, ``history`` or, for Harris,
 ``exemptions``) and the old and the new database: names on the server of DATABASE_URL, or URLs. The
 script only reads.
 

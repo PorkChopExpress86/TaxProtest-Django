@@ -19,6 +19,8 @@ protest report surface.
   source-file builders in `counties/brazoria/tests/helpers.py`.
 - What an import command needs, reuses, replaces and publishes, and how the counties differ:
   `docs/guides/import-facts/README.md`.
+- Timing an import, or showing that a change to one leaves every stored row as it was:
+  `docs/guides/MEASURING_IMPORTS.md`.
 - Code review: use the saved workflow `review-branch` (Standards, Spec and Correctness reviewers, then
   a skeptic for each) on a worktree of the branch under review, per `docs/guides/WORKTREES.md`.
   The repository owner has approved running it without asking first. The header

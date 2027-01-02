@@ -24,9 +24,10 @@ starting shows nothing about them, so rewrite it; a shell test that ``set -e`` e
 Exits 0 only when every mutant is caught.
 
 On Windows, call it from Git Bash with ``python``: ``python scripts/mutants.py - scripts/dc ...``.
-Ctrl+C stops the commands and removes the copies there too. A Python that ``kill``, a time limit or
-Windows ends cannot do that: remove its ``mutants-`` directory from the temporary directory, and see
-"No container left behind" in docs/guides/WORKTREES.md for its containers.
+Ctrl+C stops the commands and removes the copies there too. A Python that ``kill -9`` ends, or on
+Windows ``kill``, a time limit or Windows itself, cannot do that. The next run removes its copies,
+once its commands have ended too. Its containers stay, and one that still runs does not keep the
+copies: see "No container left behind" in docs/guides/WORKTREES.md.
 """
 
 import os
@@ -42,12 +43,20 @@ import time
 import tomllib
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, wait
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import NoReturn
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOWS = os.name == "nt"
+if WINDOWS:
+    import _winapi
+else:
+    import fcntl
+
+#: The mark of a directory of copies is the file beside it with this after the directory's name.
+MARK = ".mark"
+
 # pytest's summary lines and the ones scripts/tests print. A captured log line has more spaces.
 FAILURE = re.compile(r"FAILED |ERROR \S|SUBFAILED|FAIL: ")
 
@@ -120,22 +129,86 @@ def checkout_files() -> list[str]:
     return [name for name in names if (ROOT / name).is_symlink() or (ROOT / name).is_file()]
 
 
+def hold(mark: Path) -> int:
+    """Make the mark, which is held until this run and every command that it started have ended.
+
+    The system lets go of it then, however they end. On Linux the commands inherit the lock. On
+    Windows ``through_bash`` opens the file for them too.
+    """
+    if WINDOWS:
+        return os.open(mark, os.O_CREAT | os.O_RDWR)
+    # Locked before it has the name by which another run finds it.
+    unnamed = mark.with_suffix(".new")
+    descriptor = os.open(unnamed, os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(descriptor, fcntl.LOCK_EX)
+    unnamed.rename(mark)
+    return descriptor
+
+
 @contextmanager
-def directory_for_copies() -> Iterator[Path]:
-    directory = tempfile.TemporaryDirectory(prefix="mutants-")
+def held_by_nobody(mark: Path) -> Iterator[None]:
+    """Raise an OSError when something holds the mark, and keep others from taking it meanwhile."""
+    if not WINDOWS:
+        with mark.open() as file:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
+        return
+    # The first 0 shares the file with nobody. Renaming the directory would show less: once a
+    # container has read it, Windows refuses that although nothing runs any more.
+    access, existing = _winapi.GENERIC_READ, _winapi.OPEN_EXISTING
+    handle = _winapi.CreateFile(str(mark), access, 0, 0, existing, 0, 0)
     try:
-        yield Path(directory.name)
+        yield
     finally:
-        # Windows keeps a directory that a program works in, and one that a stopped command had
-        # started can outlive it for a moment.
-        for _ in range(100 if WINDOWS else 0):
-            try:
+        _winapi.CloseHandle(handle)
+
+
+def remove_left_copies() -> None:
+    """Remove the copies of earlier runs that were ended before they could do it."""
+    for mark in Path(tempfile.gettempdir()).glob(f"mutants-*{MARK}"):
+        directory = mark.with_suffix("")
+        # An error says that the mark is held, another user's, or gone by now.
+        with suppress(OSError):
+            with held_by_nobody(mark):
+                existed = os.path.lexists(directory)
+                # It does not follow a link that is in the directory's place.
+                shutil.rmtree(directory, ignore_errors=True)
+                remains = os.path.lexists(directory)
+            # Only now, so that the next run tries again when this one could not remove it all.
+            if not remains:
+                mark.unlink()
+            if existed:
+                result = "could not remove all of" if remains else "removed"
+                message = f"{result} {directory}, copies of a run that was ended"
+                print(f"scripts/mutants.py: {message}", file=sys.stderr)
+
+
+@contextmanager
+def directory_for_copies() -> Iterator[tuple[Path, int]]:
+    """A directory, and the descriptor that holds its mark."""
+    remove_left_copies()
+    directory = tempfile.TemporaryDirectory(prefix="mutants-")
+    mark = Path(directory.name).with_suffix(MARK)
+    descriptor = hold(mark)
+    try:
+        yield Path(directory.name), descriptor
+    finally:
+        try:
+            # Windows keeps a directory that a program works in, and one that a stopped command had
+            # started can outlive it for a moment.
+            for _ in range(100 if WINDOWS else 0):
+                try:
+                    directory.cleanup()
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            else:
                 directory.cleanup()
-                break
-            except OSError:
-                time.sleep(0.1)
-        else:
-            directory.cleanup()
+        finally:
+            os.close(descriptor)
+        # Another run that has found the mark by now removes it.
+        with suppress(OSError):
+            mark.unlink()
 
 
 def copy_checkout(files: list[str], directory: Path, mutant: dict[str, str] | None) -> Path:
@@ -160,10 +233,14 @@ def through_bash(command: list[str], directory: Path) -> list[str]:
 
     A file, because Git's Bash expands wildcards and braces in the arguments that Python gives it.
     It records the process id that Git Bash knows, which ``tell_to_stop`` needs. ``exec`` keeps it.
+    It opens the mark of the copies, and so do all programs that the command starts: see ``hold``.
     """
     script, process_id = directory.with_suffix(".sh"), directory.with_suffix(".pid")
+    mark = directory.parent.with_suffix(MARK)
     script.write_text(
-        f"echo $$ >{shlex.quote(process_id.as_posix())}\nexec {shlex.join(command)}\n",
+        f"exec 8<{shlex.quote(mark.as_posix())}\n"
+        f"echo $$ >{shlex.quote(process_id.as_posix())}\n"
+        f"exec {shlex.join(command)}\n",
         encoding="utf-8",
         newline="\n",
     )
@@ -202,7 +279,7 @@ def finished(future: "Future[tuple[int, str]]") -> tuple[int, str]:
     return future.result()
 
 
-def run(command: list[str], directory: Path) -> tuple[int, str]:
+def run(command: list[str], directory: Path, held: int) -> tuple[int, str]:
     if stopping.is_set():
         return 143, ""
     process = subprocess.Popen(
@@ -213,6 +290,7 @@ def run(command: list[str], directory: Path) -> tuple[int, str]:
         stderr=subprocess.STDOUT,
         encoding="utf-8",
         errors="replace",
+        pass_fds=() if WINDOWS else (held,),
     )
     running[process] = directory
     output, _ = process.communicate()
@@ -267,7 +345,7 @@ def main() -> int:
     jobs = int(os.environ.get("MUTANTS_JOBS", "4"))
 
     with (
-        directory_for_copies() as copies,
+        directory_for_copies() as (copies, held),
         ThreadPoolExecutor(jobs) as pool,
     ):
         try:
@@ -277,8 +355,10 @@ def main() -> int:
                 name: copy_checkout(files, copies / f"mutant-{number}", mutant)
                 for number, (name, mutant) in enumerate(mutants.items())
             }
-            unchanged = pool.submit(run, command, unchanged_copy)
-            runs = {name: pool.submit(run, command, copy) for name, copy in mutant_copies.items()}
+            unchanged = pool.submit(run, command, unchanged_copy, held)
+            runs = {
+                name: pool.submit(run, command, copy, held) for name, copy in mutant_copies.items()
+            }
             code, output = finished(unchanged)
             if code:
                 stop(f"the command exits {code} without any mutant:{last_lines(output)}")

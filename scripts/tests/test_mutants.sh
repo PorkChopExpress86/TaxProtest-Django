@@ -153,6 +153,174 @@ output="$(printf '%s' "$LIMIT" | GIT_CEILING_DIRECTORIES="$TEST_ROOT" \
 [ "$status" = 2 ] || fail "an unpacked archive exited $status: $output"
 [[ "$output" == *"cannot list the files of"* ]] || fail "unclear: $output"
 
+# A run that is ended at once cannot remove its copies. The next run does, once nothing uses them.
+printf '%s' "$LIMIT" >"$TEST_ROOT/limit.toml"
+wait_until() {
+    for _ in $(seq 300); do
+        if "${@:2}"; then return; fi
+        sleep 0.1
+    done
+    fail "waited in vain until $1"
+}
+# A program that the run under test starts, and that goes on until the file $TEST_ROOT/$1 is gone.
+# shellcheck disable=SC2016
+WAITS='echo "$$" >>"$1.pids"; while [ -e "$1" ]; do sleep 0.1; done'
+# Start a run whose commands go on until $TEST_ROOT/$1 is gone; sets run, and left to its directory.
+start_run() {
+    touch "$TEST_ROOT/$1"
+    "$PYTHON" "$repo/scripts/mutants.py" "$TEST_ROOT/limit.toml" \
+        bash -c "$WAITS; bash tests.sh" - "$TEST_ROOT/$1" >"$TEST_ROOT/$1.out" 2>&1 &
+    run=$!
+    wait_until "the commands of $1 run" started "$1"
+    left="$(find "$TMPDIR" -maxdepth 1 -name 'mutants-*' -type d -newer "$TEST_ROOT/$1")"
+    [ -d "$left" ] && [ -e "$left.mark" ] || fail "the run $1 has no directory with a mark: $(ls "$TMPDIR")"
+}
+started() { [ "$(wc -l 2>/dev/null <"$TEST_ROOT/$1.pids")" = 2 ]; }
+# One run with the usual result, whatever it finds from others, which it never waits for; sets output and status.
+next_run() {
+    status=0
+    output="$(timeout 60 "$PYTHON" "$repo/scripts/mutants.py" "$TEST_ROOT/limit.toml" bash tests.sh 2>&1)" || status=$?
+    [ "$status" = 0 ] || fail "$1: a later run exited $status: $output"
+    [[ "$output" == *"1 of 1 mutants caught"* ]] || fail "$1: a later run gave another result: $output"
+}
+kept() {
+    [ -e "$left.mark" ] && [ -e "$left/unchanged/tests.sh" ] && [ -e "$left/mutant-0/tests.sh" ] ||
+        fail "$1 lost its copies: $(ls -R "$TMPDIR")"
+}
+
+start_run alive
+next_run "beside a run that goes on"
+kept "a run that goes on"
+rm "$TEST_ROOT/alive"
+wait "$run" || fail "a run was disturbed by a later one: $(cat "$TEST_ROOT/alive.out")"
+
+start_run killed
+# The kill of Git Bash would end the commands too.
+if [ -n "$ON_WINDOWS" ]; then
+    taskkill //F //PID "$(cat "/proc/$run/winpid")" >/dev/null
+else
+    kill -9 "$run"
+fi
+wait "$run" 2>/dev/null || true
+next_run "after a killed run whose commands go on"
+kept "a killed run whose commands go on"
+rm "$TEST_ROOT/killed"
+# A command ends a moment after it saw that the file is gone.
+while read -r pid; do
+    # shellcheck disable=SC2016
+    wait_until "the commands of the killed run end" bash -c '! kill -0 "$1" 2>/dev/null' - "$pid"
+done <"$TEST_ROOT/killed.pids"
+next_run "after a killed run"
+name="$(basename "$left")"
+[[ "$output" == *"removed "*"$name, copies of a run that was ended"* ]] || fail "did not say what it removed: $output"
+[ -z "$(ls -A "$TMPDIR")" ] || fail "the copies of a killed run were left: $(ls "$TMPDIR")"
+
+# Before its first command starts, only Python holds the mark. This file makes the copying wait.
+mkdir "$TEST_ROOT/slow"
+cat >"$TEST_ROOT/slow/sitecustomize.py" <<'FAKE'
+import os, shutil, time
+copy2 = shutil.copy2
+def slow(*args, **options):
+    while os.path.exists(os.environ["COPY_WAITS"]):
+        time.sleep(0.1)
+    return copy2(*args, **options)
+shutil.copy2 = slow
+FAKE
+touch "$TEST_ROOT/copying"
+COPY_WAITS="$(as_git_prints "$TEST_ROOT/copying")" PYTHONPATH="$(as_git_prints "$TEST_ROOT/slow")" \
+    "$PYTHON" "$repo/scripts/mutants.py" "$TEST_ROOT/limit.toml" bash tests.sh >"$TEST_ROOT/copying.out" 2>&1 &
+run=$!
+has_copies() { [ -n "$(find "$TMPDIR" -name unchanged)" ]; }
+wait_until "a run makes its copies" has_copies
+next_run "beside a run that makes its copies"
+has_copies || fail "a run lost the copies that it was making"
+rm "$TEST_ROOT/copying"
+wait "$run" || fail "a run that made its copies was disturbed: $(cat "$TEST_ROOT/copying.out")"
+[ -z "$(ls -A "$TMPDIR")" ] || fail "copies were left behind: $(ls "$TMPDIR")"
+
+# A run keeps its mark while it removes its own copies, in case it is ended meanwhile. This file makes that wait.
+mkdir "$TEST_ROOT/removal"
+cat >"$TEST_ROOT/removal/sitecustomize.py" <<'FAKE'
+import os, tempfile, time
+cleanup = tempfile.TemporaryDirectory.cleanup
+def slow(self):
+    open(os.environ["REMOVAL_WAITS"] + ".reached", "w").close()
+    while os.path.exists(os.environ["REMOVAL_WAITS"]):
+        time.sleep(0.1)
+    cleanup(self)
+tempfile.TemporaryDirectory.cleanup = slow
+FAKE
+touch "$TEST_ROOT/removing"
+REMOVAL_WAITS="$(as_git_prints "$TEST_ROOT/removing")" PYTHONPATH="$(as_git_prints "$TEST_ROOT/removal")" \
+    start_run ending
+rm "$TEST_ROOT/ending"
+wait_until "a run removes its copies" test -e "$TEST_ROOT/removing.reached"
+next_run "beside a run that removes its copies"
+kept "a run that removes its copies"
+rm "$TEST_ROOT/removing"
+wait "$run" || fail "a run that removed its copies was disturbed: $(cat "$TEST_ROOT/ending.out")"
+[ -z "$(ls -A "$TMPDIR")" ] || fail "copies were left behind: $(ls "$TMPDIR")"
+
+# A mark alone is left when a run ends between the two removals. There are no copies to report.
+touch "$TMPDIR/mutants-gone.mark"
+next_run "beside a mark without a directory"
+[ -z "$(ls -A "$TMPDIR")" ] || fail "a mark without a directory was left: $(ls "$TMPDIR")"
+[[ "$output" != *"copies of a run that was ended"* ]] || fail "reported copies that were not there: $output"
+
+# Without a mark it can be another program's directory.
+mkdir "$TMPDIR/mutants-notes"
+touch "$TMPDIR/mutants-notes/mine"
+next_run "beside a directory without a mark"
+[ -e "$TMPDIR/mutants-notes/mine" ] || fail "a directory without a mark was removed"
+rm -r "$TMPDIR/mutants-notes"
+
+# What a link in the directory's place points to stays as it is.
+mkdir "$TEST_ROOT/elsewhere"
+touch "$TEST_ROOT/elsewhere/mine"
+links=()
+if symlink "$TEST_ROOT/elsewhere" "$TMPDIR/mutants-link" "a link in place of the copies"; then links+=(link); fi
+if [ -n "$ON_WINDOWS" ]; then
+    cmd //c mklink //J "$(cygpath -w "$TMPDIR/mutants-junction")" "$(cygpath -w "$TEST_ROOT/elsewhere")" >/dev/null
+    links+=(junction)
+fi
+for link in "${links[@]}"; do
+    touch "$TMPDIR/mutants-$link.mark"
+    next_run "beside a $link"
+    [ -e "$TEST_ROOT/elsewhere/mine" ] || fail "the target of a $link was emptied"
+    # Not recursive, so that it cannot reach the target either.
+    rm -f "$TMPDIR/mutants-$link.mark"
+    rm -f "$TMPDIR/mutants-$link" 2>/dev/null || rmdir "$TMPDIR/mutants-$link"
+done
+
+# What cannot be removed yet keeps its mark, so that a later run tries again.
+stuck="$TMPDIR/mutants-stuck"
+mkdir -p "$stuck/mutant-0/folder"
+touch "$stuck/mutant-0/folder/file" "$stuck.mark"
+chmod 444 "$stuck/mutant-0/folder/file"
+chmod 500 "$stuck/mutant-0/folder"
+next_run "beside a directory that cannot be removed"
+[ -e "$stuck/mutant-0/folder/file" ] || fail "this test needs a user who cannot remove the file"
+[ -e "$stuck.mark" ] || fail "what is left of a directory has lost its mark"
+[[ "$output" == *"could not remove all of "*"mutants-stuck, copies of a run that was ended"* ]] ||
+    fail "did not name what is left: $output"
+chmod 700 "$stuck/mutant-0/folder"
+chmod 600 "$stuck/mutant-0/folder/file"
+next_run "once the directory can be removed"
+[ -z "$(ls -A "$TMPDIR")" ] || fail "a directory was not removed the second time: $(ls "$TMPDIR")"
+
+# Runs that start together find the same marks.
+for number in 1 2 3; do
+    mkdir -p "$TMPDIR/mutants-left$number/"{unchanged,mutant-0}/{a,b,c}/{d,e,f}
+    touch "$TMPDIR/mutants-left$number.mark"
+done
+runs=()
+for number in 1 2 3 4; do
+    (next_run "start $number of four" && ! grep -q Traceback <<<"$output") &
+    runs+=($!)
+done
+for run in "${runs[@]}"; do wait "$run" || fail "runs that started together disturbed each other"; done
+[ -z "$(ls -A "$TMPDIR")" ] || fail "runs that started together left: $(ls "$TMPDIR")"
+
 if [ -n "$ON_WINDOWS" ]; then
     echo "SKIP: a stopped run: kill ends Python on Windows before it can stop its commands and remove its copies"
     echo "All mutants checks passed."
