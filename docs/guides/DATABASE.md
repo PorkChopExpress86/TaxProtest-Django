@@ -925,8 +925,8 @@ docker compose exec web python manage.py show_import_sources --county brazos
 If a version is not the one that you want, put the right zip in the download folder with the same commands, and
 check again. Putting the zip there that already lies there changes nothing. If that is the one that you want, and
 it was published before, restore its dataset with a recovery import
-([Which source files an import uses](#which-source-files-an-import-uses)). If it was never published, make it
-count as changed:
+([Which source files an import uses](#which-source-files-an-import-uses)). If it was never published, or a
+recovery import can no longer restore its dataset, make it count as changed:
 
 1. Save it outside the download folder, because step 2 overwrites it there:
 
