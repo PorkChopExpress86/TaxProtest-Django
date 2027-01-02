@@ -260,6 +260,19 @@ class RecordedImportTests(TransactionTestCase):
         result = self.record("harris", "history", "--start-year=2025", "--end-year=2026")
         self.assertEqual(set(result["operation"]["rows"].values()), {1})
         self.assertEqual(len(result["operation"]["rows"]), 2)
+        # Each year is stored, and its unpacked files are removed, before the next one is unpacked.
+        stages = [(stage, label) for stage, label, *_ in result["calls"]]
+        year_by_year = [
+            step
+            for year in ("2025", "2026")
+            for step in (
+                ("Unpack", ""),
+                ("Read and store", year),
+                ("Remove the unpacked files", ""),
+            )
+        ]
+        first = stages.index(("Unpack", ""))
+        self.assertEqual(stages[first : first + 6], year_by_year)
 
     def test_harris_exemptions(self):
         jur_exempt_sources.write_archive(self.sources / "Real_jur_exempt.zip", "loaded")

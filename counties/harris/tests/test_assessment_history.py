@@ -164,23 +164,24 @@ class ImportAssessmentHistoryCommandTests(TestCase):
             {(a, Decimal("100000.00")) for a in ("HIST300", "HIST301", "HIST302", "HIST303")},
         )
 
-    def test_one_shrinking_year_refuses_the_whole_range(self):
+    def test_one_shrinking_year_is_refused_and_the_others_load(self):
         self._seed_history(2025, ["HIST300", "HIST301", "HIST302"])
         self._seed_history(2026, ["HIST300", "HIST301", "HIST302"])
         rows = [f"HIST30{i}\t2025\t1\t1\t1\t1\t1\t0\t\tN" for i in range(3)]
         self._write_year_files(2025, real_rows=rows)
         self._write_year_files(2026, real_rows=["HIST300\t2026\t1\t1\t1\t1\t1\t0\t\tN"])
 
-        with self.assertRaises(ReplacementShrinkError) as ctx:
+        with self.assertRaises(CommandError) as ctx:
             self._import(2025, 2026)
 
-        self.assertIn("2026", str(ctx.exception))
-        self.assertEqual(
-            AssessmentHistory.objects.filter(
-                county="harris", assessed_value=Decimal("100000")
-            ).count(),
-            6,
+        self.assertIn(
+            "2026: Harris AssessmentHistory 2026: refusing to replace", str(ctx.exception)
         )
+        for year, value in ((2025, 1), (2026, 100000)):
+            history = AssessmentHistory.objects.filter(county="harris", tax_year=year)
+            self.assertEqual(
+                list(history.values_list("assessed_value", flat=True)), [Decimal(value)] * 3
+            )
 
     def test_embedded_quote_does_not_merge_rows(self):
         self._write_year_files(

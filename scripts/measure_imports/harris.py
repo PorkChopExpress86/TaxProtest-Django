@@ -114,8 +114,8 @@ IMPORTS = {
                 UNPACK,
             ),
             # It deletes the old rows first, so it reads the files within the load.
-            Mark("Read and store all years", (f"{_IMPORTER}.import_years",), LOAD),
-            Mark("Read and store", (f"{_IMPORTER}.import_year",), None, lambda _, year, *__: year),
+            Mark("Read and store", (f"{_IMPORTER}.replace_year",), LOAD, lambda _, year, *__: year),
+            Mark("Remove the unpacked files", (f"{_HISTORY}:Command._remove_unpacked",), UNPACK),
         ),
         load_ends_with_last_write=False,
         database_ratio=1.0,

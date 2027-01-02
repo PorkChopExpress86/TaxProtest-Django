@@ -50,6 +50,8 @@ year's row.
 - **Flags** pass straight through: `--skip-extract`, `--keep-extracted`. Every import already gets
   `--skip-download`, so none contacts HCAD.
 - **Another year:** `VERIFY_YEAR=2025 $H stage ...`, and the same variable on `import`.
+- **Several years in one import:** stage each of them, then `$H import --start-year 2024`. A year in the range
+  without staged files fails, and the others load. `VERIFY_YEAR=2025 $H state` shows the rows of another year.
 - **Fresh sources:** `reset` deletes the staged zips and working copies. Rows stay; `verify.sh down`
   and `up` start from an empty database.
 
