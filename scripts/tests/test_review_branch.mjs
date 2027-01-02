@@ -186,7 +186,7 @@ async function main() {
     same(idsIn(shared.prompts['verify:standards+spec']), ['standards-1', 'spec-1', 'spec-2'], `${name}: findings told`)
     checkRules(name, shared)
   }
-  for (const [one, other] of [['docs/a.md', 'docs/b.md'], ['docs/a.md', 'docs/aa.md'], ['a.md', 'docs/ba.md'], ['', ''], [' , ', undefined]]) {
+  for (const [one, other] of [['docs/a.md', 'docs/b.md'], ['docs/a.md', 'docs/aa.md'], ['a.md', 'docs/ba.md'], ['docs/ba.md', 'a.md'], ['', ''], [' , ', undefined]]) {
     const apart = await findingIn({ standards: [one], spec: [other] })
     same(skeptics(apart), ['verify:spec', 'verify:standards'], `findings in '${one}' and '${other}': skeptics`)
   }
