@@ -35,7 +35,8 @@ mkdir -p "$TEST_ROOT/bin"
 # FAKE_NO_IMAGE is set. It reports FAKE_POSTGRES_HASH as the hash of the postgres definition,
 # and fails to start postgres when FAKE_POSTGRES_DOWN is set. A build prints a line on stdout and
 # one on stderr, logs a Dockerfile that it reads from stdin, and exits with FAKE_BUILD_EXIT. A run
-# exits with FAKE_RUN_EXIT, or lasts FAKE_RUN_SECONDS.
+# exits with FAKE_RUN_EXIT, or lasts FAKE_RUN_SECONDS. With FAKE_TOOLS, it runs its command here, with the
+# tools of that directory and the variables that the container would have.
 cat >"$TEST_ROOT/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 echo "image=${TAXPROTEST_DEV_IMAGE:-} no_pathconv=${MSYS_NO_PATHCONV:-} password=${POSTGRES_PASSWORD:-} $*" >>"${FAKE_LOG:-/dev/null}"
@@ -60,6 +61,15 @@ for argument in "$@"; do
 done
 case " $* " in
     *" run "*)
+        if [ -n "${FAKE_TOOLS:-}" ]; then
+            export DATABASE_URL=development
+            while [ "$1" != taxprotest-dev ]; do
+                [ "$1" != -e ] || export "${2?}"
+                shift
+            done
+            shift
+            PATH="$FAKE_TOOLS:$PATH" exec "$@"
+        fi
         [ -z "${FAKE_RUN_SECONDS:-}" ] || exec sleep "$FAKE_RUN_SECONDS"
         exit "${FAKE_RUN_EXIT:-0}"
         ;;
@@ -214,6 +224,96 @@ assert_within_limit "$guards_database"
 grep -q " run .* pytest -q counties/harris/tests/test_import_state_vocabulary.py" "$guards_log" ||
     fail "guards did not run the guard tests under pytest"
 
+# gates runs fmt, guards and check in one container, and its last line says which of them failed.
+# Each fake tool logs its call and its database, and prints a line on stderr. It fails when FAKE_FAIL, a
+# regular expression, matches the call. With FAKE_HANG it writes its process id there and hangs.
+mkdir "$TEST_ROOT/tools"
+cat >"$TEST_ROOT/tools/ruff" <<'FAKE'
+#!/usr/bin/env bash
+call="$(basename "$0") $*"
+echo "$call database=$DATABASE_URL" >>"$FAKE_TOOL_LOG"
+echo "$call on stderr" >&2
+if [ -n "${FAKE_HANG:-}" ]; then
+    echo "$$" >"$FAKE_HANG"
+    exec sleep 60
+fi
+[ -z "${FAKE_FAIL:-}" ] || ! [[ "$call" =~ $FAKE_FAIL ]]
+FAKE
+chmod +x "$TEST_ROOT/tools/ruff"
+for tool in black mypy pytest python; do cp "$TEST_ROOT/tools/ruff" "$TEST_ROOT/tools/$tool"; done
+tool_log="$TEST_ROOT/tools.log"
+gates_log="$TEST_ROOT/gates.log"
+# Run mode $1 of scripts/dc with the fake tools. Its output goes to gates.out and gates.err, its exit code to $status.
+run_gates() {
+    : >"$tool_log"
+    : >"$gates_log"
+    status=0
+    FAKE_TOOLS="$TEST_ROOT/tools" FAKE_TOOL_LOG="$tool_log" FAKE_LOG="$gates_log" PATH="$TEST_ROOT/bin:$PATH" \
+        bash "$image_checkout/scripts/dc" "$1" >"$TEST_ROOT/gates.out" 2>"$TEST_ROOT/gates.err" || status=$?
+}
+# The calls of the tools, without the process id in the name of the test database.
+tool_calls() { sed -E 's/_[0-9]+$//' "$tool_log"; }
+expect_result() {
+    [ "$status" -eq "$1" ] || fail "gates with FAKE_FAIL='${FAKE_FAIL:-}' exited $status, not $1"
+    [ "$(tail -1 "$TEST_ROOT/gates.out")" = "scripts/dc gates: $2" ] ||
+        fail "gates with FAKE_FAIL='${FAKE_FAIL:-}' did not end with '$2': $(cat "$TEST_ROOT/gates.out")"
+}
+
+expected=""
+for mode in fmt guards check; do
+    run_gates "$mode"
+    [ "$status" -eq 0 ] || fail "$mode with tools that pass exited $status: $(cat "$TEST_ROOT/gates.err")"
+    expected+="$(tool_calls)"$'\n'
+done
+run_gates gates
+expect_result 0 "passed: fmt, guards, check"
+[ "$(tool_calls)"$'\n' = "$expected" ] ||
+    fail "gates did not run the commands of fmt, guards and check in that order: $(cat "$tool_log")"
+[ "$(grep -c " run " "$gates_log")" -eq 1 ] || fail "gates did not start exactly one container: $(cat "$gates_log")"
+gates_database="$(sed -n 's/^pytest .* database=.*\///p' "$tool_log")"
+assert_within_limit "$gates_database"
+if grep -v "^pytest " "$tool_log" | grep -qv " database=development$"; then
+    fail "gates changed the database of another tool than pytest: $(cat "$tool_log")"
+fi
+# Docker carries stdout and stderr apart, so only what the container joins is sure to come before the result.
+[ ! -s "$TEST_ROOT/gates.err" ] || fail "gates left the stderr of its tools apart: $(cat "$TEST_ROOT/gates.err")"
+for name in fmt guards check; do
+    grep -qx "scripts/dc gates: running $name" "$TEST_ROOT/gates.out" || fail "gates did not name $name as it ran"
+done
+
+all_calls="$(wc -l <"$tool_log")"
+for case in "--select E501=fmt" "^pytest=guards" "^mypy=check" "^(pytest|mypy)=guards, check" \
+    "--select E501|^pytest|^mypy=fmt, guards, check"; do
+    FAKE_FAIL="${case%=*}" run_gates gates
+    FAKE_FAIL="${case%=*}" expect_result 1 "FAILED: ${case##*=}"
+    [ "$(wc -l <"$tool_log")" -eq "$all_calls" ] || fail "gates left out a tool after '${case%=*}' failed"
+done
+# fmt stops at its first command that fails, and the other two still run.
+FAKE_FAIL="--fix" run_gates gates
+FAKE_FAIL="--fix" expect_result 1 "FAILED: fmt"
+if grep -q "^black \. " "$tool_log"; then fail "gates went on with fmt after its first command failed"; fi
+[ "$(wc -l <"$tool_log")" -eq "$((all_calls - 2))" ] || fail "gates left out a tool after the start of fmt failed"
+
+# A run that is stopped prints no result.
+rm -f "$TEST_ROOT/hang.pid"
+: >"$gates_log"
+FAKE_HANG="$TEST_ROOT/hang.pid" FAKE_TOOLS="$TEST_ROOT/tools" FAKE_TOOL_LOG="$tool_log" FAKE_LOG="$gates_log" \
+    PATH="$TEST_ROOT/bin:$PATH" bash "$image_checkout/scripts/dc" gates >"$TEST_ROOT/gates.out" 2>&1 &
+interrupted=$!
+for _ in $(seq 300); do
+    if [ -s "$TEST_ROOT/hang.pid" ]; then break; fi
+    sleep 0.1
+done
+kill -TERM "$interrupted"
+status=0
+wait "$interrupted" || status=$?
+kill "$(cat "$TEST_ROOT/hang.pid")" || fail "gates never started its first tool"
+[ "$status" -eq 143 ] || fail "gates stopped by SIGTERM gave $status"
+grep -qx "scripts/dc gates: running fmt" "$TEST_ROOT/gates.out" || fail "gates was stopped before it began"
+if grep -qE "passed|FAILED" "$TEST_ROOT/gates.out"; then fail "gates gave a result after SIGTERM"; fi
+container="$(sed -n 's/^.* run --name \([^ ]*\) .*/\1/p' "$gates_log")"
+tail -1 "$gates_log" | grep -q " rm -f $container$" || fail "a stopped gates left '$container' behind"
+
 # Every command runs in the development project, from a main checkout and from a worktree.
 # The main checkout has the production stack's directory name and .env.
 production="$TEST_ROOT/production/TaxProtest-Django"
@@ -238,7 +338,7 @@ run_dc() {
 
 project=""
 for checkout in "$production" "$worktree"; do
-    for command in "pytest -q" "guards" "check" "fmt" "python manage.py shell"; do
+    for command in "pytest -q" "guards" "check" "fmt" "gates" "python manage.py shell"; do
         # shellcheck disable=SC2086
         run_dc "$checkout" $command
         where="'$command' from $(basename "$checkout")"

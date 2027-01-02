@@ -92,11 +92,12 @@ you do need the live stack, preview with `docker compose --dry-run`.
   one at a time they can take more than 4 minutes.
 - Tests of the host scripts, in `scripts/tests/`: `scripts/dc shell-tests [test_ticket.sh ...]` runs them on Linux.
 - Guard tests read source text, so a deletion, move, or rename can break one far from the edited
-  module: after such a change also run `scripts/dc guards`. It finishes in seconds.
+  module. `scripts/dc guards` runs only these.
 - To show that tests guard a check, break it one way at a time with `scripts/mutants.py`; its
   docstring has the format.
-- Quality gates: run `scripts/dc fmt`, then `scripts/dc check` (lint, format, types, migrations). For
-  `crates/hcad_fast/`, also run `scripts/dc rust-check`.
+- Quality gates: run `scripts/dc gates` (format, guard tests, lint, types, migrations) in the background, without
+  a time limit: it can take several minutes. They passed only when its last line is
+  `scripts/dc gates: passed: ...`. For `crates/hcad_fast/`, also run `scripts/dc rust-check`.
 - Full suite: push the branch and wait for its CI run with `scripts/ci-wait` rather than running the
   whole suite locally.
 

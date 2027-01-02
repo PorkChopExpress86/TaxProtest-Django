@@ -27,11 +27,8 @@ On the deployment host, plain `docker compose` in the main checkout acts on the 
 ## Standard Validation Commands
 
 ```bash
-# Code formatting
-scripts/dc fmt
-
-# Lint, format, type and migration checks
-scripts/dc check
+# Formatting, guard tests, and lint, type and migration checks; the last line gives the result
+scripts/dc gates
 
 # Full test suite: push the branch and wait for its CI run
 scripts/ci-wait

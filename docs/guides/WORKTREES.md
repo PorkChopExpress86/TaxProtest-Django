@@ -10,6 +10,7 @@ Run every dev-container command through the checkout's own wrapper:
 ```bash
 scripts/dc pytest counties/brazos/tests/test_views.py -q              # one file
 scripts/dc pytest counties/brazos/tests -q -n 4 --dist loadfile       # all tests of a county
+scripts/dc gates   # fmt, guards and check, one after the other; only its last line says whether they passed
 scripts/dc fmt     # ruff --fix, then black; it fails and lists the long lines black cannot wrap
 scripts/dc check   # ruff, black --check, mypy, makemigrations --check in one container
 scripts/dc shell-tests test_ticket.sh  # a host script's test, on Linux; without a name, all of them in under a minute
@@ -53,8 +54,8 @@ that stack:
   `docker images --filter label=com.docker.compose.service=taxprotest-dev` and remove the ones no checkout
   uses.
   `TAXPROTEST_DEV_IMAGE` overrides the choice.
-- **Own test database:** each `pytest` or `python -m pytest` run gets a database named
-  `taxprotest_<checkout>_<hash>_<pid>`: the checkout's directory name, cut short so the name
+- **Own test database:** each `pytest` or `python -m pytest` run, and the guard tests in `gates`,
+  gets a database named `taxprotest_<checkout>_<hash>_<pid>`: the checkout's directory name, cut short so the name
   plus Django's `test_` prefix stays within PostgreSQL's 63-character limit, a hash of the
   checkout's full path, and the process id. Any worktree name works, concurrent runs, even
   in one checkout, never share a test database, and no stale one is reused. Other commands,
@@ -212,8 +213,8 @@ bind mount, and longer when several agents share the machine. On the deployment 
 7 minutes 18 seconds while other work kept the machine busy (December 2026). CI runs it on several
 runners at once, on every branch push, so:
 
-- **Implementer:** run the focused tests, then `scripts/dc fmt` and `scripts/dc check` (`ruff`,
-  `black --check`, `mypy`, and `makemigrations --check`). Push the ticket branch and read its CI run
+- **Implementer:** run the focused tests, then `scripts/dc gates` (`ruff`, `black`, the
+  guard tests, `mypy`, and `makemigrations --check`). Push the ticket branch and read its CI run
   for the directory-wide and full-suite results, then cite the run id in the report, separately from
   the local results. Run a directory locally for failures CI cannot reproduce, such as a
   Windows-only bug.
